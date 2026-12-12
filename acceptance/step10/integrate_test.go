@@ -180,6 +180,8 @@ type landingOutcome struct {
 	details []contract.TaskDetail
 	// jobs are the published jobs by run.
 	jobs map[contract.UUID]contract.Job
+	// units are the units the worker submitted, by run.
+	units map[contract.UUID]worker.UnitSpec
 	// alongside holds, by integrate run, the other integrate runs admitted or running as its unit starts.
 	alongside map[contract.UUID][]contract.UUID
 	// parallel is true once an implement run's unit started while another task's implement run was admitted.
@@ -236,7 +238,7 @@ func runLandingFlow(t *testing.T, f runFixture, flow landingFlow) landingOutcome
 		return d
 	}
 
-	out := landingOutcome{jobs: map[contract.UUID]contract.Job{}, alongside: map[contract.UUID][]contract.UUID{},
+	out := landingOutcome{jobs: map[contract.UUID]contract.Job{}, units: map[contract.UUID]worker.UnitSpec{}, alongside: map[contract.UUID][]contract.UUID{},
 		writer: writer, db: db, cfg: cfg}
 	units := &quietUnit{}
 	deps := worker.Dependencies{
@@ -257,7 +259,7 @@ func runLandingFlow(t *testing.T, f runFixture, flow landingFlow) landingOutcome
 	units.start = func(ctx context.Context, spec worker.UnitSpec) {
 		var job contract.Job
 		must(t, json.Unmarshal(read(t, filepath.Join(spec.Launch.Argv[len(spec.Launch.Argv)-1], "job.json")), &job))
-		out.jobs[job.StageRunID] = job
+		out.jobs[job.StageRunID], out.units[job.StageRunID] = job, spec
 		f.fake.put(t, "running", runName(job.StageRunID))
 		for _, id := range ids {
 			for _, r := range detail(id).StageRuns {

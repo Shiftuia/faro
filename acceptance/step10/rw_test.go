@@ -250,14 +250,6 @@ func submitDev(t *testing.T, writer *engine.Engine, repo contract.Key, base *con
 // submitDeclared is submitDev for raw, a declaration named devProbe.
 func submitDeclared(t *testing.T, writer *engine.Engine, raw []byte, repo contract.Key, base *contract.Key) contract.IntakeResponse {
 	t.Helper()
-	return submitDeclaredTier(t, writer, raw, repo, base, "")
-}
-
-// submitDeclaredTier is submitDeclared of a task of tier, the example spec's own when empty.
-func submitDeclaredTier(
-	t *testing.T, writer *engine.Engine, raw []byte, repo contract.Key, base *contract.Key, tier contract.Tier,
-) contract.IntakeResponse {
-	t.Helper()
 	ctx := t.Context()
 	rev := contract.GitSHA(strings.Repeat("a", 40))
 	decls, err := worktype.Load(map[string][]byte{devProbe + ".json": raw, devSchemaFile: shipped.AllSchemas(t)[devSchemaFile]})
@@ -266,9 +258,6 @@ func submitDeclaredTier(
 	spec := example[contract.TaskSpec](t, "task-spec.research")
 	spec.WorkType, spec.Role, spec.Options = devProbe, nil, nil
 	spec.Repos = []contract.TaskRepo{{RepoID: repo, Kind: contract.RepoKindPrimary, BaseBranch: base}}
-	if tier != "" {
-		spec.Tier = tier
-	}
 	reply, err := writer.CreateTask(ctx, contract.Actor{Kind: "human", ID: "reviewer"}, spec, contract.SHA256(strings.Repeat("b", 64)))
 	must(t, err)
 	must(t, writer.Schedule(ctx))

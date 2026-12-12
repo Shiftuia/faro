@@ -170,7 +170,7 @@ When one source's last `limits.client_failure_alert_after` ended tasks of client
 - **THEN** the retry's job names each path and keyword (core's judgement: a non-empty reason), the contract's path, the reason and gitlink path; within 1000 characters starting with the first error; the run keeps the same `failure_detail`; the `transient` retry carries none; the stored detail reaches the rebuilt job
 - **AND** the same signature again, or the class again, opens the `failure` gate
 
-#### Scenario: Through the worker (step9: TestPromptShowsThePreviousFailureDetailAsWritten; step10: TestAnImplementersProtectedContractEditIsStillRefused, TestNoTestsWithAChangedTreeIsRefused, TestADoneWithNoChangeAfterARedMergedCheckIsStillRefused)
+#### Scenario: Through the worker (step9: TestPromptShowsThePreviousFailureDetailAsWritten; worker: TestAnUnchangedDoneEndsHarvestRefusedNamingNoChange; step10: TestAnImplementersProtectedContractEditIsStillRefused, TestNoTestsWithAChangedTreeIsRefused, TestRwOutRefGoesWithAFailedEnd)
 - **WHEN** a job carries a detail with quotes and a line break; a real harvest refuses a contract edit, a changed `no_tests` or an unchanged `done`, and the retry does the same
 - **THEN** the prompt shows the detail unescaped after the stage inputs; the retry's job and prompt name the path, `changed` or `no_change`, and the retry's refusal opens the one gate
 

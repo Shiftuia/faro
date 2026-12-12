@@ -5,9 +5,9 @@ package step10_test
 // under host load, implement found no defect, re-ran the check green on the unchanged tree and ended done with no
 // change, which the harvest refused as harvest_refused(no_change), stopping the task at a gate). An implement run that
 // answers a red check on the merged tree and changes nothing may end rerun with its evidence: the harvest records no
-// output and integrate lands the change already checked once more. A done result with no change is still refused, a
-// rerun on a changed tree is refused, and a second red check on the merged tree opens the failure gate. The failed
-// integrate result keeps the go test FAIL lines of the whole output, not only its tail.
+// output and integrate lands the change already checked once more. The failed integrate result keeps the go test FAIL
+// lines of the whole output, not only its tail. The step3 suite resolves the outcome rules (done must change the tree
+// after a red merged check, rerun leaves it unchanged) and the edge's bound; acceptance/harvest applies each policy.
 
 import (
 	"encoding/json"
@@ -169,93 +169,5 @@ func TestARerunAfterARedMergedCheckLandsTheCheckedChange(t *testing.T) {
 		}
 		wantOnlyFastForwards(t, repo)
 		equal(t, "task branches left", taskBranches(t, repo), "")
-	})
-}
-
-// Without the outcome nothing changes: an implement run that answers a red merged check with done and no change is
-// refused harvest_refused(no_change), recording nothing, its one retry (task 8796) reads the reason in its job, and
-// the retry refused the same way stops the task at a failure gate with main untouched.
-func TestADoneWithNoChangeAfterARedMergedCheckIsStillRefused(t *testing.T) {
-	t.Parallel()
-	withAdapter(t, func(t *testing.T) {
-		f, repo := landingFixture(t, integrating())
-		m0 := liveMain(t, repo)
-		unchangedDone := agentStep{stage: "implement", edit: unchanged, result: map[string]any{"test_wrong": nil, "rerun": nil}}
-		out := runLandingFlow(t, f, landingFlow{repo: repo, declaration: rerunDeclaration(t), integrateExits: []string{"3"},
-			tasks:           []landingTask{{title: "Add a note", steps: []agentStep{changing(), unchangedDone, unchangedDone}}},
-			beforeIntegrate: redThenGreen})
-		d := out.details[0]
-		runs := wantStages(t, d, "implement", "check", "deliver", "integrate", "implement", "implement")
-		refused := runs[4]
-		if refused.State != contract.StageRunStateFailed || optional(refused.FailureClass) != string(contract.FailureClassHarvestRefused) ||
-			refused.Output != nil {
-			t.Fatalf("unchanged done %s(%s) with output %v, want failed(harvest_refused) with none", refused.State,
-				optional(refused.FailureClass), refused.Output)
-		}
-		if got := refIn(t, repo.Path, outRefOf(refused.ID)); got != "" {
-			t.Errorf("the refused harvest left its out ref at %s", got)
-		}
-		wantRetried(t, out.jobs, d, repo, runs[4], runs[5], contract.FailureClassHarvestRefused, "no_change")
-		equal(t, "the remote's main", mainHead(t, repo), m0)
-		equal(t, "live main", liveMain(t, repo), m0)
-	})
-}
-
-// rerun asks for no change: on a changed tree the harvest refuses it as invalid_output, recording nothing; its one
-// retry (task 8796) refused the same way opens a failure gate and integrate never runs again.
-func TestARerunOnAChangedTreeIsRefused(t *testing.T) {
-	t.Parallel()
-	withAdapter(t, func(t *testing.T) {
-		f, repo := landingFixture(t, integrating())
-		m0 := liveMain(t, repo)
-		edit := editFiles(map[string]string{"notes/fix.txt": "a fix after all\n"})
-		out := runLandingFlow(t, f, landingFlow{repo: repo, declaration: rerunDeclaration(t), integrateExits: []string{"3"},
-			tasks:           []landingTask{{title: "Add a note", steps: []agentStep{changing(), rerunning(edit), rerunning(edit)}}},
-			beforeIntegrate: redThenGreen})
-		d := out.details[0]
-		runs := wantStages(t, d, "implement", "check", "deliver", "integrate", "implement", "implement")
-		refused := runs[4]
-		if refused.State != contract.StageRunStateFailed || optional(refused.FailureClass) != string(contract.FailureClassInvalidOutput) ||
-			refused.Output != nil {
-			t.Fatalf("rerun on a changed tree %s(%s) with output %v, want failed(invalid_output) with none", refused.State,
-				optional(refused.FailureClass), refused.Output)
-		}
-		if got := refIn(t, repo.Path, outRefOf(refused.ID)); got != "" {
-			t.Errorf("the refused harvest left its out ref at %s", got)
-		}
-		wantRetried(t, out.jobs, d, repo, runs[4], runs[5], contract.FailureClassInvalidOutput, "changed")
-		equal(t, "the remote's main", mainHead(t, repo), m0)
-	})
-}
-
-// The merged tree's check failing again after the rerun opens the failure gate of integrate's failed edge on the
-// second integrate run; the remote's main and the live_path's stay where they were and the task's branch is kept.
-func TestASecondRedMergedCheckAfterARerunOpensAFailureGate(t *testing.T) {
-	t.Parallel()
-	withAdapter(t, func(t *testing.T) {
-		f, repo := landingFixture(t, integrating())
-		m0 := liveMain(t, repo)
-		out := runLandingFlow(t, f, landingFlow{repo: repo, declaration: rerunDeclaration(t), integrateExits: []string{"3", "3"},
-			tasks: []landingTask{{title: "Add a note", steps: []agentStep{changing(), rerunning(unchanged)}}},
-			beforeIntegrate: func(t *testing.T, fake fakePodman, _ int, _ contract.Job) {
-				fake.put(t, "check-stdout", redMergedOutput())
-			}})
-		d := out.details[0]
-		runs := wantStages(t, d, "implement", "check", "deliver", "integrate", "implement", "integrate")
-		integrateOutcome(t, runs[3], contract.IntegrateStatusFailed)
-		second := integrateOutcome(t, runs[5], contract.IntegrateStatusFailed)
-		if second.Check == nil || !slices.Equal(second.Check.FailLines, failLines) {
-			t.Fatalf("second failed check %+v, want the FAIL lines %q", second.Check, failLines)
-		}
-		g := openFailureGate(d)
-		if g == nil || g.StageRunID == nil || *g.StageRunID != runs[5].ID || g.Context.Source != contract.ContextSourceEdgeBound {
-			t.Fatalf("open gate %+v, want a failure gate on the second integrate run from its edge's bound", g)
-		}
-		equal(t, "task state", d.Task.State, contract.TaskStateBlocked)
-		equal(t, "the remote's main", mainHead(t, repo), m0)
-		equal(t, "live main", liveMain(t, repo), m0)
-		if taskBranches(t, repo) == "" {
-			t.Error("no task branch is left in the live_path, want the delivered branch kept")
-		}
 	})
 }

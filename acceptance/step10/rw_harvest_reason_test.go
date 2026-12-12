@@ -1,8 +1,7 @@
 package step10_test
 
-// A repo's ignore rules never fail its harvest, and a harvest that fails for any reason but a refusal says why on
-// its run's end (seen 2026-12-07 on #1516: every harvest of a repo ignoring .faro-owner ended protocol_error with no
-// detail).
+// A harvest that fails for any reason but a refusal says why on its run's end (seen 2026-12-07 on #1516: every
+// harvest of a repo ignoring .faro-owner ended protocol_error with no detail; acceptance/harvest pins the ignore rules).
 
 import (
 	"context"
@@ -13,30 +12,6 @@ import (
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/worker"
 )
-
-// A repo whose .gitignore lists Prepare's owner marker harvests as any other: the run succeeds and its commit
-// holds the agent's work alone.
-func TestRwRunInARepoIgnoringTheOwnerMarkerRecordsItsTree(t *testing.T) {
-	t.Parallel()
-	withAdapter(t, func(t *testing.T) {
-		repo := devRepo(t, map[string]string{
-			"faro-contract.toml": devContract(devTable("build", `["docs/"]`, "1024")),
-			".gitignore":         ".faro-owner\n",
-			"src/main.go":        "package main\n",
-		}, nil)
-		gitPath := lookGit(t)
-		f := preparedRun(t)
-		withGit(t, f, gitPath)
-		out := runDev(t, f, devRun{repo: repo, memMiB: 4096})
-		succeededOnce(t, out.detail)
-		o := out.detail.StageRuns[0].Output
-		if o == nil {
-			t.Fatal("the succeeded run recorded no output")
-		}
-		equal(t, "out ref", refIn(t, repo.Path, outRefOf(out.published.StageRunID)), string(o.Commit))
-		equal(t, "changed paths", changedPaths(t, repo.Path, string(o.Base), string(o.Commit)), "notes/change.txt")
-	})
-}
 
 // A harvest that fails without refusing the tree ends its run protocol_error with its reason: one validator error
 // whose keyword names the harvest step that failed, and a signature of that reason, so two different failures

@@ -90,15 +90,11 @@ type checkFlow struct {
 	config func(cfg *contract.Config)
 	// checkImage, when set, is the check stage's own image key instead of repo-toolchain.
 	checkImage contract.Key
-	// tier, when set, is the task's tier instead of the example spec's S.
-	tier contract.Tier
 }
 
 type checkOutcome struct {
 	detail           contract.TaskDetail
 	implement, check *contract.Job
-	// checkUnit is the unit the worker submitted for the check run.
-	checkUnit *worker.UnitSpec
 	// db is the writer's database, open until the test ends.
 	db *sql.DB
 }
@@ -118,7 +114,7 @@ func runCheckFlow(t *testing.T, f runFixture, flow checkFlow) checkOutcome {
 	rev := contract.GitSHA(strings.Repeat("a", 40))
 	local := broker.NewNone()
 	writer := engine.NewWithBroker(db, cfg, rev, fixtureClock, nil, local)
-	reply := submitDeclaredTier(t, writer, checkDeclaration(t, flow.checkImage), flow.repo.ID, nil, flow.tier)
+	reply := submitDeclared(t, writer, checkDeclaration(t, flow.checkImage), flow.repo.ID, nil)
 
 	out := checkOutcome{db: db}
 	units := &quietUnit{}
@@ -141,7 +137,7 @@ func runCheckFlow(t *testing.T, f runFixture, flow checkFlow) checkOutcome {
 			must(t, w.Exec(ctx, string(job.Paths.RunDir)))
 			return
 		}
-		out.check, out.checkUnit = &job, &spec
+		out.check = &job
 		if flow.beforeCheck != nil {
 			flow.beforeCheck(t, f.fake, job)
 		}

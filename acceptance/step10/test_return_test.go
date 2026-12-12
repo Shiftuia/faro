@@ -2,9 +2,9 @@ package step10_test
 
 // The test return through the writer, the dispatcher, the container worker and its harvest on local Git: an
 // implementer's test_wrong sends the task back to the test author on the implementer's recorded tree; the author's
-// fixed tests or test_right run implement fresh, whose unchanged done is recorded as an empty commit on its checkout
-// so the check takes the corrected tree. test_right must leave the tree unchanged. An implementer's done right after
-// the tests, with or without a return, is an empty commit when unchanged (declared-stage-outcomes, task 5979).
+// fixed tests run implement fresh, whose unchanged done is recorded as an empty commit on its checkout so the check
+// takes the corrected tree. The routing variants (test_right, a question during a return, many tests, a tests-only
+// task) are the step3 suite's; the tree policies they resolve to are acceptance/harvest's.
 
 import (
 	"context"
@@ -127,33 +127,13 @@ func editFiles(files map[string]string) func(t *testing.T, ws string) {
 
 func unchanged(*testing.T, string) {}
 
-// asked is a blocked result asking which repo is meant.
-func asked() map[string]any {
-	return map[string]any{"status": "blocked", "question": map[string]any{"text": "Which repo is meant?",
-		"default_option": "ours", "options": []any{map[string]any{"id": "ours", "label": "Ours"},
-			map[string]any{"id": "theirs", "label": "Theirs"}}}}
-}
-
-// testWrong is an implementer's test_wrong disputing the fixture test alone.
+// testWrong is an implementer's test_wrong disputing the fixture test alone, under a long name, as a subtest path of a
+// real suite is.
 func testWrong() map[string]any {
-	return testsWrong(1)
-}
-
-// testsWrong is an implementer's test_wrong disputing n tests of the fixture file, each with its reason, under one
-// evidence block: each name is long, as a subtest path of a real suite is, so that the list together runs far past the
-// 500 characters one test name may take.
-func testsWrong(n int) map[string]any {
-	tests := make([]any, 0, n)
-	for i := 1; i <= n; i++ {
-		name := fmt.Sprintf("%s TestFixture/case_%02d_%s", fixtureTest, i, strings.Repeat("contradicts_ac_1_", 5))
-		tests = append(tests, map[string]any{"test": name, "reason": fmt.Sprintf("Case %d wants 2; AC-1 says 1.", i)})
-	}
-	return map[string]any{"status": "test_wrong", "test_wrong": map[string]any{"tests": tests,
+	name := fmt.Sprintf("%s TestFixture/case_01_%s", fixtureTest, strings.Repeat("contradicts_ac_1_", 5))
+	return map[string]any{"status": "test_wrong", "test_wrong": map[string]any{
+		"tests":    []any{map[string]any{"test": name, "reason": "Case 1 wants 2; AC-1 says 1."}},
 		"evidence": "fixture_test.go:1: want 2"}}
-}
-
-func testRight() map[string]any {
-	return map[string]any{"status": "test_right", "test_right": map[string]any{"reason": "AC-1 says 2."}}
 }
 
 func runReturnFlow(t *testing.T, f runFixture, flow returnFlow) returnOutcome {
@@ -423,163 +403,4 @@ func TestFixedTestReachesTheCheckThroughAnUnchangedDone(t *testing.T) {
 		commit := wantEmptyCommit(t, repo, rerun, returned.Output.Commit)
 		wantChecked(t, out, runs[4], rerun.ID, commit)
 	})
-}
-
-// The live defect of task 5623: an implementer that holds 20 tests wrong names them all in one test_wrong, together far
-// longer than one test name may be. The worker accepts that result, the run succeeds on test_wrong with no failure
-// gate, and the returned author's published job carries the whole list and the evidence; its fix reaches the check.
-func TestTwentyWrongTestsReachTheTestAuthorInOneReturn(t *testing.T) {
-	t.Parallel()
-	withAdapter(t, func(t *testing.T) {
-		f, repo := checkFixture(t, "")
-		wrong := testsWrong(20)
-		out := runReturnFlow(t, f, returnFlow{repo: repo, steps: []agentStep{
-			{"write_tests", editFiles(map[string]string{fixtureTest: "want 2\n"}), nil},
-			{"implement", editFiles(map[string]string{"src/code.go": "package main // 5\n"}), wrong},
-			{"write_tests", editFiles(map[string]string{fixtureTest: "want 1\n"}), nil},
-			{"implement", unchanged, nil},
-		}})
-		runs := wantStages(t, out.detail, "write_tests", "implement", "write_tests", "implement", "check")
-		impl, returned := runs[1], runs[2]
-		if impl.State != contract.StageRunStateSucceeded || impl.RoutingKey == nil || *impl.RoutingKey != "test_wrong" {
-			t.Fatalf("implement %s(%s) on %v, want succeeded on test_wrong", impl.State, optional(impl.FailureClass), impl.RoutingKey)
-		}
-		for _, g := range out.detail.Gates {
-			t.Errorf("gate %s (%s) opened, want none: the list fits its schema", g.ID, g.Kind)
-		}
-		wantReturn(t, out, returned.ID, contract.TestReturnSideAnswer, impl.ID)
-		in := out.jobs[returned.ID].Spec.Agent.Inputs.StageResult
-		if in == nil || in.StageRunID != impl.ID || in.RoutingKey != "test_wrong" {
-			t.Fatalf("returned author's input %+v, want implement run %s's test_wrong", in, impl.ID)
-		}
-		got, err := json.Marshal(in.Body["test_wrong"])
-		must(t, err)
-		want, err := json.Marshal(wrong["test_wrong"])
-		must(t, err)
-		equal(t, "every disputed test in the author's input", string(got), string(want))
-		wantChecked(t, out, runs[4], runs[3].ID, wantEmptyCommit(t, repo, runs[3], returned.Output.Commit))
-	})
-}
-
-// test_right keeps the tests: the author changes nothing and records no output; the fresh implement run continues
-// from its own recorded tree and, ending done unchanged, gives the check an empty commit on it.
-func TestTestRightReachesTheCheckThroughAnUnchangedDone(t *testing.T) {
-	t.Parallel()
-	withAdapter(t, func(t *testing.T) {
-		f, repo := checkFixture(t, "")
-		out := runReturnFlow(t, f, returnFlow{repo: repo, steps: []agentStep{
-			{"write_tests", editFiles(map[string]string{fixtureTest: "want 2\n"}), nil},
-			{"implement", editFiles(map[string]string{"src/code.go": "package main // 2\n"}), testWrong()},
-			{"write_tests", unchanged, testRight()},
-			{"implement", unchanged, nil},
-		}})
-		runs := wantStages(t, out.detail, "write_tests", "implement", "write_tests", "implement", "check")
-		impl, returned, rerun := runs[1], runs[2], runs[3]
-		if returned.State != contract.StageRunStateSucceeded || returned.Output != nil {
-			t.Fatalf("test_right run %s(%s) with output %v, want succeeded with none", returned.State,
-				optional(returned.FailureClass), returned.Output)
-		}
-		wantReturn(t, out, rerun.ID, contract.TestReturnSideRerun, impl.ID)
-		commit := wantEmptyCommit(t, repo, rerun, impl.Output.Commit)
-		wantChecked(t, out, runs[4], rerun.ID, commit)
-	})
-}
-
-// test_right on a changed tree is refused before anything is recorded: the author edited the protected test it says
-// stands, so the run fails invalid_output with no output and no out ref, and implement never sees that edit; the
-// ladder's one retry (task 8796) refused the same way opens the failure gate.
-func TestTestRightWithAChangedTreeIsRefused(t *testing.T) {
-	t.Parallel()
-	withAdapter(t, func(t *testing.T) {
-		f, repo := checkFixture(t, "")
-		answer := agentStep{"write_tests", editFiles(map[string]string{fixtureTest: "want 1\n"}), testRight()}
-		out := runReturnFlow(t, f, returnFlow{repo: repo, steps: []agentStep{
-			{"write_tests", editFiles(map[string]string{fixtureTest: "want 2\n"}), nil},
-			{"implement", editFiles(map[string]string{"src/code.go": "package main // 3\n"}), testWrong()},
-			answer, answer,
-		}})
-		runs, stages := runsOf(out.detail)
-		if len(runs) < 3 || !slices.Equal(stages[:3], []contract.Key{"write_tests", "implement", "write_tests"}) {
-			t.Fatalf("runs at %v, want write_tests, implement, write_tests first", stages)
-		}
-		refused := runs[2]
-		if refused.State != contract.StageRunStateFailed || optional(refused.FailureClass) != string(contract.FailureClassInvalidOutput) ||
-			refused.Output != nil {
-			t.Fatalf("test_right on a changed tree %s(%s) with output %v, want failed(invalid_output) with none",
-				refused.State, optional(refused.FailureClass), refused.Output)
-		}
-		if got := refIn(t, repo.Path, outRefOf(refused.ID)); got != "" {
-			t.Errorf("the refused harvest left its out ref at %s", got)
-		}
-		if slices.Contains(stages[3:], "implement") {
-			t.Fatalf("runs at %v, want no implement run after the refused answer", stages)
-		}
-		if len(runs) != 4 {
-			t.Fatalf("runs at %v, want the refused answer and its one retry", stages)
-		}
-		wantRetriedRefusal(t, out, repo, runs[2], runs[3], contract.FailureClassInvalidOutput, "changed")
-	})
-}
-
-// A question asked while answering a return keeps it outstanding across the gate: the resumed author's fix still
-// lets the fresh implement run end done unchanged and reach the check.
-func TestQuestionDuringAReturnStillReachesTheCheck(t *testing.T) {
-	t.Parallel()
-	withAdapter(t, func(t *testing.T) {
-		f, repo := checkFixture(t, "")
-		out := runReturnFlow(t, f, returnFlow{repo: repo, steps: []agentStep{
-			{"write_tests", editFiles(map[string]string{fixtureTest: "want 2\n"}), nil},
-			{"implement", editFiles(map[string]string{"src/code.go": "package main // 4\n"}), testWrong()},
-			{"write_tests", unchanged, asked()},
-			{"write_tests", editFiles(map[string]string{fixtureTest: "want 1\n"}), nil},
-			{"implement", unchanged, nil},
-		}})
-		runs := wantStages(t, out.detail, "write_tests", "implement", "write_tests", "write_tests", "implement", "check")
-		impl, resumed, rerun := runs[1], runs[3], runs[4]
-		wantReturn(t, out, resumed.ID, contract.TestReturnSideAnswer, impl.ID)
-		wantReturn(t, out, rerun.ID, contract.TestReturnSideRerun, impl.ID)
-		if resumed.Output == nil {
-			t.Fatal("the resumed author's fix recorded no output")
-		}
-		commit := wantEmptyCommit(t, repo, rerun, resumed.Output.Commit)
-		wantChecked(t, out, runs[5], rerun.ID, commit)
-	})
-}
-
-// A tests-only task (task 5979): the implementer finds the tests already pass and ends done without changing the
-// tree, right after the tests or after tests written across a question. Its done is an empty commit on the newest
-// tests output, never harvest_refused(no_change), the check passes on that commit and no job names a return.
-func TestATestsOnlyTaskReachesTheCheckThroughAnUnchangedDone(t *testing.T) {
-	t.Parallel()
-	for _, gate := range []bool{false, true} {
-		name := "right after the tests"
-		if gate {
-			name = "after tests across a question"
-		}
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			withAdapter(t, func(t *testing.T) {
-				f, repo := checkFixture(t, "")
-				steps := []agentStep{{"write_tests", editFiles(map[string]string{fixtureTest: "want 1\n"}), nil}}
-				if gate {
-					steps = []agentStep{{"write_tests", editFiles(map[string]string{fixtureTest: "want 1\n"}), asked()},
-						{"write_tests", editFiles(map[string]string{"tests/second_test.go": "want 3\n"}), nil}}
-				}
-				steps = append(steps, agentStep{"implement", unchanged, nil})
-				out := runReturnFlow(t, f, returnFlow{repo: repo, steps: steps})
-				want := []contract.Key{"write_tests", "implement", "check"}
-				if gate {
-					want = append([]contract.Key{"write_tests"}, want...)
-				}
-				runs := wantStages(t, out.detail, want...)
-				tests, impl := runs[len(runs)-3], runs[len(runs)-2]
-				if tests.Output == nil {
-					t.Fatal("the tests recorded no output")
-				}
-				wantReturn(t, out, impl.ID, "", "")
-				commit := wantEmptyCommit(t, repo, impl, tests.Output.Commit)
-				wantChecked(t, out, runs[len(runs)-1], impl.ID, commit)
-			})
-		})
-	}
 }

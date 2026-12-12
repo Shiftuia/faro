@@ -72,6 +72,8 @@ func devFixtureRepo(t *testing.T) contract.ConfigReposElem {
 	}, nil)
 }
 
+// A sensitive change is the agent's work like any other: the run succeeds, and its commit names the path for the
+// owner who merges it.
 func TestRwRunRecordsItsTreeAsOneCommit(t *testing.T) {
 	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
@@ -80,7 +82,8 @@ func TestRwRunRecordsItsTreeAsOneCommit(t *testing.T) {
 		f := preparedRun(t)
 		withGit(t, f, gitPath)
 		out := runDev(t, f, devRun{repo: repo, memMiB: 4096, edit: func(t *testing.T, ws string) {
-			writeTree(t, ws, map[string]string{"src/main.go": "package main\n\nfunc main() {}\n", "notes/change.txt": "new\n"})
+			writeTree(t, ws, map[string]string{"src/main.go": "package main\n\nfunc main() {}\n", "notes/change.txt": "new\n",
+				".github/workflows/ci.yml": "on: [push, pull_request]\n"})
 		}})
 		succeededOnce(t, out.detail)
 		job, run := out.published, out.detail.StageRuns[0]
@@ -101,13 +104,13 @@ func TestRwRunRecordsItsTreeAsOneCommit(t *testing.T) {
 			"Faro Harvest <faro@example.invalid> "+stamp+" Faro Harvest <faro@example.invalid> "+stamp)
 		message := "Fixture change\n\nChanged the fixture.\n\nFaro-Task: " + string(out.detail.Task.ID) +
 			"\nFaro-Run: " + string(job.StageRunID) + "\nFaro-Code: " + string(job.Spec.Agent.Route.CLI) + "/" +
-			string(job.Spec.Agent.Route.Model)
+			string(job.Spec.Agent.Route.Model) + "\nFaro-Sensitive: .github/workflows/ci.yml"
 		equal(t, "message", git(t, string(repo.Path), "log", "-1", "--format=%B", commit), message)
 		equal(t, "src/main.go", git(t, string(repo.Path), "show", commit+":src/main.go"), "package main\n\nfunc main() {}")
 		equal(t, "notes/change.txt", git(t, string(repo.Path), "show", commit+":notes/change.txt"), "new")
 		equal(t, "commits", git(t, string(repo.Path), "rev-list", "--count", base+".."+commit), "1")
 		// Prepare's owner marker at the workspace root is Faro's, never the agent's work.
-		equal(t, "changed paths", changedPaths(t, repo.Path, base, commit), "notes/change.txt\nsrc/main.go")
+		equal(t, "changed paths", changedPaths(t, repo.Path, base, commit), ".github/workflows/ci.yml\nnotes/change.txt\nsrc/main.go")
 	})
 }
 
@@ -132,68 +135,38 @@ func objectCount(t *testing.T, clone contract.AbsPath) int {
 	return total
 }
 
-// A done run that leaves the tree as Prepare checked it out has nothing to record, Prepare's own marker included; the
-// ladder retries the refusal once (task 8796).
-func TestRwRunOfAnUnchangedTreeIsRefused(t *testing.T) {
-	t.Parallel()
-	withAdapter(t, func(t *testing.T) {
-		repo := devFixtureRepo(t)
-		gitPath := lookGit(t)
-		f := preparedRun(t)
-		withGit(t, f, gitPath)
-		out := runDev(t, f, devRun{repo: repo, memMiB: 4096, edit: func(*testing.T, string) {}})
-		wantRefusedThenRetried(t, out.detail, contract.FailureClassHarvestRefused)
-		if got := refIn(t, repo.Path, outRefOf(out.published.StageRunID)); got != "" {
-			t.Errorf("an unchanged tree left its out ref at %s", got)
-		}
-	})
-}
-
-// The agent owns the workspace's .git: a commit it made there, or a HEAD it moved to another commit Faro's clone
+// The agent owns the workspace's .git: a commit it made there, then its HEAD moved to another commit Faro's clone
 // holds, never changes the base. The harvest starts from the commit Prepare checked out.
 func TestRwHarvestStartsFromTheCheckoutCommit(t *testing.T) {
 	t.Parallel()
-	for _, tc := range []struct {
-		name string
-		edit func(t *testing.T, ws, feature string)
-	}{
-		{"a local commit", func(t *testing.T, ws, _ string) {
+	withAdapter(t, func(t *testing.T) {
+		repo := devRepo(t, map[string]string{
+			"faro-contract.toml": devContract(devTable("build", `["docs/"]`, "1024")),
+			"src/main.go":        "package main\n",
+		}, map[string]string{"feature.txt": "a commit the clone holds\n"})
+		feature := git(t, string(repo.Path), "rev-parse", "refs/remotes/origin/feature")
+		gitPath := lookGit(t)
+		f := preparedRun(t)
+		withGit(t, f, gitPath)
+		out := runDev(t, f, devRun{repo: repo, memMiB: 4096, edit: func(t *testing.T, ws string) {
 			addNote(t, ws)
 			git(t, ws, "add", "notes/change.txt")
 			git(t, ws, "commit", "-qm", "the agent's own commit")
-		}},
-		{"HEAD moved to another commit of the clone", func(t *testing.T, ws, feature string) {
-			addNote(t, ws)
 			must(t, os.WriteFile(filepath.Join(ws, ".git", "HEAD"), []byte(feature+"\n"), 0o600))
-		}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			withAdapter(t, func(t *testing.T) {
-				repo := devRepo(t, map[string]string{
-					"faro-contract.toml": devContract(devTable("build", `["docs/"]`, "1024")),
-					"src/main.go":        "package main\n",
-				}, map[string]string{"feature.txt": "a commit the clone holds\n"})
-				feature := git(t, string(repo.Path), "rev-parse", "refs/remotes/origin/feature")
-				gitPath := lookGit(t)
-				f := preparedRun(t)
-				withGit(t, f, gitPath)
-				out := runDev(t, f, devRun{repo: repo, memMiB: 4096, edit: func(t *testing.T, ws string) { tc.edit(t, ws, feature) }})
-				succeededOnce(t, out.detail)
-				base := git(t, repo.Remote, "rev-parse", "refs/heads/main")
-				if b := out.published.Dev.Base; b == nil || string(*b) != base {
-					t.Errorf("published base %v, want the checkout commit %s", b, base)
-				}
-				o := out.detail.StageRuns[0].Output
-				if o == nil || string(o.Base) != base {
-					t.Fatalf("output %+v, want its base the checkout commit %s", o, base)
-				}
-				commit := string(o.Commit)
-				equal(t, "parent", git(t, string(repo.Path), "log", "-1", "--format=%P", commit), base)
-				equal(t, "changed paths", changedPaths(t, repo.Path, base, commit), "notes/change.txt")
-			})
-		})
-	}
+		}})
+		succeededOnce(t, out.detail)
+		base := git(t, repo.Remote, "rev-parse", "refs/heads/main")
+		if b := out.published.Dev.Base; b == nil || string(*b) != base {
+			t.Errorf("published base %v, want the checkout commit %s", b, base)
+		}
+		o := out.detail.StageRuns[0].Output
+		if o == nil || string(o.Base) != base {
+			t.Fatalf("output %+v, want its base the checkout commit %s", o, base)
+		}
+		commit := string(o.Commit)
+		equal(t, "parent", git(t, string(repo.Path), "log", "-1", "--format=%P", commit), base)
+		equal(t, "changed paths", changedPaths(t, repo.Path, base, commit), "notes/change.txt")
+	})
 }
 
 // A container whose end nothing confirms may still hold a process writing to the checkout: its tree is never
@@ -242,81 +215,6 @@ func TestRwRunIsNotHarvestedUntilItsContainerIsGone(t *testing.T) {
 	})
 }
 
-func TestRwRunWithoutAScannerRecordsNothing(t *testing.T) {
-	t.Parallel()
-	withAdapter(t, func(t *testing.T) {
-		repo := devFixtureRepo(t)
-		gitPath := lookGit(t)
-		f := preparedRun(t)
-		withGit(t, f, gitPath)
-		out := runDev(t, f, devRun{repo: repo, memMiB: 4096, noScanner: true})
-		runs := out.detail.StageRuns
-		if len(runs) == 0 || runs[0].State != contract.StageRunStateFailed || optional(runs[0].FailureClass) != string(contract.FailureClassProtocolError) {
-			t.Fatalf("runs %q, want the first failed(protocol_error)", ended(runs))
-		}
-		if runs[0].Output != nil {
-			t.Errorf("a run harvested with no scanner recorded output %+v", *runs[0].Output)
-		}
-		if got := refIn(t, repo.Path, outRefOf(out.published.StageRunID)); got != "" {
-			t.Errorf("a run without a scanner left its out ref at %s", got)
-		}
-	})
-}
-
-// A sensitive change is the agent's work like any other: the run succeeds, and its commit names the path for the
-// owner who merges it.
-func TestRwRunNamesItsChangedSensitivePaths(t *testing.T) {
-	t.Parallel()
-	withAdapter(t, func(t *testing.T) {
-		repo := devFixtureRepo(t)
-		gitPath := lookGit(t)
-		f := preparedRun(t)
-		withGit(t, f, gitPath)
-		out := runDev(t, f, devRun{repo: repo, memMiB: 4096, edit: func(t *testing.T, ws string) {
-			writeTree(t, ws, map[string]string{".github/workflows/ci.yml": "on: [push, pull_request]\n", "src/main.go": "package main // changed\n"})
-		}})
-		succeededOnce(t, out.detail)
-		o := out.detail.StageRuns[0].Output
-		if o == nil {
-			t.Fatal("the succeeded run recorded no output")
-		}
-		commit, route := string(o.Commit), out.published.Spec.Agent.Route
-		equal(t, "out ref", refIn(t, repo.Path, outRefOf(out.published.StageRunID)), commit)
-		equal(t, "changed paths", changedPaths(t, repo.Path, string(o.Base), commit), ".github/workflows/ci.yml\nsrc/main.go")
-		trailers := "\nFaro-Code: " + string(route.CLI) + "/" + string(route.Model) + "\nFaro-Sensitive: .github/workflows/ci.yml"
-		if msg := git(t, string(repo.Path), "log", "-1", "--format=%B", commit); !strings.HasSuffix(msg, trailers) {
-			t.Errorf("message %q, want it to end %q", msg, trailers)
-		}
-	})
-}
-
-// A key in the agent's work is never recorded: the run fails and leaves no out ref.
-func TestRwRunLeakingAKeyRecordsNothing(t *testing.T) {
-	t.Parallel()
-	withAdapter(t, func(t *testing.T) {
-		repo := devFixtureRepo(t)
-		gitPath := lookGit(t)
-		f := preparedRun(t)
-		withGit(t, f, gitPath)
-		body := strings.Repeat("MIIEpAIBAAKCAQEA1c7fakeFAKEfake0123456789abcdefABCDEF", 2)[:64]
-		out := runDev(t, f, devRun{repo: repo, memMiB: 4096, edit: func(t *testing.T, ws string) {
-			writeTree(t, ws, map[string]string{"notes/key.pem": "-----BEGIN RSA PRIVATE KEY-----\n" + body + "\n" + body +
-				"\n-----END RSA PRIVATE KEY-----\n"})
-		}})
-		runs := out.detail.StageRuns
-		if len(runs) == 0 || runs[0].State != contract.StageRunStateFailed ||
-			optional(runs[0].FailureClass) != string(contract.FailureClassSecretInOutput) {
-			t.Fatalf("runs %q, want the first failed(secret_in_output)", ended(runs))
-		}
-		for _, r := range runs {
-			if r.Output != nil {
-				t.Errorf("run %s(%s) recorded output %+v", r.State, optional(r.FailureClass), *r.Output)
-			}
-		}
-		equal(t, "out refs", outRefs(t, repo.Path), "")
-	})
-}
-
 // A payload that wrote its out ref and then failed (here a change under a path the contract protects, which the
 // harvest refuses, after a ref a lost payload would have left) has no output: its ref goes once the failed end is
 // committed.
@@ -339,40 +237,6 @@ func TestRwOutRefGoesWithAFailedEnd(t *testing.T) {
 		if got := refIn(t, repo.Path, outRefOf(out.published.StageRunID)); got != "" {
 			t.Errorf("the failed run's out ref is still at %s", got)
 		}
-	})
-}
-
-// The stage's blocked edge opens a decision gate, which needs the agent's question: a blocked result without one
-// fails the stage's decision rules, so its tree is never harvested and nothing it changed reaches the clone.
-func TestRwBlockedResultWithoutAQuestionIsNeverHarvested(t *testing.T) {
-	t.Parallel()
-	withAdapter(t, func(t *testing.T) {
-		repo := devFixtureRepo(t)
-		gitPath := lookGit(t)
-		f := preparedRun(t)
-		withGit(t, f, gitPath)
-		before := -1
-		out := runDev(t, f, devRun{repo: repo, memMiB: 4096, result: map[string]any{"status": "blocked", "question": nil},
-			beforeExec: func(t *testing.T, _ contract.Job, _ worker.Dependencies) {
-				if before < 0 {
-					before = objectCount(t, repo.Path)
-				}
-			},
-		})
-		runs := out.detail.StageRuns
-		if len(runs) == 0 || runs[0].State != contract.StageRunStateFailed ||
-			optional(runs[0].FailureClass) != string(contract.FailureClassInvalidOutput) {
-			t.Fatalf("runs %q, want the first failed(invalid_output)", ended(runs))
-		}
-		for _, r := range runs {
-			if r.State == contract.StageRunStateSucceeded || r.Output != nil {
-				t.Errorf("run %s(%s) with output %v, want no success and no output", r.State, optional(r.FailureClass), r.Output)
-			}
-		}
-		if after := objectCount(t, repo.Path); after != before {
-			t.Errorf("the clone holds %d objects, %d before the payload: the blocked tree was harvested", after, before)
-		}
-		equal(t, "out refs", outRefs(t, repo.Path), "")
 	})
 }
 

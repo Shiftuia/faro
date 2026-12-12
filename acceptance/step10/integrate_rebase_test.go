@@ -10,7 +10,6 @@ package step10_test
 // its database and its config.
 
 import (
-	"encoding/json"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -31,12 +30,12 @@ func returnedFrom(job contract.Job) bool {
 		job.Spec.Agent.Inputs.StageResult.Stage == "integrate"
 }
 
-// conflictMarkers is the text of a conflicted file from its first marker line to the end of its last, and what
-// precedes and follows it; ok is false unless the file holds exactly one conflict.
-func conflictMarkers(content string) (before, conflict, after string, ok bool) {
+// conflictMarkers is the text of a conflicted file from its first marker line to the end of its last; ok is false
+// unless the file holds exactly one conflict.
+func conflictMarkers(content string) (conflict string, ok bool) {
 	for _, marker := range []string{"<<<<<<<", "=======", ">>>>>>>"} {
 		if strings.Count(content, marker) != 1 {
-			return "", "", "", false
+			return "", false
 		}
 	}
 	open, closing := strings.Index(content, "<<<<<<<"), strings.Index(content, ">>>>>>>")
@@ -44,7 +43,7 @@ func conflictMarkers(content string) (before, conflict, after string, ok bool) {
 	if end <= closing {
 		end = len(content)
 	}
-	return content[:open], content[open:end], content[end:], true
+	return content[open:end], true
 }
 
 // wantStartedOnMain requires the published job of the returned implement run to carry dev.rebase onto main from
@@ -100,7 +99,7 @@ func TestAConflictReturnStartsOnMainWithTheChangeApplied(t *testing.T) {
 		wantStartedOnMain(t, repo, out.jobs[runs[4].ID], m1, m0, head)
 		equal(t, "the start ref while the run runs", held, head)
 		equal(t, "the task's note in the start", notes, "the agent's work\n")
-		if _, conflict, _, ok := conflictMarkers(program); !ok || !strings.Contains(conflict, "// main's line") ||
+		if conflict, ok := conflictMarkers(program); !ok || !strings.Contains(conflict, "// main's line") ||
 			!strings.Contains(conflict, "// the task's line") {
 			t.Fatalf("the start's program %q, want one conflict holding main's line and the task's", program)
 		}
@@ -119,58 +118,6 @@ func TestAConflictReturnStartsOnMainWithTheChangeApplied(t *testing.T) {
 		if o := out.details[0].Task.Outcome; o == nil || o.Code != "landed" {
 			t.Fatalf("outcome %+v, want landed", o)
 		}
-	})
-}
-
-// linesFile is a nine-line file on main before the task: the task edits its second and eighth lines, main its second.
-const linesFile = "src/lines.txt"
-
-func lines(second, eighth string) string {
-	return "one\n" + second + "\nthree\nfour\nfive\nsix\nseven\n" + eighth + "\nnine\n"
-}
-
-// The task edits two lines of a file far apart, main one of them: the start holds the task's other line as the change
-// made it and conflict markers around the shared line alone, every other line as main has it. The run resolves the
-// shared line and the next integrate lands its resolution with the task's other line on main's commit.
-func TestAConflictReturnMarksOnlyTheConflictedLines(t *testing.T) {
-	t.Parallel()
-	withAdapter(t, func(t *testing.T) {
-		f, repo := landingFixture(t, integrating())
-		laptopPush(t, repo, map[string]string{linesFile: lines("two", "eight")}, "nine lines")
-		git(t, string(*repo.LivePath), "pull", "-q", "--ff-only", "origin", "main")
-		live := string(*repo.LivePath)
-		tasksEighth, resolvedSecond := "eight, as the task has it", "two, as main and the task agree"
-		var m1, before, conflict, after string
-		var marked bool
-		resolve := func(t *testing.T, ws string) {
-			before, conflict, after, marked = conflictMarkers(string(read(t, filepath.Join(ws, filepath.FromSlash(linesFile)))))
-			writeTree(t, ws, map[string]string{linesFile: lines(resolvedSecond, tasksEighth)})
-		}
-		out := runLandingFlow(t, f, landingFlow{repo: repo, tasks: []landingTask{{title: "Edit two lines", steps: []agentStep{
-			{stage: "implement", edit: editFiles(map[string]string{linesFile: lines("two, as the task has it", tasksEighth)})},
-			{stage: "implement", edit: resolve},
-		}}},
-			beforeIntegrate: func(t *testing.T, _ fakePodman, n int, _ contract.Job) {
-				if n == 0 {
-					m1 = laptopPush(t, repo, map[string]string{linesFile: lines("two, as main has it", "eight")}, "main edits line two")
-				}
-			}})
-		runs := wantStages(t, out.details[0], "implement", "check", "deliver", "integrate", "implement", "check", "deliver", "integrate")
-		integrateOutcome(t, runs[3], contract.IntegrateStatusConflict)
-		if !marked {
-			t.Fatalf("the start's %s holds no single conflict", linesFile)
-		}
-		equal(t, "the lines before the conflict", before, "one\n")
-		equal(t, "the lines after the conflict", after, "three\nfour\nfive\nsix\nseven\n"+tasksEighth+"\nnine\n")
-		for _, side := range []string{"two, as main has it\n", "two, as the task has it\n"} {
-			if !strings.Contains(conflict, side) {
-				t.Errorf("the conflict %q lacks %q", conflict, side)
-			}
-		}
-		commit := wantLanded(t, integrateOutcome(t, runs[7], contract.IntegrateStatusLanded), 1)
-		equal(t, "landed parents", parentsOf(t, live, commit), m1)
-		equal(t, "the landing's change", git(t, live, "diff", "--name-only", m1, commit), linesFile)
-		equal(t, "landed lines", git(t, live, "show", commit+":"+linesFile)+"\n", lines(resolvedSecond, tasksEighth))
 	})
 }
 
@@ -248,59 +195,6 @@ func TestAConflictInAProtectedPathFailsBeforeAnyContainer(t *testing.T) {
 		equal(t, "the remote's main", mainHead(t, repo), m1)
 		equal(t, "live main", liveMain(t, repo), m0)
 		wantOnlyFastForwards(t, repo)
-	})
-}
-
-// After the conflict return the implement run takes main's line in the program and also corrects the test author's
-// protected test. It ends test_wrong, not permission_violation: its evidence carries the test's diff, its output is the
-// resolution recorded on main's commit with the test as its author wrote it. The author answers test_right, implement's
-// unchanged done is an empty commit on that output, and the task lands on main's commit with the note and the test.
-func TestAProtectedTestEditAfterAConflictReturnIsTheTestReturn(t *testing.T) {
-	t.Parallel()
-	withAdapter(t, func(t *testing.T) {
-		f, repo := landingFixture(t, integrating())
-		live, clone := string(*repo.LivePath), string(repo.Path)
-		test, corrected := "tests/guide_test.go", "package tests // corrected by the implementer\n"
-		var m1 string
-		out := runLandingFlow(t, f, landingFlow{repo: repo, declaration: authoredDeclaration(t), testAuthor: true,
-			tasks: []landingTask{{title: "Edit the program", steps: []agentStep{
-				{stage: "write_tests", edit: editFiles(map[string]string{test: "package tests\n"}),
-					result: map[string]any{"test_right": nil, "no_tests": nil}},
-				{stage: "implement", edit: editFiles(map[string]string{"src/main.go": tasksLine, "notes/change.txt": "the agent's work\n"}),
-					result: implemented},
-				{stage: "implement", edit: editFiles(map[string]string{"src/main.go": mainsLine, test: corrected}), result: implemented},
-				{stage: "write_tests", edit: unchanged, result: map[string]any{"status": "test_right",
-					"test_right": map[string]any{"reason": "The test pins the brief."}, "no_tests": nil}},
-				{stage: "implement", edit: unchanged, result: implemented},
-			}}},
-			beforeIntegrate: mainMovesBeforeTheFirstIntegrate(t, repo, &m1)})
-		runs := wantStages(t, out.details[0], "write_tests", "implement", "check", "deliver", "integrate",
-			"implement", "write_tests", "implement", "check", "deliver", "integrate")
-		equal(t, "conflict main", string(integrateOutcome(t, runs[4], contract.IntegrateStatusConflict).Main), m1)
-		ret := runs[5]
-		if ret.State != contract.StageRunStateSucceeded || ret.RoutingKey == nil || *ret.RoutingKey != "test_wrong" || ret.Output == nil {
-			t.Fatalf("the returned implement run ended %s(%s) routed %v with output %v, want succeeded on test_wrong with an output",
-				ret.State, optional(ret.FailureClass), ret.RoutingKey, ret.Output)
-		}
-		raw, err := json.Marshal(*ret.Result)
-		must(t, err)
-		for _, want := range []string{test, "corrected by the implementer"} {
-			if !strings.Contains(string(raw), want) {
-				t.Errorf("the return %s lacks %q: its evidence is the protected test's diff", raw, want)
-			}
-		}
-		equal(t, "the return's output base", string(ret.Output.Base), m1)
-		equal(t, "the return's output parents", parentsOf(t, clone, string(ret.Output.Commit)), m1)
-		equal(t, "the return's program", git(t, clone, "show", string(ret.Output.Commit)+":src/main.go"), strings.TrimSpace(mainsLine))
-		equal(t, "the return's test", git(t, clone, "show", string(ret.Output.Commit)+":"+test), "package tests")
-
-		commit := wantLanded(t, integrateOutcome(t, runs[10], contract.IntegrateStatusLanded), 1)
-		equal(t, "landed parents", parentsOf(t, live, commit), m1)
-		equal(t, "the landing's change", git(t, live, "diff", "--name-only", m1, commit), "notes/change.txt\n"+test)
-		equal(t, "landed test", git(t, live, "show", commit+":"+test), "package tests")
-		if o := out.details[0].Task.Outcome; o == nil || o.Code != "landed" {
-			t.Fatalf("outcome %+v, want landed", o)
-		}
 	})
 }
 

@@ -49,70 +49,40 @@ func protectingJob(base, commit string) func(job map[string]any) {
 	}
 }
 
-// Prepare publishes every path the protected output changed, and the harvest refuses a change to one of them as
-// permission_violation, whether an edit or a deletion; a same-named file elsewhere, or a root file named like a
-// nested protected one, is ordinary work. The prompt names the protected paths; the ladder retries a refusal once
-// (task 8796).
+// Prepare publishes every path the protected output changed, and the harvest refuses an edit of one of them as
+// permission_violation (acceptance/harvest pins deletions and same-named paths elsewhere). The prompt names the
+// protected paths; the ladder retries a refusal once (task 8796).
 func TestRwRunRefusesAChangeToAProtectedOutput(t *testing.T) {
 	t.Parallel()
 	tests := map[string]string{"pkg/foo_test.go": "package pkg\n", "bar_test.go": "package main\n"}
 	wantExact := []contract.RelPath{"bar_test.go", "pkg/foo_test.go"}
-	for _, tc := range []struct {
-		name string
-		edit func(t *testing.T, ws string)
-		// refused is the protected path the run changes; "" for a run that changes none.
-		refused string
-	}{
-		{"an edited test", func(t *testing.T, ws string) {
-			writeTree(t, ws, map[string]string{"pkg/foo_test.go": "package pkg // weakened\n", "src/main.go": "package main // x\n"})
-		}, "pkg/foo_test.go"},
-		{"a deleted test", func(t *testing.T, ws string) {
-			must(t, os.Remove(filepath.Join(ws, "bar_test.go")))
-			addNote(t, ws)
-		}, "bar_test.go"},
-		{"namesakes elsewhere", func(t *testing.T, ws string) {
-			writeTree(t, ws, map[string]string{"sub/bar_test.go": "package sub\n", "foo_test.go": "package main\n",
-				"src/main.go": "package main\n\nfunc main() {}\n"})
-		}, ""},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			withAdapter(t, func(t *testing.T) {
-				gitPath := lookGit(t)
-				repo := devFixtureRepo(t)
-				base, commit := earlierOutput(t, repo, tests)
-				f := preparedRun(t)
-				withGit(t, f, gitPath)
-				// The workspace goes once the run's end commits, so it is read right after the payload.
-				out := runDev(t, f, devRun{repo: repo, memMiB: 4096, startJob: protectingJob(base, commit), edit: tc.edit,
-					afterExec: func(t *testing.T, job contract.Job, _ worker.Dependencies) {
-						checkIndependentCheckout(t, string(job.Paths.Workspace), commit)
-					}})
-				job := out.published
-				if job == nil || job.Dev == nil {
-					t.Fatal("no published rw-main job with its dev block")
-				}
-				if !slices.Equal(job.Dev.ProtectedExact, wantExact) {
-					t.Fatalf("published protected paths %q, want %q, the protected output's diff", job.Dev.ProtectedExact, wantExact)
-				}
-				promptNames(t, *job, wantExact...)
-				runs := out.detail.StageRuns
-				if tc.refused == "" {
-					succeededOnce(t, out.detail)
-					if runs[0].Output == nil {
-						t.Fatal("the run recorded no output")
-					}
-					equal(t, "changed paths", changedPaths(t, repo.Path, commit, string(runs[0].Output.Commit)),
-						"foo_test.go\nsrc/main.go\nsub/bar_test.go")
-					return
-				}
-				wantRefusedThenRetried(t, out.detail, contract.FailureClassPermissionViolation)
-				if got := refIn(t, repo.Path, outRefOf(job.StageRunID)); got != "" {
-					t.Errorf("a refused harvest left its out ref at %s", got)
-				}
-			})
-		})
-	}
+	withAdapter(t, func(t *testing.T) {
+		gitPath := lookGit(t)
+		repo := devFixtureRepo(t)
+		base, commit := earlierOutput(t, repo, tests)
+		f := preparedRun(t)
+		withGit(t, f, gitPath)
+		// The workspace goes once the run's end commits, so it is read right after the payload.
+		out := runDev(t, f, devRun{repo: repo, memMiB: 4096, startJob: protectingJob(base, commit),
+			edit: func(t *testing.T, ws string) {
+				writeTree(t, ws, map[string]string{"pkg/foo_test.go": "package pkg // weakened\n", "src/main.go": "package main // x\n"})
+			},
+			afterExec: func(t *testing.T, job contract.Job, _ worker.Dependencies) {
+				checkIndependentCheckout(t, string(job.Paths.Workspace), commit)
+			}})
+		job := out.published
+		if job == nil || job.Dev == nil {
+			t.Fatal("no published rw-main job with its dev block")
+		}
+		if !slices.Equal(job.Dev.ProtectedExact, wantExact) {
+			t.Fatalf("published protected paths %q, want %q, the protected output's diff", job.Dev.ProtectedExact, wantExact)
+		}
+		promptNames(t, *job, wantExact...)
+		wantRefusedThenRetried(t, out.detail, contract.FailureClassPermissionViolation)
+		if got := refIn(t, repo.Path, outRefOf(job.StageRunID)); got != "" {
+			t.Errorf("a refused harvest left its out ref at %s", got)
+		}
+	})
 }
 
 // reviewDeclaration is the dev probe's one stage made a read-only review: ro on ro-main with the agent image.

@@ -201,7 +201,7 @@ A `check` stage SHALL take no agent, route or slot and run its repo contract's `
 ### Requirement: Check settings from the repo contract
 A check run SHALL read its toolchain and `[dev.check]` from `faro-contract.toml` at its pin of the main branch: `argv`, `timeout_s` (1..14400, default 1800), `output_bytes` (1024..64 MiB, default 16 MiB) and `env` (unique names of ASCII letters, digits and underscore, values given literally). A check run's wall budget, like integrate's, SHALL be the repo's, never the task tier's, and intake SHALL refuse a repo contract that cannot be applied.
 
-#### Scenario: A check as long as the S budget (step10: TestAnSTasksCheckRunsForTheRepoCheckTimeoutWhateverTheTierBudget)
+#### Scenario: A check as long as the S budget (core/task: TestACheckRunsWallBudgetOutlastsAnyRepoCheckTimeoutInEveryTier; prepare: TestTheLargestCheckTimeoutIsPublishedAndOnePastItIsRefused; step10: TestAnSTaskLandsThroughARepoCheckAsLongAsTheSBudget, TestCheckRunOnTheImplementOutputRoutesPassed)
 - **WHEN** an S task's repo declares `timeout_s` 3600 under an S budget of 3600
 - **THEN** the check passes and the task ends `checked`; a check run's wall budget, and that of integrate's check of the merged tree, is the largest `timeout_s` plus a fixed margin whatever the tier, which bounds only agent turns
 
@@ -284,7 +284,7 @@ An agent stage MAY declare permission `web`, within its role's ceiling like any 
 - **WHEN** the change conflicts with main, or the merged tree's check is red
 - **THEN** no container runs for a conflict, nothing lands, `implement` takes the result as its input and its rework lands; a second conflict opens a failure gate
 
-#### Scenario: Rerun after a red merged check (step3: TestARerunAfterARedMergedCheckRunsIntegrateAgain, TestASecondRedMergedCheckAfterARerunOpensTheGate; step10: TestARerunAfterARedMergedCheckLandsTheCheckedChange, TestARerunOnAChangedTreeIsRefused)
+#### Scenario: Rerun after a red merged check (step3: TestARerunAfterARedMergedCheckRunsIntegrateAgain, TestASecondRedMergedCheckAfterARerunOpensTheGate; step10: TestARerunAfterARedMergedCheckLandsTheCheckedChange, TestNoTestsWithAChangedTreeIsRefused)
 - **WHEN** the merged tree's check is red for a reason that is not the change's and `implement` re-runs it green on the unchanged tree
 - **THEN** it ends `rerun` with the evidence (`dev.repo` v6), integrate runs again once on the checked commit with the change's own summary in its message, and a second red check opens the failure gate; a `done` with no change is still refused, a `rerun` anywhere else, with an output or without its evidence is `invalid_output`, and a `failed` result's `merged_check.fail_lines` holds the go test FAIL lines of the whole output
 
@@ -505,7 +505,7 @@ Core SHALL carry each rule of an execute run's stage in its start job: `allowed`
 - **WHEN** `rerun` follows anything but a red merged check, or a question of implement's own that recorded an output; `no_tests` answers an outstanding return; `test_right` answers none
 - **THEN** the job says not allowed and the result is `failed(invalid_output)`, retried once by the ladder; a question without an output keeps `rerun` allowed and integrate runs again
 
-#### Scenario: Members (step10: TestRequiredAndForbiddenMembersAreCheckedByTheirOutcome)
+#### Scenario: Members (outcomerule: TestViolationsJudgeAResultByItsOutcomesRule; step10: TestARequiredMemberIsCheckedByItsOutcome)
 - **WHEN** the test author ends `no_tests` with its reasons null; ends `done` carrying a `test_right`
 - **THEN** each is `failed(invalid_output)` before any harvest write, its validator errors naming `/no_tests` with keyword `required`, `/test_right` with keyword `forbidden`, which the retry's job names
 

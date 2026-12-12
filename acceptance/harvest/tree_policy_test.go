@@ -145,6 +145,28 @@ func TestHarvestReturnsOnlyDeclaredTestPaths(t *testing.T) {
 	}
 }
 
+// A run whose only change is a protected test it returns has nothing else to record, yet is no unchanged tree: under
+// the changed policy the harvest records an empty commit on the base and reports the dropped edit, never
+// harvest_refused(no_change), so the return carries its diff.
+func TestHarvestOfAProtectedTestEditAloneRecordsAnEmptyCommitWithTheDrop(t *testing.T) {
+	const test = "acceptance/a_test.go"
+	f := newFixture(t, map[string]string{test: "package acceptance // want 2\n"})
+	writeFiles(t, f.ws, map[string]string{test: "package acceptance // want 1\n"})
+	req := f.request(t)
+	req.ProtectedExact, req.DropProtected = []contract.RelPath{test}, true
+	out, err := harvest.Harvest(livewait.Context(t), req)
+	if err != nil || out == nil || out.Dropped == nil {
+		t.Fatalf("harvest = %+v, %v; want an empty commit with the test edit dropped", out, err)
+	}
+	if !slices.Equal(out.Dropped.Paths, []string{test}) || !strings.Contains(out.Dropped.Diff, "+package acceptance // want 1") {
+		t.Errorf("dropped %+v, want %s with its edit", *out.Dropped, test)
+	}
+	equal(t, "the empty commit's tree", git(t, f.clone, "rev-parse", string(out.Commit)+"^{tree}"),
+		git(t, f.clone, "rev-parse", string(f.base)+"^{tree}"))
+	equal(t, "the empty commit's parent", git(t, f.clone, "rev-parse", string(out.Commit)+"^"), string(f.base))
+	equal(t, "out ref", ref(t, f.clone, outRef), string(out.Commit))
+}
+
 func equal[T comparable](t *testing.T, what string, got, want T) {
 	t.Helper()
 	if got != want {

@@ -87,11 +87,11 @@ After an `rw-main` run's last valid turn (`done` or `blocked`, its question as i
 - **THEN** one commit whose parent is the checkout commit, author and committer `[git] author` at the worker clock's time (`+0000`), message the agent's title, its summary and trailers `Faro-Task`, `Faro-Run`, `Faro-Code: <cli>/<model>`, the tree holding every change but the ignored file and the owner marker; the run's end and task detail carry its output; the existing ref is never moved; the file replaces the directory's files
 - **AND** the scanner read that commit and its message in Faro's clone before its out ref existed
 
-#### Scenario: An unchanged tree (harvest: TestHarvestOfAnUnchangedTree; step10: TestRwRunOfAnUnchangedTreeIsRefused)
+#### Scenario: An unchanged tree (harvest: TestHarvestOfAnUnchangedTree, TestHarvestTreePolicies; step10: TestRwOutRefGoesWithAFailedEnd)
 - **WHEN** a run ends `done`; `blocked`, with its tree as checked out, Prepare's owner marker aside
 - **THEN** `harvest_refused` with reason `no_change` and no ref; no commit, no ref and no output
 
-#### Scenario: A result its route refuses (step10: TestRwBlockedResultWithoutAQuestionIsNeverHarvested; step3: TestStartJobNamesTheStagesDecisionKeys)
+#### Scenario: A result its route refuses (worker: TestADecisionOutcomeNeedsItsQuestion; step10: TestARequiredMemberIsCheckedByItsOutcome; step3: TestStartJobNamesTheStagesDecisionKeys)
 - **WHEN** a run changes files and ends `blocked` with a null question on an edge to a decision gate
 - **THEN** `failed(invalid_output)` with no output; the clone gains no object and no out ref
 - **AND** the start job's `decision_keys` name the stage's keys whose edge opens a decision gate
@@ -171,31 +171,31 @@ Before writing any object the harvest SHALL refuse a tree changing more paths or
 - **WHEN** an integrate conflict returns to implement, main's commit changed a protected path (the test author may have changed it too, on other lines) and the run leaves the start commit's protected files alone; or the run also changes a protected path itself
 - **THEN** the first run succeeds and its change lands; the second fails `permission_violation` with reason `protected`, or ends the declared test return for a protected test; earlier protected task work kept in the tree (write_tests' tests) is not refused
 
-#### Scenario: A resolved conflict return lands (step10: TestAConflictReturnThatResolvesADocsLineLandsOnTheNextIntegrate, TestAResolvedConflictReturnLandsOnANewerMainThatLeavesItsLinesAlone, TestAResolvedConflictReturnConflictsOnlyWithANewerMainThatEditsItsLines, TestASecondConflictOpensAFailureGate)
+#### Scenario: A resolved conflict return lands (step10: TestAConflictReturnThatResolvesADocsLineLandsOnTheNextIntegrate, TestASecondConflictOpensAFailureGate)
 - **WHEN** an integrate conflict returns to implement and the run resolves the marked lines its own way
 - **THEN** its output is recorded on main's commit the conflict named and the next integrate merges from that commit: it lands on that commit or a newer main that leaves the lines alone, and conflicts only on a newer main that edits them
 
-#### Scenario: A protected test edit after a conflict return (step10: TestAProtectedTestEditAfterAConflictReturnIsTheTestReturn)
+#### Scenario: A protected test edit after a conflict return (harvest: TestHarvestRefusesOrReturnsEditsPastTheStart; step10: TestAConflictReturnStartsOnMainWithTheChangeApplied, TestImplementersProtectedTestEditReturnsToTheTestAuthorWithItsDiff)
 - **WHEN** the run after a conflict return resolves its markers and also corrects a protected test
 - **THEN** it ends `test_wrong` with the diff as evidence and its resolution as its output on main's commit, not `permission_violation`
 
 ### Requirement: Sensitive paths named at merge
 A harvest commit SHALL end with one `Faro-Sensitive: <path>` trailer per path it changes that matches a sensitive entry, matched as a protected entry is: Faro's `.github/`, `.gitattributes`, `.gitmodules`, `.envrc`, `.vscode/`, `.devcontainer/`, then its CLI's own (Claude: `.claude/`, `.mcp.json`). A sensitive change never refuses the harvest.
 
-#### Scenario: Named, never refused (harvest: TestHarvestNamesChangedSensitivePaths; step10: TestRwRunNamesItsChangedSensitivePaths)
+#### Scenario: Named, never refused (harvest: TestHarvestNamesChangedSensitivePaths; step10: TestRwRunRecordsItsTreeAsOneCommit)
 - **WHEN** a run edits a workflow under `.github/`, adds a nested `.envrc` and edits a source file
 - **THEN** the run succeeds; its commit holds every change and its message ends with one `Faro-Sensitive` trailer for each sensitive path, in git's path order, and none for the source file
 
 ### Requirement: The commit is scanned before its ref
 The harvest SHALL scan its commit, written but not yet referenced, through a `SecretScanner` port whose adapter runs the configured `gitleaks`, inline allow comments ignored: `gitleaks git` over base..commit in Faro's clone and `gitleaks stdin` over the message, which `gitleaks git` never reads. Exit 0 of both is clean; the leak code with a finding in the redacted report is `secret_in_output`; a leak code with none, a missing scanner or any other answer SHALL fail the harvest, `protocol_error`.
 
-#### Scenario: Secrets (harvest: TestHarvestRefusesASecretInContentOrMessage; step10: TestRwRunLeakingAKeyRecordsNothing)
+#### Scenario: Secrets (harvest: TestHarvestRefusesASecretInContentOrMessage; step10: TestRwSecretRefusalNamesFileLineAndRuleOnTheEndAndTheGate)
 - **WHEN** a private key block is in a changed file; in the commit message
 - **THEN** `secret_in_output` with reason `secret`; no out ref and no output
 - **AND** each finding is named by file (empty for the message), start line and rule in the refusal, the end's validator errors, the failure gate's context and question and the retried run's inputs, never by the match or the secret
 - **AND** X-60 residual: a transformed or split secret, one no gitleaks rule matches, the bytes a checkout's own `.gitattributes` converts on record and a range git cannot read, which gitleaks reports clean, pass the scan; the owner's pre-push gitleaks hook is the second layer
 
-#### Scenario: No working scanner (harvest: TestHarvestFailsLoudlyWithoutAWorkingScanner; step10: TestRwRunWithoutAScannerRecordsNothing)
+#### Scenario: No working scanner (harvest: TestHarvestFailsLoudlyWithoutAWorkingScanner; step10: TestRwHarvestFailureRecordsItsReason)
 - **WHEN** no scanner is given; the executable is missing; it exits with a status but 0 and its leak code, gitleaks' default leak code 1 among them; the port fails; the run directory holding the scratch path is missing
 - **THEN** an error that is no refusal and no out ref; the run ends `failed(protocol_error)` with no output
 
@@ -405,7 +405,7 @@ The harvest SHALL record with an output `test_weakening`, at most 200 items in p
 ### Requirement: A harvest ignores the repo's ignore rules for its own marker
 The harvest and an integrate snapshot SHALL succeed whatever the repo's ignore rules say about Prepare's owner marker or a snapshot's excluded paths, and SHALL never record them. A harvest that fails without refusing the tree, but for a killed git step, SHALL end its run `protocol_error` with one validator error `{path: "", keyword: <step>}`, `<step>` being `scanner` or the failed git subcommand, and a signature that digests the step.
 
-#### Scenario: A repo that ignores the owner marker (harvest: TestHarvestSucceedsInARepoThatIgnoresTheOwnerMarker, TestHarvestOfAnUnchangedTreeInARepoThatIgnoresTheOwnerMarker, TestSnapshotInARepoThatIgnoresWhatItLeavesOut; step10: TestRwRunInARepoIgnoringTheOwnerMarkerRecordsItsTree)
+#### Scenario: A repo that ignores the owner marker (harvest: TestHarvestSucceedsInARepoThatIgnoresTheOwnerMarker, TestHarvestOfAnUnchangedTreeInARepoThatIgnoresTheOwnerMarker, TestSnapshotInARepoThatIgnoresWhatItLeavesOut)
 - **WHEN** a `.gitignore`, an anchored or pattern rule or the clone's `info/exclude` ignores `.faro-owner`
 - **THEN** the harvest records the agent's files alone; an unchanged tree is still `no_change`
 
@@ -430,7 +430,7 @@ GC SHALL remove a task's input dir under `<run_root>/inputs/` once the task clos
 ### Requirement: A conflict return starts rebased
 An `rw-main` job whose input is an integrate `conflict` SHALL carry `dev.rebase` `{onto, from}`. Prepare SHALL put the change from `from` to its checkout commit on `onto` by a three-way merge, ordinary conflicted files holding conflict markers, as one start commit on `refs/faro/start/<run hex>`, publishing `dev.base` as `onto` and `dev.start`; a conflicted protected path SHALL end `rebase_conflict` before any container, opening a failure gate at once.
 
-#### Scenario: Started on main (step10: TestAConflictReturnStartsOnMainWithTheChangeApplied, TestAConflictReturnMarksOnlyTheConflictedLines)
+#### Scenario: Started on main (worker: TestAConflictMergeMarksOnlyTheConflictedLines; step10: TestAConflictReturnStartsOnMainWithTheChangeApplied)
 - **WHEN** an integrate conflict returns to implement on a change that edits one line main also edits and another main leaves alone
 - **THEN** the run's workspace is at the start commit, whose parent is the conflict's main, holding the untouched edit as the change made it and conflict markers on the shared line; the published job names that main as `dev.base` and the start commit as `dev.start`
 
@@ -445,7 +445,7 @@ An `rw-main` job whose input is an integrate `conflict` SHALL carry `dev.rebase`
 ### Requirement: The harvest applies the outcome's tree policy
 An `rw-main` run's harvest SHALL apply the `tree_policy` its job resolved for the result's outcome: `changed` refuses an unchanged tree (`harvest_refused`, `no_change`) with nothing written; `unchanged` refuses a changed one `invalid_output` before any commit or ref and records nothing otherwise; `any` records only a changed tree; `empty_commit` records an unchanged tree as an empty commit on the checkout.
 
-#### Scenario: Each policy (harvest: TestHarvestTreePolicies; step10: TestNoTestsOnAnUnchangedTreeRunsImplement, TestNoTestsWithAChangedTreeIsRefused, TestARerunOnAChangedTreeIsRefused, TestRwRunOfAnUnchangedTreeIsRefused)
+#### Scenario: Each policy (harvest: TestHarvestTreePolicies; step10: TestNoTestsOnAnUnchangedTreeRunsImplement, TestNoTestsWithAChangedTreeIsRefused, TestTheWorkerAppliesTheJobsRulesWithoutTheDeclaration)
 - **WHEN** a harvest runs once per policy on an unchanged and on a changed tree; the author ends `no_tests` unchanged and changed; `implement` ends `rerun` changed; `done` unchanged on a first run
 - **THEN** `changed` refuses the unchanged tree with the clone's object count unchanged; `unchanged` refuses the changed tree with no ref; `any` records only the changed tree; `empty_commit` records both, the unchanged one as a commit whose tree is the checkout's; `no_tests` unchanged succeeds with no output and `implement` runs; the changed `no_tests` and `rerun` fail `invalid_output`, the ladder's one retry refused alike opening the failure gate; `done` is `no_change`
 
@@ -453,34 +453,34 @@ An `rw-main` run's harvest SHALL apply the `tree_policy` its job resolved for th
 - **WHEN** a declaration's `implement` may end `adopt` (`empty_commit`) or `keep` (`unchanged`), and ends `adopt` unchanged, or `keep` on a changed tree
 - **THEN** `adopt` records an empty commit on the tests that the check passes on; `keep` fails `invalid_output` with no output
 
-#### Scenario: A tests-only task (step10: TestATestsOnlyTaskReachesTheCheckThroughAnUnchangedDone)
+#### Scenario: A tests-only task (step3: TestStartJobCarriesTheResolvedOutcomeRules, TestTestsAcrossAGateAreNoReturn; step10: TestTheWorkerAppliesTheJobsRulesWithoutTheDeclaration)
 - **WHEN** `implement` ends `done` unchanged right after the tests, or after tests written across a question
 - **THEN** its output is an empty commit on the newest tests output, the check passes on it and no job names a return
 
 ### Requirement: A protected test edit returns by declared rule
 A protected test edit SHALL become a return when the outcome's rule says `return`: the harvest leaves the edit out of its commit, the run ends on the return's outcome and its evidence is the diff cut to the job's result schema bounds; its other changes are the run's output, never reviewed or landed. Under `[dev] test_paths` only an edit of a test author's path inside them returns; any other is refused.
 
-#### Scenario: Unchanged tree after an answer (step10: TestFixedTestReachesTheCheckThroughAnUnchangedDone, TestTestRightReachesTheCheckThroughAnUnchangedDone, TestQuestionDuringAReturnStillReachesTheCheck)
+#### Scenario: Unchanged tree after an answer (step3: TestTestRightKeepsTheTestsAndRunsImplementFresh, TestQuestionDuringAReturnKeepsItOutstanding; step10: TestFixedTestReachesTheCheckThroughAnUnchangedDone)
 - **WHEN** the run after an answer ends `done` without changing its tree, after fixed tests, after `test_right`, and after a question during the return
 - **THEN** each output is one commit on the checkout with the checkout's tree under the run's out ref, and the check passes on that commit
 
-#### Scenario: A protected test edit is a return (step10: TestImplementersProtectedTestEditReturnsToTheTestAuthorWithItsDiff, TestAnImplementerThatOnlyEditsAProtectedTestReturnsIt, TestATestWrongWithItsOwnFixOfTheTestKeepsItsReturn, TestALongProtectedDiffStillFitsTheReturnsEvidence, TestAnImplementersProtectedContractEditIsStillRefused)
+#### Scenario: A protected test edit is a return (worker: TestAProtectedTestEditAloneBecomesATestWrong, TestATestWrongWithItsOwnTestFixKeepsItsTestsAndEvidence, TestALongProtectedDiffIsCutToTheSchemasEvidenceBound; harvest: TestHarvestOfAProtectedTestEditAloneRecordsAnEmptyCommitWithTheDrop; step10: TestImplementersProtectedTestEditReturnsToTheTestAuthorWithItsDiff, TestAnImplementersProtectedContractEditIsStillRefused)
 - **WHEN** an implementer ends `done` with its code and a corrected protected test, or with the test alone, and again with a protected contract edit beside it
 - **THEN** the first two succeed on `test_wrong` with no gate, the output holding the code alone, and the returned author's job carries the diff and the implementer's reason; the contract edit fails `permission_violation` naming it, with no output
 
-#### Scenario: Code and a test edit together (step10: TestDoneWithCodeAndATestEditReturnsAndTheRerunStartsFromTheCode)
+#### Scenario: Code and a test edit together (worker: TestADoneWithCodeAndATestEditBecomesATestWrongNamingTheKeptCode; step3: TestTestRightKeepsTheTestsAndRunsImplementFresh; step10: TestImplementersProtectedTestEditReturnsToTheTestAuthorWithItsDiff)
 - **WHEN** an implementer ends `done` with its code and a protected test edit, and the author answers `test_right`
 - **THEN** no check, review or integrate run follows that run; the evidence says it ended `done` and names the code it kept; the next `implement` checks out that run's output and its unchanged `done` is an empty commit the check passes
 
-#### Scenario: Bounds from the job's schema (step10: TestTheConvertedReturnTakesItsBoundsFromTheJobsSchema, TestALongProtectedDiffStillFitsTheReturnsEvidence)
+#### Scenario: Bounds from the job's schema (worker: TestTheConvertedReturnFitsTheJobsSchemaBounds, TestALongProtectedDiffIsCutToTheSchemasEvidenceBound, TestNoReturnWhereTheSchemaOrRuleCannotCarryIt, TestAProtectedEditNoReturnCanCarryIsRefusedAndItsOutRefGoes)
 - **WHEN** the job's implement schema allows two tests of 40 characters, reasons of 60 and evidence of 300, and three long protected tests are edited; the schema's `test_wrong` holds one test, reason and evidence
 - **THEN** the return fits those bounds and the run succeeds on `test_wrong`; the single-test schema carries no return and the edit fails `permission_violation` naming the test
 
-#### Scenario: Declared test paths (harvest: TestHarvestReturnsOnlyDeclaredTestPaths; step10: TestAnImplementersEditOfATestAuthorsContractIsRefused)
+#### Scenario: Declared test paths (harvest: TestHarvestReturnsOnlyDeclaredTestPaths; step10: TestAReturnedImplementsOwnHunkInAFileMainAndTheTestAuthorChangedIsRefused)
 - **WHEN** the repo contract declares `test_paths = ["tests"]` and the implementer edits the test author's test under it, or the contract the test author wrote beside it
 - **THEN** the test edit returns; the contract edit fails `permission_violation` naming it, records nothing and never reaches the author; without `test_paths` both return
 
-#### Scenario: Tests kept means unchanged (step10: TestTestRightWithAChangedTreeIsRefused)
+#### Scenario: Tests kept means unchanged (step3: TestStartJobCarriesTheResolvedOutcomeRules; harvest: TestHarvestTreePolicies; step10: TestNoTestsWithAChangedTreeIsRefused)
 - **WHEN** the returned author edits a protected test and ends `test_right`
 - **THEN** `failed(invalid_output)` with no output and no out ref, behind a failure gate, and no `implement` run follows
 
