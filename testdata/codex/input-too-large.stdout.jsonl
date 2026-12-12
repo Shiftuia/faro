@@ -1,0 +1,4 @@
+{"type":"thread.started","thread_id":"019aef3c-5a11-7d42-9b8e-3f6c2a1d0e77"}
+{"type":"turn.started"}
+{"type":"error","message":"turn/start failed: Input exceeds the maximum length of 1048576 characters (input_too_large, actual_chars 4047280)"}
+{"type":"turn.failed","error":{"message":"turn/start failed: Input exceeds the maximum length of 1048576 characters (input_too_large, actual_chars 4047280)"}}
