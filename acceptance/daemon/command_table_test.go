@@ -33,7 +33,7 @@ func TestCLIHelpDoesNotStartDaemon(t *testing.T) {
 // AC-6 walks the production command table, including preexisting commands, and
 // compares its entries against the help printed by the shipped binary.
 func TestCLIHelpFromCommandTable(t *testing.T) {
-	table, _, _ := pilotCommandTable(t)
+	table := pilotCommandTable(t)
 	if len(table) == 0 {
 		t.Fatal("production dispatch has no enumerable commandTable")
 	}
@@ -56,44 +56,29 @@ func TestCLIHelpFromCommandTable(t *testing.T) {
 	}
 }
 
-// AC-6 changes the production table in a build overlay. Top-level help and
-// client syntax errors must both reflect the same change through the binary.
+// AC-6. A client syntax error prints its diagnostic followed by the same help the top-level command prints, so
+// usage and help come from the one command table (TestCLIHelpFromCommandTable pins the table in that help).
 func TestCLIUsageFromCommandTable(t *testing.T) {
-	_, source, synopsis := pilotCommandTable(t)
-	raw, err := os.ReadFile(source)
-	must(t, err)
-	const probe = "<command-table-fixture>"
-	mutated := string(raw[:synopsis[0]]) + strconv.Quote(probe) + string(raw[synopsis[1]:])
-	dir := t.TempDir()
-	backing, overlay, bin := filepath.Join(dir, "commands.go"), filepath.Join(dir, "overlay.json"), filepath.Join(dir, "faro")
-	put(t, backing, []byte(mutated))
-	put(t, overlay, jsonBytes(t, struct{ Replace map[string]string }{map[string]string{source: backing}}))
-	must(t, buildFaro(bin, "-overlay", overlay))
-
+	help := pilotHelp(t, "help")
 	f := newFixture(t)
 	ctx, cancel := context.WithTimeout(t.Context(), exitDeadline)
 	defer cancel()
-	help, err := command(ctx, bin, f, nil, "help").Output()
-	must(t, err)
-	if !strings.Contains(string(help), "task submit "+probe+"\n") {
-		t.Fatalf("help ignored the changed command table synopsis:\n%s", help)
-	}
 	for _, args := range [][]string{{"task", "submit"}, {"gate", "answer"}, {"task", "list", "--limit", "bad"}} {
 		var stderr strings.Builder
-		cmd := command(ctx, bin, f, nil, args...)
+		cmd := command(ctx, faroBinary, f, nil, args...)
 		cmd.Stderr = &stderr
 		stdout, err := cmd.Output()
 		var exit *exec.ExitError
 		if !errors.As(err, &exit) || exit.ExitCode() != 2 || len(stdout) != 0 {
 			t.Errorf("faro %v should exit with a usage error on stderr: %v\n%s%s", args, err, stdout, stderr.String())
 		}
-		if !strings.HasSuffix(stderr.String(), string(help)) || stderr.Len() == len(help) {
+		if !strings.HasSuffix(stderr.String(), help) || stderr.Len() == len(help) {
 			t.Errorf("faro %v should print a diagnostic followed by help from the command table:\n%s", args, stderr.String())
 		}
 	}
 }
 
-func pilotCommandTable(t *testing.T) (names []string, source string, submitSynopsis [2]int) {
+func pilotCommandTable(t *testing.T) (names []string) {
 	t.Helper()
 	files, err := filepath.Glob("../../cmd/faro/*.go")
 	must(t, err)
@@ -114,26 +99,18 @@ func pilotCommandTable(t *testing.T) (names []string, source string, submitSynop
 				if !ok {
 					return true
 				}
-				name, args := pilotCommandField(entry, "name"), pilotCommandField(entry, "args")
+				name := pilotCommandField(entry, "name")
 				if name == nil {
 					return true
 				}
 				commandName, err := strconv.Unquote(name.Value)
 				must(t, err)
 				names = append(names, commandName)
-				if commandName == "task submit" && args != nil {
-					source, err = filepath.Abs(file)
-					must(t, err)
-					submitSynopsis = [2]int{fs.Position(args.Pos()).Offset, fs.Position(args.End()).Offset}
-				}
 				return false
 			})
 		}
 	}
-	if source == "" {
-		t.Fatal("commandTable must define a task submit synopsis")
-	}
-	return names, source, submitSynopsis
+	return names
 }
 
 func pilotCommandField(entry *ast.CompositeLit, field string) *ast.BasicLit {

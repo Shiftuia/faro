@@ -263,23 +263,17 @@ func round2TOML(value any) any {
 	return value
 }
 
-// Overlay just the procfs root. The daemon, worker payload, lease comparison,
-// podman adapter and all code that parses the kernel's evidence are shipped code.
+// Link in just the procfs root, through the payload's link-time procRoot: the
+// daemon, worker payload, lease comparison, podman adapter and all code that
+// parses the kernel's evidence are shipped code, compiled once and cached.
 func buildRound2Faro(t *testing.T, dir string) string {
 	t.Helper()
-	file, err := filepath.Abs("container_linux.go")
-	round2Must(t, err)
-	source := string(round2Read(t, file))
-	const proc = `os.DirFS("/proc")`
-	if strings.Count(source, proc) != 1 {
-		t.Fatal("expected one kernel procfs root in the payload; adapt the fixture if the production kernel boundary moved")
-	}
-	overlaySource := filepath.Join(dir, "container_linux.go")
-	round2Write(t, overlaySource, []byte(strings.Replace(source, proc, "os.DirFS("+fmt.Sprintf("%q", filepath.Join(dir, "proc"))+")", 1)))
-	overlay := filepath.Join(dir, "overlay.json")
-	round2Write(t, overlay, round2JSON(t, map[string]any{"Replace": map[string]string{file: overlaySource}}))
+	// -X sets only a string variable and ignores a missing one: taking its
+	// address fails this build instead when procRoot is no such variable.
+	_ = &procRoot
 	bin := filepath.Join(dir, "faro")
-	cmd := exec.CommandContext(liveContext(t), "go", "build", "-overlay", overlay, "-o", bin, ".")
+	cmd := exec.CommandContext(liveContext(t), "go", "build",
+		"-ldflags=-X main.procRoot="+filepath.Join(dir, "proc"), "-o", bin, ".")
 	cmd.Env = append(os.Environ(), "GOWORK=off", "GOPROXY=off", "CGO_ENABLED=0")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("build shipped faro with fixture procfs: %v\n%s", err, out)

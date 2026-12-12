@@ -34,7 +34,7 @@ Domain rejections SHALL map to the codes and statuses the `api-write.v1` `error`
 ### Requirement: Callers and permissions
 A same-UID Unix peer without `Authorization` SHALL act as the configured owner with every permission; a header SHALL be exactly one valid bearer, another UID SHALL get 403, each write SHALL need its permission (intake `submit`, answers `answer_gates`, switches `control`, cancel `control` or `submit` for the caller's own task), the socket SHALL be `0600` in a private directory, and loopback TCP SHALL take bearer clients alone.
 
-#### Scenario: Listeners (daemon: TestServeRejectsForeignUnixPeer, TestServeRejectsEmptyAndRepeatedAuthorization)
+#### Scenario: Listeners (faro: TestUnixSocketRefusesAForeignPeer; daemon: TestServeRejectsEmptyAndRepeatedAuthorization)
 - **WHEN** another UID, a forged or repeated header, a bearer without the permission, or a wildcard TCP bind arrives
 - **THEN** 403; refused; 403; startup refuses
 

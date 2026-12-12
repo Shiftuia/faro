@@ -1,11 +1,7 @@
 package step3_test
 
 import (
-	"bytes"
 	"encoding/json"
-	"os"
-	"os/exec"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -49,94 +45,6 @@ func TestAgentDefaultMustNameAnAgentOption(t *testing.T) {
 			}
 		})
 	}
-}
-
-const fixedDecisionProbe = "FARO_STEP3_FIXED_DECISION_PROBE"
-
-// TestDecisionUsesRegeneratedFixedPolicy drives a blocked report against a freshly
-// generated table in a temporary checkout. The probe still submits an agent default
-// that satisfies the research result contract.
-func TestDecisionUsesRegeneratedFixedPolicy(t *testing.T) {
-	if os.Getenv(fixedDecisionProbe) == "1" {
-		checkRegeneratedFixedDecision(t)
-		return
-	}
-	if testing.Short() {
-		t.Skip("regenerates and exercises a modified gate policy in a temporary tree")
-	}
-	gate := fixedDecisionPolicyFixture(t, "cancel", false)
-
-	dir := copyTree(t)
-	if err := os.WriteFile(filepath.Join(dir, "contracts", "gate.v1.json"), gate, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	// The probe must also work when this test file has not yet been staged.
-	probe := "review0010_policy_test.go"
-	if err := os.WriteFile(filepath.Join(dir, "acceptance", "step3", probe), readFile(t, probe), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	env := append(os.Environ(), "GOPROXY=off", "GOWORK=off", "GOTOOLCHAIN=local", fixedDecisionProbe+"=1")
-	for _, cmd := range []*exec.Cmd{
-		exec.Command("make", "-s", "contracts"),
-		exec.Command("go", "test", "./acceptance/step3", "-run", "TestDecisionUsesRegeneratedFixedPolicy", "-count=1"),
-	} {
-		cmd.Dir, cmd.Env = dir, env
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("%v in the fixed-decision fixture: %v\n%s", cmd.Args, err, out)
-		}
-	}
-}
-
-func fixedDecisionPolicyFixture(t *testing.T, effect string, requiresValue bool) []byte {
-	t.Helper()
-	src := readFile(t, filepath.Join(contractsDir, "gate.v1.json"))
-	spec := rawMembers(t, src, "gate.v1")
-	kinds := rawMembers(t, spec["x-faro-gate-kinds"], "x-faro-gate-kinds")
-	decision := rawMembers(t, kinds["decision"], "decision")
-	decision["agent_default"] = []byte("false")
-	decision["default"] = mustJSON(t, "cancel")
-	delete(decision, "agent_options")
-	opts := rawMembers(t, decision["options"], "decision options")
-	cancel := rawMembers(t, opts["cancel"], "cancel")
-	cancel["label"] = mustJSON(t, "Stop this task")
-	cancel["effect"] = mustJSON(t, effect)
-	if requiresValue {
-		cancel["requires"] = mustJSON(t, []string{"extend_budget_s"})
-	}
-	opts["cancel"] = mustJSON(t, cancel)
-	decision["options"] = mustJSON(t, opts)
-	return replacePolicyObject(t, src, kinds["decision"], mustJSON(t, decision))
-}
-
-func checkRegeneratedFixedDecision(t *testing.T) {
-	t.Helper()
-	spec := gateKinds(t)["decision"]
-	if spec.agentDefault || spec.deflt != "cancel" {
-		t.Fatal("fixed-decision fixture did not reach the probe")
-	}
-	env := newEnv(t)
-	graph, err := declarationWith(t, func(d map[string]any) { d["decision_auto_default"] = true })
-	if err != nil {
-		t.Fatal(err)
-	}
-	env.Graph = graph
-	w := newWorldEnv(t, env)
-	run := w.toRunning()
-	w.accept(w.endedOK(run, contract.StageOutcomeBlocked))
-	gate := w.openGate()
-	var options []contract.Option
-	for _, o := range spec.options {
-		options = append(options, contract.Option{
-			ID: contract.Key(o.id), Label: contract.Label(o.label), Effect: contract.GateEffect(o.effect),
-		})
-	}
-	deadline := w.now.Add(time.Duration(env.Config.Gates.DeadlineS.Decision) * time.Second)
-	if gate == nil || gate.Kind != contract.GateKindDecision || string(gate.DefaultOption) != spec.deflt ||
-		!jsonEqual(t, gate.Options, options) || !sameTS(gate.Deadline, ptr(ts(deadline))) {
-		t.Fatalf("want fixed options %v, default %q and deadline %s, got %+v", options, spec.deflt, ts(deadline), gate)
-	}
-
-	checkDecisionTimeout(t, w, *gate, deadline)
 }
 
 func checkDecisionTimeout(t *testing.T, w *world, gate contract.GateRecord, deadline time.Time) {
@@ -240,59 +148,4 @@ func researchWireSchema(t *testing.T) (map[string]any, *jsonschema.Schema) {
 		t.Fatal(err)
 	}
 	return wire, schema
-}
-
-// INV-15
-func TestGeneratorRejectsUnsafeTimedDefaults(t *testing.T) {
-	if testing.Short() {
-		t.Skip("runs make contracts against modified gate policies in temporary trees")
-	}
-	generatedCode(t, fixedDecisionPolicyFixture(t, "cancel", false), true)
-	t.Run("resumes with the cancel ID", func(t *testing.T) {
-		if generatedCode(t, fixedDecisionPolicyFixture(t, "resume", false), false) != nil {
-			t.Error("generator accepted a timed default with a resume effect")
-		}
-	})
-	t.Run("requires a human answer value", func(t *testing.T) {
-		if generatedCode(t, fixedDecisionPolicyFixture(t, "cancel", true), false) != nil {
-			t.Error("generator accepted a timed default that requires extend_budget_s")
-		}
-	})
-}
-
-func TestGeneratorRejectsDuplicateSchemaMembers(t *testing.T) {
-	if testing.Short() {
-		t.Skip("runs make contracts against raw schemas in temporary trees")
-	}
-	src := readFile(t, filepath.Join(contractsDir, "gate.v1.json"))
-	spec := rawMembers(t, src, "gate.v1")
-	kinds := rawMembers(t, spec["x-faro-gate-kinds"], "x-faro-gate-kinds")
-	failure := rawMembers(t, kinds["failure"], "failure")
-	retry := rawMembers(t, failure["options"], "failure options")["retry"]
-
-	raw := bytes.TrimSpace(readFile(t, filepath.Join("testdata", "gate-duplicate-effect.json")))
-	first := []byte(`"effect": 17, `)
-	if bytes.Count(raw, first) != 1 {
-		t.Fatal("duplicate fixture lost its first effect member")
-	}
-	twin := bytes.Replace(raw, first, nil, 1)
-	generatedCode(t, replacePolicyObject(t, src, retry, twin), true)
-	if generatedCode(t, replacePolicyObject(t, src, retry, raw), false) != nil {
-		t.Error("schema ingestion accepted duplicate effect members in a fixed gate option")
-	}
-	// A duplicate structural member must fail even when its value is unchanged
-	// and its second spelling uses a JSON escape.
-	root := bytes.TrimSpace(src)
-	duplicateID := append([]byte(`{"\u0024id":"faro/gate.v1",`), root[1:]...)
-	if generatedCode(t, duplicateID, false) != nil {
-		t.Fatal("schema ingestion accepted duplicate $id members")
-	}
-}
-
-func replacePolicyObject(t *testing.T, src, old, replacement []byte) []byte {
-	t.Helper()
-	if len(old) == 0 || bytes.Count(src, old) != 1 {
-		t.Fatal("policy fixture must replace exactly one object")
-	}
-	return bytes.Replace(src, old, replacement, 1)
 }

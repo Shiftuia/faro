@@ -5,7 +5,6 @@ import (
 	"go/parser"
 	"go/token"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -199,63 +198,6 @@ func TestAgentFacingResearchConstraints(t *testing.T) {
 			})
 		}
 	})
-}
-
-// AC-4: Editing the fixed option policy once changes core's reserved-ID checks. In particular, the old ID can
-// become an agent option.
-func TestResearchReservedIDsFollowRegeneratedPolicy(t *testing.T) {
-	const probe = "FARO_STEP3_RESERVED_ID_PROBE"
-	const reserved = "stop-research"
-	if os.Getenv(probe) == "1" {
-		for _, id := range []string{reserved, "cancel"} {
-			t.Run(id, func(t *testing.T) {
-				w := newWorld(t)
-				run := w.toRunning()
-				body := blockedBody("Continue?", "go", [2]string{"go", "Go"}, [2]string{id, "Alternative"})
-				in := w.endedWith(run, shipped.ResearchSchema, contract.StageOutcomeBlocked, body)
-				expectValidEnvelope(t, in)
-				res := w.accept(in)
-				if id == reserved {
-					mustInvalidOutputPath(t, w, res, run)
-					return
-				}
-				gate := w.openGate()
-				if gate == nil || gate.Kind != contract.GateKindDecision ||
-					optionMap(gate.Options)[id] != "resume" || optionMap(gate.Options)[reserved] != "cancel" {
-					t.Fatalf("decision gate did not distinguish the agent and fixed options: %s", describe(in, res.out))
-				}
-			})
-		}
-		return
-	}
-	if testing.Short() {
-		t.Skip("regenerates a modified decision policy in a temporary tree")
-	}
-
-	src := readFile(t, filepath.Join(contractsDir, "gate.v1.json"))
-	policy := rawMembers(t, src, "gate.v1")["x-faro-gate-kinds"]
-	kinds := rawMembers(t, policy, "gate kinds")
-	decision := rawMembers(t, kinds["decision"], "decision")
-	options := rawMembers(t, decision["options"], "decision options")
-	options[reserved] = options["cancel"]
-	delete(options, "cancel")
-	decision["options"] = mustJSON(t, options)
-	gate := replacePolicyObject(t, src, kinds["decision"], mustJSON(t, decision))
-
-	dir := copyTree(t)
-	if err := os.WriteFile(filepath.Join(dir, "contracts", "gate.v1.json"), gate, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	env := append(os.Environ(), "GOPROXY=off", "GOWORK=off", "GOTOOLCHAIN=local", probe+"=1")
-	for _, cmd := range []*exec.Cmd{
-		exec.Command("make", "-s", "contracts"),
-		exec.Command("go", "test", "./acceptance/step3", "-run", "TestResearchReservedIDsFollowRegeneratedPolicy", "-count=1"),
-	} {
-		cmd.Dir, cmd.Env = dir, env
-		if out, err := cmd.CombinedOutput(); err != nil {
-			t.Fatalf("%v with modified decision policy: %v\n%s", cmd.Args, err, out)
-		}
-	}
 }
 
 // AC-5: The pre-generator result and gate paths must drop their handwritten

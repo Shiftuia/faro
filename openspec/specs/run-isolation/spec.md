@@ -30,7 +30,7 @@ Outside a `dir` workspace Prepare SHALL fetch each declared remote and branch in
 ### Requirement: The unit inside its lease
 A run's transient unit SHALL start from the grant's placement and environment with `TimeoutStopSec=stop_grace_s` and `RuntimeMaxSec`, each executable an absolute path checked at startup; supervisor, Git, delivery, broker calls and result validation SHALL stay on the host.
 
-#### Scenario: Placement (step10: TestProductionLeasePlacementVerifier, TestLeasePlacementCases)
+#### Scenario: Placement (step10: TestLeasePlacementCases)
 - **WHEN** the payload's cgroup, slice or unit name differs from the grant
 - **THEN** it refuses before any container command
 

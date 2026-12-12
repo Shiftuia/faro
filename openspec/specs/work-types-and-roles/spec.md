@@ -30,7 +30,7 @@ A new work type SHALL need only a declaration, its result schema file, a role, c
 ### Requirement: A new stage kind is code (FR-14)
 A new execution primitive SHALL need an enum value and a `StageAdapter` in `worker` (prompt, output contract, invocation kind), an external tool behind it a port adapter, and an unhandled kind SHALL fail the `exhaustive` lint.
 
-#### Scenario: Exhaustive switches (step1: TestExhaustiveIgnoresDefault)
+#### Scenario: Exhaustive switches (step1: TestLintConfig)
 - **WHEN** a switch over a kind misses a value but has `default`
 - **THEN** the lint fails
 

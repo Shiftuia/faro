@@ -8,7 +8,7 @@ How each side effect survives `kill -9` and races: intent and probe, outbox clai
 ### Requirement: Intent, probe, one event (INV-16, NFR-11)
 Every side effect SHALL follow intent, probe, one event (durable intent first, an ambiguous outcome probed, one event recording it), so `kill -9` never duplicates a state-mutating effect and a restart retries what it cannot collect; a notification's claim is its intent and its `command.finished` follows the send, so a crash never loses one.
 
-#### Scenario: Recovery table (daemon: TestServeSIGTERMAndRestart; step8: TestProductionEntrypointRunsWorkerLifecycle)
+#### Scenario: Recovery table (daemon: TestServeSIGTERMAndRestart; step8: TestRestartAfterCancelCommit, TestRestartAfterLossSIGTERM)
 - **WHEN** Faro is killed around a capacity request, unit start, cancel in `starting`, capacity loss or vault push
 - **THEN** its intent (`broker_pending`, `start_job` with `job.json` and `exec.json`, `stop_job`, `stopping(capacity_lost)`, `intent.json`) is probed and one event follows
 
@@ -89,7 +89,7 @@ A quiet unit SHALL be collected first match: a `result.json` fitting its stage; 
 ### Requirement: Crash-only daemon start
 A later `start_job` attempt SHALL follow a unit it finds active to its own end, never stopping it, closing its run dir or listing jobs, recording a due `started(recovered)`; a unit not active SHALL have its run dir closed and its unit stopped, a result found first collected; either SHALL end by collection precedence, `failed(lost)` with `daemon_restart` only when the payload never entered.
 
-#### Scenario: G-1a, G-1b, G-1c, G-1d and G-1g (step8: TestProductionEntrypointRunsWorkerLifecycle, TestRestartStopsLiveUnitWhileResultIsUnreadable)
+#### Scenario: G-1a, G-1b, G-1c, G-1d and G-1g (step8: TestRestartCollectsResultOnStartup, TestRestartStopsAndRetriesOnStartup, TestRestartStopsLiveUnitWhileResultIsUnreadable)
 - **WHEN** a fast unit exited before `started`; a live unit has no result yet, then the owner cancels; a grant file has no submission; the payload began and vanished
 - **THEN** `started(recovered)` + `ended(succeeded)`, one CLI run; followed, then stopped at once by a cancel despite a read error; never submitted; `lost` by its own evidence + attempt 2 in one transaction, never two live units
 - **AND** X-36, X-38, X-40: a result or typed failure found is collected, even after an earlier daemon died

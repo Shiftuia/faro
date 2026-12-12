@@ -1,4 +1,4 @@
-package main_test
+package step8_test
 
 import (
 	"context"
@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/Shiftuia/faro/acceptance/internal/shipped"
-	faro "github.com/Shiftuia/faro/cmd/faro"
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/engine"
 	"github.com/Shiftuia/faro/worker"
@@ -18,7 +17,7 @@ import (
 
 // K-26. Prepare checks out origin/main and keeps the owner marker left by
 // an earlier Prepare that was interrupted after claiming the workspace.
-func TestDaemonRepoCheckout(t *testing.T) {
+func TestPrepareChecksOutPinnedRepo(t *testing.T) {
 	repo, pin := initPrepareRepo(t, repoTempRoot)
 	synctest.Test(t, func(t *testing.T) {
 		b := newLab(t, "none")
@@ -47,7 +46,7 @@ func TestDaemonRepoCheckout(t *testing.T) {
 		b.units.execPayload = worker.New(deps).Exec
 		b.run, b.halt = context.WithCancel(t.Context())
 		b.background("production daemon", func(ctx context.Context) error {
-			return faro.Step8RunDaemon(ctx, b.db, b.cfg, revision, nil, deps)
+			return runComposedDaemon(ctx, b, nil, deps)
 		})
 		b.until("repository checkout and launch", func() bool {
 			return b.state(j) == "failed" || b.units.callCounts().starts > 0

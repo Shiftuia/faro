@@ -1,4 +1,4 @@
-package main_test
+package step8_test
 
 import (
 	"context"
@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/Shiftuia/faro/acceptance/internal/shipped"
-	faro "github.com/Shiftuia/faro/cmd/faro"
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/engine"
 	"github.com/Shiftuia/faro/worker"
@@ -20,7 +19,7 @@ import (
 // result whether or not the original start reached the writer. The result can
 // survive on disk on its own because the payload publishes it first. A unit
 // still live at the restart is followed, never stopped, to its own result.
-func TestDaemonCompositionCollectsResultOnStartup(t *testing.T) {
+func TestRestartCollectsResultOnStartup(t *testing.T) {
 	for _, mode := range []string{"running", "starting-result-without-exit", "live-at-restart", "live-before-started"} {
 		t.Run(mode, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -123,7 +122,7 @@ func TestDaemonCompositionCollectsResultOnStartup(t *testing.T) {
 // drained and retried in a fresh workspace: a grant with no submission ends
 // lost with daemon_restart, a payload that began and vanished ends lost by its
 // own evidence. A stop request alone does not prove quiescence.
-func TestDaemonCompositionStopsAndRetriesOnStartup(t *testing.T) {
+func TestRestartStopsAndRetriesOnStartup(t *testing.T) {
 	for _, mode := range []string{"prepared-before-submission", "vanished"} {
 		t.Run(mode, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -209,7 +208,7 @@ FROM events WHERE stage_run_id=? AND kind='stage_run.ended'`, j.StageRunID), cod
 
 // AC-3, AC-4, G-2c. Cancel commits before the daemon dies and before its
 // stop is claimed. Startup dispatches that stop without listing jobs.
-func TestDaemonCompositionRestartsAfterCancelCommit(t *testing.T) {
+func TestRestartAfterCancelCommit(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		b, systemd, boot, task := daemonLab(t)
 		defer b.close()
@@ -247,7 +246,7 @@ func TestDaemonCompositionRestartsAfterCancelCommit(t *testing.T) {
 
 // AC-4, AC-5, L-2. Crash after the loss stop sent SIGTERM. The same stop
 // owns the outcome once the replacement daemon confirms inactivity.
-func TestDaemonCompositionRestartsAfterSIGTERM(t *testing.T) {
+func TestRestartAfterLossSIGTERM(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		b, systemd, boot, task := daemonLab(t)
 		defer b.close()
@@ -327,7 +326,7 @@ func daemonLab(t *testing.T) (*lab, *restartSystemd, func(), contract.UUID) {
 	boot := func() {
 		b.run, b.halt = context.WithCancel(t.Context())
 		b.background("production daemon", func(ctx context.Context) error {
-			return faro.Step8RunDaemon(ctx, b.db, b.cfg, revision, b.server, deps)
+			return runComposedDaemon(ctx, b, b.server, deps)
 		})
 		b.pump()
 	}

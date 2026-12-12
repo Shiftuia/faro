@@ -17,8 +17,7 @@ var processGlobals = map[string]bool{"Setenv": true, "Unsetenv": true, "Clearenv
 // The ordinary suite runs in parallel: every test and subtest of the default build starts with t.Parallel(), and
 // none changes the process environment or working directory. The one exception is a test that captures the
 // process-wide logger (captureWarnings or slog.SetDefault), which production code logs to; it and its subtests
-// run alone, before the parallel ones. Build-tagged files (realproc, step10b_placement) drive the host and stay
-// serial.
+// run alone, before the parallel ones. Build-tagged files (realproc) drive the host and stay serial.
 func TestEveryStep10TestRunsInParallel(t *testing.T) {
 	t.Parallel()
 	names, err := filepath.Glob("*_test.go")

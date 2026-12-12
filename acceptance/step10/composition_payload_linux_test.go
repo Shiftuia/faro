@@ -44,16 +44,3 @@ func checkPayloadRefusal(t *testing.T, binary, name string) {
 		t.Error("payload attempted to run a container without verified isolation")
 	}
 }
-
-// Step 10b AC-3. Keep the outer test buildable on the red commit. Once the
-// production seam exists the child probes it directly with a fake procfs.
-func TestProductionLeasePlacementVerifier(t *testing.T) {
-	t.Parallel()
-	cmd := hostCommand(t, withTimeout(t), "go", "test", "-count=1", "-tags", "step10b_placement",
-		"-run", "TestLeasePlacementCases", ".")
-	cmd.Env = append(cmd.Env, "GOPROXY=off", "GOWORK=off")
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("production lease placement cases: %v\n%s", err, out)
-	}
-}

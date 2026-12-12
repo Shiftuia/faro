@@ -62,6 +62,9 @@ DOCCHECK_VERSION=v1.3.0
 GOPRIVATE='github.com/Shiftuia/*' go run "github.com/Shiftuia/doccheck@$DOCCHECK_VERSION"
 
 go vet ./...
+# The owner develops on macOS: every package, tests included, also type-checks and vets for darwin/arm64, so a
+# syscall field whose width differs there (unix.Stat_t.Mode is uint16 on darwin) fails here, not on a laptop.
+GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go vet ./...
 # Only the sqlc output may leave (*sql.Rows).Close unchecked. Path exclusions in golangci-lint are regular
 # expressions (NFR-19), so that package gets its own config and every other package keeps the strict one.
 sqlcgen=github.com/Shiftuia/faro/store/internal/sqlcgen

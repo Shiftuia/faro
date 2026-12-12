@@ -1,11 +1,8 @@
 package daemon_test
 
 import (
-	"bufio"
-	"bytes"
 	"context"
 	"errors"
-	"io"
 	"io/fs"
 	"net"
 	"net/http"
@@ -14,7 +11,6 @@ import (
 	"strings"
 	"syscall"
 	"testing"
-	"time"
 
 	"github.com/Shiftuia/faro/contract"
 )
@@ -58,82 +54,6 @@ func TestServeUnixSocket(t *testing.T) {
 		}
 		assertUnchanged(t, before, snapshot(t, f.socket))
 	})
-}
-
-// AC-7 and the API authentication rule. The UID stub sits below the
-// live Unix listener's authorization boundary. Neither a valid bearer nor a
-// client-supplied peer header may turn a foreign Unix peer into the owner.
-func TestServeRejectsForeignUnixPeer(t *testing.T) {
-	f := newFixture(t)
-	db, cfg := f.seedDB(t)
-	pause := decodeAs[*contract.SwitchRequest](t, "faro/api-write.v1#/$defs/switch_request", pauseBody(t))
-	_, err := fixtureEngine(db, cfg, f.pin).SetSwitch(t.Context(), contract.Actor{Kind: "human", ID: "maintainer"}, *pause)
-	must(t, err)
-	binary := foreignPeerBinary(t)
-	p := start(t, binary, f)
-	p.await(t, "Unix socket with mode 0600 for the foreign peer probe", func(ctx context.Context) bool {
-		info, err := os.Lstat(f.socket)
-		if err != nil || info.Mode().Perm() != 0600 {
-			return false
-		}
-		var dialer net.Dialer
-		c, err := dialer.DialContext(ctx, "unix", f.socket)
-		if err != nil {
-			return false
-		}
-		_ = c.Close()
-		return true
-	})
-	socketMode(t, f.socket)
-	for _, method := range []string{http.MethodGet, http.MethodPost} {
-		t.Run(method, func(t *testing.T) {
-			checkForeignRequest(t, f.socket, method)
-		})
-	}
-	peer := f.openDB(t, "ro")
-	var submitted int
-	must(t, peer.QueryRowContext(t.Context(), "SELECT count(*) FROM events WHERE kind='task.submitted'").Scan(&submitted))
-	if submitted != 0 {
-		t.Errorf("foreign peer appended %d task.submitted events", submitted)
-	}
-	p.terminate(t)
-}
-
-func checkForeignRequest(t *testing.T, path, method string) {
-	t.Helper()
-	c := dialUnix(t, path)
-	defer func() { _ = c.Close() }()
-	must(t, c.SetDeadline(time.Now().Add(ioDeadline)))
-	body := jsonBytes(t, example[document](t, "task-spec.research"))
-	req, err := http.NewRequestWithContext(t.Context(), method, unixTasks, bytes.NewReader(body))
-	must(t, err)
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+writeCredential)
-	req.Header.Set("X-Faro-Unix-Peer", strconv.Itoa(os.Geteuid()))
-	if err := req.Write(c); err != nil {
-		if refusedConnection(err) {
-			return
-		}
-		t.Fatalf("write to foreign peer listener: %v", err)
-	}
-	resp, err := http.ReadResponse(bufio.NewReader(c), req)
-	if refusedConnection(err) {
-		return
-	}
-	must(t, err)
-	if resp.StatusCode != http.StatusUnauthorized && resp.StatusCode != http.StatusForbidden {
-		_ = resp.Body.Close()
-		t.Fatalf("foreign UID got HTTP %d, want a transport rejection or 401/403", resp.StatusCode)
-	}
-	out := response(t, resp, nil, resp.StatusCode)
-	v := decodeAs[*contract.Error](t, errorSchema, out)
-	if v.Code != contract.ErrorCodeUnauthenticated && v.Code != contract.ErrorCodeForbidden {
-		t.Errorf("foreign peer got error code %q", v.Code)
-	}
-}
-
-func refusedConnection(err error) bool {
-	return errors.Is(err, io.EOF) || errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.EPIPE)
 }
 
 // AC-8 and the API bearer rule. The optional configured

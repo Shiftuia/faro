@@ -66,22 +66,6 @@ func buildFaro(binary string, flags ...string) error {
 	return nil
 }
 
-func foreignPeerBinary(t *testing.T) string {
-	t.Helper()
-	root, err := filepath.Abs("../..")
-	must(t, err)
-	scratch := t.TempDir()
-	backing, err := filepath.Abs("testdata/foreign_peer.go")
-	must(t, err)
-	overlay := filepath.Join(scratch, "overlay.json")
-	put(t, overlay, jsonBytes(t, struct{ Replace map[string]string }{map[string]string{
-		filepath.Join(root, "cmd", "faro", "zz_acceptance_foreign_peer.go"): backing,
-	}}))
-	binary := filepath.Join(scratch, "faro")
-	must(t, buildFaro(binary, "-overlay", overlay))
-	return binary
-}
-
 type child struct {
 	cmd    *exec.Cmd
 	output bytes.Buffer

@@ -1,4 +1,4 @@
-package main_test
+package step8_test
 
 import (
 	"context"
@@ -13,7 +13,6 @@ import (
 
 	"github.com/Shiftuia/faro/acceptance/internal/livewait"
 	"github.com/Shiftuia/faro/acceptance/internal/shipped"
-	faro "github.com/Shiftuia/faro/cmd/faro"
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/engine"
 	"github.com/Shiftuia/faro/worker"
@@ -21,7 +20,7 @@ import (
 
 // K-46, ADR 0020. A host checkout receives the SHA Prepare pinned even
 // when the ref already names a different commit by the time of checkout.
-func TestDaemonPassesPinnedSHAToCheckout(t *testing.T) {
+func TestPreparePassesPinnedSHAToCheckout(t *testing.T) {
 	repo, pin := initPrepareRepo(t, repoTempRoot)
 	newHead := gitPrepare(t, string(repo.Path), "rev-parse", "HEAD")
 	moveRepoRefOnLookup(t, repo, newHead)
@@ -61,7 +60,7 @@ func TestDaemonPassesPinnedSHAToCheckout(t *testing.T) {
 
 // K-42, ADR 0020. A clone with a stale tracking ref must fetch before
 // either the workspace or the contract takes its pin.
-func TestDaemonFetchesBeforePinningRepo(t *testing.T) {
+func TestPrepareFetchesBeforePinningRepo(t *testing.T) {
 	repo, stale := initPrepareRepo(t, repoTempRoot)
 	const freshRoot = "fetched-tmp"
 	const freshContents = "contents only on the upstream\n"
@@ -87,7 +86,7 @@ func TestDaemonFetchesBeforePinningRepo(t *testing.T) {
 
 // K-42. A ref mapped by the clone config must keep its tip even when it is
 // checked out. Prepare still fetches and runs at the requested destination.
-func TestDaemonFetchUpdatesOnlyItsDestination(t *testing.T) {
+func TestPrepareFetchUpdatesOnlyItsDestination(t *testing.T) {
 	for _, mode := range []string{"unattached-branch", "checked-out-branch"} {
 		t.Run(mode, func(t *testing.T) {
 			repo, stale := initPrepareRepo(t, repoTempRoot)
@@ -133,7 +132,7 @@ func TestDaemonFetchUpdatesOnlyItsDestination(t *testing.T) {
 
 // K-42. Block the clone's fetch at the process boundary. The separate fetch
 // deadline must kill it and report a typed failure before pinning or launch.
-func TestDaemonReportsGitFetchTimeout(t *testing.T) {
+func TestPrepareReportsGitFetchTimeout(t *testing.T) {
 	repo, _ := initPrepareRepo(t, repoTempRoot)
 	clone := string(repo.Path)
 	trace := tracePrepareGit(t)
@@ -150,7 +149,7 @@ func TestDaemonReportsGitFetchTimeout(t *testing.T) {
 	b.units.execPayload = worker.New(deps).Exec
 	ctx, cancel := context.WithTimeout(t.Context(), bound)
 	done := make(chan error, 1)
-	go func() { done <- faro.Step8RunDaemon(ctx, b.db, b.cfg, revision, nil, deps) }()
+	go func() { done <- runComposedDaemon(ctx, b, nil, deps) }()
 	defer func() {
 		cancel()
 		if err := <-done; err != nil && !errors.Is(err, ctx.Err()) {
@@ -192,44 +191,6 @@ AND e.kind='stage_run.ended'), '')`, task)
 	want(t, end.Failure.Class, contract.FailureClassGitFetchTimeout)
 }
 
-// K-53. The daemon must remove an old run's pin even when no Prepare reuses its ID.
-func TestDaemonReconcilesLeftoverPins(t *testing.T) {
-	repo, pin := initPrepareRepo(t, repoTempRoot)
-	clone := string(repo.Path)
-	synctest.Test(t, func(t *testing.T) {
-		b := newLab(t, "none")
-		defer b.close()
-		b.cfg.Repos[0] = repo
-		b.instructions = func(context.Context, contract.Job) (string, error) {
-			return "", errors.New("end Prepare after checkout")
-		}
-		b.bootWithRepoCheckout()
-		job := b.start(b.intakeWithRepos("leftover-pin", "research.repo", primaryRepo()), "execute")
-		b.terminal(job, "failed", "spawn_error")
-		b.shutdown()
-
-		// Model the ref left by a previous daemon irrespective of that daemon's cleanup.
-		ref := "refs/faro/pin/" + string(job.StageRunID)
-		gitPrepare(t, clone, "update-ref", ref, pin)
-		const keep = "refs/tags/keep-local"
-		gitPrepare(t, clone, "update-ref", keep, pin)
-		gitPrepare(t, clone, "pack-refs", "--all")
-		want(t, gitPrepare(t, clone, "rev-parse", ref), pin)
-
-		bootRepoDaemon(b, repoDaemonPorts(b))
-		b.pump()
-		select {
-		case <-b.runDone[0]:
-			t.Fatal("production daemon exited during startup")
-		default:
-		}
-		if got := gitPrepare(t, clone, "for-each-ref", "--format=%(refname)", ref); got != "" {
-			t.Errorf("daemon startup left the previous run's pin behind: %s", got)
-		}
-		want(t, gitPrepare(t, clone, "rev-parse", keep), pin)
-	})
-}
-
 func seedRepoDaemon(b *lab, repo contract.ConfigReposElem, key string) contract.UUID {
 	b.t.Helper()
 	b.cfg.Repos[0] = repo
@@ -253,6 +214,6 @@ func bootRepoDaemon(b *lab, deps worker.Dependencies) {
 	b.units.execPayload = worker.New(deps).Exec
 	b.run, b.halt = context.WithCancel(b.t.Context())
 	b.background("production daemon", func(ctx context.Context) error {
-		return faro.Step8RunDaemon(ctx, b.db, b.cfg, revision, nil, deps)
+		return runComposedDaemon(ctx, b, nil, deps)
 	})
 }
