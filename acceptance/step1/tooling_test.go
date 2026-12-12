@@ -1,17 +1,13 @@
 package acceptance_test
 
-// Tooling of step 1: the Go module, make targets, scripts/check.sh, the lint and architecture-lint configs, the
-// generator pin, the generated-code marker, "generated code is current" with zero generator output, and the
-// retirement of scripts/validate_contracts.py. File checks are plain string scans.
+// Tooling of step 1: the Go module, scripts/check.sh, the lint and architecture-lint configs and the retirement of
+// scripts/validate_contracts.py. File checks are plain string scans. That generated code is current, untracked
+// output included, is check.sh's own generation step (TestCheckScriptRunsStepsInOrder pins it); the generator pin,
+// the make targets and the generated-code marker fail that step when they break.
 
 import (
-	"bytes"
-	"errors"
-	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 )
@@ -73,26 +69,6 @@ func TestGoModule(t *testing.T) {
 	}
 	if goVersion != "1.27" && !strings.HasPrefix(goVersion, "1.27.") {
 		t.Errorf("go.mod go = %q, want 1.27 or 1.27.x", goVersion)
-	}
-}
-
-// TestMakeTargets: the Makefile has `contracts` (generate types, registry tables and wire copies) and `check`
-// (run scripts/check.sh).
-func TestMakeTargets(t *testing.T) {
-	lines := strings.Split(string(readRepoFile(t, "Makefile")), "\n")
-	for _, target := range []string{"contracts", "check"} {
-		found := false
-		for _, line := range lines {
-			name, _, isRule := strings.Cut(line, ":")
-			if isRule && !strings.HasPrefix(strings.TrimSpace(line), "#") && !strings.HasPrefix(line, "\t") &&
-				!strings.Contains(name, "=") && slices.Contains(strings.Fields(name), target) {
-				found = true
-				break
-			}
-		}
-		if !found {
-			t.Errorf("Makefile has no %q target", target)
-		}
 	}
 }
 
@@ -163,7 +139,7 @@ func TestCheckScriptRunsStepsInOrder(t *testing.T) {
 		if strings.Contains(l, "git") && (strings.Contains(l, "--porcelain") || strings.Contains(l, "--others")) {
 			untracked = true
 		}
-		// Untracked tests are exempt, as in TestGeneratedCodeIsCurrent (review 0006 R2-11): the untracked check
+		// Untracked tests are exempt (review 0006 R2-11): the untracked check
 		// filters `_test.go` (a pathspec such as ':!*_test.go', or a filter on the listing).
 		if strings.Contains(l, "_test.go") {
 			exempt = true
@@ -222,197 +198,6 @@ func TestArchLintConfig(t *testing.T) {
 	for _, w := range []string{"version:", "components:", "deps:", "mayDependOn", "core", "contract"} {
 		if !strings.Contains(text, w) {
 			t.Errorf("%s does not mention %s", name, w)
-		}
-	}
-}
-
-// TestGeneratorIsPinned: go-jsonschema is pinned by a `tool` directive in go.mod (single line or block).
-func TestGeneratorIsPinned(t *testing.T) {
-	inBlock := false
-	for _, line := range codeLines(string(readRepoFile(t, "go.mod"))) {
-		f := strings.Fields(line)
-		switch {
-		case len(f) > 1 && f[0] == "tool" && f[1] == "(":
-			inBlock = true
-		case inBlock && f[0] == ")":
-			inBlock = false
-		case (inBlock || f[0] == "tool") && strings.Contains(line, "go-jsonschema"):
-			return
-		}
-	}
-	t.Error("go.mod has no `tool` directive for go-jsonschema")
-}
-
-// TestContractPackageHasGeneratedCode: package contract holds committed generated code marked by the standard
-// "// Code generated ... DO NOT EDIT." line before the package clause.
-func TestContractPackageHasGeneratedCode(t *testing.T) {
-	entries, err := os.ReadDir(filepath.Join(repoRoot, "contract"))
-	if err != nil {
-		t.Fatalf("read contract/: %v", err)
-	}
-	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".go") || strings.HasSuffix(e.Name(), "_test.go") {
-			continue
-		}
-		data, err := os.ReadFile(filepath.Join(repoRoot, "contract", e.Name()))
-		if err != nil {
-			t.Fatal(err)
-		}
-		for line := range strings.SplitSeq(string(data), "\n") {
-			line = strings.TrimRight(line, "\r")
-			if strings.HasPrefix(line, "package ") {
-				break
-			}
-			if strings.HasPrefix(line, "// Code generated ") && strings.HasSuffix(line, " DO NOT EDIT.") {
-				return
-			}
-		}
-	}
-	t.Error("package contract has no file marked \"// Code generated ... DO NOT EDIT.\"")
-}
-
-// generatedDirs are the outputs of `make contracts` that must be committed and current.
-var generatedDirs = []string{"contract/"}
-
-// requiredOutputs must be tracked in git: the generated types (review 0005 R1-7). An agent's wire copy is derived
-// at load from its result schema, so no wire file is generated.
-var requiredOutputs = []string{"contract/types_gen.go"}
-
-// TestGeneratedCodeIsCurrent simulates a clean checkout. It requires that contract/types_gen.go is tracked and that
-// contract/ holds no untracked (or ignored) file. It then copies the tracked files
-// only (work-tree contents; no .git) into a temporary directory, runs `make -s contracts` there offline, and requires
-// no output at all (zero generator warnings) and contract/ byte-identical to the tracked files:
-// no file changed, created or removed. Skipped with -short.
-// INV-5
-func TestGeneratedCodeIsCurrent(t *testing.T) {
-	if testing.Short() {
-		t.Skip("runs make contracts in a copy of the tree; skipped with -short")
-	}
-	for _, tool := range []string{"git", "make", "go"} {
-		if _, err := exec.LookPath(tool); err != nil {
-			t.Skipf("%s not on PATH: %v", tool, err)
-		}
-	}
-	root, err := filepath.Abs(repoRoot)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Only tracked files form the baseline (review 0005 R1-7): an output that exists in the work tree but was never
-	// committed must count as missing, exactly as on a clean checkout.
-	ls := exec.Command("git", "ls-files", "-z", "--cached")
-	ls.Dir = root
-	listing, err := ls.Output()
-	if err != nil {
-		t.Fatalf("git ls-files: %v", err)
-	}
-	tracked := map[string]bool{}
-	for _, rel := range strings.Split(string(listing), "\x00") {
-		tracked[rel] = true
-	}
-	for _, rel := range requiredOutputs {
-		if !tracked[rel] {
-			t.Errorf("%s is not tracked; a clean checkout would lack it (commit the generated output)", rel)
-		}
-	}
-	others := exec.Command("git", "ls-files", "-z", "--others", "--", "contract")
-	others.Dir = root
-	if out, err := others.Output(); err != nil {
-		t.Fatalf("git ls-files --others: %v", err)
-	} else {
-		for _, rel := range strings.Split(string(out), "\x00") {
-			if rel != "" && !strings.HasSuffix(rel, "_test.go") {
-				t.Errorf("%s is an untracked (or ignored) generated output; commit it or stop generating it", rel)
-			}
-		}
-	}
-	copyDir := t.TempDir()
-	want := map[string][]byte{}
-	isGenerated := func(rel string) bool {
-		for _, d := range generatedDirs {
-			if strings.HasPrefix(rel, d) {
-				return true
-			}
-		}
-		return false
-	}
-	for _, rel := range strings.Split(string(listing), "\x00") {
-		if rel == "" {
-			continue
-		}
-		src := filepath.Join(root, filepath.FromSlash(rel))
-		info, err := os.Lstat(src)
-		if errors.Is(err, fs.ErrNotExist) {
-			continue
-		}
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !info.Mode().IsRegular() {
-			continue
-		}
-		data, err := os.ReadFile(src)
-		if err != nil {
-			t.Fatal(err)
-		}
-		dst := filepath.Join(copyDir, filepath.FromSlash(rel))
-		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(dst, data, info.Mode().Perm()); err != nil {
-			t.Fatal(err)
-		}
-		if isGenerated(rel) && !strings.HasSuffix(rel, "_test.go") {
-			want[rel] = data
-		}
-	}
-	if len(want) == 0 {
-		t.Fatal("no generated files in the work tree")
-	}
-	mk := exec.Command("make", "-s", "contracts")
-	mk.Dir = copyDir
-	mk.Env = append(os.Environ(), "GOPROXY=off", "GOWORK=off", "GOTOOLCHAIN=local")
-	out, err := mk.CombinedOutput()
-	if err != nil {
-		t.Fatalf("make -s contracts in a copy of the tree failed: %v\n%s", err, out)
-	}
-	if len(bytes.TrimSpace(out)) > 0 {
-		t.Errorf("make -s contracts printed output (generator warnings must be zero):\n%s", out)
-	}
-	got := map[string][]byte{}
-	for _, d := range generatedDirs {
-		base := filepath.Join(copyDir, filepath.FromSlash(d))
-		err := filepath.WalkDir(base, func(p string, e fs.DirEntry, err error) error {
-			if err != nil || e.IsDir() {
-				return err
-			}
-			rel, err := filepath.Rel(copyDir, p)
-			if err != nil {
-				return err
-			}
-			rel = filepath.ToSlash(rel)
-			if strings.HasSuffix(rel, "_test.go") {
-				return nil
-			}
-			data, err := os.ReadFile(p)
-			got[rel] = data
-			return err
-		})
-		if err != nil {
-			t.Fatalf("read generated %s: %v", d, err)
-		}
-	}
-	for rel, data := range got {
-		old, ok := want[rel]
-		switch {
-		case !ok:
-			t.Errorf("make contracts created %s, which is not tracked: a clean checkout lacks it", rel)
-		case !bytes.Equal(old, data):
-			t.Errorf("make contracts changed %s: the committed generated code is stale", rel)
-		}
-	}
-	for rel := range want {
-		if _, ok := got[rel]; !ok {
-			t.Errorf("make contracts removed %s", rel)
 		}
 	}
 }

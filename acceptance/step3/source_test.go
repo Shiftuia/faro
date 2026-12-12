@@ -3,13 +3,13 @@ package step3_test
 // Source checks of the step-3 packages. Step 1's TestCoreIsPure already bounds the closure of ./core/... (no os, fmt,
 // encoding/json, clock, randomness); this adds what step 3 introduces: the three packages exist, core/task and
 // core/graph import nothing outside the standard library, contract and core, and the loader does no IO (it parses
-// bytes it is given).
+// bytes it is given). That neither the decoder, the loader nor a schema validator is in the core's closure is
+// go-arch-lint's (the core components may depend on contract and core alone, on no vendor).
 
 import (
 	"go/parser"
 	"go/token"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -68,17 +68,6 @@ func TestPackagesArePure(t *testing.T) {
 			if p == "os" || p == "io/fs" || p == "path/filepath" || strings.HasPrefix(p, "net") || p == "embed" || p == "os/exec" {
 				t.Errorf("worktype/%s imports %q; the loader parses only the bytes it is given", file, p)
 			}
-		}
-	}
-	cmd := exec.Command("go", "list", "-deps", "./core/task", "./core/graph")
-	cmd.Dir = repoRoot
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("go list -deps: %v\n%s", err, out)
-	}
-	for _, p := range strings.Fields(string(out)) {
-		if p == modulePath+"/contract/decode" || p == modulePath+"/worktype" || strings.Contains(p, "jsonschema") {
-			t.Errorf("core depends on %s; validation and loading stay outside the pure core", p)
 		}
 	}
 }

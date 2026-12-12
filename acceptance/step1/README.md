@@ -7,7 +7,6 @@ The Go module and lint, `make contracts`, the strict decoder registry, schema an
 ## Run
 ```
 go test ./acceptance/step1/
-go test -short ./acceptance/step1/   # skips the regeneration and lint-fixture tests
 HOSTRES_CHECKOUT=/path/to/hostres go test -run TestHostresCheckoutDrift ./acceptance/step1/
 ```
 No network and no regex; databases and repositories live in `t.TempDir()`.
