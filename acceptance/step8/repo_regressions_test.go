@@ -14,6 +14,7 @@ import (
 	"github.com/Shiftuia/faro/acceptance/internal/livewait"
 	"github.com/Shiftuia/faro/acceptance/internal/shipped"
 	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/daemon"
 	"github.com/Shiftuia/faro/engine"
 	"github.com/Shiftuia/faro/worker"
 )
@@ -149,7 +150,7 @@ func TestPrepareReportsGitFetchTimeout(t *testing.T) {
 	b.units.execPayload = worker.New(deps).Exec
 	ctx, cancel := context.WithTimeout(t.Context(), bound)
 	done := make(chan error, 1)
-	go func() { done <- runComposedDaemon(ctx, b, nil, deps) }()
+	go func() { done <- daemon.Run(ctx, b.db, b.cfg, revision, nil, deps) }()
 	defer func() {
 		cancel()
 		if err := <-done; err != nil && !errors.Is(err, ctx.Err()) {
@@ -214,6 +215,6 @@ func bootRepoDaemon(b *lab, deps worker.Dependencies) {
 	b.units.execPayload = worker.New(deps).Exec
 	b.run, b.halt = context.WithCancel(b.t.Context())
 	b.background("production daemon", func(ctx context.Context) error {
-		return runComposedDaemon(ctx, b, nil, deps)
+		return daemon.Run(ctx, b.db, b.cfg, revision, nil, deps)
 	})
 }

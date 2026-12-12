@@ -10,7 +10,9 @@ import (
 	"time"
 
 	"github.com/Shiftuia/faro/acceptance/internal/shipped"
+	host "github.com/Shiftuia/faro/adapters/hostres"
 	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/daemon"
 	"github.com/Shiftuia/faro/engine"
 	"github.com/Shiftuia/faro/worker"
 )
@@ -326,7 +328,9 @@ func daemonLab(t *testing.T) (*lab, *restartSystemd, func(), contract.UUID) {
 	boot := func() {
 		b.run, b.halt = context.WithCancel(t.Context())
 		b.background("production daemon", func(ctx context.Context) error {
-			return runComposedDaemon(ctx, b, b.server, deps)
+			return daemon.Run(ctx, b.db, b.cfg, revision, func(w *engine.Engine) daemon.Capacity {
+				return host.New(host.StateFor(w), b.cfg, b.server)
+			}, deps)
 		})
 		b.pump()
 	}

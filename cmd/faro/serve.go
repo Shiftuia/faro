@@ -18,6 +18,7 @@ import (
 	"github.com/Shiftuia/faro/api"
 	"github.com/Shiftuia/faro/config"
 	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/daemon"
 	"github.com/Shiftuia/faro/db"
 	"github.com/Shiftuia/faro/engine"
 	"github.com/Shiftuia/faro/roles"
@@ -122,7 +123,7 @@ func serve(ctx context.Context) error {
 		return err
 	}
 	started := time.Now()
-	open := func(ctx context.Context, writer *engine.Engine) (loop, error) {
+	open := func(ctx context.Context, writer *engine.Engine) (daemon.Loop, error) {
 		handler := routes(
 			api.NewReadHandlerWith(reader, cfg, api.ReadDeps{Host: hostFacts(cfg, started)}),
 			api.NewWriteHandler(writer, cfg),
@@ -133,7 +134,7 @@ func serve(ctx context.Context) error {
 		}
 		return func(ctx context.Context) error { return serveBound(ctx, servers) }, nil
 	}
-	opens := []serving{open, notifyServing(db, cfg, sinks, deps.Now)}
+	opens := []daemon.Serving{open, notifyServing(db, cfg, sinks, deps.Now)}
 	transport, err := hostresTransport(cfg)
 	if err != nil {
 		return err

@@ -61,6 +61,8 @@ components:
     in: worker/checkresult
   cli:
     in: cli
+  daemon:
+    in: daemon
   cmdFaro:
     in: cmd/faro
   worktype:
@@ -334,6 +336,17 @@ deps:
       - contract
       - contractDecode
       - notify
+  # The daemon's one composition, shared by faro serve and the acceptance suites.
+  daemon:
+    mayDependOn:
+      - broker
+      - contract
+      - dispatch
+      - engine
+      - gitx
+      - maintenance
+      - worker
+      - workerPrepare
   cmdFaro:
     mayDependOn:
       - adapterAgycli
@@ -354,6 +367,7 @@ deps:
       - contract
       - contractDecode
       - coreTask
+      - daemon
       - dbMigrations
       - dispatch
       - engine

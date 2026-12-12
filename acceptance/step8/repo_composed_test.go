@@ -11,6 +11,7 @@ import (
 
 	"github.com/Shiftuia/faro/acceptance/internal/shipped"
 	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/daemon"
 	"github.com/Shiftuia/faro/engine"
 	"github.com/Shiftuia/faro/worker"
 )
@@ -46,7 +47,7 @@ func TestPrepareChecksOutPinnedRepo(t *testing.T) {
 		b.units.execPayload = worker.New(deps).Exec
 		b.run, b.halt = context.WithCancel(t.Context())
 		b.background("production daemon", func(ctx context.Context) error {
-			return runComposedDaemon(ctx, b, nil, deps)
+			return daemon.Run(ctx, b.db, b.cfg, revision, nil, deps)
 		})
 		b.until("repository checkout and launch", func() bool {
 			return b.state(j) == "failed" || b.units.callCounts().starts > 0

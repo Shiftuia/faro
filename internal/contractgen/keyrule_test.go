@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
@@ -63,13 +64,21 @@ func TestReservedIDsFollowTheDecisionPolicy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Rename the key inside the decision row only: the failure row keeps its own cancel.
-	start, end := bytes.Index(raw, []byte(`"decision": {`)), bytes.Index(raw, []byte(`"failure": {`))
-	if start < 0 || end < start || bytes.Count(raw[start:end], []byte(`"cancel": {`)) != 1 {
-		t.Fatal("gate.v1.json no longer holds one fixed decision option before the failure row; adapt the fixture")
+	// Rename the one option key of the decision row's options object, found by decoding rather than by formatting,
+	// so the failure row keeps its own cancel and every option table keeps its source order.
+	var doc struct {
+		Kinds map[string]struct {
+			Options json.RawMessage `json:"options"`
+		} `json:"x-faro-gate-kinds"`
 	}
-	row := bytes.Replace(raw[start:end], []byte(`"cancel": {`), []byte(`"stop-research": {`), 1)
-	renamed := slices.Concat(raw[:start], row, raw[end:])
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	options := doc.Kinds["decision"].Options
+	if len(options) == 0 || bytes.Count(raw, options) != 1 || !bytes.Contains(options, []byte(`"cancel"`)) {
+		t.Fatal("gate.v1.json no longer holds one decision options object with a cancel key; adapt the fixture")
+	}
+	renamed := bytes.Replace(raw, options, bytes.Replace(options, []byte(`"cancel"`), []byte(`"stop-research"`), 1), 1)
 	if schemas["gate.v1.json"], err = parseStrictJSONObject(renamed); err != nil {
 		t.Fatal(err)
 	}

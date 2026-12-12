@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/daemon"
 	"github.com/Shiftuia/faro/engine"
 	"github.com/Shiftuia/faro/store"
 	"github.com/Shiftuia/faro/worker"
@@ -33,7 +34,7 @@ func TestWorkerRecoveryPrecedesBind(t *testing.T) {
 	}
 
 	attemptedBind := false
-	bind := func(context.Context, *engine.Engine) (loop, error) {
+	bind := func(context.Context, *engine.Engine) (daemon.Loop, error) {
 		attemptedBind = true
 		return func(ctx context.Context) error { return ctx.Err() }, nil
 	}
@@ -84,7 +85,7 @@ func TestDaemonReconcilesLeftoverPins(t *testing.T) {
 	cfg := contract.Config{Broker: contract.ConfigBrokerFake, Timeouts: contract.ConfigTimeouts{GitS: 30, GitFetchS: 30},
 		Repos: []contract.ConfigReposElem{{ID: "fixture", Path: contract.AbsPath(clone), Remote: clone}}}
 	errBound := errors.New("bound after startup")
-	bind := func(context.Context, *engine.Engine) (loop, error) { return nil, errBound }
+	bind := func(context.Context, *engine.Engine) (daemon.Loop, error) { return nil, errBound }
 	if err := runDaemon(ctx, db, cfg, "", nil, worker.Dependencies{Now: time.Now}, bind); !errors.Is(err, errBound) {
 		t.Fatalf("want the daemon to reach its listeners after startup, got %v", err)
 	}

@@ -228,16 +228,6 @@ func TestCollectAndGenerateGateKindsTable(t *testing.T) {
 		t.Error("collectGateKindSpecs accepted unknown option member")
 	}
 
-	// Duplicate JSON members must fail during schema ingestion.
-	for name, raw := range map[string]string{
-		"duplicate option member": `{"effect": 17, "effect": "resume", "label": "Retry"}`,
-		"escaped duplicate key":   `{"\u0024id": "faro/gate.v1", "$id": "faro/gate.v1"}`,
-	} {
-		if _, err := parseStrictJSONObject([]byte(raw)); err == nil {
-			t.Errorf("%s: parseStrictJSONObject accepted duplicate JSON member", name)
-		}
-	}
-
 	// Timed auto-defaults must stop (effect "cancel") and require no human answer values.
 	fixedDecision := func(effect string, requires []any) map[string]map[string]any {
 		sc := cloneSchemas()
@@ -266,5 +256,28 @@ func TestCollectAndGenerateGateKindsTable(t *testing.T) {
 	badFailDefault["gate.v1.json"]["x-faro-gate-kinds"].(map[string]any)["failure"].(map[string]any)["default"] = "retry"
 	if _, err := collectGateKindSpecs(badFailDefault, gateRaw); err == nil {
 		t.Error("collectGateKindSpecs accepted failure gate default outside auto_default_option")
+	}
+}
+
+// A repeated JSON member, nested in a gate option or spelled with an escape at the root, is refused when the
+// schema directory loads, so a later effect can never silently replace an earlier one.
+func TestLoadFaroSchemasRejectsDuplicateMembers(t *testing.T) {
+	for _, tc := range []struct {
+		name, doc string
+		ok        bool
+	}{
+		{"valid control", `{"x-faro-gate-kinds": {"failure": {"options": {"retry": {"effect": "resume", "label": "Retry"}}}}}`, true},
+		{"duplicate option member", `{"x-faro-gate-kinds": {"failure": {"options": {"retry": {"effect": 17, "effect": "resume", "label": "Retry"}}}}}`, false},
+		{"escaped duplicate root key", `{"\u0024id": "faro/gate.v1", "$id": "faro/gate.v1"}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, "gate.v1.json"), []byte(tc.doc), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := loadFaroSchemas(dir); (err == nil) != tc.ok {
+				t.Errorf("loadFaroSchemas error = %v, want success %v", err, tc.ok)
+			}
+		})
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -16,6 +17,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -263,20 +265,69 @@ func round2TOML(value any) any {
 	return value
 }
 
-// Link in just the procfs root, through the payload's link-time procRoot: the
-// daemon, worker payload, lease comparison, podman adapter and all code that
-// parses the kernel's evidence are shipped code, compiled once and cached.
+// round2Alias is the name a copy of this test executable runs as: TestMain then runs the shipped main with the
+// procfs root beside it, so every fixture gets its own daemon process and payload without a build or link per case.
+const round2Alias = "faro"
+
+func TestMain(m *testing.M) {
+	if self, err := os.Executable(); err == nil && filepath.Base(self) == round2Alias {
+		procRoot = filepath.Join(filepath.Dir(self), "proc")
+		main()
+		os.Exit(0)
+	}
+	code := m.Run()
+	if shared.dir != "" {
+		_ = os.RemoveAll(shared.dir)
+	}
+	os.Exit(code)
+}
+
+// shared is the one copy of this test executable every fixture links to, so a case costs a hard link and not a build.
+var shared struct {
+	once sync.Once
+	dir  string
+	err  error
+}
+
+// buildRound2Faro puts the shipped binary at dir/faro with dir/proc as its procfs: the daemon, worker payload,
+// lease comparison, podman adapter and all code that parses the kernel's evidence are shipped code, reached
+// through TestMain in this test executable under another name. A hard link keeps the name the executable runs as
+// distinct per fixture; a copy stands in when TMPDIR spans filesystems.
 func buildRound2Faro(t *testing.T, dir string) string {
 	t.Helper()
-	// -X sets only a string variable and ignores a missing one: taking its
-	// address fails this build instead when procRoot is no such variable.
-	_ = &procRoot
-	bin := filepath.Join(dir, "faro")
-	cmd := exec.CommandContext(liveContext(t), "go", "build",
-		"-ldflags=-X main.procRoot="+filepath.Join(dir, "proc"), "-o", bin, ".")
-	cmd.Env = append(os.Environ(), "GOWORK=off", "GOPROXY=off", "CGO_ENABLED=0")
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("build shipped faro with fixture procfs: %v\n%s", err, out)
+	shared.once.Do(func() {
+		self, err := os.Executable()
+		if err != nil {
+			shared.err = err
+			return
+		}
+		src, err := os.Open(self)
+		if err != nil {
+			shared.err = err
+			return
+		}
+		defer func() { _ = src.Close() }()
+		if shared.dir, shared.err = os.MkdirTemp("", "faro-r2-bin-"); shared.err != nil {
+			return
+		}
+		dst, err := os.OpenFile(filepath.Join(shared.dir, round2Alias), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o700)
+		if err != nil {
+			shared.err = err
+			return
+		}
+		_, err = io.Copy(dst, src)
+		shared.err = errors.Join(err, dst.Close())
+	})
+	round2Must(t, shared.err)
+	bin := filepath.Join(dir, round2Alias)
+	if err := os.Link(filepath.Join(shared.dir, round2Alias), bin); err != nil {
+		src, err := os.Open(filepath.Join(shared.dir, round2Alias))
+		round2Must(t, err)
+		defer func() { _ = src.Close() }()
+		dst, err := os.OpenFile(bin, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o700)
+		round2Must(t, err)
+		_, err = io.Copy(dst, src)
+		round2Must(t, errors.Join(err, dst.Close()))
 	}
 	return bin
 }
