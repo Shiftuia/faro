@@ -112,6 +112,9 @@ func blobAt(ctx context.Context, g gitRunner, rev contract.GitSHA, p string) (st
 	return string(raw), nil
 }
 
+// TestFile is whether p holds tests by the same rule the weakening check applies.
+func TestFile(p string) bool { return testFileKind(p) == "test" }
+
 // testFileKind is "test" for a path holding tests, "config" for one that sets how tests run, else "".
 func testFileKind(p string) string {
 	base := path.Base(p)

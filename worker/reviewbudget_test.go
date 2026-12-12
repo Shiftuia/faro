@@ -2,6 +2,7 @@ package worker
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -26,11 +27,13 @@ func section(path, sign string, lines int) string {
 // diffOf is the reviewDiff of sections, one path each.
 func diffOf(t *testing.T, parts map[string]string, order ...string) *reviewDiff {
 	t.Helper()
+	var text strings.Builder
 	d := &reviewDiff{}
 	for _, p := range order {
-		d.text += parts[p]
+		text.WriteString(parts[p])
 		d.paths = append(d.paths, p)
 	}
+	d.text = text.String()
 	return d
 }
 
@@ -86,24 +89,24 @@ func TestBudgetKeepsTheFixOfAFileWhoseOtherHunkOnlyRemoves(t *testing.T) {
 	}
 }
 
-// Small assets that fit alone never take the room of a source file that fits alone.
+// Small assets that fit alone never take the room of a test or source file that fits alone, a script test by its infix too.
 func TestBudgetRanksSourceAndTestsBeforeAssets(t *testing.T) {
 	t.Parallel()
 	parts := map[string]string{
 		"assets/a.csv": section("assets/a.csv", "+", 60), "assets/b.csv": section("assets/b.csv", "+", 60),
-		"src/x_test.go": section("src/x_test.go", "+", 100),
+		"src/x_test.go": section("src/x_test.go", "+", 100), "web/widget.test.mjs": section("web/widget.test.mjs", "+", 100),
 	}
-	d := diffOf(t, parts, "assets/a.csv", "assets/b.csv", "src/x_test.go")
-	room := noticeReserve + len(parts["src/x_test.go"]) + len(parts["assets/a.csv"]) + 500
+	d := diffOf(t, parts, "assets/a.csv", "assets/b.csv", "web/widget.test.mjs", "src/x_test.go")
+	room := noticeReserve + len(parts["src/x_test.go"]) + len(parts["web/widget.test.mjs"]) + len(omittedHeading) + 300
 	got, err := d.within(room)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(got, parts["src/x_test.go"]) {
-		t.Error("the test file was omitted for assets that are smaller")
+	if !strings.Contains(got, parts["src/x_test.go"]) || !strings.Contains(got, parts["web/widget.test.mjs"]) {
+		t.Error("a test file was omitted for assets that are smaller")
 	}
-	if !strings.Contains(got, "assets/b.csv  +60 -0\n") && !strings.Contains(got, "assets/a.csv  +60 -0\n") {
-		t.Error("no asset is listed omitted")
+	if !strings.Contains(got, "assets/a.csv  +60 -0\n") || !strings.Contains(got, "assets/b.csv  +60 -0\n") {
+		t.Error("an asset is not listed omitted")
 	}
 }
 
@@ -114,7 +117,7 @@ func TestBudgetNamesEveryDeletedPathWhenTheRoomAllows(t *testing.T) {
 	order := []string{}
 	for i := range 380 {
 		p := fmt.Sprintf("legacy/%s/f%03d.txt", strings.Repeat("d", 120), i)
-		parts[p] = section(p, "-", 3000)
+		parts[p] = section(p, "-", 80)
 		order = append(order, p)
 	}
 	d := diffOf(t, parts, append(order, "keep.go")...)
@@ -123,9 +126,41 @@ func TestBudgetNamesEveryDeletedPathWhenTheRoomAllows(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, p := range order {
-		if !strings.Contains(got, p+"  +0 -3000\n") {
+		if !strings.Contains(got, p+"  +0 -80\n") {
 			t.Fatalf("path %s is not listed", p)
 		}
+	}
+}
+
+// A nearly full source patch never hides the only omitted path: the lists' headings count against the room too.
+func TestBudgetKeepsTheOmittedPathWhenASourcePatchNearlyFillsTheRoom(t *testing.T) {
+	t.Parallel()
+	parts := map[string]string{"src/big.go": section("src/big.go", "+", 1000), "data/x.csv": section("data/x.csv", "+", 1000)}
+	d := diffOf(t, parts, "src/big.go", "data/x.csv")
+	for slack := 0; slack < 1500; slack += 50 {
+		room := noticeReserve + len(parts["src/big.go"]) + slack
+		got, err := d.within(room)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got) > room || !strings.Contains(got, "data/x.csv  +1000 -0\n") {
+			t.Fatalf("room %d: patch of %d bytes does not name data/x.csv: %q", room, len(got), got[len(got)-300:])
+		}
+	}
+}
+
+// A script that loses lines and stops being executable keeps its mode change when its only hunk is summarised.
+func TestBudgetKeepsTheModeChangeOfASummarisedFile(t *testing.T) {
+	t.Parallel()
+	hdr := "diff --git a/run.sh b/run.sh\nold mode 100755\nnew mode 100644\n--- a/run.sh\n+++ b/run.sh\n@@ -1,300 +1 @@\n"
+	mode := hdr + strings.Repeat("-old row\n", 300)
+	d := diffOf(t, map[string]string{"run.sh": mode, "data/big.csv": section("data/big.csv", "+", 30000)}, "run.sh", "data/big.csv")
+	got, err := d.within(100_000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(got, "run.sh  +0 -300  (old mode 100755, new mode 100644)\n") {
+		t.Errorf("the mode change is lost in %q", got)
 	}
 }
 
@@ -202,24 +237,46 @@ func TestReviewPromptStaysWithinTheBudgetWhateverTheRest(t *testing.T) {
 	}
 	diff := diffOf(t, parts, order...)
 	base := contract.GitSHA(strings.Repeat("b", 40))
-	for _, briefBytes := range []int{1000, 300_000, 900_000} {
+	for _, tc := range []struct{ brief, body, role int }{
+		{1000, 0, 4}, {65536, 0, 4}, {1000, 1_200_000, 4}, {65536, 1_200_000, 4}, {1000, 0, 948_000},
+	} {
 		job := contract.Job{
 			WorkspaceKind: contract.WorkspaceKindRoMain,
 			Repos: []contract.JobReposElem{{RepoID: "r", Checkout: &contract.JobReposElemCheckout{
 				Commit: contract.GitSHA(strings.Repeat("c", 40)), DiffBase: &base}}},
 			Spec: contract.JobSpec{Agent: &contract.AgentSpec{Role: "review",
-				Task: contract.AgentSpecTask{BriefMD: strings.Repeat("b", briefBytes)}}},
+				Task: contract.AgentSpecTask{BriefMD: strings.Repeat("b", tc.brief)}}},
 		}
-		prompt, err := agentStage{}.Prompt(t.Context(), job, func(context.Context, contract.Job) (string, error) { return "role", nil },
+		if tc.body > 0 {
+			job.Spec.Agent.Inputs.StageResult = &contract.StageResult{Body: contract.StageResultBody{"summary": strings.Repeat("s", tc.body)}}
+		}
+		prompt, err := agentStage{}.Prompt(t.Context(), job, func(context.Context, contract.Job) (string, error) { return strings.Repeat("r", tc.role), nil },
 			prepare.Pins{"r": base}, diff)
 		if err != nil {
-			t.Fatalf("brief of %d bytes: %v", briefBytes, err)
+			t.Fatalf("%+v: %v", tc, err)
 		}
 		if len(prompt) > reviewInputBudget {
-			t.Errorf("brief of %d bytes: prompt of %d bytes, over the budget %d", briefBytes, len(prompt), reviewInputBudget)
+			t.Errorf("%+v: prompt of %d bytes, over the budget %d", tc, len(prompt), reviewInputBudget)
 		}
-		if briefBytes == 1000 && !strings.Contains(string(prompt), "+++ b/src/main.go\n") {
-			t.Error("the source hunk was lost with room to spare")
+		text := string(prompt)
+		if tc.role == 4 && !strings.Contains(text, "+++ b/src/main.go\n") {
+			t.Errorf("%+v: the source hunk was lost with room to spare", tc)
 		}
+		if tc.body > 0 && !strings.Contains(text, "bytes are omitted for size") {
+			t.Errorf("%+v: the clipped stage inputs are not named", tc)
+		}
+		if tc.role > 4 && !strings.Contains(text, "The patch is omitted for size") {
+			t.Errorf("%+v: the omitted patch is not named", tc)
+		}
+	}
+	over := contract.Job{WorkspaceKind: contract.WorkspaceKindRoMain,
+		Repos: []contract.JobReposElem{{RepoID: "r", Checkout: &contract.JobReposElemCheckout{Commit: base, DiffBase: &base}}},
+		Spec:  contract.JobSpec{Agent: &contract.AgentSpec{Role: "review"}}}
+	_, err := agentStage{}.Prompt(t.Context(), over, func(context.Context, contract.Job) (string, error) {
+		return strings.Repeat("r", reviewInputBudget), nil
+	},
+		prepare.Pins{"r": base}, diff)
+	if !errors.Is(err, prepare.ErrDevSettings) {
+		t.Errorf("a prompt over the budget before the patch was %v, want ErrDevSettings", err)
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/harvest"
 	"github.com/Shiftuia/faro/worker/prepare"
 )
 
@@ -138,8 +139,8 @@ type candidate struct {
 	rank    int
 }
 
-// sourceExtensions are the extensions of files a reviewer reads as code or tests; any other file
-// (data, generated assets, lockfiles) ranks after them.
+// sourceExtensions are the extensions of files a reviewer reads as code; harvest.TestFile adds the
+// test files, and any other file (data, generated assets, lockfiles) ranks after them.
 var sourceExtensions = map[string]bool{
 	".go": true, ".py": true, ".js": true, ".jsx": true, ".ts": true, ".tsx": true, ".rs": true, ".java": true,
 	".kt": true, ".c": true, ".h": true, ".cc": true, ".cpp": true, ".hpp": true, ".cs": true, ".rb": true,
@@ -147,16 +148,37 @@ var sourceExtensions = map[string]bool{
 }
 
 func sourceRank(p string) int {
-	if sourceExtensions[path.Ext(p)] || path.Base(p) == "Makefile" || path.Base(p) == "Dockerfile" {
+	if sourceExtensions[path.Ext(p)] || harvest.TestFile(p) || path.Base(p) == "Makefile" || path.Base(p) == "Dockerfile" {
 		return 0
 	}
 	return 1
 }
 
+const (
+	removalHeading = "Removed lines are not carried for these, as they are the old file; a file's other hunks are in the patch or listed omitted:"
+	omittedHeading = "Files omitted for size, as the whole patch exceeds the reviewer's input limit; read them from the checkout:"
+)
+
+// modeNote is the file-mode lines of a git header, which a summarised or omitted file would
+// otherwise lose: a script that stops being executable shows nowhere else.
+func modeNote(header string) string {
+	var notes []string
+	for line := range strings.SplitSeq(header, "\n") {
+		if strings.HasPrefix(line, "old mode ") || strings.HasPrefix(line, "new mode ") || strings.HasPrefix(line, "new file mode ") {
+			notes = append(notes, line)
+		}
+	}
+	if len(notes) == 0 {
+		return ""
+	}
+	return "  (" + strings.Join(notes, ", ") + ")"
+}
+
 // budgetFiles is the patch within room bytes. Hunks that only remove lines are listed by path with
 // their line counts, as the removed lines are the old file. The rest competes for what remains,
 // source and tests first, the smaller first among equals; a file that no longer fits is listed as
-// omitted for size. Every list line is counted against room, so the result never exceeds it.
+// omitted for size. Both lists, headings included, are counted against room before a body is kept,
+// so a path is named whenever the lists fit, and the result never exceeds room.
 func budgetFiles(files []fileDiff, room int) string {
 	avail := room - noticeReserve
 	if avail <= 0 {
@@ -164,6 +186,7 @@ func budgetFiles(files []fileDiff, room int) string {
 	}
 	var removals []string
 	var cands []candidate
+	total := 0
 	for i, f := range files {
 		var b strings.Builder
 		b.WriteString(f.header)
@@ -176,15 +199,17 @@ func budgetFiles(files []fileDiff, room int) string {
 			b.WriteString(h.text)
 			keptAdded, keptDeleted, kept = keptAdded+h.added, keptDeleted+h.deleted, kept+1
 		}
+		note := modeNote(f.header)
 		if goneLines > 0 {
-			removals = append(removals, f.path+"  +0 -"+strconv.Itoa(goneLines)+"\n")
+			removals = append(removals, f.path+"  +0 -"+strconv.Itoa(goneLines)+note+"\n")
 		}
 		if kept > 0 || len(f.hunks) == 0 {
 			cands = append(cands, candidate{index: i, text: b.String(), rank: sourceRank(f.path),
-				omitted: f.path + "  +" + strconv.Itoa(keptAdded) + " -" + strconv.Itoa(keptDeleted) + "\n"})
+				omitted: f.path + "  +" + strconv.Itoa(keptAdded) + " -" + strconv.Itoa(keptDeleted) + note + "\n"})
+			total += b.Len()
 		}
 	}
-	removed, used := listLines("Removed lines are not carried for these, as they are the old file; a file's other hunks are in the patch or listed omitted:", removals, avail/2)
+	removed, used := listLines(removalHeading, removals, avail)
 	left := avail - used
 
 	order := slices.Clone(cands)
@@ -194,21 +219,28 @@ func budgetFiles(files []fileDiff, room int) string {
 		}
 		return len(a.text) - len(b.text)
 	})
-	// The omission line of every file not yet decided stays reserved, so a kept body never leaves
-	// the omitted list without room.
-	tail := 0
-	for _, c := range cands {
-		tail += len(c.omitted)
-	}
+	// The omitted list's heading and the line of every file not yet decided stay reserved, so a
+	// kept body never leaves the list without room; when every body fits there is no list.
 	keep := make(map[int]bool, len(order))
 	bodies, omittedCost := 0, 0
-	for _, c := range order {
-		tail -= len(c.omitted)
-		if bodies+len(c.text)+omittedCost+tail <= left {
+	if total <= left {
+		for _, c := range cands {
 			keep[c.index] = true
-			bodies += len(c.text)
-		} else {
-			omittedCost += len(c.omitted)
+		}
+		bodies = total
+	} else {
+		tail := len(omittedHeading) + 2
+		for _, c := range cands {
+			tail += len(c.omitted)
+		}
+		for _, c := range order {
+			tail -= len(c.omitted)
+			if bodies+len(c.text)+omittedCost+tail <= left {
+				keep[c.index] = true
+				bodies += len(c.text)
+			} else {
+				omittedCost += len(c.omitted)
+			}
 		}
 	}
 	var out strings.Builder
@@ -224,7 +256,7 @@ func budgetFiles(files []fileDiff, room int) string {
 		out.WriteByte('\n')
 	}
 	out.WriteString(removed)
-	list, _ := listLines("Files omitted for size, as the whole patch exceeds the reviewer's input limit; read them from the checkout:", omitted, left-bodies)
+	list, _ := listLines(omittedHeading, omitted, left-bodies)
 	out.WriteString(list)
 	return out.String()
 }

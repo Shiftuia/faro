@@ -146,7 +146,9 @@ An `ro-main` run whose job carries a checkout SHALL name in its prompt the check
 #### Scenario: A huge deletion (step10: TestAHugeDeletionReviewPromptStaysBelowTheReviewerInputLimit; worker: TestBudgetSummarisesDeletionsAndNamesWhatDoesNotFit)
 - **WHEN** the change deletes many files and adds a file larger than the reviewer's limit
 - **THEN** the prompt stays below the limit, names every deleted file without its removed lines, names the oversized file with its line count as omitted, and keeps the source and test hunks whole
-- **AND** hunks that only remove lines are listed by path with line counts, a file's other hunks stay, source and tests before other files and the smaller first, and a file that no longer fits is listed as omitted for size
+- **AND** hunks that only remove lines are listed by path with line counts and the file's mode change, a file's other hunks stay, source and tests (by the weakening check's test-file rule) before other files and the smaller first, and a file that no longer fits is listed as omitted for size
+- **AND** the stage inputs are cut at 200000 bytes with the cut named, a prompt that leaves no room for the patch names it omitted for size, and one still over the budget is refused before any container
+- **AND** both lists, headings included, are counted before a hunk is kept, so every path is named whenever the lists fit
 
 ### Requirement: A home account is checked, never handed over
 A Runner whose CLI keeps its account in a home directory SHALL check the account's `token_file` before each turn by its own rule (Codex: the home's `auth.json`, owner-only, a regular file, never a link, a login; agy: the home itself, never a link, never the faro user's own HOME or a parent of it), never read it into a secret, and name the home in the turn's environment instead.

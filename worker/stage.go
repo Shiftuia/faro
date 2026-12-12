@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/worker/prepare"
@@ -90,7 +91,15 @@ func (agentStage) Prompt(ctx context.Context, job contract.Job, instructions Ins
 	for _, item := range agent.Task.Acceptance {
 		fmt.Fprintf(&b, "AC-%d: %s\n", item.N, item.Text)
 	}
+	review := isReviewJob(job)
+	omittedInputs := 0
+	if review {
+		inputs, omittedInputs = clipBytes(inputs, stageInputsCap)
+	}
 	fmt.Fprintf(&b, "\n## Stage inputs\n\n```json\n%s\n```\n", inputs)
+	if omittedInputs > 0 {
+		fmt.Fprintf(&b, "\nThe stage inputs stop above; the last %d bytes are omitted for size.\n", omittedInputs)
+	}
 	// The JSON above escapes the detail's quotes and line breaks; the agent reads it here as written.
 	if detail := agent.Inputs.PreviousFailureDetail; detail != nil {
 		fmt.Fprintf(&b, "\n## Previous failure detail\n\nThe previous run of this stage ended naming:\n\n%s\n", *detail)
@@ -112,7 +121,7 @@ func (agentStage) Prompt(ctx context.Context, job contract.Job, instructions Ins
 			return nil, err
 		}
 	}
-	if job.WorkspaceKind == contract.WorkspaceKindRoMain && len(job.Repos) == 1 && job.Repos[0].Checkout != nil {
+	if review {
 		if err := reviewPrompt(&b, job, patch); err != nil {
 			return nil, err
 		}
@@ -120,12 +129,34 @@ func (agentStage) Prompt(ctx context.Context, job contract.Job, instructions Ins
 	return []byte(b.String()), nil
 }
 
+// stageInputsCap is the most bytes of a review prompt's stage inputs: a stage result body has no
+// size of its own in the job contract, and left whole it could take the room of the patch.
+const stageInputsCap = 200_000
+
+// isReviewJob is whether job is an ro-main run of one repo with a checkout: the review prompt's shape.
+func isReviewJob(job contract.Job) bool {
+	return job.WorkspaceKind == contract.WorkspaceKindRoMain && len(job.Repos) == 1 && job.Repos[0].Checkout != nil
+}
+
+// clipBytes is b cut to at most limit bytes at a character boundary, and the bytes cut.
+func clipBytes(b []byte, limit int) ([]byte, int) {
+	if len(b) <= limit {
+		return b, 0
+	}
+	cut := limit
+	for cut > 0 && !utf8.RuneStart(b[cut]) {
+		cut--
+	}
+	return b[:cut], len(b) - cut
+}
+
 // reviewPrompt renders an ro-main job's checkout: the commit, the run whose output it is, the
 // diff_base the change is reviewed against, and, when Prepare read one, the patch between them,
 // budgeted to what is left of reviewInputBudget after the prompt so far and the fence, and fenced
 // so that a backtick run inside it cannot close the fence (agent-turns: "What the review prompt
 // names"). The fence of the whole patch is never shorter than the budgeted one's: every path of
-// the budgeted patch is in the whole.
+// the budgeted patch is in the whole. A prompt whose other parts leave no room for the patch names
+// it omitted, and one still over the budget is refused: the reviewer CLI would refuse it on every try.
 func reviewPrompt(b *strings.Builder, job contract.Job, diff *reviewDiff) error {
 	co := job.Repos[0].Checkout
 	diffBase := "none"
@@ -134,16 +165,23 @@ func reviewPrompt(b *strings.Builder, job contract.Job, diff *reviewDiff) error 
 	}
 	fmt.Fprintf(b, "\n## Review\n\nYour checkout is read-only at commit `%s`, run %s's recorded output. Review its change against `%s`, the diff base.\n",
 		co.Commit, co.FromRun, diffBase)
-	if diff == nil || diff.text == "" {
-		return nil
+	if diff != nil && diff.text != "" {
+		const frame = len("\n diff\n\n\n")
+		room := reviewInputBudget - b.Len() - 2*len(patchFence(diff.text)) - frame
+		if room <= noticeReserve {
+			b.WriteString("\nThe patch is omitted for size: the rest of this prompt leaves no room for it; read the change from the checkout.\n")
+		} else {
+			patch, err := diff.within(room)
+			if err != nil {
+				return err
+			}
+			f := patchFence(patch)
+			fmt.Fprintf(b, "\n%s diff\n%s\n%s\n", f, patch, f)
+		}
 	}
-	const frame = len("\n diff\n\n\n")
-	patch, err := diff.within(reviewInputBudget - b.Len() - 2*len(patchFence(diff.text)) - frame)
-	if err != nil {
-		return err
+	if b.Len() > reviewInputBudget {
+		return fmt.Errorf("worker: review prompt is %d bytes, over the %d-byte budget: %w", b.Len(), reviewInputBudget, prepare.ErrDevSettings)
 	}
-	f := patchFence(patch)
-	fmt.Fprintf(b, "\n%s diff\n%s\n%s\n", f, patch, f)
 	return nil
 }
 
