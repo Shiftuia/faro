@@ -129,17 +129,35 @@ func writeSchema(dir, wire string) (string, error) {
 	return filepath.Join(dir, schemaFile), file.Close()
 }
 
+// headLimit bounds the standard error held to be read: the refusal comes first.
+const headLimit = 64 << 10
+
+// head keeps the first headLimit bytes written to it and drops the rest.
+type head struct{ b []byte }
+
+func (h *head) Write(p []byte) (int, error) {
+	h.b = append(h.b, p[:min(len(p), headLimit-len(h.b))]...)
+	return len(p), nil
+}
+
 // Run supervises cmd under the job's watchdogs through the shared CLI runner and reads its JSONL
 // events into a typed result. cmd's path, args, env and dir are the host's to set, before Run is
 // called.
 func (t *turn) Run(ctx context.Context, cmd *exec.Cmd) (worker.InvocationResult, error) {
 	read := &reading{want: t.thread}
-	out, err := worker.RunCLI(ctx, cmd, worker.CLIRun{Stdin: t.stdin, Stdout: t.stdout, Stderr: t.stderr, Limits: t.limits},
+	// Standard error is teed: a refused turn/start says why there alone.
+	var seen head
+	stderr := io.Writer(&seen)
+	if t.stderr != nil {
+		stderr = io.MultiWriter(t.stderr, &seen)
+	}
+	out, err := worker.RunCLI(ctx, cmd, worker.CLIRun{Stdin: t.stdin, Stdout: t.stdout, Stderr: stderr, Limits: t.limits},
 		func(keep io.Writer) worker.CLIStream { return worker.NewLineStream(keep, read.line) })
 	if err != nil {
 		return out, fmt.Errorf("adapters/codexcli: %w", err)
 	}
 	out.TerminalEvent = len(read.terminals) > 0
+	read.stderr = string(seen.b)
 	out.Usage = read.accounting()
 	if t.sessionFallback {
 		fallback := contract.InvocationSessionFallbackSessionMissing

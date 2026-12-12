@@ -137,11 +137,16 @@ Every stream line SHALL be checked before dispatch (valid UTF-8, one object with
 - **AND** X-46: an endless writer is bounded only by the wall budget, a full disk ending the run `lost`; a line over 1 MiB is skipped
 
 ### Requirement: What the review prompt names
-An `ro-main` run whose job carries a checkout SHALL name in its prompt the checkout's commit, the run whose output it is, and its `diff_base` as the commit the change is reviewed against, and SHALL carry the patch `git diff --no-renames <diff_base> <commit>` from Faro's clone, since the agent image has no git and a deleted file is absent from the checkout.
+An `ro-main` run whose job carries a checkout SHALL name in its prompt the checkout's commit, the run whose output it is, and its `diff_base` as the commit the change is reviewed against, and SHALL carry the patch `git diff --no-renames <diff_base> <commit>` from Faro's clone, since the agent image has no git and a deleted file is absent from the checkout. A patch over 800000 bytes SHALL be budgeted below the reviewer CLI's input limit.
 
 #### Scenario: Review prompt (step10: TestReviewRunReadsTheJobCheckoutReadOnly)
 - **WHEN** an `ro-main` run is prepared with a checkout and a diff base, the change deleting one file and editing another
 - **THEN** its prompt names the commit, that run and the diff base, and holds the patch: the deleted file's removed lines and the edited file's added ones
+
+#### Scenario: A huge deletion (step10: TestAHugeDeletionReviewPromptStaysBelowTheReviewerInputLimit; worker: TestBudgetPatchSummarisesDeletionsAndNamesWhatDoesNotFit)
+- **WHEN** the change deletes many files and adds a file larger than the reviewer's limit
+- **THEN** the prompt stays below the limit, names every deleted file without its removed lines, names the oversized file with its line count as omitted, and keeps the source and test hunks whole
+- **AND** files that only lose lines are listed by path with line counts, the others keep whole hunks smallest first, and one that no longer fits is listed as omitted for size
 
 ### Requirement: A home account is checked, never handed over
 A Runner whose CLI keeps its account in a home directory SHALL check the account's `token_file` before each turn by its own rule (Codex: the home's `auth.json`, owner-only, a regular file, never a link, a login; agy: the home itself, never a link, never the faro user's own HOME or a parent of it), never read it into a secret, and name the home in the turn's environment instead.
@@ -172,6 +177,10 @@ A CLI naming its own session SHALL have its confirmed one resumed, and collectio
 - **WHEN** recorded streams end in a usage limit, a 429, an exhausted quota, a 401 and an expired refresh
 - **THEN** the first three are `limit` (429), the others `auth`, each with its terminal event and no reset or window the protocol never stated
 - **AND** the protocol has no error code, so the one terminal failure's message is the only text ever read (ADR 0033)
+
+#### Scenario: An input over the CLI's length (codex: TestCodexInputTooLargeIsAProtocolErrorNamingItsCode)
+- **WHEN** the CLI refuses a turn because its input exceeds the maximum length, in the terminal failure or only on stderr before exit 1
+- **THEN** the failure is `protocol_error` with error code `input_too_large`, so the ladder gates it at once instead of running the same input again
 
 ### Requirement: A turn of a third CLI
 A turn of the agy CLI SHALL be one print-mode invocation (`--print=`, stream-json in and out) whose prompt is one stream-json user message on stdin, a result with status ERROR a failure carrying its error, with the stage's wire schema as `--json-schema`, the route's model and its effort (`high` by default, never `max`) and a resumed `--conversation`; its structured result SHALL be the candidate and its tokens the usage, with a null cost.

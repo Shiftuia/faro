@@ -27,6 +27,8 @@ type reading struct {
 	terminals          []terminalEvent
 	lastMessage        string
 	hasMessage         bool
+	// stderr is the start of what the process wrote to its standard error.
+	stderr string
 }
 
 // terminalEvent is a turn.completed or turn.failed event.
