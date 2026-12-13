@@ -100,22 +100,11 @@ func TestUIAsOfIsNeverInTheFuture(t *testing.T) {
 	}
 }
 
-// usagePill is the header's usage pill of account.
-func usagePill(t *testing.T, header, account string) string {
-	t.Helper()
-	for _, p := range withClass(header, "usage") {
-		if strings.Contains(visible(p), account) {
-			return p
-		}
-	}
-	t.Fatalf("no usage pill names %s in\n%s", account, header)
-	return ""
-}
-
 // TestUIMoneyIsDollarsWithCents pins how the screen and the task page show
 // the read API's cost_usd: a dollar sign and two decimals, a known zero as
-// $0.00, never a bare number; an account whose 24 h invocations reported no
-// cost reads "—" in its pill and in the spend count, never $0.00.
+// $0.00, never a bare number. An account's row shows its known spend; one
+// whose 24 h invocations reported no cost shows none there, neither "—" nor
+// $0.00 (task 15832), while the spend count reads "—".
 func TestUIMoneyIsDollarsWithCents(t *testing.T) {
 	t.Run("running cost", func(t *testing.T) {
 		body := page(t, queueFixture(t).screen(at(epoch)), "/ui/", http.StatusOK)
@@ -127,9 +116,9 @@ func TestUIMoneyIsDollarsWithCents(t *testing.T) {
 		idle.ID = "idle"
 		f.cfg.Routing.Accounts = append(f.cfg.Routing.Accounts, idle)
 		f.finished(t, 12, "execute", "succeeded", "", 5, epoch, costs("0.25", "1")...)
-		header := byID(t, page(t, f.screen(at(minute)), "/ui/", http.StatusOK), "health")
-		shows(t, visible(usagePill(t, header, "primary-account")), "$1.25")
-		unspent := visible(usagePill(t, header, "idle"))
+		body := page(t, f.screen(at(minute)), "/ui/", http.StatusOK)
+		shows(t, visible(uiAccountRow(t, body, "primary-account")), "$1.25")
+		unspent := visible(uiAccountRow(t, body, "idle"))
 		shows(t, unspent, "$0.00")
 		hides(t, unspent, "—")
 	})
@@ -137,10 +126,10 @@ func TestUIMoneyIsDollarsWithCents(t *testing.T) {
 		f := setup(t)
 		f.finished(t, 12, "execute", "succeeded", "", 5, epoch, costs(nil, nil)...)
 		body := page(t, f.screen(at(minute)), "/ui/", http.StatusOK)
-		for _, text := range []string{visible(usagePill(t, byID(t, body, "health"), "primary-account")), visible(byID(t, body, "count-spend"))} {
-			shows(t, text, "—")
-			hides(t, text, "$0.00")
-		}
+		hides(t, visible(uiAccountRow(t, body, "primary-account")), "—", "$0.00")
+		spend := visible(byID(t, body, "count-spend"))
+		shows(t, spend, "—")
+		hides(t, spend, "$0.00")
 	})
 	t.Run("task page", func(t *testing.T) {
 		f := setup(t)

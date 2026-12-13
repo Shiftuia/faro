@@ -274,16 +274,14 @@ func TestUIShowsHaltAndOffAccounts(t *testing.T) {
 	f.cfg.Routing.Accounts = append(f.cfg.Routing.Accounts, idle)
 	w := f.writes(f.engine(at(epoch)))
 	header := func() string {
-		return byID(t, page(t, f.screen(at(minute)), "/ui/", http.StatusOK), "health")
+		return page(t, f.screen(at(minute)), "/ui/", http.StatusOK)
 	}
+	// offChips is 1 when account's row reads off (task 15832 moved the chip into the row).
 	offChips := func(h, account string) int {
-		n := 0
-		for _, c := range accountChips(h, account) {
-			if startOf(t, c).hasClass("chip-off") && slices.Contains(strings.Fields(visible(c)), "off") {
-				n++
-			}
+		if slices.Contains(rowWords(uiAccountRow(t, h, account)), "off") {
+			return 1
 		}
-		return n
+		return 0
 	}
 	h := header()
 	want(t, len(withClass(h, "halted")), 0)

@@ -1,0 +1,2 @@
+{"timestamp":"2026-12-06T18:00:01.000Z","type":"turn_context","payload":{"cwd":"/work","approval_policy":"never","model":"gpt-5.2-codex","effort":"high"}}
+{"timestamp":"2026-12-06T18:00:02.000Z","type":"event_msg","payload":{"type":"token_count","info":null,"rate_limits":{"limit_id":"codex","limit_name":null,"primary":{"used_percent":100.0,"window_minutes":300,"resets_at":1796588100},"secondary":{"used_percent":57.0,"window_minutes":10080,"resets_at":1797033600},"credits":null,"plan_type":"plus"}}}

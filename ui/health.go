@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"strconv"
 	"strings"
 	"time"
 
@@ -8,8 +9,7 @@ import (
 )
 
 // buildHealth renders the header: status, revision, as of, slots, paused,
-// broker, alerts, previews and, per account, its limit chips and usage
-// pill.
+// broker, alerts, previews and one row per account.
 func buildHealth(reads screenReads, now time.Time) healthView {
 	if reads.healthFail != nil {
 		return healthView{Error: "health unavailable"}
@@ -64,48 +64,87 @@ func brokerText(b contract.HealthBroker) string {
 	return strings.Join(parts, ", ")
 }
 
-// accountViewOf is the account's header: the switch and spend from the queue read, its chips from the quota read.
+// accountViewOf is the account's row: the switch and spend from the queue read, its windows from
+// the quota read. The bar is the highest share among the windows that have not reset; an account
+// with none reads "no data" with the age of what it last reported, never a fake 0 %.
 func accountViewOf(a contract.QueueAccount, reads screenReads, now time.Time) accountView {
-	v := accountView{ID: string(a.AccountID), Off: a.SwitchedOff}
-	v.Pill = usagePillView{
-		ID: string(a.AccountID), Cost24h: moneyOrDash(a.Usage24H.CostUSD, a.Usage24H.Partial),
-		Cost7d: moneyOrDash(a.Usage7D.CostUSD, a.Usage7D.Partial),
+	v := accountView{ID: string(a.AccountID), CLI: string(a.CLI)}
+	if a.Usage24H.CostUSD != nil {
+		v.Spend = moneyOrDash(a.Usage24H.CostUSD, a.Usage24H.Partial)
+		if a.Usage7D.CostUSD != nil {
+			v.SpendTitle = "24h, 7d " + moneyOrDash(a.Usage7D.CostUSD, a.Usage7D.Partial)
+		}
 	}
 	if reads.quotaFail != nil {
-		v.Chips = []chip{{Text: "quota unknown", Status: "unknown"}}
+		v.Class, v.State = "nodata", "quota unknown"
 		return v
 	}
+	var signedOut bool
+	var best *contract.QuotaWindow
+	var blocked *time.Time
+	var seen bool
+	var newestAge int
 	for _, q := range reads.quota.Accounts {
 		if q.AccountID != a.AccountID {
 			continue
 		}
-		v.SignedOut = q.State == contract.QuotaAccountStateSignedOut
-		v.NoWindows = len(q.Pools) == 0
+		signedOut = q.State == contract.QuotaAccountStateSignedOut
 		for _, pool := range q.Pools {
-			for _, win := range pool.Windows {
-				v.Chips = append(v.Chips, chipOf(pool.Pool, win, now))
+			if at := parseTime(pool.BlockedUntil); at != nil && at.After(now) && (blocked == nil || at.After(*blocked)) {
+				blocked = at
 			}
+			for i, w := range pool.Windows {
+				if !seen || w.AgeS < newestAge {
+					seen, newestAge = true, w.AgeS
+				}
+				if reset := parseTime(w.ResetsAt); w.UsedPct != nil && (reset == nil || reset.After(now)) &&
+					(best == nil || usedShare(w) > usedShare(*best)) {
+					best = &pool.Windows[i]
+				}
+			}
+		}
+	}
+	if best != nil {
+		v.Percent = string(*best.UsedPct)
+		if reset := parseTime(best.ResetsAt); reset != nil {
+			v.Reset = "resets " + relative(now, *reset)
+		}
+		if best.Freshness == contract.QuotaWindowFreshnessStale {
+			v.Age = relative(now, now.Add(-time.Duration(best.AgeS)*time.Second))
+		}
+	}
+	switch {
+	case signedOut:
+		v.Class, v.State = "signed-out", "signed out"
+	case a.SwitchedOff:
+		v.Class, v.State = "off", "off"
+	case blocked != nil:
+		v.Class, v.State, v.Reset = "limit", "limit reached until "+blocked.Local().Format("15:04"), ""
+	case best == nil:
+		v.Class, v.State = "nodata", "no data"
+		if seen {
+			v.Age = relative(now, now.Add(-time.Duration(newestAge)*time.Second))
 		}
 	}
 	return v
 }
 
-// chipOf names the pool only when it is not the account's one default pool.
-func chipOf(pool contract.QuotaName, w contract.QuotaWindow, now time.Time) chip {
-	status := "unknown"
-	if w.Status != nil {
-		status = string(*w.Status)
+// parseTime reads a quota timestamp, nil for an absent or unreadable one.
+func parseTime(ts *contract.Timestamp) *time.Time {
+	if ts == nil {
+		return nil
 	}
-	c := chip{Text: string(w.Window), Status: status}
-	if pool != "default" {
-		c.Text = string(pool) + " " + c.Text
+	at, err := time.Parse(time.RFC3339Nano, string(*ts))
+	if err != nil {
+		return nil
 	}
-	if w.ResetsAt != nil {
-		if at, err := time.Parse(time.RFC3339Nano, string(*w.ResetsAt)); err == nil {
-			c.Reset = "resets " + relative(now, at)
-		}
-	}
-	return c
+	return &at
+}
+
+// usedShare is a window's used percent as a number; only called for a window that has one.
+func usedShare(w contract.QuotaWindow) float64 {
+	share, _ := strconv.ParseFloat(string(*w.UsedPct), 64)
+	return share
 }
 
 // buildCounts renders the counter strip: a count whose read failed shows no

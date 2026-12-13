@@ -7,8 +7,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/Shiftuia/faro/contract"
 )
 
 // The screen must fit a 1280 px viewport inside HQ, whose sidebar leaves
@@ -266,27 +264,20 @@ func truncates(rules []cssRule, e element) bool {
 		slices.ContainsFunc(applied(rules, e, "text-overflow"), func(v string) bool { return strings.Contains(v, "ellipsis") })
 }
 
-// TestUIHeaderAndCountsWrapAsOneLine pins the header and the counter strip:
-// the revision, the slots and every account's chips and usage pill flow in
-// one line that wraps cleanly (one flex container that wraps, or inline
-// content with no block between), and so do the counts.
+// TestUIHeaderAndCountsWrapAsOneLine pins the status line and the counter
+// strip: the revision and the slots flow in one line that wraps cleanly (one
+// flex container that wraps, or inline content with no block between), and so
+// do the counts. The accounts are rows of their own (TestUIAccountsAreOneRowEach).
 func TestUIHeaderAndCountsWrapAsOneLine(t *testing.T) {
-	f := windowsFixture(t)
+	f := setup(t)
 	h := f.screen(at(minute))
 	rules := cssRules(get(t, h, "/ui/static/faro.css", token).Body.String())
 	body := page(t, h, "/ui/", http.StatusOK)
 
 	header := byID(t, body, "health")
 	items := []int{strings.Index(header, "aaaaaaaa"), strings.Index(header, "slots")}
-	for _, class := range []string{"chip", "usage"} {
-		for _, k := range tokens(header) {
-			if !k.closing && k.hasClass(class) {
-				items = append(items, k.start)
-			}
-		}
-	}
-	if len(items) < 2+8 {
-		t.Fatalf("the header holds %d of the revision, slots, 6 chips and 2 pills:\n%s", len(items), header)
+	if slices.Contains(items, -1) {
+		t.Fatalf("the header lacks the revision or the slots:\n%s", header)
 	}
 	oneWrappingLine(t, rules, "health", header, items)
 
@@ -354,70 +345,4 @@ func oneWrappingLine(t *testing.T, rules []cssRule, id, markup string, items []i
 			}
 		}
 	}
-}
-
-// reportedWindows are the windows two accounts last reported: one with only
-// a weekly window, one with five windows none of which is five_hour, each
-// listed in name order, the order /v1/quota serves them.
-var reportedWindows = map[string][]object{
-	"acct-weekly": {{"window": "seven_day", "status": "allowed", "resets_at": gateTime}},
-	"acct-many": {
-		{"window": "codex_primary", "status": "allowed", "resets_at": gateTime},
-		{"window": "codex_secondary", "status": "allowed_warning", "resets_at": nil},
-		{"window": "daily", "status": nil, "resets_at": nil},
-		{"window": "seven_day_sonnet", "status": "rejected", "resets_at": gateTime},
-		{"window": "w2", "status": "allowed", "resets_at": gateTime},
-	},
-}
-
-// windowsFixture configures the accounts of reportedWindows, each with a run
-// that reported its windows, stored as its quota.
-func windowsFixture(t *testing.T) *fixture {
-	t.Helper()
-	f := setup(t)
-	base := f.cfg.Routing.Accounts[0]
-	f.cfg.Routing.Accounts = nil
-	for i, name := range []string{"acct-weekly", "acct-many"} {
-		account := base
-		account.ID = contract.Key(name)
-		f.cfg.Routing.Accounts = append(f.cfg.Routing.Accounts, account)
-		f.finished(t, 10+i, "execute", "succeeded", "", 5, epoch)
-		write(t, f.db, "UPDATE stage_runs SET account_id=?, limit_windows_json=? WHERE id=?", name, encoded(t, reportedWindows[name]), id((10+i)*10))
-		seedQuota(t, f, name, (10+i)*10, reportedWindows[name])
-	}
-	return f
-}
-
-// TestUIAccountChipsShowAnyWindows pins AC-2: an account's chips are exactly
-// the windows it reported, in /v1/quota's order (by name; reportedWindows
-// lists them so), whatever their names and however many:
-// one with only seven_day and one with five other windows, no five_hour
-// chip or empty slot for a window kind it never reported.
-func TestUIAccountChipsShowAnyWindows(t *testing.T) {
-	header := byID(t, page(t, windowsFixture(t).screen(at(minute)), "/ui/", http.StatusOK), "health")
-	for name, windows := range reportedWindows {
-		chips := accountChips(header, name)
-		if len(chips) != len(windows) {
-			t.Errorf("account %s has %d chips, want one per reported window (%d):\n%q", name, len(chips), len(windows), chips)
-			continue
-		}
-		for i, w := range windows {
-			status := "unknown"
-			if w["status"] != nil {
-				status = w["status"].(string)
-			}
-			words := strings.FieldsFunc(visible(chips[i]), notKeyRune)
-			if !startOf(t, chips[i]).hasClass("chip-"+status) || !slices.Contains(words, w["window"].(string)) {
-				t.Errorf("account %s chip %d is %q (classes %q), want window %s with chip-%s", name, i, visible(chips[i]),
-					startOf(t, chips[i]).classes(), w["window"], status)
-			}
-			if resets := strings.Contains(visible(chips[i]), resetsIn); resets != (w["resets_at"] != nil) {
-				t.Errorf("account %s chip %s shows %q: %v, want it only when it reports a reset", name, w["window"], resetsIn, resets)
-			}
-			if slices.Contains(words, "five_hour") {
-				t.Errorf("account %s shows a five_hour window it never reported: %q", name, visible(chips[i]))
-			}
-		}
-	}
-	hides(t, visible(header), "five_hour", "not reported yet")
 }

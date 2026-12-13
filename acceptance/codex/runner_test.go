@@ -19,8 +19,9 @@ import (
 )
 
 // codexHook scripts the fake codex from the captures under testdata/codex for the conformance
-// suite. The Codex protocol names no usage window and no machine-readable reset, the CLI names
-// its own thread, and the account's credential is its CODEX_HOME, which yields no secret.
+// suite. The Codex event stream names no usage window and warns of none (its rate limits are
+// rollout snapshots, rollout_limits_test.go), a limit names no machine-readable reset, the CLI
+// names its own thread, and the account's credential is its CODEX_HOME, which yields no secret.
 type codexHook struct{ f *fakeCodex }
 
 func (c *codexHook) Unreported() runnertest.Gaps {

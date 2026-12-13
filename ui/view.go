@@ -11,20 +11,13 @@ package ui
 // legend's word for the state).
 type circleView struct{ State, Title, Label string }
 
-// chip is one account window's limit chip: its pool and window, status and, when
-// the window reports one, when it resets.
-type chip struct{ Text, Status, Reset string }
-
-// usagePillView is one account's spend pill.
-type usagePillView struct{ ID, Cost24h, Cost7d string }
-
+// accountView is one row of the accounts block. State is the one word-phrase that overrides the
+// reading ("off", "signed out", "limit reached until 15:04", "no data"), empty while the row
+// shows its bar; Class styles the row by it. Spend is empty while the 24 h cost is unknown.
 type accountView struct {
-	ID        string
-	Off       bool // a switch turned the account off (read-only here)
-	SignedOut bool // its login expired: the router skips it until the owner signs it in
-	NoWindows bool
-	Chips     []chip
-	Pill      usagePillView
+	ID, CLI, Class, State string
+	// Percent is the used share of the most constraining window, empty with no bar.
+	Percent, Reset, Age, Spend, SpendTitle string
 }
 
 type healthView struct {

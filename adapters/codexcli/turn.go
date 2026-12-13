@@ -174,6 +174,7 @@ func (t *turn) Run(ctx context.Context, cmd *exec.Cmd) (worker.InvocationResult,
 		out.SessionID = &thread
 		if rollout := findRollout(t.home, thread); rollout != "" {
 			out.Transcript = worker.TranscriptRef(t.home, rollout, t.transcriptBefore)
+			out.LimitWindows = rolloutLimits(t.home, rollout, t.transcriptBefore)
 		}
 	}
 	return out, nil

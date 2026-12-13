@@ -88,11 +88,11 @@ Recorded raw CLI streams SHALL form a replay corpus that pins classification, an
 - **THEN** each is sanitized, has recorded provenance and classifies as recorded
 
 ### Requirement: Usage windows
-Each usage window a run's CLI streams report SHALL reach `stage_run.ended` once, in first-seen order with its last state, an unknown status null and an invalid name dropped.
+Each usage window a run's CLI reports, in its stream or, for the Codex CLI, in the `token_count` snapshots the turn appended to its rollout (the last one, never an earlier turn's), SHALL reach `stage_run.ended` once, in first-seen order with its last state, an unknown status null and an invalid name dropped.
 
-#### Scenario: Windows (step9: TestRunEndsWithEveryLimitWindow, TestRunWithoutLimitEventsReportsNoWindows)
-- **WHEN** a turn and its repair report windows in any status; none are reported
-- **THEN** each once with its last state; none
+#### Scenario: Windows (step9: TestRunEndsWithEveryLimitWindow, TestRunWithoutLimitEventsReportsNoWindows; codex: TestCodexRolloutRateLimitsBecomeWindows, TestCodexRolloutWindowAtItsLimitIsRejected, TestCodexResumeReportsOnlyItsOwnSnapshots)
+- **WHEN** a turn and its repair report windows in any status; none are reported; a Codex turn's rollout holds snapshots, one at 100 %, or none of its own
+- **THEN** each once with its last state; none; `five_hour` and `seven_day` with percent and reset, `rejected` at 100 %; none
 
 ### Requirement: The Runner port
 Each turn SHALL run through the Runner its route's `cli` selects from one registry, which plans the process and reads its stream, the host or container framing it naming no CLI; a `cli` without a runner SHALL stop startup.

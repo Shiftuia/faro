@@ -78,37 +78,8 @@ pre { margin: 0; max-height: 18rem; overflow: auto; font-size: 11px; background:
 .verdict-red { color: var(--bad); }
 .verdict-amber { color: var(--warn); }
 
-.chip {
-  display: inline-block;
-  padding: 0.05rem 0.4rem;
-  margin: 0.05rem;
-  border-radius: 999px;
-  border: 1px solid var(--line);
-  font-size: 11px;
-}
-
-.chip-allowed { background: #e0f2e8; color: var(--good); }
-.chip-allowed_warning { background: #fdf3dc; color: #8a4b02; }
-.chip-rejected { background: #fbe6e9; color: var(--bad); }
-.chip-unknown { background: var(--line); color: var(--wait); }
-.chip-off { background: var(--bad); color: #fff; font-weight: 600; }
-.chip-signed-out { background: var(--bad); color: #fff; font-weight: 600; }
-
 /* The emergency stop is loud: nothing runs and nothing starts while it shows. */
 .halted { background: var(--bad); color: #fff; font-weight: 700; padding: 0.15rem 0.6rem; border-radius: 4px; }
-
-/* The usage pill is a different shape and colour from a limit chip, so the
-   two never read as the same kind of thing at a glance. */
-.usage {
-  display: inline-block;
-  padding: 0.1rem 0.45rem;
-  margin: 0.05rem;
-  border-radius: 4px;
-  background: color-mix(in srgb, var(--teal) 16%, var(--card));
-  color: var(--teal);
-  font-weight: 600;
-  font-size: 11px;
-}
 
 .dot {
   display: inline-block;
@@ -174,12 +145,22 @@ td.title { overflow: hidden; text-overflow: ellipsis; }
 #recent-table td:nth-child(4), #recent-table td:nth-child(7) { overflow: hidden; text-overflow: ellipsis; }
 
 /* The header and the counter strip are one line each while they fit and wrap
-   between items otherwise; an account's chips are one per reported window. */
+   between items otherwise. */
 #health, #counts { display: flex; flex-wrap: wrap; gap: 0.2rem 1rem; align-items: center; }
 #health p { margin: 0; }
-#health .health-line, #health .account { display: flex; flex-wrap: wrap; gap: 0.2rem 0.5rem; align-items: center; }
-/* Alerts and previews follow the accounts, so the revision, slots and chips share a line first. */
-#health .health-alerts, #health .health-previews, #health .error { flex-basis: 100%; }
+#health .health-line { display: flex; flex-wrap: wrap; gap: 0.2rem 0.5rem; align-items: center; }
+#health .health-alerts, #health .health-previews, #health .error, #health #accounts { flex-basis: 100%; }
+
+/* One account per line: name, CLI, its most constraining window as a bar with its percent and
+   reset, the state that overrides it, the age of a stale reading and the 24 h spend. Only a
+   reached limit and a signed-out login are red; an account that is off or has no data is muted. */
+#accounts .account { display: flex; flex-wrap: nowrap; gap: 0.5rem; align-items: center; white-space: nowrap; font-size: 12px; }
+#accounts .acc-name { font-weight: 600; }
+#accounts .acc-cli, #accounts .acc-reset, #accounts .acc-age { color: var(--wait); }
+#accounts .acc-spend { margin-left: auto; color: var(--teal); }
+#accounts .bar { width: 6rem; height: 0.55rem; }
+#accounts .account-off, #accounts .account-nodata { color: var(--wait); }
+#accounts .account-limit .state, #accounts .account-signed-out .state { color: var(--bad); font-weight: 600; }
 #counts { gap: 0.6rem; }
 #counts span { font-weight: 600; }
 

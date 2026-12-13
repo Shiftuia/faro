@@ -47,7 +47,7 @@ func guarded(t *testing.T, what string, w *httptest.ResponseRecorder) {
 }
 
 // TestUIServesStylesheet pins the stylesheet: served as CSS under the UI's
-// policy, styling every circle state, the limit chips and usage pills, and a
+// policy, styling every circle state, the account rows, and a
 // reduced-motion rule.
 func TestUIServesStylesheet(t *testing.T) {
 	w := serve(t, New(&noReads{}), http.MethodGet, "/ui/static/faro.css")
@@ -64,7 +64,7 @@ func TestUIServesStylesheet(t *testing.T) {
 			t.Errorf("the stylesheet does not style .node-%s", state)
 		}
 	}
-	for _, class := range []string{".chip", ".usage"} {
+	for _, class := range []string{"#accounts .account", "#accounts .bar"} {
 		if !strings.Contains(css, class) {
 			t.Errorf("the stylesheet does not style %s", class)
 		}

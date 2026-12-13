@@ -161,11 +161,11 @@ The `/ui/` pages SHALL be HTML built only from strictly decoded in-process `/v1`
 
 #### Scenario: One script (step12: TestUIOnlyScriptIsFaroJS, TestUICSPAllowsSelfScriptAndConnectOnly; ui: TestUIServesStylesheet)
 - **WHEN** any UI answer, a 404 or 405 included; agent text holding markup; the stylesheet
-- **THEN** CSP `default-src 'none'; style-src 'self'; img-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'self'; form-action 'none'; base-uri 'none'` with `nosniff` and `no-store`; a page's one script is `static/faro.js`; the text escaped; every circle state, the chips, the usage pills and reduced motion styled
+- **THEN** CSP `default-src 'none'; style-src 'self'; img-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'self'; form-action 'none'; base-uri 'none'` with `nosniff` and `no-store`; a page's one script is `static/faro.js`; the text escaped; every circle state, the account rows and reduced motion styled
 
-#### Scenario: Header (step12: TestUIHealthIsOneHeaderLine, TestUIAsOfIsNeverInTheFuture, TestUIMoneyIsDollarsWithCents, TestUIAccountWindows; ui: TestUIMoneyHasOneNullableProducer)
-- **WHEN** the screen shows health, open alerts, account windows and costs; an account's 24 h invocations reported no cost
-- **THEN** a status dot, "paused" only while paused, the broker only when not ok, alerts as kind and subject; "as of" never in the future; one chip per window by status with "resets in" when it reports a reset, "not reported yet" without any, a usage pill per account; `$` with two decimals from one producer of a nullable decimal; that pill and the spend count "—"
+#### Scenario: Header (step12: TestUIHealthIsOneHeaderLine, TestUIAsOfIsNeverInTheFuture, TestUIMoneyIsDollarsWithCents; ui: TestUIMoneyHasOneNullableProducer)
+- **WHEN** the screen shows health, open alerts and costs; an account's 24 h invocations reported no cost
+- **THEN** a status dot, "paused" only while paused, the broker only when not ok, alerts as kind and subject; "as of" never in the future; `$` with two decimals from one producer of a nullable decimal; the spend count "—" and an account's row showing no spend
 
 ### Requirement: Owner screen
 The `/ui/` screen SHALL show a header, counts by state, Now (running and blocked tasks, gated first, each with its stage circles, one status phrase, route and cost), Queue (queued tasks in scheduling order, how long each waited, first wait) and Recent (closed tasks newest closed first, at most 20), each block headed and each task in one block only, from a fixed set of list reads and never a per-task read; an unknown cost SHALL read "—".
@@ -337,8 +337,8 @@ No field of a quota document (a reported window, the quota read, the signed-in w
 - **THEN** no open string or object; each refused, a lowercase name of up to 64 bytes accepted
 
 ### Requirement: Quota in the header
-The screen's header SHALL draw each account's chips from `/v1/quota`: one per pool and window naming the account, the pool unless it is `default`, and the window, its status (`unknown` when null) as its class and "resets in" when it reports a reset; a signed-out account SHALL carry one more chip reading "signed out", and an account never observed one reading "not reported yet".
+The screen SHALL show the accounts in one block of their own: one row per configured account naming it once with its CLI, its most constraining window from `/v1/quota` (the highest `used_pct` among windows that have not reset) as a bar with percent and reset, and one state: `off`, `signed out`, `limit reached until` a local time, or `no data`. A row never shows a window id, a fake 0 % or "—".
 
-#### Scenario: Quota chips (step12: TestUIQuotaChipsByPoolAndSignedOut, TestUIAccountWindows, TestUIAccountChipsShowAnyWindows)
-- **WHEN** one account reported windows of two pools, one is signed out, one was never observed
-- **THEN** a chip per pool and window with the pool named only when not `default`; the `signed out` chip beside its window chips; "not reported yet"
+#### Scenario: Account rows (step12: TestUIAccountsAreOneRowEach, TestUIAccountRowStates, TestUIAccountRowIsOneLineAndOnlyALimitIsRed)
+- **WHEN** accounts are fresh, stale, off, at a limit, past a reset, never observed and signed out
+- **THEN** one row each in config order; a stale reading carries its age; no data carries the age of the last observation, when there is one; the 24 h spend shows only when known; a row never wraps and only a reached limit and a signed-out login are red; the status line names no account
