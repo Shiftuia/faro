@@ -88,14 +88,17 @@ func (q *Queries) BrokerRun(ctx context.Context, id string) (BrokerRunRow, error
 }
 
 const brokerWork = `-- name: BrokerWork :many
-SELECT s.id FROM stage_runs s JOIN outbox o ON o.stage_run_id = s.id AND o.kind = 'start_job'
-WHERE o.attempts > 0 AND s.broker_settled = 0
+SELECT s.id FROM stage_runs s
+WHERE s.broker_settled = 0
   AND (s.broker_ref IS NOT NULL OR s.broker_pending = 1 OR s.state IN ('starting', 'running')) -- enum: local
+  AND EXISTS (SELECT 1 FROM outbox o WHERE o.stage_run_id = s.id AND o.kind = 'start_job' AND o.attempts > 0)
 ORDER BY s.created_seq
 `
 
 // Runs a capacity pass has to look at: a claimed start whose reservation is unsettled and either known, possibly
 // requested, or still to be requested.
+// Driven from the stage_runs_broker_work partial index, whose predicate this repeats, so the pass reads the open runs
+// and never the outbox's history.
 func (q *Queries) BrokerWork(ctx context.Context) ([]string, error) {
 	rows, err := q.db.QueryContext(ctx, brokerWork)
 	if err != nil {

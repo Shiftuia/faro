@@ -166,13 +166,14 @@ WHERE kind = 'send_notification' AND state = 'pending'
 ORDER BY seq;
 
 -- name: LastSentNotificationAt :many
--- The last done send of each sink's template: the rate limit's basis
--- (gate_opened is exempt in Go), kept per target so one sink's pace never
--- holds another's.
+-- The last done send of each sink's template since a given time, the start of
+-- the rate limit's interval: older sends hold nothing, and reading only the
+-- window keeps the pass's cost off the history. gate_opened is exempt in Go;
+-- kept per target so one sink's pace never holds another's.
 SELECT CAST(json_extract(o.payload_json, '$.target') AS TEXT) AS target,
        CAST(json_extract(o.payload_json, '$.template') AS TEXT) AS template, CAST(max(e.ts) AS TEXT) AS at
 FROM outbox o JOIN events e ON e.id = o.result_event_id
-WHERE o.kind = 'send_notification' AND o.state = 'done'
+WHERE o.kind = 'send_notification' AND o.state = 'done' AND o.done_at >= CAST(sqlc.arg(since) AS TEXT)
 GROUP BY json_extract(o.payload_json, '$.target'), json_extract(o.payload_json, '$.template');
 
 -- name: DueMaintenance :many

@@ -483,9 +483,13 @@ func (q *Queries) DueNotifications(ctx context.Context, now string) ([]sqlcgen.D
 	return q.gen.DueNotifications(ctx, ts)
 }
 
-// LastSentNotificationAt returns the last done send of each notification template.
-func (q *Queries) LastSentNotificationAt(ctx context.Context) ([]sqlcgen.LastSentNotificationAtRow, error) {
-	return q.gen.LastSentNotificationAt(ctx)
+// LastSentNotificationAt returns the last done send of each notification template at or after since.
+func (q *Queries) LastSentNotificationAt(ctx context.Context, since string) ([]sqlcgen.LastSentNotificationAtRow, error) {
+	ts, err := CanonicalTS(since)
+	if err != nil {
+		return nil, err
+	}
+	return q.gen.LastSentNotificationAt(ctx, ts)
 }
 
 // DueMaintenance returns the pending run_maintenance rows due at or before now, in seq order.

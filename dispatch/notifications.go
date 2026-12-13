@@ -109,7 +109,7 @@ func (s *Notifications) canonicalNow() (string, time.Time, error) {
 // last-sent times, both fresh: rows are read in full before any claim, so no
 // read holds a connection the writer needs.
 func (s *Notifications) due(ctx context.Context, q *store.Queries) ([]queuedNotification, map[string]map[string]time.Time, error) {
-	now, _, err := s.canonicalNow()
+	now, parsed, err := s.canonicalNow()
 	if err != nil {
 		return nil, nil, err
 	}
@@ -117,7 +117,12 @@ func (s *Notifications) due(ctx context.Context, q *store.Queries) ([]queuedNoti
 	if err != nil {
 		return nil, nil, fmt.Errorf("dispatch: due notifications: %w", err)
 	}
-	sentAt, err := q.LastSentNotificationAt(ctx)
+	if len(rows) == 0 {
+		return nil, nil, nil // nothing to rate-limit: the idle pass reads no sends
+	}
+	// A send older than the interval holds nothing, so only the interval's window is read.
+	window := time.Duration(s.cfg.Notify.PerKindMinIntervalS) * time.Second
+	sentAt, err := q.LastSentNotificationAt(ctx, parsed.Add(-window).Format(time.RFC3339Nano))
 	if err != nil {
 		return nil, nil, fmt.Errorf("dispatch: last sent notifications: %w", err)
 	}
