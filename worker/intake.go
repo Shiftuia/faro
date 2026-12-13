@@ -14,10 +14,16 @@ import (
 )
 
 // RepoContractRefusal reads repo's contract at its main branch, as a run's Prepare would, and returns why it
-// cannot be applied: a contract that does not decode (a check timeout_s of 0 or past its maximum among them),
+// cannot serve the work: a contract that does not decode (a check timeout_s of 0 or past its maximum among them), or
+// one that serves says it cannot (nil serves asks nothing more, serves gets nil for a repo without a contract), each
 // naming the repo. A failure to fetch or read is the host's, never the repo's: it is logged and answers no
-// refusal: the work is not refused for the network, and the run's own Prepare meets it again. The read happens at intake so an unusable contract costs no agent work (task 7548).
-func (w *Worker) RepoContractRefusal(ctx context.Context, repo contract.ConfigReposElem) string {
+// refusal: the work is not refused for the network, and the run's own Prepare meets it again. The read happens at
+// intake and release so an unusable contract costs no queue time or agent work (tasks 7548, 18372).
+func (w *Worker) RepoContractRefusal(
+	ctx context.Context,
+	repo contract.ConfigReposElem,
+	serves func(*contract.RepoContract, contract.Key) error,
+) string {
 	remote := w.deps.Repos[repo.ID].Remote
 	if remote == "" {
 		return ""
@@ -29,11 +35,14 @@ func (w *Worker) RepoContractRefusal(ctx context.Context, repo contract.ConfigRe
 		return ""
 	}
 	defer w.dropRwMainPins(ctx, job, []string{pin.ref})
-	_, err = prepare.ReadRepoContract(ctx, w.deps.GitTimeout, job, pin.commit)
+	declared, err := prepare.ReadRepoContract(ctx, w.deps.GitTimeout, job, pin.commit)
+	if err == nil && serves != nil {
+		err = serves(declared, repo.ID)
+	}
 	switch {
 	case err == nil:
 		return ""
-	case errors.Is(err, prepare.ErrRepoContract):
+	case errors.Is(err, prepare.ErrRepoContract), errors.Is(err, prepare.ErrDevSettings), errors.Is(err, prepare.ErrToolchainMissing):
 		return err.Error()
 	default:
 		slog.WarnContext(ctx, "intake_contract_unread", "repo_id", string(repo.ID), "error", err.Error())

@@ -65,8 +65,8 @@ func (e *Engine) ResolveTask(ctx context.Context, ref string) (contract.UUID, er
 }
 
 // ReleaseTask moves a backlog task to queued. The spec is checked again against the current config, the pause
-// included, and the work type re-pinned, as at intake; a refusal records nothing and leaves the task in backlog on
-// its old pin.
+// and the repos' contracts at their main branches included, and the work type re-pinned, as at intake; a refusal
+// records nothing and leaves the task in backlog on its old pin.
 func (e *Engine) ReleaseTask(
 	ctx context.Context,
 	actor contract.Actor,
@@ -75,6 +75,10 @@ func (e *Engine) ReleaseTask(
 ) (contract.Accepted, error) {
 	same := func(prior store.EventByIdempotencyKeyRow) (bool, error) {
 		return prior.TaskID.String == string(taskID), nil
+	}
+	guarded, err := e.guardBacklogRepos(ctx, taskID)
+	if err != nil {
+		return contract.Accepted{}, err
 	}
 	return e.taskInput(ctx, actor, taskID, contract.EventKindTaskReleased, req.IdempotencyKey, same, unknownRelease,
 		func(w *writer, agg aggregate) (any, *Refusal, error) {
@@ -88,10 +92,34 @@ func (e *Engine) ReleaseTask(
 				if refusal, err := w.refuseIfPaused(ctx, spec); err != nil || refusal != nil {
 					return nil, refusal, err
 				}
+				if guarded != nil {
+					return nil, guarded, nil
+				}
 				current = ref
 			}
 			return contract.EventPayloadTaskReleased{WorkType: current}, nil, nil
 		})
+}
+
+// guardBacklogRepos is guardRepos for the spec of taskID when it waits in backlog: nil for any other task, which a
+// release only reports on. It reads the spec outside the writer's transaction, as the guard's git reads need.
+func (e *Engine) guardBacklogRepos(ctx context.Context, taskID contract.UUID) (*Refusal, error) {
+	if e.intakeGuard == nil {
+		return nil, nil
+	}
+	var spec contract.TaskSpec
+	var backlog bool
+	err := store.ReadTx(ctx, e.db, func(tx *sql.Tx) error {
+		agg, err := e.writer(tx).loadTaskForRead(ctx, string(taskID))
+		if err == nil && agg.state.Task != nil {
+			spec, backlog = agg.state.Task.Record.Spec, agg.state.Task.Record.State == contract.TaskStateBacklog
+		}
+		return err
+	})
+	if err != nil || !backlog {
+		return nil, err
+	}
+	return e.guardRepos(ctx, spec)
 }
 
 // unknownRelease is the payload recorded with the rejection of a release aimed at no task: a release carries no

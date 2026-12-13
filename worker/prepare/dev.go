@@ -49,13 +49,25 @@ func ResolveToolchain(repoID contract.Key, dev *contract.DevSpec, declared *cont
 	return ref, nil
 }
 
+// requireDevTable is declared's [dev] table, or ErrDevSettings naming repoID and which part of its contract is
+// missing: the whole faro-contract.toml (a repo without one declares nothing) or its [dev] table.
+func requireDevTable(declared *contract.RepoContract, repoID contract.Key) (*contract.DevSettings, error) {
+	switch {
+	case declared == nil:
+		return nil, fmt.Errorf("worker/prepare: repo %s has no faro-contract.toml, so it names no [dev] table: %w", repoID, ErrDevSettings)
+	case declared.Dev == nil:
+		return nil, fmt.Errorf("worker/prepare: repo %s names no [dev] table: %w", repoID, ErrDevSettings)
+	}
+	return declared.Dev, nil
+}
+
 // requireDev is declared's [dev] table, or ErrDevSettings naming repoID: without one, or with a
 // scratch_mib that leaves no room for the stage's own memory in memMiB.
 func requireDev(declared *contract.RepoContract, repoID contract.Key, memMiB int) (*contract.DevSettings, error) {
-	if declared == nil || declared.Dev == nil {
-		return nil, fmt.Errorf("worker/prepare: repo %s names no [dev] table: %w", repoID, ErrDevSettings)
+	settings, err := requireDevTable(declared, repoID)
+	if err != nil {
+		return nil, err
 	}
-	settings := declared.Dev
 	if settings.ScratchMiB+512 >= memMiB {
 		return nil, fmt.Errorf("worker/prepare: repo %s scratch_mib %d leaves no room in %d MiB: %w",
 			repoID, settings.ScratchMiB, memMiB, ErrDevSettings)
@@ -63,15 +75,33 @@ func requireDev(declared *contract.RepoContract, repoID contract.Key, memMiB int
 	return settings, nil
 }
 
+// ServesDev is nil when declared can serve a dev run of repoID, so intake refuses at once what Prepare would
+// refuse later: a [dev] table, and a toolchain key that known names (the config's [images.<key>] rows).
+// Prepare's own refusals stay the owner of the rest: scratch_mib depends on the capacity a run is given.
+func ServesDev(declared *contract.RepoContract, repoID contract.Key, known func(toolchain string) bool) error {
+	settings, err := requireDevTable(declared, repoID)
+	if err != nil {
+		return err
+	}
+	if !known(string(settings.Toolchain)) {
+		return toolchainMissing(repoID, settings)
+	}
+	return nil
+}
+
 // lookupToolchain is the digest-pinned image ref of settings' toolchain key in dev.Images, or
 // ErrToolchainMissing naming repoID.
 func lookupToolchain(repoID contract.Key, dev *contract.DevSpec, settings *contract.DevSettings) (string, error) {
 	ref, ok := dev.Images[string(settings.Toolchain)]
 	if !ok {
-		return "", fmt.Errorf("worker/prepare: repo %s names toolchain %q, which config declares no [images.<key>] row for: %w",
-			repoID, settings.Toolchain, ErrToolchainMissing)
+		return "", toolchainMissing(repoID, settings)
 	}
 	return ref, nil
+}
+
+func toolchainMissing(repoID contract.Key, settings *contract.DevSettings) error {
+	return fmt.Errorf("worker/prepare: repo %s names toolchain %q, which config declares no [images.<key>] row for: %w",
+		repoID, settings.Toolchain, ErrToolchainMissing)
 }
 
 // protectedPaths is the main branch contract's protected_paths, published empty when the job's

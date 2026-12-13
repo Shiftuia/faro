@@ -199,7 +199,7 @@ A `check` stage SHALL take no agent, route or slot and run its repo contract's `
 - **THEN** it loads; the load fails naming the check stage
 
 ### Requirement: Check settings from the repo contract
-A check run SHALL read its toolchain and `[dev.check]` from `faro-contract.toml` at its pin of the main branch: `argv`, `timeout_s` (1..14400, default 1800), `output_bytes` (1024..64 MiB, default 16 MiB) and `env` (unique names of ASCII letters, digits and underscore, values given literally). A check run's wall budget, like integrate's, SHALL be the repo's, never the task tier's, and intake SHALL refuse a repo contract that cannot be applied.
+A check run SHALL read its toolchain and `[dev.check]` from `faro-contract.toml` at its pin of the main branch: `argv`, `timeout_s` (1..14400, default 1800), `output_bytes` (1024..64 MiB, default 16 MiB) and `env` (unique names of ASCII letters, digits and underscore, values given literally). A check run's wall budget, like integrate's, SHALL be the repo's, never the task tier's, and intake and release SHALL refuse a repo contract that cannot be applied or serve the work type.
 
 #### Scenario: A check as long as the S budget (core/task: TestACheckRunsWallBudgetOutlastsAnyRepoCheckTimeoutInEveryTier; prepare: TestTheLargestCheckTimeoutIsPublishedAndOnePastItIsRefused; step10: TestAnSTaskLandsThroughARepoCheckAsLongAsTheSBudget, TestCheckRunOnTheImplementOutputRoutesPassed)
 - **WHEN** an S task's repo declares `timeout_s` 3600 under an S budget of 3600
@@ -207,7 +207,11 @@ A check run SHALL read its toolchain and `[dev.check]` from `faro-contract.toml`
 
 #### Scenario: A nonsense check timeout (daemon: TestServeRefusesATaskWhoseRepoCheckTimeoutIsNonsense)
 - **WHEN** a spec's repo declares `timeout_s` 0 or 1000000 at its main branch
-- **THEN** intake refuses it `schema_invalid` naming the repo and `timeout_s` and stores no task; a contract unreadable for want of the network refuses nothing
+- **THEN** intake refuses it `repo_contract_unusable` naming the repo and `timeout_s` and stores no task; a contract unreadable for want of the network refuses nothing
+
+#### Scenario: A repo contract that cannot serve the work type (daemon: TestServeRefusesADevRepoTaskWhoseRepoContractHasNoDevSettings, TestServeRefusesReleasingADevRepoTaskWhoseRepoContractBroke)
+- **WHEN** a `dev.repo` task is submitted, queued or in backlog, or a backlog one is released, for a repo whose main has no `faro-contract.toml`, no `[dev]` table or an unknown toolchain
+- **THEN** it is refused `repo_contract_unusable` naming the repo and what is missing, stores nothing and leaves a released task in backlog; a work type with no `[dev]` stage takes a repo with no contract
 
 #### Scenario: Published settings (step10: TestCheckRunOnTheImplementOutputRoutesPassed)
 - **WHEN** the main branch's contract names the argv and an env list and omits `timeout_s` and `output_bytes`

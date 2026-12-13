@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/core/task"
+	"github.com/Shiftuia/faro/store"
 )
 
 // CreateTask applies a schema-validated intake request whose canonical form hashes
@@ -58,13 +60,46 @@ func (e *Engine) CreateTaskWithInputs(
 	return reply, err
 }
 
-// IntakeGuard names, for the repos of a spec, why they cannot take work, or "" when they can. It may
-// read git and the network, so it runs outside the writer's transaction.
-type IntakeGuard func(ctx context.Context, repos []contract.Key) string
+// IntakeGuard names, for the repos of a spec, why they cannot take work, or "" when they can; needsDev says the
+// spec's work type runs the repos' [dev] settings. It may read git and the network, so it runs outside the
+// writer's transaction.
+type IntakeGuard func(ctx context.Context, repos []contract.Key, needsDev bool) string
 
-// SetIntakeGuard makes intake refuse a spec whose repos the guard rejects. The composition root sets it before
-// serving; a task whose idempotency key was already used still gets its original answer.
+// SetIntakeGuard makes intake and release refuse a spec whose repos the guard rejects. The composition root sets it
+// before serving; a task whose idempotency key was already used still gets its original answer.
 func (e *Engine) SetIntakeGuard(g IntakeGuard) { e.intakeGuard = g }
+
+// guardRepos is the typed repo_contract_unusable refusal of spec's repos when the guard rejects them, else nil. The
+// work type is the current declaration's: an unknown one is admitSpec's refusal, so it is no need here.
+func (e *Engine) guardRepos(ctx context.Context, spec contract.TaskSpec) (*Refusal, error) {
+	if e.intakeGuard == nil || len(spec.Repos) == 0 {
+		return nil, nil
+	}
+	var needsDev bool
+	err := store.ReadTx(ctx, e.db, func(tx *sql.Tx) error {
+		_, decl, _, found, err := e.writer(tx).currentWorkType(ctx, spec.WorkType)
+		needsDev = found && declNeedsDev(decl.decl)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	repos := make([]contract.Key, 0, len(spec.Repos))
+	for _, r := range spec.Repos {
+		repos = append(repos, r.RepoID)
+	}
+	if why := e.intakeGuard(ctx, repos, needsDev); why != "" {
+		return refuse(contract.ErrorCodeRepoContractUnusable, why), nil
+	}
+	return nil, nil
+}
+
+// declNeedsDev reports whether decl runs a repo's [dev] settings: an rw-main agent stage, a check or an integrate.
+func declNeedsDev(decl contract.WorkType) bool {
+	return declHasRwMainStage(decl) || slices.ContainsFunc(decl.Stages, func(s contract.WorkTypeStage) bool {
+		return s.Check != nil || s.Integrate != nil
+	})
+}
 
 func (e *Engine) createTask(
 	ctx context.Context,
@@ -74,17 +109,11 @@ func (e *Engine) createTask(
 	place func(contract.UUID) error,
 ) (contract.IntakeResponse, error) {
 	var reply contract.IntakeResponse
-	var guarded *Refusal
-	if e.intakeGuard != nil && len(spec.Repos) > 0 {
-		repos := make([]contract.Key, 0, len(spec.Repos))
-		for _, r := range spec.Repos {
-			repos = append(repos, r.RepoID)
-		}
-		if why := e.intakeGuard(ctx, repos); why != "" {
-			guarded = refuse(contract.ErrorCodeSchemaInvalid, why)
-		}
+	guarded, err := e.guardRepos(ctx, spec)
+	if err != nil {
+		return contract.IntakeResponse{}, err
 	}
-	err := e.commit(ctx, func(w *writer) error {
+	err = e.commit(ctx, func(w *writer) error {
 		prior, found, err := w.prior(ctx, actor, spec.IdempotencyKey)
 		if err != nil {
 			return err

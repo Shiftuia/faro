@@ -105,7 +105,7 @@ func Run(
 	if err := jobs.Startup(ctx); err != nil {
 		return err
 	}
-	writer.SetIntakeGuard(repoContractGuard(cfg.Repos, jobs))
+	writer.SetIntakeGuard(repoContractGuard(cfg, jobs))
 	for _, bind := range open {
 		listeners, err := bind(ctx, writer)
 		if err != nil {
@@ -159,16 +159,24 @@ func withRepoGit(cfg contract.Config, deps *worker.Dependencies) {
 	}
 }
 
-// repoContractGuard is intake's read of each task repo's contract at its main branch: an unusable one, a check
-// timeout among its faults, refuses the task naming the repo before any agent work (task 7548).
-func repoContractGuard(repos []contract.ConfigReposElem, jobs *worker.Worker) engine.IntakeGuard {
-	return func(ctx context.Context, ids []contract.Key) string {
+// repoContractGuard is the read of each task repo's contract at its main branch at intake and release: an unusable
+// one, a check timeout among its faults, refuses the task naming the repo before any queue time or agent work (tasks
+// 7548, 18372). A work type that needs [dev] settings also needs them to resolve against the config's images.
+func repoContractGuard(cfg contract.Config, jobs *worker.Worker) engine.IntakeGuard {
+	servesDev := func(declared *contract.RepoContract, id contract.Key) error {
+		return prepare.ServesDev(declared, id, func(toolchain string) bool { _, ok := cfg.Images[toolchain]; return ok })
+	}
+	return func(ctx context.Context, ids []contract.Key, needsDev bool) string {
+		var serves func(*contract.RepoContract, contract.Key) error
+		if needsDev {
+			serves = servesDev
+		}
 		for _, id := range ids {
-			for _, repo := range repos {
+			for _, repo := range cfg.Repos {
 				if repo.ID != id {
 					continue
 				}
-				if why := jobs.RepoContractRefusal(ctx, repo); why != "" {
+				if why := jobs.RepoContractRefusal(ctx, repo, serves); why != "" {
 					return why
 				}
 			}
@@ -193,7 +201,7 @@ func RunAPI(
 	// No run is dispatched here, but intake still reads each task repo's contract, through a worker used for its git alone.
 	guardDeps := worker.Dependencies{Now: now}
 	withRepoGit(cfg, &guardDeps)
-	writer.SetIntakeGuard(repoContractGuard(cfg.Repos, worker.New(guardDeps)))
+	writer.SetIntakeGuard(repoContractGuard(cfg, worker.New(guardDeps)))
 	// The caller already checked startup integrity and registered the build's
 	// reference rows over a writer of its own; see Run.
 	if err := writer.Startup(ctx); err != nil {

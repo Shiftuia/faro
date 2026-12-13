@@ -1608,8 +1608,12 @@ type EnvVar struct {
 // task's missing or unfit result_schema with 422 result_schema_invalid, each
 // detail's path under /result_schema; an input part that disagrees with its
 // manifest entry, or a missing or extra part, is 422 schema_invalid with a detail
-// at /inputs/<i>. GET /v1/tasks/{id}/result refuses a task whose work type takes
-// no client result (intake.client_result) with 409 no_client_result.
+// at /inputs/<i>. Intake and release refuse a task whose repo's contract, read at
+// its main branch, cannot serve its work type (no faro-contract.toml or no [dev]
+// table where the work type needs one, an unknown toolchain, an invalid contract)
+// with 422 repo_contract_unusable, the message naming the repo and what is
+// missing. GET /v1/tasks/{id}/result refuses a task whose work type takes no
+// client result (intake.client_result) with 409 no_client_result.
 type Error struct {
 	// Code corresponds to the JSON schema field "code".
 	Code ErrorCode `json:"code"`
@@ -1636,6 +1640,7 @@ const ErrorCodeNotAllowedActor ErrorCode = "not_allowed_actor"
 const ErrorCodeNotFound ErrorCode = "not_found"
 const ErrorCodeOptionNotAllowed ErrorCode = "option_not_allowed"
 const ErrorCodePaused ErrorCode = "paused"
+const ErrorCodeRepoContractUnusable ErrorCode = "repo_contract_unusable"
 const ErrorCodeRepoCount ErrorCode = "repo_count"
 const ErrorCodeResultSchemaInvalid ErrorCode = "result_schema_invalid"
 const ErrorCodeRoleIncompatible ErrorCode = "role_incompatible"
