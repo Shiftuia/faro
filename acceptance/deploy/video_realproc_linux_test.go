@@ -16,9 +16,10 @@ import (
 // The deployer's build of the video toolchain on the host: the agent image, then the video row FROM it by digest
 // with --pull=never. Inside a check container with no network, a 64 MiB /dev/shm and a host directory mounted
 // read-only at /opt/video-models with ENGINE_MODELS_DIR set, the image runs each pinned tool at its pinned
-// version, both browsers are where the image's ENV names them before anything seeds HOME (the HyperFrames
-// chrome-headless-shell executable, Playwright's revision complete), HOME itself not yet made, with-video-home
-// seeds HOME on /scratch with the pinned FFmpeg, and the mount refuses a write.
+// version and automation's shell tools (jq, rsync, zstd, sqlite3, mke2fs) from PATH, both browsers are where the
+// image's ENV names them before anything seeds HOME (the HyperFrames chrome-headless-shell executable, Playwright's
+// revision complete), HOME itself not yet made, with-video-home seeds HOME on /scratch with the pinned FFmpeg, and
+// the mount refuses a write.
 func TestDeployerBuildsTheVideoToolchain(t *testing.T) {
 	root := shipped.Root(t)
 	rows := manifest(t)
@@ -50,6 +51,7 @@ func TestDeployerBuildsTheVideoToolchain(t *testing.T) {
 		`psql --version | grep -F " ` + pins["PG_MAJOR"] + `."`,
 		`ffmpeg -version | head -n 1 | grep -F "9.0.1"`,
 		"command -v whisper-cli ffprobe python3 bash make git",
+		"jq --version && rsync --version && zstd --version && sqlite3 --version && mke2fs -V",
 		`python3 -c 'import sys; assert sys.version_info[:2] == (3, 13)'`,
 		`test ! -e "$HOME"`,
 		`test "$` + browsers.hfVar + `" = "` + browsers.hfValue + `"`,

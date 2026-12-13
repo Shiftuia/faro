@@ -75,6 +75,8 @@ Landed 2026-12-08: found items become backlog tasks, `dev.repo` v5 and `dev.repo
 
 Landed 2026-12-08: the video toolchain image and per-image read-only host mounts (task 4160; onboards video-studio's check): an `[images.<key>]` row's `mounts`, `shm_mib` and `scratch = "disk"` reach every dev container on it; `images/toolchain-video` builds from the agent image. Kill metric: video-studio's check passes on the host in under 45 min on three tasks in a row; checkpoint 2026-12-22. Deploy role (automation Ansible) still owes the `[images.video]` row, the `[capacity.check]` class (4 cpu, 8192 MiB), the models dir and the doccheck module cache; not yet run on the host (see Not verified).
 
+Landed 2026-12-13: the video toolchain image adds jq, rsync, zstd, sqlite3 and e2fsprogs (mke2fs, with `/usr/sbin` on PATH) for automation's suite (task 19345); not yet rebuilt on the host.
+
 **Keep** (architecture review 2026-12-02): single-writer pure core, the 3-method broker port behind a Journal, the
 opaque deliverer registry with startup validation, sha-pinned runtime declarations, schema-annotation tables, the DDL
 enum marker test, fail-closed lookups.

@@ -125,3 +125,34 @@ func TestVideoToolchainImagePinsItsDownloads(t *testing.T) {
 func isFullCommit(s string) bool {
 	return len(s) == 40 && !strings.ContainsFunc(s, func(r rune) bool { return (r < '0' || r > '9') && (r < 'a' || r > 'f') })
 }
+
+// automationShellTools are the commands automation's test suite runs without a skip guard, each with the Debian
+// package that ships it.
+var automationShellTools = []struct{ command, pkg string }{
+	{"jq", "jq"}, {"rsync", "rsync"}, {"zstd", "zstd"}, {"sqlite3", "sqlite3"}, {"mke2fs", "e2fsprogs"},
+}
+
+// The video toolchain image carries the shell tools automation's suite calls (jq, rsync, zstd, sqlite3 and mke2fs)
+// from Debian's own apt, pinned by the distro as its other packages are, never a download of their own
+// (TestVideoToolchainImagePinsItsDownloads covers every download); its PATH holds the sbin directory Debian's
+// e2fsprogs installs mke2fs into, so a check finds mke2fs by name.
+func TestVideoToolchainImageInstallsAutomationsShellTools(t *testing.T) {
+	row, recipe := videoImage(t)
+	image := parseContainerfile(recipe)
+	// Only the final stage's packages reach the image: a builder stage's apt (whisper's) ships nothing but what it copies.
+	final := recipe[strings.LastIndex(recipe, "\nFROM ")+1:]
+	installed := map[string]bool{}
+	for _, p := range parseContainerfile(final).aptPackages {
+		name, _, _ := strings.Cut(p, "=")
+		installed[name] = true
+	}
+	for _, tool := range automationShellTools {
+		if !installed[tool.pkg] {
+			t.Errorf("images/%s/Containerfile's final stage does not apt install %s (for %s)", row.Dir, tool.pkg, tool.command)
+		}
+	}
+	path := envAssignments(recipe, image.args)["PATH"]
+	if !slices.ContainsFunc(strings.Split(path, ":"), func(dir string) bool { return dir == "/usr/sbin" || dir == "/sbin" }) {
+		t.Errorf("the video image's PATH %q holds neither /usr/sbin nor /sbin, where e2fsprogs installs mke2fs", path)
+	}
+}
