@@ -219,6 +219,57 @@ func (q *Queries) EndedJobRuns(ctx context.Context) ([]string, error) {
 	return items, nil
 }
 
+const endedRwMainWorkspaces = `-- name: EndedRwMainWorkspaces :many
+SELECT s.id AS id,
+  CAST(COALESCE(s.workspace_path, json_extract(o.payload_json, '$.job.paths.workspace'), '') AS TEXT) AS workspace,
+  s.temp_dir AS temp_dir,
+  CAST(COALESCE(json_extract(o.payload_json, '$.job.paths.temp_root'), '') AS TEXT) AS temp_root
+FROM stage_runs s JOIN outbox o ON o.stage_run_id = s.id AND o.kind = 'start_job'
+WHERE s.state IN ('succeeded', 'failed', 'stopped') -- enum: local
+  AND s.release_failed IS NULL
+  AND json_extract(o.payload_json, '$.job.workspace_kind') = 'rw-main'
+ORDER BY s.created_seq
+`
+
+type EndedRwMainWorkspacesRow struct {
+	ID        string
+	Workspace string
+	TempDir   sql.NullString
+	TempRoot  string
+}
+
+// Ended runs whose start_job asked for a read-write main workspace and whose release has not failed for good, with the
+// paths a release removes: the run's own recorded workspace and temp dir (a run that ended before it started
+// recorded none, so its workspace is the one its start_job assigned). Only these fields are read from the stored
+// document: it is frozen evidence of the version that wrote it, never validated again. A path it lacks is empty.
+func (q *Queries) EndedRwMainWorkspaces(ctx context.Context) ([]EndedRwMainWorkspacesRow, error) {
+	rows, err := q.db.QueryContext(ctx, endedRwMainWorkspaces)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []EndedRwMainWorkspacesRow{}
+	for rows.Next() {
+		var i EndedRwMainWorkspacesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Workspace,
+			&i.TempDir,
+			&i.TempRoot,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const eventCountUpTo = `-- name: EventCountUpTo :one
 SELECT count(*) FROM events WHERE seq <= ?1
 `
@@ -936,6 +987,22 @@ func (q *Queries) SetBrokerPending(ctx context.Context, arg SetBrokerPendingPara
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const setReleaseFailed = `-- name: SetReleaseFailed :exec
+UPDATE stage_runs SET release_failed = ?1
+WHERE id = ?2 AND release_failed IS NULL
+`
+
+type SetReleaseFailedParams struct {
+	Error sql.NullString
+	ID    string
+}
+
+// The run's release failed for good: it is not offered again, and its directories are left to GC.
+func (q *Queries) SetReleaseFailed(ctx context.Context, arg SetReleaseFailedParams) error {
+	_, err := q.db.ExecContext(ctx, setReleaseFailed, arg.Error, arg.ID)
+	return err
 }
 
 const setStageRunProcess = `-- name: SetStageRunProcess :execrows

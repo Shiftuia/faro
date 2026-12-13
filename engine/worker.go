@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"strings"
 
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/store"
@@ -23,6 +24,48 @@ func (e *Engine) EndedRuns(ctx context.Context) ([]contract.UUID, error) {
 		return nil, fmt.Errorf("engine: ended runs: %w", err)
 	}
 	return out, nil
+}
+
+// EndedRwMainWorkspaces are the ended runs that held an rw-main workspace, oldest first, each with the paths a
+// release removes, read without decoding their jobs or their tasks.
+func (e *Engine) EndedRwMainWorkspaces(ctx context.Context) ([]contract.EndedWorkspace, error) {
+	var out []contract.EndedWorkspace
+	err := store.ReadTx(ctx, e.db, func(tx *sql.Tx) error {
+		rows, err := store.New(tx).EndedRwMainWorkspaces(ctx)
+		for _, r := range rows {
+			ended := contract.EndedWorkspace{
+				RunID:     contract.UUID(r.ID),
+				Workspace: contract.AbsPath(r.Workspace),
+				TempRoot:  contract.AbsPath(r.TempRoot),
+			}
+			if r.TempDir.Valid {
+				dir := contract.AbsPath(r.TempDir.String)
+				ended.TempDir = &dir
+			}
+			out = append(out, ended)
+		}
+		return err
+	})
+	if err != nil {
+		return nil, fmt.Errorf("engine: ended rw-main workspaces: %w", err)
+	}
+	return out, nil
+}
+
+// FailWorkspaceRelease records that releasing the run's workspace failed for good, so
+// EndedRwMainWorkspaces no longer offers it and its directories are left to GC. A failure text over
+// the column's bound is cut.
+func (e *Engine) FailWorkspaceRelease(ctx context.Context, run contract.UUID, failure string) error {
+	const bound = 1000
+	if len(failure) > bound {
+		failure = strings.ToValidUTF8(failure[:bound], "")
+	}
+	if failure == "" {
+		failure = "release failed"
+	}
+	return e.writeTx(ctx, func(db store.DBTX) error {
+		return store.New(db).SetReleaseFailed(ctx, string(run), failure)
+	})
 }
 
 // OpenGateOn reports an open gate on the run: its owner may still inspect the run's workspace.

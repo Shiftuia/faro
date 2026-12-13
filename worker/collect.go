@@ -253,8 +253,11 @@ func (h *handling) reportEnd(
 	}
 	// Nothing reads the workspace once the end is committed. A run that cannot be released is
 	// left to ReleaseWorkspaces and GC, never failed for it.
-	if _, err := h.w.releaseWorkspace(ctx, job, now.record); err != nil {
-		h.warn(ctx, "worker_workspace_release_failed", err)
+	if job.Dev != nil {
+		h.w.releaseWorkspace(ctx, contract.EndedWorkspace{
+			RunID: job.StageRunID, Workspace: job.Paths.Workspace,
+			TempDir: now.record.TempDir, TempRoot: job.Paths.TempRoot,
+		})
 	}
 	return true, h.w.writeManifest(ctx, job)
 }

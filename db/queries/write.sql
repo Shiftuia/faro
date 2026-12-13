@@ -284,6 +284,26 @@ SELECT s.id FROM stage_runs s JOIN outbox o ON o.stage_run_id = s.id AND o.kind 
 WHERE s.state IN ('succeeded', 'failed', 'stopped') -- enum: local
 ORDER BY s.created_seq;
 
+-- name: EndedRwMainWorkspaces :many
+-- Ended runs whose start_job asked for a read-write main workspace and whose release has not failed for good, with the
+-- paths a release removes: the run's own recorded workspace and temp dir (a run that ended before it started
+-- recorded none, so its workspace is the one its start_job assigned). Only these fields are read from the stored
+-- document: it is frozen evidence of the version that wrote it, never validated again. A path it lacks is empty.
+SELECT s.id AS id,
+  CAST(COALESCE(s.workspace_path, json_extract(o.payload_json, '$.job.paths.workspace'), '') AS TEXT) AS workspace,
+  s.temp_dir AS temp_dir,
+  CAST(COALESCE(json_extract(o.payload_json, '$.job.paths.temp_root'), '') AS TEXT) AS temp_root
+FROM stage_runs s JOIN outbox o ON o.stage_run_id = s.id AND o.kind = 'start_job'
+WHERE s.state IN ('succeeded', 'failed', 'stopped') -- enum: local
+  AND s.release_failed IS NULL
+  AND json_extract(o.payload_json, '$.job.workspace_kind') = 'rw-main'
+ORDER BY s.created_seq;
+
+-- name: SetReleaseFailed :exec
+-- The run's release failed for good: it is not offered again, and its directories are left to GC.
+UPDATE stage_runs SET release_failed = sqlc.arg(error)
+WHERE id = sqlc.arg(id) AND release_failed IS NULL;
+
 -- name: ObservedBrokerRefs :many
 -- This run's capacity observations that were not rejected, oldest first, each with its (generation, version) and
 -- reference. One that is not newer than every one before it was ignored.

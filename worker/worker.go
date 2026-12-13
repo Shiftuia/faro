@@ -332,8 +332,10 @@ type Worker struct {
 
 	mu     sync.Mutex
 	fences map[contract.UUID]*fence
-	// settled are the ended runs ReleaseWorkspaces has settled, so a later pass reads none of them again.
-	settled map[contract.UUID]bool
+	// releasing serializes workspace releases (the run-end handler and the timer meet on one run) and
+	// guards released, the runs this worker has released, so a later pass reads none of them again.
+	releasing sync.Mutex
+	released  map[contract.UUID]bool
 }
 
 // New returns a worker over its ports. A nil deps.CloneLocks, a caller that shares no registry
@@ -343,7 +345,7 @@ func New(deps Dependencies) *Worker {
 	if deps.CloneLocks == nil {
 		deps.CloneLocks = gitx.NewCloneLocks()
 	}
-	return &Worker{deps: deps, fences: map[contract.UUID]*fence{}, settled: map[contract.UUID]bool{}}
+	return &Worker{deps: deps, fences: map[contract.UUID]*fence{}, released: map[contract.UUID]bool{}}
 }
 
 // Handle carries one claimed attempt of a start_job or stop_job until its run is

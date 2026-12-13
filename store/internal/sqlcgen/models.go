@@ -240,6 +240,7 @@ type StageRun struct {
 	LimitWindowsJson      sql.NullString
 	OutputJson            sql.NullString
 	FailureDetail         sql.NullString
+	ReleaseFailed         sql.NullString
 }
 
 type Switch struct {

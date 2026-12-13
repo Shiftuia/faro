@@ -262,6 +262,17 @@ func (q *Queries) EndedJobRuns(ctx context.Context) ([]string, error) {
 	return q.gen.EndedJobRuns(ctx)
 }
 
+// EndedRwMainWorkspaces returns the ended runs whose start_job asked for an rw-main workspace, with the paths a
+// release removes.
+func (q *Queries) EndedRwMainWorkspaces(ctx context.Context) ([]sqlcgen.EndedRwMainWorkspacesRow, error) {
+	return q.gen.EndedRwMainWorkspaces(ctx)
+}
+
+// SetReleaseFailed marks a run whose workspace release failed for good, so no pass offers it again.
+func (q *Queries) SetReleaseFailed(ctx context.Context, id, failure string) error {
+	return q.gen.SetReleaseFailed(ctx, sqlcgen.SetReleaseFailedParams{Error: sql.NullString{String: failure, Valid: true}, ID: id})
+}
+
 // HasOpenGateOnRun reports an open gate on the run.
 func (q *Queries) HasOpenGateOnRun(ctx context.Context, run string) (bool, error) {
 	return q.gen.HasOpenGateOnRun(ctx, sql.NullString{String: run, Valid: true})

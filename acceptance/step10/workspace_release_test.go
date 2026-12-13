@@ -8,6 +8,7 @@ package step10_test
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -58,6 +59,11 @@ type releaseOutcome struct {
 	final map[contract.UUID]left
 	// dirs are each run's workspace and temp dir as recorded.
 	dirs map[contract.UUID][2]string
+	// db and writer are the flow's database and engine; restart is a new worker over the same ports, as after a
+	// daemon restart, which has settled nothing yet.
+	db      *sql.DB
+	writer  *engine.Engine
+	restart func() *worker.Worker
 }
 
 func runReleaseFlow(t *testing.T, f runFixture, flow releaseFlow) releaseOutcome {
@@ -75,7 +81,7 @@ func runReleaseFlow(t *testing.T, f runFixture, flow releaseFlow) releaseOutcome
 	reply := submitDeclared(t, writer, flow.declaration, flow.repo.ID, nil)
 
 	out := releaseOutcome{jobs: map[contract.UUID]contract.Job{}, ended: map[contract.UUID]left{},
-		dirs: map[contract.UUID][2]string{}}
+		dirs: map[contract.UUID][2]string{}, db: db, writer: writer}
 	units := &quietUnit{}
 	deps := worker.Dependencies{
 		State: writer, Systemd: units, Launcher: local.(broker.Launcher), Process: forbiddenHostProcess{},
@@ -85,6 +91,7 @@ func runReleaseFlow(t *testing.T, f runFixture, flow releaseFlow) releaseOutcome
 		SensitivePaths: sensitive,
 	}
 	w := containerWorker(f.settings, deps)
+	out.restart = func() *worker.Worker { return containerWorker(f.settings, deps) }
 	agentRuns := 0
 	units.start = func(ctx context.Context, spec worker.UnitSpec) {
 		var job contract.Job
@@ -320,6 +327,114 @@ func TestHarvestedRunLeavesAWorkspaceItNoLongerOwns(t *testing.T) {
 				t.Errorf("%s: workspace kept %v and temp dir kept %v, want the workspace another run owns kept and the temp dir removed",
 					when, got.workspace, got.temp)
 			}
+		}
+	})
+}
+
+// releasedRunLeftBehind runs one dev task to its succeeded end, whose directories go with it, then puts back both of
+// the run's recorded directories, owned by the run and holding a file, as an earlier release that never completed
+// left them. It returns the flow and the run.
+func releasedRunLeftBehind(t *testing.T) (releaseOutcome, contract.UUID) {
+	t.Helper()
+	repo := devFixtureRepo(t)
+	gitPath := lookGit(t)
+	f := preparedRun(t)
+	withGit(t, f, gitPath)
+	out := runReleaseFlow(t, f, releaseFlow{declaration: devDeclaration(t), repo: repo})
+	succeededOnce(t, out.detail)
+	run := out.detail.StageRuns[0].ID
+	requireGone(t, "right after the end", run, out.final[run])
+	for _, dir := range out.dirs[run] {
+		must(t, os.MkdirAll(dir, 0o700))
+		must(t, os.WriteFile(filepath.Join(dir, ".faro-owner"), []byte(run), 0o600))
+		must(t, os.WriteFile(filepath.Join(dir, "left.txt"), []byte("left behind\n"), 0o600))
+	}
+	requireKept(t, "once put back", run, out.leftOf(t, run))
+	return out, run
+}
+
+// since is what was logged past from.
+func since(w *warnings, from int) string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.out.String()[from:]
+}
+
+// releaseFailures counts the worker_workspace_release_failed records naming run in what was logged past from.
+func releaseFailures(w *warnings, from int, run contract.UUID) int {
+	n := 0
+	for _, line := range strings.Split(since(w, from), "\n") {
+		if strings.Contains(line, "worker_workspace_release_failed") && strings.Contains(line, string(run)) {
+			n++
+		}
+	}
+	return n
+}
+
+func logged(w *warnings) int {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.out.Len()
+}
+
+// An ended run's stored start job is frozen evidence of the version that wrote it, not a command to validate again:
+// here it predates a field today's job schema requires. Releasing the run reads only the run's own recorded workspace
+// and temp dir, so a restarted worker removes both and logs no release failure on this pass or any later one.
+func TestReleaseOfARunWhoseStoredJobPredatesARequiredFieldRemovesItsDirectories(t *testing.T) {
+	warned := captureWarnings(t)
+	withAdapter(t, func(t *testing.T) {
+		ctx := withTimeout(t)
+		out, run := releasedRunLeftBehind(t)
+		res, err := out.db.ExecContext(ctx, `UPDATE outbox SET payload_json = json_remove(payload_json, '$.job.spec.deliver')
+			WHERE stage_run_id = ? AND kind = 'start_job'`, string(run))
+		must(t, err)
+		if n, err := res.RowsAffected(); err != nil || n != 1 {
+			t.Fatalf("rewrote %d stored start jobs (%v), want the run's one", n, err)
+		}
+		if _, err := out.writer.BrokerRun(ctx, run); err == nil {
+			t.Fatal("the rewritten stored job still validates against today's schema: the test needs one that predates a required field")
+		}
+		from := logged(warned)
+		w := out.restart()
+		for pass := range 3 {
+			if err := w.ReleaseWorkspaces(ctx); err != nil {
+				t.Fatalf("release pass %d: %v", pass+1, err)
+			}
+		}
+		requireGone(t, "after a restarted worker's releases", run, out.leftOf(t, run))
+		if n := releaseFailures(warned, from, run); n != 0 {
+			t.Errorf("%d worker_workspace_release_failed records name the run, want none:\n%s", n, since(warned, from))
+		}
+	})
+}
+
+// A run whose directories truly cannot be removed, here a workspace whose owner file cannot be read, is logged once
+// and settled: later passes of the same worker, as its timer fires every minute, neither retry it nor log it again.
+// The directory it could not judge stays for GC.
+func TestARunThatCannotBeReleasedIsLoggedOnceAndNotRetried(t *testing.T) {
+	warned := captureWarnings(t)
+	withAdapter(t, func(t *testing.T) {
+		if os.Geteuid() == 0 {
+			t.Skip("root reads an owner file whatever its mode")
+		}
+		ctx := withTimeout(t)
+		out, run := releasedRunLeftBehind(t)
+		owner := filepath.Join(out.dirs[run][0], ".faro-owner")
+		must(t, os.Chmod(owner, 0))
+		t.Cleanup(func() { _ = os.Chmod(owner, 0o600) })
+		from := logged(warned)
+		w := out.restart()
+		for pass := range 3 {
+			if err := w.ReleaseWorkspaces(ctx); err != nil {
+				t.Fatalf("release pass %d: %v", pass+1, err)
+			}
+		}
+		if n := releaseFailures(warned, from, run); n != 1 {
+			t.Errorf("%d worker_workspace_release_failed records name the run over three passes, want exactly one:\n%s",
+				n, since(warned, from))
+		}
+		if !present(t, out.dirs[run][0]) {
+			t.Error("the workspace whose owner could not be read was removed, want it left for GC")
 		}
 	})
 }
