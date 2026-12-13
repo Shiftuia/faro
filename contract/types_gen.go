@@ -1165,12 +1165,20 @@ type Context struct {
 	// source check: the failed check result's log_tail, as stored.
 	LogTail *string `json:"log_tail,omitzero"`
 
+	// source protected_edit: the gate run's output's protected_patch, as recorded;
+	// the question names its paths, sha256 and ref and shows as much of its diff as
+	// fits.
+	ProtectedPatch *ProtectedPatch `json:"protected_patch,omitzero"`
+
 	// source retry_ladder, class secret_in_output: the first 50 findings of the
 	// failed run's end, in its order; absent when it names none.
 	SecretFindings []SecretFinding `json:"secret_findings,omitzero"`
 
 	// edge_bound: a bounded edge's outcome passed its max_traversals and its
 	// exhausted target is this failure gate, on the run that produced the outcome.
+	// protected_edit: a succeeded run's output proposed a protected patch; the
+	// failure gate opens on that run instead of its outcome's edge and offers approve
+	// and cancel alone.
 	Source ContextSource `json:"source"`
 
 	// StageRunID corresponds to the JSON schema field "stage_run_id".
@@ -1183,6 +1191,7 @@ const ContextSourceAgentBlocked ContextSource = "agent_blocked"
 const ContextSourceCheck ContextSource = "check"
 const ContextSourceDeliver ContextSource = "deliver"
 const ContextSourceEdgeBound ContextSource = "edge_bound"
+const ContextSourceProtectedEdit ContextSource = "protected_edit"
 const ContextSourceRetryLadder ContextSource = "retry_ladder"
 
 // Inputs only; core computes no place. The Deliverer named by target resolves
@@ -2307,6 +2316,7 @@ type GateEffect string
 
 const GateEffectCancel GateEffect = "cancel"
 const GateEffectEdgeResume GateEffect = "edge_resume"
+const GateEffectPatchResume GateEffect = "patch_resume"
 const GateEffectRebaseResume GateEffect = "rebase_resume"
 const GateEffectResume GateEffect = "resume"
 
@@ -3393,6 +3403,7 @@ type Option struct {
 
 type OptionsFailure string
 
+const OptionsFailureApprove OptionsFailure = "approve"
 const OptionsFailureCancel OptionsFailure = "cancel"
 const OptionsFailureExtendBudget OptionsFailure = "extend_budget"
 const OptionsFailureOneMoreTraversal OptionsFailure = "one_more_traversal"
@@ -3556,6 +3567,41 @@ type ProtectedOutput struct {
 
 	// Stage corresponds to the JSON schema field "stage".
 	Stage Key `json:"stage"`
+}
+
+// The protected edits of one rw-main run, kept out of its output and proposed as
+// one patch on top of it; nothing protected lands until a protected_edit gate's
+// approve names this exact patch.
+type ProtectedPatch struct {
+	// runs/<run hex>/protected.patch: the file under the run root holding exactly the
+	// patch's bytes, so its sha256 and bytes are this patch's; the owner reads it
+	// whole when diff is cut. Absent when the run kept none.
+	Artifact *RelPath `json:"artifact,omitzero"`
+
+	// The patch's length in bytes.
+	Bytes int `json:"bytes"`
+
+	// A commit whose only parent is the output's commit and whose tree is that
+	// commit's with the run's changes to protected paths (from the run's start)
+	// applied: the patch as its own commit, in the repo's clone.
+	Commit GitSHA `json:"commit"`
+
+	// The patch as text for display: the whole patch when it fits, else its first
+	// 16384 characters, sanitised as faro/result.check.v1's log_tail (every invalid
+	// UTF-8 sequence and control character but tab and newline become U+FFFD).
+	Diff string `json:"diff"`
+
+	// The protected paths the patch changes, in git's order.
+	Paths []RelPath `json:"paths"`
+
+	// refs/faro/protected/<run id, 32 hex>: the clone's ref holding commit, created
+	// only, pruned with the task's out refs once the task closed.
+	Ref string `json:"ref"`
+
+	// Of the patch's bytes: what `git diff --binary --no-renames --no-color
+	// --no-ext-diff --no-textconv <output commit> <commit>` prints with no git
+	// configuration. The owner's approval names this patch.
+	SHA256 SHA256 `json:"sha256"`
 }
 
 type Question struct {
@@ -4135,13 +4181,21 @@ const StageOutcomeRejected StageOutcome = "rejected"
 const StageOutcomeSkipped StageOutcome = "skipped"
 
 // What an rw-main run recorded; a later run of a stage listing it in input_from
-// starts from commit.
+// starts from commit, or from protected_patch.commit once a protected_edit gate on
+// the run was approved.
 type StageOutput struct {
 	// The commit the run's checkout started at.
 	Base GitSHA `json:"base"`
 
 	// The commit Faro built from the run's tree, in the repo's clone.
 	Commit GitSHA `json:"commit"`
+
+	// Present when the run changed a path the repo contract protects and its outcome
+	// returns no protected test edit: commit then holds the run's tree with every
+	// such path as the run's start had it (an empty commit on base when nothing else
+	// changed), and the protected edits wait, as this patch, for a protected_edit
+	// gate's approval. Absent otherwise.
+	ProtectedPatch *ProtectedPatch `json:"protected_patch,omitzero"`
 
 	// The clone's ref holding commit.
 	Ref string `json:"ref"`

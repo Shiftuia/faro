@@ -28,6 +28,11 @@
       "then": {"properties": {"options": {"items": {"properties": {"id": {"$ref": "#/$defs/options_failure"}}}}, "default_option": {"const": "cancel"}}}
     },
     {
+      "if": {"properties": {"options": {"contains": {"properties": {"id": {"const": "approve"}}, "required": ["id"]}}}, "required": ["options"]},
+      "then": {"properties": {"context": {"properties": {"source": {"const": "protected_edit"}}, "required": ["source"]}, "options": {"items": {"if": {"properties": {"id": {"const": "approve"}}, "required": ["id"]}, "then": {"properties": {"effect": {"const": "patch_resume"}}}}}}},
+      "description": "approve exists only as a protected_edit gate's approval of the exact patch."
+    },
+    {
       "if": {"properties": {"deadline": {"type": "string"}}, "required": ["deadline"]},
       "then": {"properties": {"default_option": {"$ref": "common.v1.json#/$defs/auto_default_option"}}},
       "description": "Q3: only a stopping default applies by itself."
@@ -76,17 +81,18 @@
       "additionalProperties": false,
       "required": ["source"],
       "properties": {
-        "source": {"enum": ["agent_blocked", "retry_ladder", "deliver", "check", "edge_bound"], "description": "edge_bound: a bounded edge's outcome passed its max_traversals and its exhausted target is this failure gate, on the run that produced the outcome."},
+        "source": {"enum": ["agent_blocked", "retry_ladder", "deliver", "check", "edge_bound", "protected_edit"], "description": "edge_bound: a bounded edge's outcome passed its max_traversals and its exhausted target is this failure gate, on the run that produced the outcome. protected_edit: a succeeded run's output proposed a protected patch; the failure gate opens on that run instead of its outcome's edge and offers approve and cancel alone."},
         "failure_class": {"$ref": "common.v1.json#/$defs/failure_class"},
         "failure_signature": {"$ref": "common.v1.json#/$defs/sha256"},
         "stage_run_id": {"$ref": "common.v1.json#/$defs/uuid"},
         "delivery_rejection": {"$ref": "common.v1.json#/$defs/key", "description": "The rejection key a Deliverer declared and reported (delivery.v2 rejection); core keeps no list of them."},
         "log_tail": {"type": "string", "maxLength": 16384, "description": "source check: the failed check result's log_tail, as stored."},
-        "secret_findings": {"type": "array", "items": {"$ref": "common.v1.json#/$defs/secret_finding"}, "minItems": 1, "maxItems": 50, "description": "source retry_ladder, class secret_in_output: the first 50 findings of the failed run's end, in its order; absent when it names none."}
+        "secret_findings": {"type": "array", "items": {"$ref": "common.v1.json#/$defs/secret_finding"}, "minItems": 1, "maxItems": 50, "description": "source retry_ladder, class secret_in_output: the first 50 findings of the failed run's end, in its order; absent when it names none."},
+        "protected_patch": {"$ref": "common.v1.json#/$defs/protected_patch", "description": "source protected_edit: the gate run's output's protected_patch, as recorded; the question names its paths, sha256 and ref and shows as much of its diff as fits."}
       },
       "description": "Typed facts that opened the gate; the question is display only."
     },
-    "options_failure": {"enum": ["cancel", "retry", "extend_budget", "rebase_retry", "one_more_traversal"]}
+    "options_failure": {"enum": ["cancel", "retry", "extend_budget", "rebase_retry", "one_more_traversal", "approve"]}
   },
   "x-faro-gate-kinds": {
     "decision": {
@@ -109,7 +115,8 @@
         "retry": {"effect": "resume", "label": "Retry"},
         "extend_budget": {"effect": "resume", "label": "Extend budget", "requires": ["extend_budget_s"]},
         "rebase_retry": {"effect": "rebase_resume", "label": "Rebase on main and retry", "note": "offered only on a gate whose run is a check stage's: the check runs again on the task's change put on top of the main branch's current head, never on the recorded tree"},
-        "one_more_traversal": {"effect": "edge_resume", "label": "Allow one more traversal", "note": "offered only on a gate whose context source is edge_bound: the task takes the exhausted edge once more, queued at its target stage, and the edge's next outcome past the bound opens its gate again"}
+        "one_more_traversal": {"effect": "edge_resume", "label": "Allow one more traversal", "note": "offered only on a gate whose context source is edge_bound: the task takes the exhausted edge once more, queued at its target stage, and the edge's next outcome past the bound opens its gate again"},
+        "approve": {"effect": "patch_resume", "label": "Approve the exact patch", "note": "offered only on a gate whose context source is protected_edit, which offers this and cancel alone: the run's output continues from the patch's commit, the patch applied as its own commit, and the task takes the edge of the run's outcome; the answer (actor, gate id) and the context's sha256 record the approval"}
       }
     }
   }
