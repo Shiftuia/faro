@@ -86,6 +86,11 @@ func applyEnded(s State, in Input, inTS time.Time, p contract.EventPayloadStageR
 			ev := cancelTask(&s, in, contract.StateCauseCancelled, nil, ids)
 			return Output{State: s, Derived: []Derived{ev}, CloseRun: closeRun}, nil
 		}
+		if IsProbe(s.Task.Record.Spec) {
+			// Whatever it answered, a probe has done its work: the stream's usage is on the account already.
+			ev := cancelTask(&s, in, contract.StateCauseCancelled, nil, ids)
+			return Output{State: s, Derived: []Derived{ev}, CloseRun: closeRun}, nil
+		}
 		return followSuccessEdge(s, in, inTS, r.Record, *p.Result, env, ids, closeRun)
 
 	case contract.TerminalStageRunStateFailed:
@@ -915,6 +920,11 @@ func applyRetryLadder(
 	closeRun *CloseRun,
 ) (Output, error) {
 	cur := s.Runs[rIdx].Record
+	// A probe is one attempt: a second one would only spend the account's quota, and the next window retries it.
+	if IsProbe(s.Task.Record.Spec) {
+		ev := cancelTask(&s, in, contract.StateCauseCancelled, nil, ids)
+		return Output{State: s, Derived: []Derived{ev}, CloseRun: closeRun}, nil
+	}
 	// A task spec that lists the class in gate_on_failure keeps the owner's say, as a declaration without the end does.
 	if env.Graph.EndsOnFailure(class) && !slices.Contains(s.Task.Record.Spec.GateOnFailure, class) {
 		ev := endTask(&s, in, graph.FailedOutcome, nil, ids)

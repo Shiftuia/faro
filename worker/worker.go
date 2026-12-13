@@ -226,6 +226,24 @@ type Runner interface {
 	NamesOwnSessions() bool
 }
 
+// UsageReporter is implemented by a Runner whose CLI reports an account's usage windows in every run's stream, so a
+// minimal run on the account learns its limits (quota.probe_after_h). A Runner without it is never probed: its CLI
+// only names a window when it rejects one.
+type UsageReporter interface {
+	ReportsUsage() bool
+}
+
+// UsageReportingCLIs are the CLIs of runners whose stream reports usage.
+func UsageReportingCLIs(runners map[contract.CLI]Runner) []contract.CLI {
+	var out []contract.CLI
+	for cli, r := range runners {
+		if u, ok := r.(UsageReporter); ok && u.ReportsUsage() {
+			out = append(out, cli)
+		}
+	}
+	return out
+}
+
 // Turn is one CLI process a Runner has planned, framed by whatever host its
 // invocation runs on.
 type Turn interface {

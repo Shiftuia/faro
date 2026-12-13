@@ -742,6 +742,9 @@ type Config struct {
 	// Owner corresponds to the JSON schema field "owner".
 	Owner *ConfigOwner `json:"owner,omitzero"`
 
+	// Quota corresponds to the JSON schema field "quota".
+	Quota ConfigQuota `json:"quota,omitzero"`
+
 	// The only source of repo_id → path.
 	Repos []ConfigReposElem `json:"repos"`
 
@@ -1039,6 +1042,14 @@ const ConfigObservabilityLogLevelWarn ConfigObservabilityLogLevel = "warn"
 type ConfigOwner struct {
 	// Human actor for a Unix socket peer with the daemon's own UID.
 	Actor ActorName `json:"actor"`
+}
+
+type ConfigQuota struct {
+	// Hours an enabled account whose CLI reports usage in its stream may go without
+	// a usage observation before Faro runs one minimal probe run on it to learn its
+	// limits; at most one probe per account per this span, a failed one retried
+	// only at the next span.
+	ProbeAfterH int `json:"probe_after_h"`
 }
 
 type ConfigReposElem struct {

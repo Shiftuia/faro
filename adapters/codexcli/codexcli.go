@@ -36,3 +36,6 @@ func New() *Runner { return &Runner{} }
 // NamesOwnSessions reports that the CLI names each thread itself: a fresh turn takes no session id
 // from its caller.
 func (*Runner) NamesOwnSessions() bool { return true }
+
+// ReportsUsage is true: its stream names the account's usage windows on every run.
+func (*Runner) ReportsUsage() bool { return true }

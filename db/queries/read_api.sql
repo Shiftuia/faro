@@ -3,7 +3,7 @@
 
 -- name: ListTasks :many
 -- One keyset page, newest first. Every filter is optional and they are ANDed; archived tasks stay out unless
--- include_archived is 1. seqs, when given (a JSON array), narrows the page to the tasks a Go-side text match kept.
+-- include_archived is 1; a quota probe (a label under faro:probe:) is no task anyone lists. seqs, when given (a JSON array), narrows the page to the tasks a Go-side text match kept.
 SELECT t.id, t.seq, t.title, w.name AS work_type, t.work_type_sha256, t.state, t.priority_class, t.tier,
        t.primary_repo, t.current_stage, t.outcome_code, t.created_at, t.updated_at, t.closed_at, t.archived_at,
        coalesce(json_extract(t.outcome_json, '$.delivery_ref'), '') AS delivery_ref,
@@ -19,6 +19,7 @@ WHERE (t.state = sqlc.narg(state) OR sqlc.narg(state) IS NULL)
   AND (CAST(sqlc.arg(include_archived) AS INTEGER) = 1 OR t.archived_at IS NULL)
   AND (t.seq < sqlc.narg(before_seq) OR sqlc.narg(before_seq) IS NULL)
   AND (CAST(sqlc.narg(seqs) AS TEXT) IS NULL OR t.seq IN (SELECT value FROM json_each(CAST(sqlc.narg(seqs) AS TEXT))))
+  AND NOT EXISTS (SELECT 1 FROM task_labels p WHERE p.task_id = t.id AND p.label GLOB 'faro:probe:*')
 ORDER BY t.seq DESC
 LIMIT sqlc.arg(max_rows);
 
@@ -33,6 +34,7 @@ WHERE (t.state = sqlc.narg(state) OR sqlc.narg(state) IS NULL)
   AND (CAST(sqlc.narg(label) AS TEXT) IS NULL OR EXISTS (SELECT 1 FROM task_labels l WHERE l.task_id = t.id AND l.label = CAST(sqlc.narg(label) AS TEXT)))
   AND (CAST(sqlc.arg(include_archived) AS INTEGER) = 1 OR t.archived_at IS NULL)
   AND (t.seq < sqlc.narg(before_seq) OR sqlc.narg(before_seq) IS NULL)
+  AND NOT EXISTS (SELECT 1 FROM task_labels p WHERE p.task_id = t.id AND p.label GLOB 'faro:probe:*')
 ORDER BY t.seq DESC
 LIMIT sqlc.arg(max_rows);
 
@@ -99,6 +101,7 @@ FROM tasks t JOIN work_types w ON w.sha256 = t.work_type_sha256
 LEFT JOIN gates g ON g.task_id = t.id AND g.state = 'open'
 LEFT JOIN stage_runs gr ON gr.id = g.stage_run_id
 WHERE t.state = 'queued'
+  AND NOT EXISTS (SELECT 1 FROM task_labels p WHERE p.task_id = t.id AND p.label GLOB 'faro:probe:*')
 ORDER BY t.priority_class, t.enqueue_seq;
 
 -- name: RunsForTasks :many
@@ -129,10 +132,11 @@ WHERE sha256 IN (SELECT value FROM json_each(CAST(sqlc.arg(shas) AS TEXT)));
 
 -- name: WorkTypePinCounts :many
 -- Pinned tasks per declaration, in one statement however many there are: open
--- means queued, running or blocked.
+-- means queued, running or blocked. A quota probe is no task anyone counts.
 SELECT work_type_sha256 AS sha256, count(*) AS total,
        CAST(coalesce(sum(CASE WHEN state IN ('queued', 'running', 'blocked') THEN 1 ELSE 0 END), 0) AS INTEGER) AS open
 FROM tasks
+WHERE NOT EXISTS (SELECT 1 FROM task_labels p WHERE p.task_id = tasks.id AND p.label GLOB 'faro:probe:*')
 GROUP BY work_type_sha256;
 
 -- name: QueueRuns :many

@@ -81,6 +81,21 @@ func (q *Queries) LatestConfigApplied(ctx context.Context) (string, error) {
 	return q.gen.LatestConfigApplied(ctx)
 }
 
+// AccountObservedAt is when the newest usage window of an account was observed, "" when none was.
+func (q *Queries) AccountObservedAt(ctx context.Context, account string) (string, error) {
+	return q.gen.AccountObservedAt(ctx, account)
+}
+
+// FirstConfigAppliedAt is when the first config.applied event was recorded.
+func (q *Queries) FirstConfigAppliedAt(ctx context.Context) (string, error) {
+	return q.gen.FirstConfigAppliedAt(ctx)
+}
+
+// AccountProbes reports the newest submission and whether one is open among the tasks carrying a probe label.
+func (q *Queries) AccountProbes(ctx context.Context, label string) (sqlcgen.AccountProbesRow, error) {
+	return q.gen.AccountProbes(ctx, label)
+}
+
 // WorkTypeBySHA returns a pinned declaration.
 func (q *Queries) WorkTypeBySHA(ctx context.Context, sha256 string) (string, error) {
 	return q.gen.WorkTypeBySHA(ctx, sha256)

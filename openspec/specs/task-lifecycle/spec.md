@@ -181,6 +181,13 @@ In a run's `stage_run.ended` transaction the writer SHALL store each reported wi
 - **WHEN** a run reports windows with a rejected one; limits end with and without a reset and no windows; an older end arrives after a newer one
 - **THEN** one observation each and no `limit` window; a rejected `limit` window with that reset or none; the newer state kept, both in the history, a window only the older one reported current
 
+### Requirement: Quota probes
+An enabled account that is neither `account_off` nor signed out, on a CLI whose runner reports usage, with no probe in flight SHALL get one probe once `quota.probe_after_h` hours (default 24) pass after the newest of its newest observed window, its last probe's submission and the first `config.applied`. A probe SHALL be one attempt of a task no list shows, pinned to the account at effort `low`, read-only, at most 300 s.
+
+#### Scenario: Probed once per window (step12: TestQuotaProbeStartsOneCheapRunOnAnAccountUnknownFor24Hours, TestQuotaProbeReportedWindowsBecomeTheAccountsFreshLimits, TestQuotaProbeWaits24HoursAfterAnyRunsObservation, TestFailedQuotaProbeIsRetriedOnlyAtTheNextWindow, TestQuotaProbeSkipsAccountsThatAreOffOrReportNoUsage, TestEngineRunProbesAStaleAccountByItself)
+- **WHEN** an enabled account has no observation for 24 h; its probe reports windows, or fails; a normal run observes it; it is off, disabled or on a CLI reporting no usage
+- **THEN** one probe starts (a hidden task of the first active declaration whose entry stage is read-only with no repo lease, labelled `faro:probe:<account>`, no repo, ended cancelled with its run) and no second while it is in flight; its windows are the account's fresh limits and the next probe is 24 h after them; a failed probe is not retried before the next window; a normal run's observation moves the next probe to 24 h after it; no probe in the other cases
+
 ### Requirement: Signed out on auth
 A run on an account that ends failed `auth` SHALL raise that account's one `account_signed_out` alert (subject: the account id) in its end's transaction, notified as any alert, and SHALL still open its failure gate with no other account tried; a later `auth` end on a signed-out account SHALL raise nothing more.
 

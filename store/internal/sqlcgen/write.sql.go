@@ -10,6 +10,40 @@ import (
 	"database/sql"
 )
 
+const accountObservedAt = `-- name: AccountObservedAt :one
+
+SELECT CAST(coalesce(max(observed_at), '') AS TEXT) AS observed_at FROM quota_windows WHERE account_id = ?1
+`
+
+// enum: local
+// When the newest usage window of an account was observed, empty when none ever was.
+func (q *Queries) AccountObservedAt(ctx context.Context, accountID string) (string, error) {
+	row := q.db.QueryRowContext(ctx, accountObservedAt, accountID)
+	var observed_at string
+	err := row.Scan(&observed_at)
+	return observed_at, err
+}
+
+const accountProbes = `-- name: AccountProbes :one
+SELECT CAST(coalesce(max(t.created_at), '') AS TEXT) AS last_at,
+       CAST(coalesce(max(t.state NOT IN ('done', 'cancelled')), 0) AS INTEGER) AS open
+FROM tasks t JOIN task_labels l ON l.task_id = t.id
+WHERE l.label = ?1
+`
+
+type AccountProbesRow struct {
+	LastAt string
+	Open   int64
+}
+
+// The probes an account's label names: when the newest was submitted (empty when none) and whether one is still open.
+func (q *Queries) AccountProbes(ctx context.Context, label string) (AccountProbesRow, error) {
+	row := q.db.QueryRowContext(ctx, accountProbes, label)
+	var i AccountProbesRow
+	err := row.Scan(&i.LastAt, &i.Open)
+	return i, err
+}
+
 const activeStageRunCount = `-- name: ActiveStageRunCount :one
 SELECT count(*) FROM stage_runs
 WHERE state IN ('starting', 'running', 'stopping')
@@ -324,6 +358,18 @@ func (q *Queries) FinishCommand(ctx context.Context, arg FinishCommandParams) (i
 		return 0, err
 	}
 	return result.RowsAffected()
+}
+
+const firstConfigAppliedAt = `-- name: FirstConfigAppliedAt :one
+SELECT CAST(coalesce(min(ts), '') AS TEXT) AS applied_at FROM events WHERE kind = 'config.applied'
+`
+
+// When faro first applied a config: the moment an account never observed became unknown to it.
+func (q *Queries) FirstConfigAppliedAt(ctx context.Context) (string, error) {
+	row := q.db.QueryRowContext(ctx, firstConfigAppliedAt)
+	var applied_at string
+	err := row.Scan(&applied_at)
+	return applied_at, err
 }
 
 const gateTaskID = `-- name: GateTaskID :one

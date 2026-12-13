@@ -599,7 +599,7 @@ func (w *writer) snapshot(ctx context.Context, now contract.Timestamp) (queue.Sn
 			}
 			loaded[row.TaskID] = agg
 		}
-		run, err := queueRun(agg, row)
+		run, err := queueRun(w.e.cfg, agg, row)
 		if err != nil {
 			return queue.Snapshot{}, fmt.Errorf("engine: stage run %s: %w", row.ID, err)
 		}
@@ -622,7 +622,7 @@ func (w *writer) snapshot(ctx context.Context, now contract.Timestamp) (queue.Sn
 	return snap, nil
 }
 
-func queueRun(agg aggregate, row store.ActiveStageRunsRow) (queue.Run, error) {
+func queueRun(cfg contract.Config, agg aggregate, row store.ActiveStageRunsRow) (queue.Run, error) {
 	if agg.state.Task == nil {
 		return queue.Run{}, errors.New("owning task is missing")
 	}
@@ -670,6 +670,10 @@ func queueRun(agg aggregate, row store.ActiveStageRunsRow) (queue.Run, error) {
 				return queue.Run{}, err
 			}
 			run.Route = route
+		}
+		if rec.State == contract.StageRunStateWaiting && run.Route == nil {
+			// A probe's account is its own: the pin keeps routing from choosing another.
+			run.Route, _ = task.ProbeRoute(cfg, owner.Spec, owner.WorkType.Name, rec.Stage)
 		}
 		if rec.State == contract.StageRunStateWaiting && run.Route == nil {
 			run.Avoid = task.LimitedAccounts(agg.state, rec.ID)

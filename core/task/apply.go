@@ -719,6 +719,9 @@ func makeStartJobCommand(
 	if err != nil {
 		return Command{}, err
 	}
+	if IsProbe(taskRec.Spec) {
+		timeouts.WallS = min(timeouts.WallS, ProbeWallS)
+	}
 	capacity, err := startJobCapacity(env, stageDef.Capacity)
 	if err != nil {
 		return Command{}, err

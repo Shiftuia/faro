@@ -561,6 +561,20 @@
         }
       }
     },
+    "quota": {
+      "type": "object",
+      "additionalProperties": false,
+      "default": {},
+      "properties": {
+        "probe_after_h": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 8760,
+          "default": 24,
+          "description": "Hours an enabled account whose CLI reports usage in its stream may go without a usage observation before Faro runs one minimal probe run on it to learn its limits; at most one probe per account per this span, a failed one retried only at the next span."
+        }
+      }
+    },
     "clients": {
       "type": "array",
       "items": {

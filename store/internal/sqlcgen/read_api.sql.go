@@ -859,6 +859,7 @@ WHERE (t.state = ?1 OR ?1 IS NULL)
   AND (CAST(?4 AS TEXT) IS NULL OR EXISTS (SELECT 1 FROM task_labels l WHERE l.task_id = t.id AND l.label = CAST(?4 AS TEXT)))
   AND (CAST(?5 AS INTEGER) = 1 OR t.archived_at IS NULL)
   AND (t.seq < ?6 OR ?6 IS NULL)
+  AND NOT EXISTS (SELECT 1 FROM task_labels p WHERE p.task_id = t.id AND p.label GLOB 'faro:probe:*')
 ORDER BY t.seq DESC
 LIMIT ?7
 `
@@ -929,6 +930,7 @@ WHERE (t.state = ?1 OR ?1 IS NULL)
   AND (CAST(?5 AS INTEGER) = 1 OR t.archived_at IS NULL)
   AND (t.seq < ?6 OR ?6 IS NULL)
   AND (CAST(?7 AS TEXT) IS NULL OR t.seq IN (SELECT value FROM json_each(CAST(?7 AS TEXT))))
+  AND NOT EXISTS (SELECT 1 FROM task_labels p WHERE p.task_id = t.id AND p.label GLOB 'faro:probe:*')
 ORDER BY t.seq DESC
 LIMIT ?8
 `
@@ -972,7 +974,7 @@ type ListTasksRow struct {
 // /v1 read API (contracts/api-read.v1.json). Read connections only. Keyset paging on writer seq; no OFFSET.
 // sqlc (engine: sqlite).
 // One keyset page, newest first. Every filter is optional and they are ANDed; archived tasks stay out unless
-// include_archived is 1. seqs, when given (a JSON array), narrows the page to the tasks a Go-side text match kept.
+// include_archived is 1; a quota probe (a label under faro:probe:) is no task anyone lists. seqs, when given (a JSON array), narrows the page to the tasks a Go-side text match kept.
 func (q *Queries) ListTasks(ctx context.Context, arg ListTasksParams) ([]ListTasksRow, error) {
 	rows, err := q.db.QueryContext(ctx, listTasks,
 		arg.State,
@@ -1298,6 +1300,7 @@ FROM tasks t JOIN work_types w ON w.sha256 = t.work_type_sha256
 LEFT JOIN gates g ON g.task_id = t.id AND g.state = 'open'
 LEFT JOIN stage_runs gr ON gr.id = g.stage_run_id
 WHERE t.state = 'queued'
+  AND NOT EXISTS (SELECT 1 FROM task_labels p WHERE p.task_id = t.id AND p.label GLOB 'faro:probe:*')
 ORDER BY t.priority_class, t.enqueue_seq
 `
 
@@ -1855,6 +1858,7 @@ const workTypePinCounts = `-- name: WorkTypePinCounts :many
 SELECT work_type_sha256 AS sha256, count(*) AS total,
        CAST(coalesce(sum(CASE WHEN state IN ('queued', 'running', 'blocked') THEN 1 ELSE 0 END), 0) AS INTEGER) AS open
 FROM tasks
+WHERE NOT EXISTS (SELECT 1 FROM task_labels p WHERE p.task_id = tasks.id AND p.label GLOB 'faro:probe:*')
 GROUP BY work_type_sha256
 `
 
@@ -1865,7 +1869,7 @@ type WorkTypePinCountsRow struct {
 }
 
 // Pinned tasks per declaration, in one statement however many there are: open
-// means queued, running or blocked.
+// means queued, running or blocked. A quota probe is no task anyone counts.
 func (q *Queries) WorkTypePinCounts(ctx context.Context) ([]WorkTypePinCountsRow, error) {
 	rows, err := q.db.QueryContext(ctx, workTypePinCounts)
 	if err != nil {

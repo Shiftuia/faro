@@ -371,3 +371,18 @@ WHERE excluded.observed_at >= quota_windows.observed_at;
 -- name: HasOpenGateOnRun :one
 -- Whether the run's task holds an open gate on this run: the owner may still inspect its workspace.
 SELECT EXISTS (SELECT 1 FROM gates WHERE stage_run_id = sqlc.arg(stage_run_id) AND state = 'open') AS has_open; -- enum: local
+
+-- name: AccountObservedAt :one
+-- When the newest usage window of an account was observed, empty when none ever was.
+SELECT CAST(coalesce(max(observed_at), '') AS TEXT) AS observed_at FROM quota_windows WHERE account_id = sqlc.arg(account_id);
+
+-- name: FirstConfigAppliedAt :one
+-- When faro first applied a config: the moment an account never observed became unknown to it.
+SELECT CAST(coalesce(min(ts), '') AS TEXT) AS applied_at FROM events WHERE kind = 'config.applied';
+
+-- name: AccountProbes :one
+-- The probes an account's label names: when the newest was submitted (empty when none) and whether one is still open.
+SELECT CAST(coalesce(max(t.created_at), '') AS TEXT) AS last_at,
+       CAST(coalesce(max(t.state NOT IN ('done', 'cancelled')), 0) AS INTEGER) AS open
+FROM tasks t JOIN task_labels l ON l.task_id = t.id
+WHERE l.label = sqlc.arg(label);

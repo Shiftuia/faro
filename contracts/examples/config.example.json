@@ -82,6 +82,7 @@
       "cli_log_retention_days": 30,
       "toolchain_cache_max_mib": 20480
     },
-    "observability": {"log_level": "info", "engine_lag_alert_ms": 5000, "outbox_stuck_alert_s": 600, "disk_min_free_mib": 10240}
+    "observability": {"log_level": "info", "engine_lag_alert_ms": 5000, "outbox_stuck_alert_s": 600, "disk_min_free_mib": 10240},
+    "quota": {"probe_after_h": 24}
   }
 }

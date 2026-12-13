@@ -61,6 +61,7 @@ func Run(
 ) error {
 	capacity := &port{broker.Local(cfg.Broker)}
 	writer := engine.NewWithBroker(db, cfg, skillsCommit, deps.Now, nil, capacity)
+	writer.SetProbedCLIs(worker.UsageReportingCLIs(deps.Runners))
 	// The worker and GC share one clone-lock registry: a prune never runs while the worker is
 	// still fetching, checking out or removing a pin of the same clone.
 	deps.CloneLocks = gitx.NewCloneLocks()

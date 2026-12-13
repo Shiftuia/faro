@@ -36,6 +36,8 @@ type Engine struct {
 	agentSkillsCommit contract.GitSHA
 	now               func() time.Time
 	afterRead         func()
+	// probedCLIs are the CLIs whose accounts get a quota probe; see SetProbedCLIs.
+	probedCLIs []contract.CLI
 	// intakeGuard, when set, names why a task's repos cannot take work; see SetIntakeGuard.
 	intakeGuard IntakeGuard
 	// broker serves ReconcileCapacity; nil when the configured broker needs an
@@ -146,6 +148,7 @@ func (e *Engine) Run(ctx context.Context) error {
 	if e.broker != nil {
 		passes.Go(func() { e.driveCapacity(ctx) })
 	}
+	passes.Go(func() { e.driveProbes(ctx) })
 	for {
 		next, err := e.drain(ctx)
 		if ctx.Err() != nil {
@@ -170,6 +173,24 @@ func (e *Engine) Run(ctx context.Context) error {
 		}
 		if ctx.Err() != nil {
 			return ctx.Err()
+		}
+	}
+}
+
+// driveProbes ticks ProbeAccounts at once and every probeInterval until ctx ends. It runs beside the drain loop, not
+// in it: a tick that submits nothing must not wake the loop, which sleeps until its next deadline, and one that
+// submits commits a task, which wakes it.
+func (e *Engine) driveProbes(ctx context.Context) {
+	ticker := time.NewTicker(probeInterval)
+	defer ticker.Stop()
+	for {
+		if err := e.ProbeAccounts(ctx); err != nil && ctx.Err() == nil {
+			slog.WarnContext(ctx, "quota_probe_failed", "error", err.Error())
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
 		}
 	}
 }

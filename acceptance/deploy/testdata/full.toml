@@ -162,6 +162,9 @@ workspace_retention_days = 7
 cli_log_retention_days = 30
 toolchain_cache_max_mib = 20480
 
+[quota]
+probe_after_h = 24
+
 [observability]
 log_level = "info"
 engine_lag_alert_ms = 5000
