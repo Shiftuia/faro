@@ -75,6 +75,9 @@ func LoadDataWithTypesAs(path string, data []byte, merge func(contract.Config) (
 	if err := refuseRetiredCacheEnv(norm); err != nil {
 		return contract.Config{}, nil, fmt.Errorf("config: %s: %w", path, err)
 	}
+	if err := refuseRoleBridgeTables(norm); err != nil {
+		return contract.Config{}, nil, fmt.Errorf("config: %s: %w", path, err)
+	}
 	injectOmittedNulls(norm)
 	jsonBytes, err := json.Marshal(norm)
 	if err != nil {
@@ -92,6 +95,9 @@ func LoadDataWithTypesAs(path string, data []byte, merge func(contract.Config) (
 		return contract.Config{}, nil, err
 	}
 	cfg = defaultHarvest(fillServerPathDefaults(cfg))
+	if cfg.AgentSkills.Ref == "" {
+		cfg.AgentSkills.Ref = defaultAgentSkillsRef
+	}
 	if merge != nil {
 		if cfg, err = merge(cfg); err != nil {
 			return contract.Config{}, nil, err
@@ -121,6 +127,22 @@ func LoadDataWithTypesAs(path string, data []byte, merge func(contract.Config) (
 		types = append(types, WorkType{Ref: d.Ref, JSON: files[string(d.Decl.Name)+".json"], Decl: d.Decl, Schemas: d.Schemas})
 	}
 	return cfg, types, nil
+}
+
+// defaultAgentSkillsRef is what an omitted agent_skills.ref reads as: the schema's default.
+const defaultAgentSkillsRef = "main"
+
+// refuseRoleBridgeTables fails a config that still holds a [roles.<id>] bridge: the schema alone would only say
+// "additionalProperties", and the role would silently lose its ceiling and work types.
+func refuseRoleBridgeTables(norm map[string]any) error {
+	roles, _ := norm["roles"].(map[string]any)
+	for _, id := range slices.Sorted(maps.Keys(roles)) {
+		if _, table := roles[id].(map[string]any); table {
+			return fmt.Errorf("roles.%s is retired: a role's bridge (work_types, permission_ceiling, default_model, image) is "+
+				"roles/%s/role.yaml in agent-skills; only roles.rw_allowed stays in faro.toml", id, id)
+		}
+	}
+	return nil
 }
 
 // refuseRetiredCacheEnv fails a config whose [images.<key>] row still writes the single cache_env
@@ -210,15 +232,6 @@ func injectOmittedNulls(root map[string]any) {
 			if repo, ok := item.(map[string]any); ok {
 				if _, exists := repo["live_path"]; !exists {
 					repo["live_path"] = nil
-				}
-			}
-		}
-	}
-	if roles, ok := root["roles"].(map[string]any); ok {
-		for _, item := range roles {
-			if role, ok := item.(map[string]any); ok {
-				if _, exists := role["default_model"]; !exists {
-					role["default_model"] = nil
 				}
 			}
 		}

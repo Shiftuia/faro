@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/Shiftuia/faro/acceptance/internal/shipped"
+	"github.com/Shiftuia/faro/acceptance/internal/skillstest"
 	"github.com/Shiftuia/faro/api"
 	"github.com/Shiftuia/faro/cli"
 	"github.com/Shiftuia/faro/contract"
@@ -181,7 +182,7 @@ func (f *fixture) apply(t *testing.T, n int, files map[string][]byte) map[contra
 }
 
 func (f *fixture) engine(now func() time.Time) *engine.Engine {
-	return engine.New(f.db, f.cfg, contract.GitSHA(strings.Repeat("a", 40)), now, nil)
+	return engine.New(f.db, f.cfg, skillstest.Pinned(skillstest.Commit40('a')), now, nil)
 }
 
 func (f *fixture) writes(e *engine.Engine) http.Handler { return api.NewWriteHandler(e, f.cfg) }

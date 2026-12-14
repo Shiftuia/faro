@@ -58,16 +58,17 @@ func TestTOMLConfig(t *testing.T) {
 	equal(t, cfg.Hostres.SessionTtlS, 300)
 	equal(t, cfg.Routing.Accounts[0].ID, "spare")
 	equal(t, cfg.Routing.Table[0].Candidates[0].Model, "sonnet")
-	equal(t, cfg.Roles["research"].DefaultModel.Model, "opus")
+	equal(t, len(cfg.Roles.RwAllowed), 1)
+	equal(t, cfg.Roles.RwAllowed[0], "dev")
+	equal(t, cfg.AgentSkills.Ref, "main")
 	// TOML has no null literal. Omission of a nullable setting represents null.
 	for _, line := range []string{`http_listen = {host = "localhost", port = 9100}`, `live_path = "/faro/live"`,
-		`default_model = {cli = "subscription", model = "opus", effort = "high"}`,
 		`target = "faro"`, `discord = {webhook_url_file = "/faro/discord"}`} {
 		src = replace(t, src, line, "")
 	}
 	cfg, err = load(t, src)
 	check(t, err)
-	if cfg.Server.HTTPListen != nil || cfg.Repos[0].LivePath != nil || cfg.Roles["research"].DefaultModel != nil ||
+	if cfg.Server.HTTPListen != nil || cfg.Repos[0].LivePath != nil ||
 		cfg.Notify.Target != nil || cfg.Notify.Discord != nil {
 		t.Errorf("omitted nullable settings acquired a value")
 	}
@@ -110,32 +111,15 @@ func TestConfiguredWorkTypes(t *testing.T) {
 		`"from": "execute"`, `"from": "collect"`, `"input_from": ["execute"]`, `"input_from": ["collect"]`).Replace(decl)
 	writeFile(t, filepath.Join(dir, "survey.json"), decl)
 	shipped.WriteWorkTypes(t, dir, shipped.Schemas(t))
-	src := replace(t, configTOML(t, t.TempDir(), dir), `work_types = ["research"]`, `work_types = ["survey"]`) +
-		routeRow("survey", "collect", "*")
+	src := configTOML(t, t.TempDir(), dir) + routeRow("survey", "collect", "*")
 	_, err := load(t, src)
 	check(t, err)
-	if _, err := load(t, replace(t, src, `work_types = ["survey"]`, `work_types = ["research"]`)); err == nil {
-		t.Error("accepted a role naming a work type absent from the configured directory")
-	}
 	// The selected declaration is still valid. Every other declaration must load too.
 	broken := replace(t, decl, `"name": "survey"`, `"name": "broken"`)
 	broken = strings.ReplaceAll(broken, `"survey.`, `"broken.`)
 	writeFile(t, filepath.Join(dir, "broken.json"), replace(t, broken, `"entry": "collect"`, `"entry": "missing"`))
 	if _, err := load(t, src); err == nil {
 		t.Error("accepted a declaration with a missing entry stage alongside survey.json")
-	}
-}
-
-func TestConfigRejectsMissingStageRole(t *testing.T) {
-	repo, _ := skillsRepo(t)
-	src := toml(t, repo)
-	_, err := load(t, src)
-	check(t, err)
-
-	// The fixture already contains a valid manifest for the replacement bridge.
-	renamed := replace(t, src, "[roles.research]", "[roles.unconfigured]")
-	if _, err := load(t, renamed); err == nil {
-		t.Fatal("config accepted research.execute's missing default role research")
 	}
 }
 
@@ -167,14 +151,15 @@ main_branch = "main"
 		{"unknown root", "config_version = 1", "config_version = 1\nunknown = 1"},
 		{"unknown nested", "agent_slots = 1", "agent_slots = 1\nagent_slot = 1"},
 		{"unknown account key", "enabled = true", "enabled = true\nenable = true"},
-		{"unknown bridge key", `permission_ceiling = ["ro"]`, `permission_ceiling = ["ro"]
-permissions = ["ro"]`},
+		{"unknown roles key", `rw_allowed = ["dev"]`, `rw_allowed = ["dev"]
+rw = ["dev"]`},
 		{"unknown inline key", `model = "sonnet"`, `model = "sonnet", pool = "a"`},
 		{"wrong type", "agent_slots = 1", `agent_slots = "1"`},
 		{"slot range", "agent_slots = 1", "agent_slots = 0"},
 		{"missing endpoint", `endpoint = "unix:///faro/hostres.sock"`, ""},
 		{"missing boolean", "enabled = true", ""},
-		{"invalid role ceiling", `permission_ceiling = ["ro"]`, `permission_ceiling = ["sudo"]`},
+		{"rw_allowed not a list", `rw_allowed = ["dev"]`, `rw_allowed = "dev"`},
+		{"rw_allowed role twice", `rw_allowed = ["dev"]`, `rw_allowed = ["dev", "dev"]`},
 		{"duplicate key", "config_version = 1", "config_version = 1\nconfig_version = 1"},
 	} {
 		t.Run(v.name, func(t *testing.T) {
@@ -186,16 +171,16 @@ permissions = ["ro"]`},
 }
 
 // INV-3: effort is an open key in the contracts, so decoding takes any value; config load refuses one outside the
-// build's known efforts wherever the config names an effort (a role's default model and every routing candidate),
-// before the store's reference rows would refuse it at the first admission.
+// build's known efforts wherever the config names an effort (every routing candidate), before the store's reference
+// rows would refuse it at the first admission.
 func TestConfigRejectsAnUnknownEffortAtEverySite(t *testing.T) {
 	base := toml(t, t.TempDir())
 	_, err := load(t, base)
 	check(t, err)
 	const site = `effort = "`
 	parts := strings.Split(base, site)
-	if len(parts) < 3 {
-		t.Fatalf("fixture names %d efforts, want a default model and a routing candidate", len(parts)-1)
+	if len(parts) < 2 {
+		t.Fatalf("fixture names %d efforts, want a routing candidate", len(parts)-1)
 	}
 	for i := 1; i < len(parts); i++ {
 		_, rest, _ := strings.Cut(parts[i], `"`)
@@ -326,30 +311,28 @@ func TestConfiguredGateActorNameBounds(t *testing.T) {
 	}
 }
 
-// AC-1: a role may declare the toolchain image its runs use; config load decodes it and refuses one that names no
-// configured [images.<key>] row, the reserved repo-toolchain key included, while a role without one is unchanged.
-func TestConfigRejectsARoleImageNamingNoImageRow(t *testing.T) {
+// AC-1 (task 25813): a role and its bridge live in agent-skills' role.yaml, so config's [roles] holds only the
+// owner's rw_allowed. A former [roles.<id>] bridge table, beside rw_allowed or in place of it, fails the load naming
+// the table and role.yaml; an omitted agent_skills.ref reads as main.
+func TestConfigRefusesARoleBridgeTableNamingRoleYAML(t *testing.T) {
 	base := toml(t, t.TempDir())
-	const bridge = `permission_ceiling = ["ro"]`
-	role := func(src, image string) string { return replace(t, src, bridge, bridge+"\nimage = \""+image+"\"") }
-	const videoRow = "[images.video]\nref = \"localhost/faro-toolchain-video@sha256:" +
-		"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd\"\n\n[roles.research]"
-
-	cfg, err := load(t, base)
-	check(t, err)
-	if cfg.Roles["research"].Image != nil {
-		t.Errorf("a role without image decoded image %q", *cfg.Roles["research"].Image)
-	}
-	cfg, err = load(t, role(replace(t, base, "[roles.research]", videoRow), "video"))
-	check(t, err)
-	if got := cfg.Roles["research"].Image; got == nil || *got != "video" {
-		t.Errorf("role image = %v, want video", got)
-	}
-	for _, image := range []string{"video", "repo-toolchain"} {
-		t.Run(image, func(t *testing.T) {
-			if _, err := load(t, role(base, image)); err == nil {
-				t.Fatalf("config accepted a role image %q with no [images.%s] row", image, image)
+	const bridge = "\n[roles.research]\npermission_ceiling = [\"ro\"]\nwork_types = [\"research\"]\n"
+	for name, src := range map[string]string{
+		"beside rw_allowed": base + bridge,
+		"in place of it":    replace(t, base, "[roles]\nrw_allowed = [\"dev\"]\n", strings.TrimPrefix(bridge, "\n")),
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := load(t, src)
+			if err == nil || !strings.Contains(err.Error(), "roles.research") || !strings.Contains(err.Error(), "role.yaml") {
+				t.Fatalf("load = %v, want a refusal naming roles.research and role.yaml", err)
 			}
 		})
 	}
+
+	cfg, err := load(t, replace(t, base, "ref = \"main\"\n", ""))
+	check(t, err)
+	equal(t, cfg.AgentSkills.Ref, "main")
+	cfg, err = load(t, replace(t, base, "rw_allowed = [\"dev\"]", "rw_allowed = []"))
+	check(t, err)
+	equal(t, len(cfg.Roles.RwAllowed), 0)
 }

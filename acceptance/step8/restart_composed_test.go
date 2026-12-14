@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Shiftuia/faro/acceptance/internal/shipped"
+	"github.com/Shiftuia/faro/acceptance/internal/skillstest"
 	host "github.com/Shiftuia/faro/adapters/hostres"
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/daemon"
@@ -311,7 +312,7 @@ func daemonLab(t *testing.T) (*lab, *restartSystemd, func(), contract.UUID) {
 	t.Helper()
 	b := newLab(t, "hostres")
 	b.pin(shipped.WorkTypes(t))
-	b.e = engine.New(b.db, b.cfg, revision, time.Now, nil)
+	b.e = engine.New(b.db, b.cfg, skillstest.Pinned(string(revision)), time.Now, nil)
 	task := b.intake("production-daemon-entry")
 	systemd := &restartSystemd{unitFake: b.units}
 	deps := worker.Dependencies{
@@ -328,7 +329,7 @@ func daemonLab(t *testing.T) (*lab, *restartSystemd, func(), contract.UUID) {
 	boot := func() {
 		b.run, b.halt = context.WithCancel(t.Context())
 		b.background("production daemon", func(ctx context.Context) error {
-			return daemon.Run(ctx, b.db, b.cfg, revision, func(w *engine.Engine) daemon.Capacity {
+			return daemon.Run(ctx, b.db, b.cfg, skillstest.Pinned(string(revision)), func(w *engine.Engine) daemon.Capacity {
 				return host.New(host.StateFor(w), b.cfg, b.server)
 			}, deps)
 		})

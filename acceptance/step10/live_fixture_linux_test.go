@@ -23,6 +23,7 @@ import (
 
 	"github.com/Shiftuia/faro/acceptance/internal/livewait"
 	"github.com/Shiftuia/faro/acceptance/internal/shipped"
+	"github.com/Shiftuia/faro/acceptance/internal/skillstest"
 )
 
 // The live gate drives the host's own systemctl, Podman and go, and checks that no agent CLI is on its PATH.
@@ -133,11 +134,16 @@ func (f *liveFixture) prepareRepos(t *testing.T, denied []string, mode, port str
 	git(t, repo, "remote", "add", "origin", remote)
 	role := filepath.Join(skills, "roles", "research")
 	must(t, os.MkdirAll(role, 0700))
-	manifest := "version: '1'\nid: research\nstatus: active\ndescription: Fixture role\ninstructions: [instructions.md]\nskills: []\n"
+	manifest := skillstest.Manifest("research", skillstest.RO("research"))
 	must(t, os.WriteFile(filepath.Join(role, "role.yaml"), []byte(manifest), 0600))
 	must(t, os.WriteFile(filepath.Join(role, "instructions.md"), []byte("Run the synthetic probe."), 0600))
 	git(t, skills, "add", ".")
 	git(t, skills, "commit", "-qm", "fixture role")
+	// faro's agent-skills clone follows its origin's main, as the host's does.
+	skillsRemote := filepath.Join(f.root, "skills-remote")
+	git(t, skills, "clone", "--bare", "--no-hardlinks", ".", skillsRemote)
+	git(t, skills, "remote", "add", "origin", skillsRemote)
+	git(t, skills, "fetch", "-q", "origin")
 }
 
 func (f *liveFixture) prepareDeclaration(t *testing.T) {

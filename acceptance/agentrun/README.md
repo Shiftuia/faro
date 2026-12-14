@@ -47,9 +47,14 @@ before a build shipping it starts.
 
 ## Task 14382
 
-- `config.v1` `role_bridge.image` (optional key): an execute run in the role starts the named `[images.<key>]` row's
-  ref in place of its stage's declared image; isolation stays the stage's. Absent: the declared image.
+- `role_bridge.image` (optional; since task 25813 a `role.yaml` key): an execute run in the role starts the named
+  `[images.<key>]` row's ref in place of its stage's declared image; isolation stays the stage's. Absent: the declared image.
 - `TestAgentRunInARoleWithAnImageLaunchesOnThatImage`: a `designer` role with `image = "video"` gets the video
   row's ref as `agent_spec.image`, still `ro`, workspace `dir`, no `dev` block; `agent-run` and `critic` keep `agent`.
-- step5 `TestConfigRejectsARoleImageNamingNoImageRow`: load decodes the image and refuses one naming no configured
-  row, `repo-toolchain` included.
+- `TestARoleAskingForRwOutsideRwAllowedIsRefused`: intake refuses a role naming no configured image row, naming it.
+
+## Task 25813
+
+Roles come from agent-skills through the `engine.Roles` port (`acceptance/internal/skillstest` fakes it; API in step5's README):
+`TestAPushedRoleChangeIsUsedByTheNextStageWithoutARestart`, `TestANewReadOnlyRoleNeedsNoConfigChange`,
+`TestARoleAskingForRwOutsideRwAllowedIsRefused`, `TestARoleRemovedFromMainLeavesOtherWorkScheduling`.

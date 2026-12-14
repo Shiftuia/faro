@@ -14,25 +14,16 @@ import (
 
 type startupIndex struct {
 	repos           map[string]bool
-	roles           map[string]map[string]bool
 	enabledAccounts map[string]bool
 }
 
 func buildStartupIndex(cfg contract.Config) startupIndex {
 	idx := startupIndex{
 		repos:           make(map[string]bool, len(cfg.Repos)),
-		roles:           make(map[string]map[string]bool, len(cfg.Roles)),
 		enabledAccounts: make(map[string]bool, len(cfg.Routing.Accounts)),
 	}
 	for _, r := range cfg.Repos {
 		idx.repos[string(r.ID)] = true
-	}
-	for id, bridge := range cfg.Roles {
-		wts := make(map[string]bool, len(bridge.WorkTypes))
-		for _, wt := range bridge.WorkTypes {
-			wts[string(wt)] = true
-		}
-		idx.roles[id] = wts
 	}
 	for _, a := range cfg.Routing.Accounts {
 		if a.Enabled {
@@ -42,24 +33,11 @@ func buildStartupIndex(cfg contract.Config) startupIndex {
 	return idx
 }
 
-func (idx startupIndex) roleConflict(role, workType string) string {
-	wts, ok := idx.roles[role]
-	if !ok {
-		return fmt.Sprintf("references missing role %q", role)
-	}
-	if !wts[workType] {
-		return fmt.Sprintf("role %q does not allow work type %q", role, workType)
-	}
-	return ""
-}
-
 // CheckStartup verifies inside tx that the database has this build's schema,
-// that every non-terminal task references only
-// configured roles (compatible with its work type) and repos, that every queued
-// task's pinned execute role is still configured, and that every
-// non-terminal execute run has a configured, compatible effective role and, when
-// route-pinned and still waiting, an enabled account. Delivery
-// runs have neither a role nor a route.
+// that every non-terminal task references only configured repos, and that every
+// non-terminal execute run has, when route-pinned and still waiting, an enabled
+// account. A role is agent-skills', judged when a task is taken and its stage prepared,
+// never here. Delivery runs have no route.
 func CheckStartup(ctx context.Context, tx *sql.Tx, cfg contract.Config) error {
 	if tx == nil {
 		return errors.New("store: nil transaction")
@@ -71,11 +49,10 @@ func CheckStartup(ctx context.Context, tx *sql.Tx, cfg contract.Config) error {
 }
 
 // CheckIntegrity verifies that the work already in the database can run under cfg: CheckStartup's
-// role, repo and account rules without the schema check, which a daemon swapping to cfg has passed.
+// repo and account rules without the schema check, which a daemon swapping to cfg has passed.
 // A run past admission (starting, running, stopping) keeps an account cfg dropped, as it keeps its
 // job, on a reload and on a restart alike; its end takes the retry ladder, which never pins a gone
-// account. The scheduler ends the daemon on a task whose role is gone, so a reload that would
-// cause it is refused.
+// account.
 func CheckIntegrity(ctx context.Context, db DBTX, cfg contract.Config) error {
 	return checkIntegrity(ctx, db, buildStartupIndex(cfg))
 }
@@ -100,7 +77,7 @@ func checkIntegrity(ctx context.Context, db DBTX, idx startupIndex) error {
 
 func checkActiveTasks(ctx context.Context, tx DBTX, idx startupIndex) ([]string, error) {
 	rows, err := tx.QueryContext(ctx, `
-		SELECT t.id, t.state, t.role, t.spec_json, w.name, w.declaration_json
+		SELECT t.id, t.spec_json, w.name, w.declaration_json
 		FROM tasks t
 		JOIN work_types w ON w.sha256 = t.work_type_sha256
 		WHERE t.state IN ('queued', 'running', 'blocked')
@@ -112,24 +89,12 @@ func checkActiveTasks(ctx context.Context, tx DBTX, idx startupIndex) ([]string,
 
 	var conflicts []string
 	for rows.Next() {
-		var taskID, state, specJSON, workType, declJSON string
-		var role sql.NullString
-		if err := rows.Scan(&taskID, &state, &role, &specJSON, &workType, &declJSON); err != nil {
+		var taskID, specJSON, workType, declJSON string
+		if err := rows.Scan(&taskID, &specJSON, &workType, &declJSON); err != nil {
 			return nil, fmt.Errorf("store: scan active task: %w", err)
-		}
-		if role.Valid && role.String != "" {
-			if msg := idx.roleConflict(role.String, workType); msg != "" {
-				conflicts = append(conflicts, fmt.Sprintf("task %s %s", taskID, msg))
-			}
 		}
 		for _, msg := range outcomeRuleConflicts(declJSON, workType) {
 			conflicts = append(conflicts, fmt.Sprintf("task %s %s", taskID, msg))
-		}
-		// A queued task has no run yet: its claim takes the role from the pinned declaration.
-		if state == string(contract.TaskStateQueued) {
-			for _, msg := range idx.pinnedRoleConflicts(declJSON, role.String, workType) {
-				conflicts = append(conflicts, fmt.Sprintf("task %s %s", taskID, msg))
-			}
 		}
 		// A pointer tells a missing or null repos member from the valid empty array.
 		var spec struct {
@@ -164,37 +129,13 @@ func checkActiveTasks(ctx context.Context, tx DBTX, idx startupIndex) ([]string,
 	return conflicts, nil
 }
 
-// pinnedRoleConflicts checks the effective role of every execute stage of a pinned
-// declaration: the task's role where the stage allows an override, else the
-// stage's own role.
-func (idx startupIndex) pinnedRoleConflicts(declJSON, taskRole, workType string) []string {
-	var decl contract.WorkType
-	if err := json.Unmarshal([]byte(declJSON), &decl); err != nil {
-		return []string{fmt.Sprintf("has an unreadable pinned declaration: %v", err)}
-	}
-	var conflicts []string
-	for _, stage := range decl.Stages {
-		if stage.Kind != contract.StageKindExecute || stage.Agent == nil {
-			continue
-		}
-		role := string(stage.Agent.Role)
-		if stage.Agent.RoleOverride && taskRole != "" {
-			role = taskRole
-		}
-		if msg := idx.roleConflict(role, workType); msg != "" {
-			conflicts = append(conflicts, fmt.Sprintf("pinned stage %s %s", stage.ID, msg))
-		}
-	}
-	return conflicts
-}
-
 // outcomeRuleConflicts is each execute stage of a live task's pinned declaration that declares no outcome rules: a
 // declaration stored before they existed would judge its runs by none, so the task is drained first (ADR 0028). A
-// declaration that does not decode in full is left to the role check.
+// declaration that does not decode in full is a conflict of its own.
 func outcomeRuleConflicts(declJSON, workType string) []string {
 	var decl contract.WorkType
 	if err := json.Unmarshal([]byte(declJSON), &decl); err != nil {
-		return nil
+		return []string{fmt.Sprintf("has an unreadable pinned declaration: %v", err)}
 	}
 	var conflicts []string
 	for _, stage := range decl.Stages {
@@ -213,8 +154,6 @@ type activeRunRow struct {
 	kind        string
 	state       string
 	attempt     int64
-	role        sql.NullString
-	workType    string
 	accountID   sql.NullString
 	retryAfter  sql.NullString
 	resumedFrom sql.NullString
@@ -222,11 +161,9 @@ type activeRunRow struct {
 
 func checkActiveRuns(ctx context.Context, tx DBTX, idx startupIndex) ([]string, error) {
 	rows, err := tx.QueryContext(ctx, `
-		SELECT s.id, s.task_id, s.stage, s.kind, s.state, s.attempt, s.role, w.name,
+		SELECT s.id, s.task_id, s.stage, s.kind, s.state, s.attempt,
 			s.account_id, s.retry_after, s.resumed_from
 		FROM stage_runs s
-		JOIN tasks t ON t.id = s.task_id
-		JOIN work_types w ON w.sha256 = t.work_type_sha256
 		WHERE s.state IN ('waiting', 'starting', 'running', 'stopping')
 		ORDER BY s.created_seq`)
 	if err != nil {
@@ -237,7 +174,7 @@ func checkActiveRuns(ctx context.Context, tx DBTX, idx startupIndex) ([]string, 
 	var runs []activeRunRow
 	for rows.Next() {
 		var r activeRunRow
-		if err := rows.Scan(&r.id, &r.taskID, &r.stage, &r.kind, &r.state, &r.attempt, &r.role, &r.workType,
+		if err := rows.Scan(&r.id, &r.taskID, &r.stage, &r.kind, &r.state, &r.attempt,
 			&r.accountID, &r.retryAfter, &r.resumedFrom); err != nil {
 			return nil, fmt.Errorf("store: scan active stage run: %w", err)
 		}
@@ -254,11 +191,6 @@ func checkActiveRuns(ctx context.Context, tx DBTX, idx startupIndex) ([]string, 
 	for _, r := range runs {
 		if r.kind != string(contract.StageKindExecute) {
 			continue
-		}
-		if r.role.Valid && r.role.String != "" {
-			if msg := idx.roleConflict(r.role.String, r.workType); msg != "" {
-				conflicts = append(conflicts, fmt.Sprintf("task %s stage_run %s %s", r.taskID, r.id, msg))
-			}
 		}
 		conflict, err := checkOneRunPin(ctx, tx, idx, r)
 		if err != nil {

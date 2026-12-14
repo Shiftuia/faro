@@ -14,9 +14,9 @@ func TestRoleImageAppliesOnlyToItsWorkType(t *testing.T) {
 	videoRef := "localhost/faro-toolchain-video@sha256:" + strings.Repeat("d", 64)
 	env.Config.Images["video"] = contract.ImageRow{Ref: videoRef}
 	video := contract.Key("video")
-	bridge := env.Config.Roles["dev"]
+	bridge := env.Roles["dev"]
 	bridge.Image = &video
-	env.Config.Roles["dev"] = bridge
+	env.Roles["dev"] = bridge
 
 	role, route := contract.Key("dev"), contract.Route{AccountID: "primary-account"}
 	stage, _ := env.Graph.Stage("execute")

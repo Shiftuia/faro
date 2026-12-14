@@ -13,6 +13,7 @@ import (
 
 	"github.com/Shiftuia/faro/acceptance/internal/livewait"
 	"github.com/Shiftuia/faro/acceptance/internal/shipped"
+	"github.com/Shiftuia/faro/acceptance/internal/skillstest"
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/daemon"
 	"github.com/Shiftuia/faro/engine"
@@ -150,7 +151,7 @@ func TestPrepareReportsGitFetchTimeout(t *testing.T) {
 	b.units.execPayload = worker.New(deps).Exec
 	ctx, cancel := context.WithTimeout(t.Context(), bound)
 	done := make(chan error, 1)
-	go func() { done <- daemon.Run(ctx, b.db, b.cfg, revision, nil, deps) }()
+	go func() { done <- daemon.Run(ctx, b.db, b.cfg, skillstest.Pinned(string(revision)), nil, deps) }()
 	defer func() {
 		cancel()
 		if err := <-done; err != nil && !errors.Is(err, ctx.Err()) {
@@ -196,7 +197,7 @@ func seedRepoDaemon(b *lab, repo contract.ConfigReposElem, key string) contract.
 	b.t.Helper()
 	b.cfg.Repos[0] = repo
 	b.pin(shipped.WorkTypes(b.t))
-	b.e = engine.New(b.db, b.cfg, revision, time.Now, nil)
+	b.e = engine.New(b.db, b.cfg, skillstest.Pinned(string(revision)), time.Now, nil)
 	return b.intakeWithRepos(key, "research.repo", primaryRepo())
 }
 
@@ -215,6 +216,6 @@ func bootRepoDaemon(b *lab, deps worker.Dependencies) {
 	b.units.execPayload = worker.New(deps).Exec
 	b.run, b.halt = context.WithCancel(b.t.Context())
 	b.background("production daemon", func(ctx context.Context) error {
-		return daemon.Run(ctx, b.db, b.cfg, revision, nil, deps)
+		return daemon.Run(ctx, b.db, b.cfg, skillstest.Pinned(string(revision)), nil, deps)
 	})
 }

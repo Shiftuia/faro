@@ -98,7 +98,7 @@ func devTypeEnv(t *testing.T, name string, raw []byte, extra map[string][]byte) 
 		env.Config.Capacity[key] = contract.CapacityRow{CPUTokens: 1, MemMiB: 4096}
 	}
 	for _, role := range []string{"test-author", "reviewer", "architect"} {
-		env.Config.Roles[role] = env.Config.Roles["research"]
+		env.Roles[role] = env.Roles["research"]
 	}
 	return env, decls[0].Ref
 }

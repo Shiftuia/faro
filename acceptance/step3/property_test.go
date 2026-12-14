@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/Shiftuia/faro/acceptance/internal/shipped"
+	"github.com/Shiftuia/faro/acceptance/internal/skillstest"
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/core/task"
 	"github.com/Shiftuia/faro/worktype"
@@ -322,10 +323,9 @@ func TestDeterminism(t *testing.T) {
 	r1 := w.toRunning()
 	in := w.endedOK(r1, contract.StageOutcomeBlocked)
 	env := w.env
-	env.Config.Roles = contract.ConfigRoles{}
+	env.Roles = map[string]contract.RoleBridge{}
 	for _, name := range []string{"dev", "ops", "writer", "reviewer", "scout", "critic"} {
-		env.Config.Roles[name] = contract.RoleBridge{PermissionCeiling: []contract.Permission{contract.PermissionRo},
-			WorkTypes: []contract.Key{"research"}}
+		env.Roles[name] = skillstest.RO("research")
 	}
 	var first []byte
 	for i := 0; i < 30; i++ {

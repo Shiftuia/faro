@@ -102,35 +102,8 @@ ref = "localhost/faro-agent@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 [images.go]
 ref = "localhost/faro-toolchain-go@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 
-[roles.research]
-permission_ceiling = ["ro"]
-work_types = ["research"]
-default_model = {cli = "subscription", model = "opus", effort = "high"}
-
-[roles.dev]
-permission_ceiling = ["ro", "rw"]
-work_types = ["dev.repo-lite", "dev.repo"]
-default_model = {cli = "subscription", model = "opus", effort = "high"}
-
-[roles.test-author]
-permission_ceiling = ["ro", "rw"]
-work_types = ["dev.repo"]
-default_model = {cli = "subscription", model = "opus", effort = "high"}
-
-[roles.reviewer]
-permission_ceiling = ["ro"]
-work_types = ["dev.repo"]
-default_model = {cli = "subscription", model = "opus", effort = "high"}
-
-[roles.architect]
-permission_ceiling = ["ro"]
-work_types = ["dev.repo"]
-default_model = {cli = "subscription", model = "opus", effort = "high"}
-
-[roles.agent-run]
-permission_ceiling = ["ro"]
-work_types = ["agent.run"]
-default_model = {cli = "subscription", model = "opus", effort = "high"}
+[roles]
+rw_allowed = ["dev", "test-author"]
 
 [[routing.accounts]]
 id = "owner-account"

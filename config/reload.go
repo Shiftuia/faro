@@ -10,8 +10,8 @@ import (
 )
 
 // takeLive copies the only parts of the configuration a running daemon applies: the routing (accounts,
-// the routing table and the review candidates in it) and the roles, with the agent-skills ref their
-// manifests are read at, since a role added on a new commit must be usable. Every other section is
+// the routing table and the review candidates in it), the roles' rw_allowed and the agent-skills ref
+// the roles are read at, since a role added on a new commit must be usable. Every other section is
 // bound at start into a listener, the database, an adapter, a checkout or a loop, or is read from a
 // copy a consumer keeps, so it needs a restart (task 20274): a section added to the schema is
 // restart-only until it is named here.

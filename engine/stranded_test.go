@@ -11,7 +11,7 @@ import (
 
 func engineOver(t *testing.T, db *sql.DB, now *time.Time) *Engine {
 	t.Helper()
-	return New(db, historyConfig, "", func() time.Time { return *now }, nil)
+	return New(db, historyConfig, researchRoles(""), func() time.Time { return *now }, nil)
 }
 
 func strandedAt(t *testing.T, e *Engine, first time.Time, stranded bool, now time.Time) (since time.Time, ok bool) {

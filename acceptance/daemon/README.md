@@ -7,7 +7,7 @@ Git is the only executable on the daemon fixture’s PATH.
 | Criterion | Test | Evidence | Basis |
 |---|---|---|---|
 | AC-1 | TestServeExclusiveLock | A competing serve fails promptly at the configured lock, even with a semantically invalid config. Files, lock, socket and the first server survive. | NFR-9, INV-9, Startup |
-| AC-2 | TestServeRejectsInvalidConfiguration | An unknown TOML key, an invalid role at the configured commit, and an invalid declaration fail with a typed diagnostic before DB or socket changes. | INV-3, FR-11, FR-19, FR-75 |
+| AC-2 | TestServeRejectsInvalidConfiguration | An unknown TOML key, a retired `[roles.<id>]` bridge table (named with `role.yaml`), and an invalid declaration fail with a typed diagnostic before DB or socket changes. | INV-3, FR-11, FR-19, FR-75 |
 | AC-3 | TestServeAppliesConfiguration | The first available read follows a durable `config.applied` with the validated config, configured role commit, and the matching pinned declaration row. | FR-12, FR-19, FR-70, work types ownership row |
 | AC-4 | TestServeChecksStoreBeforeRequeue | A fingerprint mismatch or a task referencing a removed repo refuses startup before requeue or socket replacement. | INV-23, Startup |
 | AC-5 | TestServeRequeuesBeforeListening | Startup changes dispatched to pending with attempts intact before the first read. If the recovery update fails, the stale socket is untouched. | INV-17, Startup |

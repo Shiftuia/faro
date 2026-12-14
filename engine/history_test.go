@@ -231,7 +231,7 @@ func TestBrokerRunReadsAStartJobWithARemovedField(t *testing.T) {
 			t.Fatalf("%s: %v", q.sql, err)
 		}
 	}
-	got, err := New(db, historyConfig, contract.GitSHA(strings.Repeat("c", 40)), fixedClock, nil).BrokerRun(ctx, run)
+	got, err := New(db, historyConfig, researchRoles(contract.GitSHA(strings.Repeat("c", 40))), fixedClock, nil).BrokerRun(ctx, run)
 	if err != nil {
 		t.Fatalf("broker run: %v", err)
 	}

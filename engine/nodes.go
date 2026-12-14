@@ -26,6 +26,20 @@ type Live struct {
 	Sample WaitSampler
 	// Nodes answers the node health owner's book.
 	Nodes func() node.Book
+	// Roles answers the agent-skills port: without it a read judges every role as one agent-skills lacks.
+	Roles Roles
+}
+
+// skills is the port's reading for a read, empty without a port.
+func (l Live) skills(ctx context.Context) (skillsView, error) {
+	if l.Roles == nil {
+		return skillsView{}, nil
+	}
+	commit, roles, err := l.Roles.Current(ctx)
+	if err != nil {
+		return skillsView{}, fmt.Errorf("engine: agent-skills: %w", err)
+	}
+	return skillsView{commit, roles}, nil
 }
 
 // SetNodeProber wires the port a probe goes through; the composition root names the adapter.

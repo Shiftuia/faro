@@ -19,9 +19,13 @@ const anyTier contract.Tier = "*"
 
 // WorkTypes reads the declarations of the latest config.applied, sorted by name, with their
 // routes and pinned task counts, in three statements however many there are.
-func WorkTypes(ctx context.Context, db *sql.DB, cfg contract.Config) (contract.WorkTypeList, error) {
+func WorkTypes(ctx context.Context, db *sql.DB, cfg contract.Config, roles Roles) (contract.WorkTypeList, error) {
 	out := contract.WorkTypeList{Schema: "faro.api.v1.work_type_list", Items: []contract.WorkTypeEntry{}}
-	err := store.ReadTx(ctx, db, func(tx *sql.Tx) error {
+	skills, err := Live{Roles: roles}.skills(ctx)
+	if err != nil {
+		return contract.WorkTypeList{}, fmt.Errorf("engine: work types: %w", err)
+	}
+	err = store.ReadTx(ctx, db, func(tx *sql.Tx) error {
 		w := &writer{q: store.New(tx)}
 		refs, err := w.appliedRefs(ctx)
 		if err != nil {
@@ -48,7 +52,7 @@ func WorkTypes(ctx context.Context, db *sql.DB, cfg contract.Config) (contract.W
 			if !ok {
 				return fmt.Errorf("work type %s is applied but not stored", ref.SHA256)
 			}
-			out.Items = append(out.Items, workTypeEntry(cfg, ref, decl, pinned[string(ref.SHA256)]))
+			out.Items = append(out.Items, workTypeEntry(cfg, skills.roles, ref, decl, pinned[string(ref.SHA256)]))
 		}
 		return nil
 	})
@@ -59,7 +63,7 @@ func WorkTypes(ctx context.Context, db *sql.DB, cfg contract.Config) (contract.W
 	return out, nil
 }
 
-func workTypeEntry(cfg contract.Config, ref contract.WorkTypeRef, decl contract.WorkType, tasks contract.WorkTypeEntryTasks) contract.WorkTypeEntry {
+func workTypeEntry(cfg contract.Config, roles map[string]contract.RoleBridge, ref contract.WorkTypeRef, decl contract.WorkType, tasks contract.WorkTypeEntryTasks) contract.WorkTypeEntry {
 	status := contract.WorkTypeEntryStatusActive
 	if decl.Status == contract.WorkTypeStatusPreview {
 		status = contract.WorkTypeEntryStatusPreview
@@ -75,7 +79,7 @@ func workTypeEntry(cfg contract.Config, ref contract.WorkTypeRef, decl contract.
 	order := graph.Order(decl)
 	stages := make([]contract.WorkTypeEntryStage, len(order))
 	for i, id := range order {
-		stages[i] = workTypeEntryStage(cfg, decl, byID[id])
+		stages[i] = workTypeEntryStage(cfg, roles, decl, byID[id])
 	}
 	return contract.WorkTypeEntry{
 		Name: decl.Name, Version: ref.Version, SHA256: ref.SHA256, Status: status, Gaps: gaps,
@@ -84,7 +88,7 @@ func workTypeEntry(cfg contract.Config, ref contract.WorkTypeRef, decl contract.
 	}
 }
 
-func workTypeEntryStage(cfg contract.Config, decl contract.WorkType, s contract.WorkTypeStage) contract.WorkTypeEntryStage {
+func workTypeEntryStage(cfg contract.Config, roles map[string]contract.RoleBridge, decl contract.WorkType, s contract.WorkTypeStage) contract.WorkTypeEntryStage {
 	row := cfg.Capacity[string(s.Capacity)]
 	out := contract.WorkTypeEntryStage{
 		ID: s.ID, Kind: s.Kind, Permissions: []contract.Permission{}, GateKinds: []contract.GateKind{}, Routes: []contract.Route{},
@@ -98,7 +102,7 @@ func workTypeEntryStage(cfg contract.Config, decl contract.WorkType, s contract.
 		out.Role = &role
 		out.Permissions = slices.Clone(s.Agent.Permissions)
 		task := queue.Task{WorkType: decl.Name, Stage: s.ID, Role: role, Tier: anyTier}
-		out.Routes = queue.ConfiguredRoutes(cfg, task)
+		out.Routes = queue.ConfiguredRoutes(cfg, roles, task)
 	}
 	for _, e := range decl.Edges {
 		if e.From != s.ID {

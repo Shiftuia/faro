@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/Shiftuia/faro/acceptance/internal/shipped"
+	"github.com/Shiftuia/faro/acceptance/internal/skillstest"
 	"github.com/Shiftuia/faro/contract"
 )
 
@@ -83,21 +84,16 @@ func (f *fixture) bindDevRepo(t *testing.T) {
 	shipped.WriteWorkTypes(t, filepath.Join(f.dir, "types"), shipped.SchemasOf(t, "dev.repo-lite"))
 	f.bindDevRepoLite(t)
 	skills := filepath.Join(f.dir, "skills")
+	bridges := map[string]contract.RoleBridge{"test-author": skillstest.RW("dev.repo"), "reviewer": skillstest.RO("dev.repo"), "architect": skillstest.RO("dev.repo")}
 	for _, id := range []string{"test-author", "reviewer", "architect"} {
 		role := filepath.Join(skills, "roles", id)
 		must(t, os.MkdirAll(role, 0o700))
-		put(t, filepath.Join(role, "role.yaml"),
-			[]byte("version: '1'\nid: "+id+"\nstatus: active\ndescription: Fixture role\ninstructions: [instructions.md]\nskills: []\n"))
+		put(t, filepath.Join(role, "role.yaml"), []byte(skillstest.Manifest(id, bridges[id])))
 		put(t, filepath.Join(role, "instructions.md"), []byte("A fixture role; it never runs.\n"))
 	}
 	runGit(t, skills, "add", "roles")
 	runGit(t, skills, "commit", "-qm", "dev.repo roles")
 	f.cfg["agent_skills"].(document)["ref"] = runGit(t, skills, "rev-parse", "HEAD")
-	roles := f.cfg["roles"].(document)
-	roles["dev"].(document)["work_types"] = []any{"dev.repo-lite", "dev.repo"}
-	roles["test-author"] = document{"permission_ceiling": []any{"ro", "rw"}, "work_types": []any{"dev.repo"}}
-	roles["reviewer"] = document{"permission_ceiling": []any{"ro"}, "work_types": []any{"dev.repo"}}
-	roles["architect"] = document{"permission_ceiling": []any{"ro"}, "work_types": []any{"dev.repo"}}
 	f.cfg["images"].(document)["build"] = document{"ref": "localhost/faro-build@sha256:" + strings.Repeat("d", 64)}
 }
 

@@ -62,7 +62,7 @@ func TestConfiguredBrokerRunsLifecycle(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				start := time.Now()
 				clock := func() time.Time { return instant(epoch).Add(time.Since(start)) }
-				e := engine.New(f.db, f.cfg, commitSHA(), clock, nil)
+				e := engine.New(f.db, f.cfg, suiteRoles(), clock, nil)
 				must(t, e.Startup(t.Context()))
 				ctx, cancel := context.WithCancel(t.Context())
 				defer cancel()

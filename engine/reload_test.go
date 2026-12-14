@@ -82,7 +82,7 @@ func reloadEngine(t *testing.T, cfg contract.Config, run *bool) *Engine {
 		waitingRun(t, db, *run)
 	}
 	now := time.Date(2026, 12, 1, 10, 0, 1, 0, time.UTC)
-	e := New(db, cfg, reloadSkills, func() time.Time { return now }, nil)
+	e := New(db, cfg, researchRoles(reloadSkills), func() time.Time { return now }, nil)
 	if err := e.ApplyConfig(t.Context(), reloadRev, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -110,9 +110,10 @@ func (e *Engine) startJobs(t *testing.T) string {
 
 func skillsStamp(c contract.GitSHA) string { return `"agent_skills_commit":"` + string(c) + `"` }
 
-func TestReloadRoutesToAnAddedAccountAndStampsNewJobsWithTheNewSkillsCommit(t *testing.T) {
+func TestReloadRoutesToAnAddedAccountAndStampsNewJobsWithTheCommitThePortNames(t *testing.T) {
 	e := reloadEngine(t, reloadConfig(t), nil)
-	if _, err := e.Reload(t.Context(), reloadConfig(t, "spare"), reloadNew, reloadRev, nil); err != nil {
+	e.roles.(*fakeRoles).push(reloadNew)
+	if _, err := e.Reload(t.Context(), reloadConfig(t, "spare"), reloadRev, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.Schedule(t.Context()); err != nil {
@@ -127,7 +128,7 @@ func TestReloadRoutesToAnAddedAccountAndStampsNewJobsWithTheNewSkillsCommit(t *t
 		t.Fatal(err)
 	}
 	if !strings.Contains(recorded, skillsStamp(reloadNew)) {
-		t.Errorf("config.applied does not record the commit the roles were validated at: %.400s", recorded)
+		t.Errorf("config.applied does not record the commit the port named: %.400s", recorded)
 	}
 }
 
@@ -136,7 +137,8 @@ func TestReloadLeavesAJobAlreadyStartedWithItsCommit(t *testing.T) {
 	if err := e.Schedule(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.Reload(t.Context(), reloadConfig(t, "spare"), reloadNew, reloadRev, nil); err != nil {
+	e.roles.(*fakeRoles).push(reloadNew)
+	if _, err := e.Reload(t.Context(), reloadConfig(t, "spare"), reloadRev, nil); err != nil {
 		t.Fatal(err)
 	}
 	if job := e.startJobs(t); !strings.Contains(job, skillsStamp(reloadSkills)) || !strings.Contains(job, `"account_id":"`+reloadAccount+`"`) {
@@ -145,50 +147,25 @@ func TestReloadLeavesAJobAlreadyStartedWithItsCommit(t *testing.T) {
 }
 
 func TestReloadThatTheWorkInFlightCannotRunUnderChangesNothing(t *testing.T) {
-	const custom = "custom"
 	for _, c := range []struct {
-		name   string
-		run    *bool // nil: a queued task without a run
-		trim   bool
-		taskAs string // the role the queued or running task was submitted with
-		next   func(contract.Config) contract.Config
+		name string
+		trim bool
 	}{
-		{"a waiting run pinned to a removed account", ptr(true), false, "", func(contract.Config) contract.Config { return reloadConfig(t, "spare") }},
-		{"a waiting run pinned to a removed account during a cache trim", ptr(true), true, "", func(contract.Config) contract.Config { return reloadConfig(t, "spare") }},
-		{"a waiting run whose role is removed", ptr(false), false, "", func(c contract.Config) contract.Config {
-			c.Roles = contract.ConfigRoles{}
-			return c
-		}},
-		{"a queued task on a removed role", nil, false, custom, func(c contract.Config) contract.Config {
-			delete(c.Roles, custom)
-			return c
-		}},
-		{"a queued task on a role narrowed off its work type", nil, false, custom, func(c contract.Config) contract.Config {
-			b := c.Roles[custom]
-			b.WorkTypes = []contract.Key{"other"}
-			c.Roles[custom] = b
-			return c
-		}},
+		{"a waiting run pinned to a removed account", false},
+		{"a waiting run pinned to a removed account during a cache trim", true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			was := reloadConfig(t, reloadAccount)
-			was.Roles[custom] = was.Roles["research"]
-			e := reloadEngine(t, was, c.run)
-			if c.taskAs != "" {
-				if _, err := e.db.ExecContext(t.Context(), `UPDATE tasks SET role=? WHERE id=?`, c.taskAs, historyTask); err != nil {
-					t.Fatal(err)
-				}
-			}
+			e := reloadEngine(t, reloadConfig(t, reloadAccount), ptr(true))
 			e.cacheTrim.Store(c.trim)
 			applied := e.count(t, `SELECT count(*) FROM events WHERE kind='config.applied'`)
-			_, err := e.Reload(t.Context(), c.next(was), reloadNew, reloadRev, nil)
+			_, err := e.Reload(t.Context(), reloadConfig(t, "spare"), reloadRev, nil)
 			if err == nil || !strings.Contains(err.Error(), "does not fit the work in flight") {
 				t.Fatalf("Reload = %v, want the refusal naming the work in flight", err)
 			}
 			if got := e.count(t, `SELECT count(*) FROM events WHERE kind='config.applied'`); got != applied {
 				t.Errorf("a refused reload recorded config.applied: %d -> %d", applied, got)
 			}
-			if e.applied.Load().skillsCommit != reloadSkills || len(e.Config().Routing.Accounts) != 1 || len(e.Config().Roles) != len(was.Roles) {
+			if len(e.Config().Routing.Accounts) != 1 {
 				t.Errorf("a refused reload changed what is in force: %+v", e.Config().Routing.Accounts)
 			}
 		})

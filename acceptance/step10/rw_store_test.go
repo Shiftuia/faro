@@ -62,8 +62,7 @@ func TestRwOutputSurvivesTheStoreAndSeedsTheResume(t *testing.T) {
 		Path: contract.AbsPath(filepath.Join(root, "clone"))}
 	cfg := example[contract.Config](t, "config.example")
 	withDev(t, &cfg, repo, 4096)
-	rev := contract.GitSHA(strings.Repeat("a", 40))
-	writer := engine.New(db, cfg, rev, fixtureClock, nil)
+	writer := engine.New(db, cfg, suiteRoles(), fixtureClock, nil)
 	reply := submitDev(t, writer, repo.ID, nil)
 	cmds, jobs := startJobs(t, db)
 	if len(jobs) != 1 {
@@ -104,7 +103,7 @@ func TestRwOutputSurvivesTheStoreAndSeedsTheResume(t *testing.T) {
 		t.Fatalf("stored run output %v, want %v", got, output)
 	}
 
-	fresh := engine.New(db, cfg, rev, fixtureClock, nil)
+	fresh := engine.New(db, cfg, suiteRoles(), fixtureClock, nil)
 	reason := contract.ReasonText("ours")
 	_, err = fresh.AnswerGate(ctx, contract.Actor{Kind: "human", ID: "reviewer"}, detail.Gates[0].ID,
 		contract.AnswerRequest{Schema: "faro.answer-request.v1", IdempotencyKey: "rw-store", Option: "ours", Reason: &reason})

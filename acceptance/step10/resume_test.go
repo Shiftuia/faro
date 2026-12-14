@@ -88,12 +88,11 @@ func newResumeRig(t *testing.T, f runFixture, flow returnFlow) *resumeRig {
 	configureRunRoots(&r.cfg, f)
 	withDev(t, &r.cfg, flow.repo, 4096)
 	r.cfg.Capacity["check"] = contract.CapacityRow{CPUTokens: 1, MemMiB: 4096}
-	r.cfg.Roles["test-author"] = r.cfg.Roles["dev"]
 	r.cfg.Notify.Agent = &contract.ConfigNotifyAgent{Target: "agent", URL: "https://hooks.invalid/faro",
 		SecretFile: "/run/faro/webhook.secret", Templates: []contract.NotificationTemplate{"task_ended"}}
 	rev := contract.GitSHA(strings.Repeat("a", 40))
 	r.local = broker.NewNone()
-	r.writer = engine.NewWithBroker(r.db, r.cfg, rev, fixtureClock, nil, r.local)
+	r.writer = engine.NewWithBroker(r.db, r.cfg, suiteRoles(), fixtureClock, nil, r.local)
 	r.notes = dispatch.NewNotifications(r.db, r.writer, dispatch.Sinks{Agent: r.agent}, r.cfg, fixtureClock)
 	files := map[string][]byte{devProbe + ".json": flow.declaration}
 	maps.Copy(files, flow.schemas)

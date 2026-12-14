@@ -336,23 +336,22 @@ func TestReloadRemovedAccountTakesNoNewWorkButKeepsItsRun(t *testing.T) {
 
 // Task 16739: a file that fails the validation serve starts with is rejected whole on reload: faro keeps serving
 // on the old config, logs config_reload_failed with the validation error, records no config.applied, and a later
-// valid file still reloads. One file fails at load (an unknown key), one only at the role check at the pin.
+// valid file still reloads. One file fails at load (an unknown key), one holds a retired [roles.<id>] bridge table.
 func TestReloadRejectsAnInvalidFileWholeAndKeepsServing(t *testing.T) {
 	for _, tc := range []struct{ name, detail string }{
 		{"unknown_key", "unknown_reload_setting"},
-		{"invalid_role_at_pin", "role.yaml"},
+		{"retired_role_bridge", "role.yaml"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
 			p, log := startLogged(t, f)
 			applied := latestApplied(t, f)
-			pin := f.cfg["agent_skills"].(document)["ref"]
 
 			switch tc.name {
 			case "unknown_key":
 				f.cfg["unknown_reload_setting"] = true
-			case "invalid_role_at_pin":
-				f.cfg["agent_skills"].(document)["ref"] = f.invalidPin
+			case "retired_role_bridge":
+				f.cfg["roles"].(document)["research"] = document{"permission_ceiling": []any{"ro"}, "work_types": []any{"research"}}
 			}
 			f.setAccounts(t, f.spareAccountDoc(t))
 			p.reload(t)
@@ -367,7 +366,7 @@ func TestReloadRejectsAnInvalidFileWholeAndKeepsServing(t *testing.T) {
 			}
 
 			delete(f.cfg, "unknown_reload_setting")
-			f.cfg["agent_skills"].(document)["ref"] = pin
+			delete(f.cfg["roles"].(document), "research")
 			f.writeConfig(t)
 			p.reload(t)
 			p.awaitAccounts(t, f, primaryAccount, spareAccount)

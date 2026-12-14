@@ -39,9 +39,9 @@ func checkStartupIntegrity(ctx context.Context, db *sql.DB, cfg contract.Config)
 // runs, without runDaemon or Engine.Startup needing to know about work-type
 // bodies.
 func registerVocabulary(
-	ctx context.Context, db *sql.DB, cfg contract.Config, skillsCommit contract.GitSHA, bodies []engine.WorkTypeBody,
+	ctx context.Context, db *sql.DB, cfg contract.Config, skills engine.Roles, bodies []engine.WorkTypeBody,
 ) error {
-	return engine.New(db, cfg, skillsCommit, time.Now, nil).ApplyConfig(ctx, revision(), bodies)
+	return engine.New(db, cfg, skills, time.Now, nil).ApplyConfig(ctx, revision(), bodies)
 }
 
 // buildNotifier composes the configured chat Notifier adapter, refusing an
@@ -107,16 +107,16 @@ func runDaemon(
 	ctx context.Context,
 	db *sql.DB,
 	cfg contract.Config,
-	skillsCommit contract.GitSHA,
+	skills engine.Roles,
 	transport http.RoundTripper,
 	deps worker.Dependencies,
 	open ...daemon.Serving,
 ) error {
 	if _, stub := deps.Systemd.(unbuilt); stub {
-		return daemon.RunAPI(ctx, db, cfg, skillsCommit, deps.Now, open)
+		return daemon.RunAPI(ctx, db, cfg, skills, deps.Now, open)
 	}
 	remote := func(writer *engine.Engine) daemon.Capacity {
 		return hostres.New(hostres.StateFor(writer), cfg, transport)
 	}
-	return daemon.Run(ctx, db, cfg, skillsCommit, remote, deps, open...)
+	return daemon.Run(ctx, db, cfg, skills, remote, deps, open...)
 }

@@ -83,7 +83,7 @@ func (f *fixture) notifier(t *testing.T) *notifier {
 	t.Helper()
 	s := &notifier{now: instant(minute), out: &recorder{}}
 	clock := func() time.Time { return s.now }
-	s.e = engine.New(f.db, f.cfg, commitSHA(), clock, nil)
+	s.e = engine.New(f.db, f.cfg, suiteRoles(), clock, nil)
 	s.n = dispatch.NewNotifications(f.db, s.e, dispatch.Sinks{Chat: s.out, Agent: s.out}, f.cfg, clock)
 	return s
 }

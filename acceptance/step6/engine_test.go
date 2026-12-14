@@ -22,7 +22,7 @@ func TestOneTransactionPerDecision(t *testing.T) {
 	f.task(t, f.db, 10, "queued", "execute", "p2", nil, f.decl.Ref)
 	var seen []string
 	now := instant(minute)
-	e := engine.New(f.db, f.cfg, commitSHA(), func() time.Time { return now }, func() {
+	e := engine.New(f.db, f.cfg, suiteRoles(), func() time.Time { return now }, func() {
 		now = now.Add(time.Second)
 		// Independent WAL reader sees the last committed turn, including its outbox.
 		seen = append(seen, scalar[string](t, f.peer, `SELECT t.state||'/'||coalesce(r.state,'-')||'/'||(SELECT count(*) FROM outbox WHERE kind='start_job')
@@ -112,7 +112,7 @@ func TestElapsedRetrySleepsUntilGate(t *testing.T) {
 		start := time.Now()
 		now := func() time.Time { return instant(minute).Add(time.Since(start)) }
 		var reads atomic.Int32
-		e := engine.New(f.db, f.cfg, commitSHA(), now, func() {
+		e := engine.New(f.db, f.cfg, suiteRoles(), now, func() {
 			if reads.Add(1) > 12 {
 				cancel()
 			}
@@ -154,7 +154,7 @@ func TestCommitWakesIdleRun(t *testing.T) {
 		start := time.Now()
 		now := func() time.Time { return instant(minute).Add(time.Since(start)) }
 		var reads atomic.Int32
-		e := engine.New(f.db, f.cfg, commitSHA(), now, func() {
+		e := engine.New(f.db, f.cfg, suiteRoles(), now, func() {
 			if reads.Add(1) > 12 {
 				cancel()
 			}

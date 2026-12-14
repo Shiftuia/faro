@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/Shiftuia/faro/acceptance/internal/shipped"
+	"github.com/Shiftuia/faro/acceptance/internal/skillstest"
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/contract/decode"
 	"github.com/Shiftuia/faro/core/graph"
@@ -228,11 +229,11 @@ func exampleConfig(t *testing.T) contract.Config {
 	return decodeAs[contract.Config](t, "faro/config.v1", exampleInstance(t, "config.example.json"))
 }
 
-// newEnv is the research declaration with the example config; mutate the result for other settings.
+// newEnv is the research declaration with the example config and the research role, also as dev, at the
+// agent-skills commit; mutate the result for other settings.
 func newEnv(t *testing.T) task.Env {
 	t.Helper()
 	cfg := exampleConfig(t)
-	cfg.Roles["dev"] = cfg.Roles["research"]
 	var patch struct {
 		Decision []string `json:"decision"`
 		Failure  []string `json:"failure"`
@@ -243,7 +244,8 @@ func newEnv(t *testing.T) task.Env {
 		t.Fatal(err)
 	}
 	return task.Env{Graph: loadResearch(t).Graph, Config: cfg,
-		AgentSkillsCommit: contract.GitSHA(strings.Repeat("a", 40))}
+		AgentSkillsCommit: contract.GitSHA(strings.Repeat("a", 40)),
+		Roles:             map[string]contract.RoleBridge{"research": skillstest.RO("research"), "dev": skillstest.RO("research")}}
 }
 
 // declarationWith loads research.json after edit modifies its generic JSON (a deep copy).

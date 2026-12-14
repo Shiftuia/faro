@@ -65,7 +65,7 @@ func TestServeExclusiveLock(t *testing.T) {
 // AC-2 and INV-3. Invalid input must be diagnosed
 // before a new database is opened or a listener is published.
 func TestServeRejectsInvalidConfiguration(t *testing.T) {
-	for _, name := range []string{"unknown_key", "invalid_role_at_pin", "invalid_declaration"} {
+	for _, name := range []string{"unknown_key", "retired_role_bridge", "invalid_declaration"} {
 		t.Run(name, func(t *testing.T) {
 			f := newFixture(t)
 			var details []string
@@ -74,8 +74,8 @@ func TestServeRejectsInvalidConfiguration(t *testing.T) {
 				f.cfg["unknown_daemon_setting"] = true
 				f.writeConfig(t)
 				details = []string{"unknown_daemon_setting", "additionalProperties"}
-			case "invalid_role_at_pin":
-				f.cfg["agent_skills"].(document)["ref"] = f.invalidPin
+			case "retired_role_bridge":
+				f.cfg["roles"].(document)["research"] = document{"permission_ceiling": []any{"ro"}, "work_types": []any{"research"}}
 				f.writeConfig(t)
 				details = []string{"role.yaml"}
 			case "invalid_declaration":

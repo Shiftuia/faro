@@ -61,7 +61,7 @@ func TestStartupReferencesInReadTx(t *testing.T) {
 	check(t, store.ReadTx(t.Context(), reader, func(snapshot *sql.Tx) error {
 		check(t, store.CheckStartup(t.Context(), snapshot, cfg)) // establishes the snapshot
 		writeTx(t, writer, func(tx *sql.Tx) {
-			task(t, tx, 30, "queued", &gone, primary)
+			task(t, tx, 30, "queued", &gone, primary) // a role is agent-skills', judged when its stage is prepared
 			task(t, tx, 31, "blocked", &research, primary, extra)
 			task(t, tx, 32, "running", &research, primary)
 			run(t, tx, 40, 32, "starting", "retired", nil) // past admission keeps a dropped account
@@ -77,8 +77,8 @@ func TestStartupReferencesInReadTx(t *testing.T) {
 	err := store.ReadTx(t.Context(), reader, func(tx *sql.Tx) error {
 		return store.CheckStartup(t.Context(), tx, cfg)
 	})
-	requireConflicts(t, err, 30, 31, 34, 42, 35, 43)
-	for _, n := range []int{10, 11, 12, 13, 14, 20, 21, 22, 32, 33, 40, 41} {
+	requireConflicts(t, err, 31, 34, 42, 35, 43)
+	for _, n := range []int{10, 11, 12, 13, 14, 20, 21, 22, 30, 32, 33, 40, 41} {
 		if strings.Contains(err.Error(), id(n)) {
 			t.Errorf("startup error %q includes unrelated %s", err, id(n))
 		}

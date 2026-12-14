@@ -95,11 +95,6 @@ func TestNoShippedWorkTypeRoutesToAgy(t *testing.T) {
 			}
 		}
 	}
-	for role, bridge := range cfg.Roles {
-		if bridge.DefaultModel != nil && bridge.DefaultModel.CLI == contract.CLIAgy {
-			t.Errorf("role %s defaults to agy", role)
-		}
-	}
 }
 
 // namesCLI finds a "cli" member holding cli anywhere in a decoded JSON value.

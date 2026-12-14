@@ -43,7 +43,7 @@ func TestIntakeBeforeSchedulerReservation(t *testing.T) {
 			f.deadlineGate(t, 10)
 			const submittedAt = "2026-11-26T00:31:00.000000000Z"
 			now := instant(gateTime)
-			e := engine.New(f.db, f.cfg, commitSHA(), func() time.Time { return now }, nil)
+			e := engine.New(f.db, f.cfg, suiteRoles(), func() time.Time { return now }, nil)
 			peer := *f
 			peer.db = f.peer
 			h := peer.handler(peer.engine(submittedAt, nil))
@@ -85,7 +85,7 @@ func TestRunSurvivesCompetingIntake(t *testing.T) {
 		clock := func() time.Time { return instant(gateTime).Add(time.Since(start) - time.Nanosecond) }
 		held, release := make(chan struct{}), make(chan struct{})
 		var holdIntake atomic.Bool
-		e := engine.New(f.db, f.cfg, commitSHA(), clock, func() {
+		e := engine.New(f.db, f.cfg, suiteRoles(), clock, func() {
 			if holdIntake.CompareAndSwap(true, false) {
 				close(held)
 				<-release
@@ -157,7 +157,7 @@ func TestDispatchClaimUsesReservedTime(t *testing.T) {
 			write(t, f.db, `INSERT INTO outbox(id,kind,caused_by_event,payload_json,state,created_at,not_before)
  VALUES(?,'send_notification',?,?,'pending',?,?)`, id(80), id(1), encoded(t, payload), epoch, minute)
 			now := instant(minute)
-			e := engine.New(f.db, f.cfg, commitSHA(), func() time.Time { return now }, nil)
+			e := engine.New(f.db, f.cfg, suiteRoles(), func() time.Time { return now }, nil)
 			beforeBegin(t, f.db, func() { now = instant(tc.reservedAt) })
 			var selected bool
 			sends := int64(0)

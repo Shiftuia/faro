@@ -42,7 +42,7 @@ func TestNotifyServingSweepsAnUnconfiguredSinkWithNoAdapterAtAll(t *testing.T) {
 		Notify: contract.ConfigNotify{Agent: &contract.ConfigNotifyAgent{Target: "agent"}},
 		Retry:  contract.ConfigRetry{TransientBackoffS: []int{60}},
 	}
-	queuingWriter := engine.New(db, queuing, contract.GitSHA(zeroRevision), now, nil)
+	queuingWriter := engine.New(db, queuing, staticRoles(string(zeroRevision)), now, nil)
 	if err := queuingWriter.Startup(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +52,7 @@ func TestNotifyServingSweepsAnUnconfiguredSinkWithNoAdapterAtAll(t *testing.T) {
 
 	// The owner removes notify.agent and restarts with no sink configured at all.
 	restarted := contract.Config{Retry: contract.ConfigRetry{TransientBackoffS: []int{60}}}
-	writer := engine.New(db, restarted, contract.GitSHA(zeroRevision), now, nil)
+	writer := engine.New(db, restarted, staticRoles(string(zeroRevision)), now, nil)
 	if err := writer.Startup(ctx); err != nil {
 		t.Fatal(err)
 	}

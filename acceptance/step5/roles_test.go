@@ -21,6 +21,9 @@ instructions:
   - instructions.md
 skills:
   - research-notes
+work_types: [research]
+permission_ceiling: [ro]
+default_model: {cli: subscription, model: opus, effort: high}
 `
 
 func git(t *testing.T, repo string, args ...string) string {
@@ -63,24 +66,32 @@ func commitRoles(t *testing.T, repo string) string {
 	return git(t, repo, "rev-parse", "HEAD")
 }
 
+// loadRole is roles.LoadRole as the worker's prepare calls it: roleID for workType at ref.
+func loadRole(t *testing.T, cfg contract.Config, ref, roleID, workType string) (roles.Role, string, error) {
+	t.Helper()
+	return roles.LoadRole(t.Context(), cfg, ref, roleID, workType)
+}
+
+// A role is read at the commit its job records, its bridge from its own role.yaml there: a later commit and a dirty
+// checkout change nothing at the pin, a role faro's config never names loads, and the later commit reads its own
+// bytes.
 func TestRolesAtAppliedCommit(t *testing.T) {
 	repo, pin := skillsRepo(t)
 	cfg, err := load(t, toml(t, repo))
 	check(t, err)
-	initial, err := roles.Load(t.Context(), cfg, string(cfg.AgentSkills.Ref))
+	_, initial, err := loadRole(t, cfg, pin, "research", "research")
 	check(t, err)
-	equal(t, string(initial.Commit), pin)
+	equal(t, initial, pin)
 
-	writeFile(t, filepath.Join(repo, "roles/research/role.yaml"), strings.Replace(manifest, "instructions.md", "replacement.md", 1))
+	writeFile(t, filepath.Join(repo, "roles/research/role.yaml"), strings.Replace(strings.Replace(manifest,
+		"instructions.md", "replacement.md", 1), "model: opus", "model: sonnet", 1))
 	writeFile(t, filepath.Join(repo, "roles/research/replacement.md"), "Use the new branch.\n")
 	writeFile(t, filepath.Join(repo, "roles/research/instructions.md"), "Moved branch bytes.\n")
 	branch := commitRoles(t, repo)
 	writeFile(t, filepath.Join(repo, "roles/research/instructions.md"), "Dirty checkout bytes.\n")
-	pinned, err := roles.Load(t.Context(), cfg, pin)
+	role, commit, err := loadRole(t, cfg, pin, "research", "research")
 	check(t, err)
-	equal(t, string(pinned.Commit), pin)
-	role, err := pinned.For("research", "research")
-	check(t, err)
+	equal(t, commit, pin)
 	body := string(role.Instructions)
 	first, second := strings.Index(body, "Read primary sources."), strings.Index(body, "Report exact units.")
 	if first < 0 || second <= first || strings.Contains(body, "branch") || strings.Contains(body, "Dirty") {
@@ -88,48 +99,37 @@ func TestRolesAtAppliedCommit(t *testing.T) {
 	}
 	if !slices.Equal(role.Bridge.PermissionCeiling, []contract.Permission{"ro"}) ||
 		role.Bridge.DefaultModel == nil || role.Bridge.DefaultModel.Model != "opus" ||
-		!slices.Equal(role.Bridge.WorkTypes, []contract.Key{"research"}) {
-		t.Fatalf("role bridge = %+v", role.Bridge)
+		!slices.Equal(role.Bridge.WorkTypes, []contract.Key{"research"}) || role.Bridge.Image != nil {
+		t.Fatalf("role bridge at pin = %+v", role.Bridge)
 	}
-	if _, err := pinned.For("unconfigured", "research"); err == nil {
-		t.Error("accepted manifest without a config bridge")
+	if _, _, err := loadRole(t, cfg, pin, "unconfigured", "research"); err != nil {
+		t.Errorf("a role only agent-skills names was refused: %v", err)
 	}
-	if _, err := pinned.For("unknown", "research"); err == nil {
+	if _, _, err := loadRole(t, cfg, pin, "unknown", "research"); err == nil {
 		t.Error("unknown role accepted")
 	}
-	if _, err := pinned.For("research", "incompatible"); err == nil {
+	if _, _, err := loadRole(t, cfg, pin, "research", "incompatible"); err == nil {
 		t.Error("incompatible work type accepted")
 	}
-	moved, err := roles.Load(t.Context(), cfg, string(cfg.AgentSkills.Ref))
+	moved, commit, err := loadRole(t, cfg, branch, "research", "research")
 	check(t, err)
-	equal(t, string(moved.Commit), branch)
-	newRole, err := moved.For("research", "research")
-	check(t, err)
-	if !strings.Contains(string(newRole.Instructions), "Use the new branch.") {
-		t.Errorf("moved ref instructions = %q", newRole.Instructions)
-	}
-	role.Instructions[0] ^= 1
-	role.Bridge.PermissionCeiling[0] = "rw"
-	role.Bridge.WorkTypes[0] = "other"
-	role.Bridge.DefaultModel.Model = "changed"
-	oldRole, err := pinned.For("research", "research")
-	check(t, err)
-	equal(t, string(oldRole.Instructions), body)
-	if !slices.Equal(oldRole.Bridge.PermissionCeiling, []contract.Permission{"ro"}) ||
-		!slices.Equal(oldRole.Bridge.WorkTypes, []contract.Key{"research"}) ||
-		oldRole.Bridge.DefaultModel == nil || oldRole.Bridge.DefaultModel.Model != "opus" {
-		t.Errorf("caller mutation changed the pinned bridge: %+v", oldRole.Bridge)
+	equal(t, commit, branch)
+	if !strings.Contains(string(moved.Instructions), "Use the new branch.") || moved.Bridge.DefaultModel == nil ||
+		moved.Bridge.DefaultModel.Model != "sonnet" {
+		t.Errorf("moved ref role = %q %+v", moved.Instructions, moved.Bridge)
 	}
 }
 
+// A manifest breaking a rule, its bridge keys included, fails the role's load; so does a commit or a role with
+// no manifest.
 func TestRoleManifestValidationAtLoad(t *testing.T) {
 	repo, pin := skillsRepo(t)
 	cfg, err := load(t, toml(t, repo))
 	check(t, err)
-	if _, err := roles.Load(t.Context(), cfg, pin); err != nil {
+	if _, _, err := loadRole(t, cfg, pin, "research", "research"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := roles.Load(t.Context(), cfg, strings.Repeat("0", 40)); err == nil {
+	if _, _, err := loadRole(t, cfg, strings.Repeat("0", 40), "research", "research"); err == nil {
 		t.Error("accepted missing commit")
 	}
 	outside := filepath.Join(filepath.Dir(repo), "outside.md")
@@ -143,18 +143,46 @@ func TestRoleManifestValidationAtLoad(t *testing.T) {
 		{"invalid YAML", "instructions: [\n"}, {"wrong id", strings.Replace(manifest, "id: research", "id: someone", 1)},
 		{"missing instruction", strings.Replace(manifest, "instructions.md", "missing.md", 1)},
 		{"invalid instruction type", strings.Replace(manifest, "  - ../shared/charter.md\n  - instructions.md", "  42", 1)},
+		{"no work_types", strings.Replace(manifest, "work_types: [research]\n", "", 1)},
+		{"empty work_types", strings.Replace(manifest, "work_types: [research]", "work_types: []", 1)},
+		{"no permission_ceiling", strings.Replace(manifest, "permission_ceiling: [ro]\n", "", 1)},
+		{"unknown permission", strings.Replace(manifest, "permission_ceiling: [ro]", "permission_ceiling: [admin]", 1)},
+		{"null default_model", strings.Replace(manifest, "default_model: {cli: subscription, model: opus, effort: high}", "default_model: null", 1)},
+		{"partial default_model", strings.Replace(manifest, ", effort: high}", "}", 1)},
+		{"image list", manifest + "image: [video]\n"},
 	} {
 		t.Run(v.name, func(t *testing.T) {
 			writeFile(t, filepath.Join(repo, "roles/research/role.yaml"), v.body)
 			bad := commitRoles(t, repo)
-			if _, err := roles.Load(t.Context(), cfg, bad); err == nil {
+			if _, _, err := loadRole(t, cfg, bad, "research", "research"); err == nil {
 				t.Fatal("invalid manifest accepted at load")
 			}
 		})
 	}
-	cfg.Roles["missing"] = cfg.Roles["research"]
-	if _, err := roles.Load(t.Context(), cfg, pin); err == nil {
-		t.Error("configured role with missing manifest accepted")
+	if _, _, err := loadRole(t, cfg, pin, "missing", "research"); err == nil {
+		t.Error("a role with no manifest accepted")
+	}
+}
+
+// AC-1 (task 25813): rw stays the owner's. A role whose role.yaml holds rw in its ceiling is refused when its stage
+// is prepared, naming the role and rw_allowed, until config's roles.rw_allowed lists it; then it loads with that
+// ceiling.
+func TestPrepareRefusesAnRwRoleOutsideRwAllowed(t *testing.T) {
+	repo, _ := skillsRepo(t)
+	writeFile(t, filepath.Join(repo, "roles/research/role.yaml"),
+		strings.Replace(manifest, "permission_ceiling: [ro]", "permission_ceiling: [ro, rw]", 1))
+	pin := commitRoles(t, repo)
+	cfg, err := load(t, toml(t, repo))
+	check(t, err)
+	_, _, err = loadRole(t, cfg, pin, "research", "research")
+	if err == nil || !strings.Contains(err.Error(), "rw_allowed") || !strings.Contains(err.Error(), "research") {
+		t.Fatalf("an rw role outside rw_allowed loaded with %v, want a refusal naming research and rw_allowed", err)
+	}
+	cfg.Roles.RwAllowed = append(cfg.Roles.RwAllowed, "research")
+	role, _, err := loadRole(t, cfg, pin, "research", "research")
+	check(t, err)
+	if !slices.Equal(role.Bridge.PermissionCeiling, []contract.Permission{"ro", "rw"}) {
+		t.Errorf("allowed rw role ceiling = %v", role.Bridge.PermissionCeiling)
 	}
 }
 
@@ -162,14 +190,14 @@ func TestRoleInstructionEntries(t *testing.T) {
 	repo, pin := skillsRepo(t)
 	cfg, err := load(t, toml(t, repo))
 	check(t, err)
-	_, err = roles.Load(t.Context(), cfg, pin)
+	_, _, err = loadRole(t, cfg, pin, "research", "research")
 	check(t, err)
 
 	t.Run("null", func(t *testing.T) {
 		body := replace(t, manifest, "  - instructions.md\n", "  - instructions.md\n  - null\n")
 		writeFile(t, filepath.Join(repo, "roles/research/role.yaml"), body)
 		pin := commitRoles(t, repo)
-		if _, err := roles.Load(t.Context(), cfg, pin); err == nil {
+		if _, _, err := loadRole(t, cfg, pin, "research", "research"); err == nil {
 			t.Fatal("role load accepted a null instruction entry")
 		}
 	})
@@ -182,7 +210,7 @@ func TestRoleInstructionEntries(t *testing.T) {
 		// Only the pinned tree contains the symlink.
 		check(t, os.Remove(path))
 		writeFile(t, path, "Report exact units.\n")
-		if _, err := roles.Load(t.Context(), cfg, pin); err == nil {
+		if _, _, err := loadRole(t, cfg, pin, "research", "research"); err == nil {
 			t.Fatal("role load accepted an instruction symlink in the pinned tree")
 		}
 	})

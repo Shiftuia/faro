@@ -77,7 +77,7 @@ func TestRunOnARemovedAccountFailsWithoutStoppingTheDaemonOrARestart(t *testing.
 				}
 
 				next := withoutPrimary(f.cfg, how, c.spareCLI)
-				_, err := e.Reload(t.Context(), next, commitSHA(), commitSHA(), reloadBodies(t))
+				_, err := e.Reload(t.Context(), next, commitSHA(), reloadBodies(t))
 				must(t, err)
 				now = instant(minute)
 				endRun(t, f, e, task, run1, cmd1, session1, c.failure)
@@ -98,7 +98,7 @@ func TestRunOnARemovedAccountFailsWithoutStoppingTheDaemonOrARestart(t *testing.
 				want(t, scalar[int](t, f.peer,
 					"SELECT count(*) FROM stage_runs WHERE task_id=? AND state='waiting' AND account_id='primary-account'", task), 0)
 
-				restarted := engine.NewWithBroker(f.db, next, commitSHA(), func() time.Time { return now }, nil, brokertest.NewFake("held"))
+				restarted := engine.NewWithBroker(f.db, next, suiteRoles(), func() time.Time { return now }, nil, brokertest.NewFake("held"))
 				must(t, restarted.Startup(t.Context()))
 				must(t, restarted.Schedule(t.Context()))
 			})
@@ -123,10 +123,10 @@ func TestRestartWhileARunHoldsARemovedAccountStarts(t *testing.T) {
 			must(t, e.Submit(t.Context(), startedReport(t, f, task, run1, cmd1, session1)))
 
 			next := withoutPrimary(f.cfg, how, contract.CLISubscription)
-			_, err = e.Reload(t.Context(), next, commitSHA(), commitSHA(), reloadBodies(t))
+			_, err = e.Reload(t.Context(), next, commitSHA(), reloadBodies(t))
 			must(t, err)
 
-			restarted := engine.NewWithBroker(f.db, next, commitSHA(), func() time.Time { return now }, nil, brokertest.NewFake("held"))
+			restarted := engine.NewWithBroker(f.db, next, suiteRoles(), func() time.Time { return now }, nil, brokertest.NewFake("held"))
 			must(t, restarted.Startup(t.Context()))
 			must(t, restarted.Schedule(t.Context()))
 			want(t, scalar[string](t, f.peer, "SELECT coalesce(account_id, '') FROM stage_runs WHERE id=?", run1), "primary-account")

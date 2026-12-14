@@ -25,7 +25,7 @@ func TestReloadConcurrentWithDispatchAndReadsIsRaceFree(t *testing.T) {
 			if i%2 == 0 {
 				next = two
 			}
-			if _, err := e.Reload(ctx, next, reloadNew, reloadRev, nil); err != nil {
+			if _, err := e.Reload(ctx, next, reloadRev, nil); err != nil {
 				errs <- err
 			}
 		}
@@ -40,8 +40,8 @@ func TestReloadConcurrentWithDispatchAndReadsIsRaceFree(t *testing.T) {
 	wg.Go(func() {
 		for range rounds {
 			cfg := e.Config()
-			if len(cfg.Routing.Accounts) == 0 || len(cfg.Roles) == 0 {
-				errs <- errors.New("a reader saw a configuration without accounts or roles")
+			if len(cfg.Routing.Accounts) == 0 {
+				errs <- errors.New("a reader saw a configuration without accounts")
 			}
 			if _, err := Queue(ctx, e.db, cfg, contract.Timestamp(historyTS), Live{}); err != nil {
 				errs <- err

@@ -32,7 +32,7 @@ func runPreparedResearch(t *testing.T, f runFixture, repo *contract.ConfigReposE
 		cfg.Repos = []contract.ConfigReposElem{*repo}
 		task.Repos = []contract.TaskRepo{{Kind: contract.RepoKindPrimary, RepoID: repo.ID}}
 	}
-	writer := engine.NewWithBroker(db, cfg, rev, fixtureClock, nil, local)
+	writer := engine.NewWithBroker(db, cfg, suiteRoles(), fixtureClock, nil, local)
 	applyResearch(t, writer, shipped.WorkType(t, "research"))
 	reply, err := writer.CreateTask(ctx, contract.Actor{Kind: "human", ID: "reviewer"}, task, contract.SHA256(strings.Repeat("b", 64)))
 	must(t, err)

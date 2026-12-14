@@ -441,6 +441,11 @@ func validateIdentities(cfg contract.Config) error {
 	if !validKey(string(cfg.AgentSkills.Ref)) {
 		return fmt.Errorf("config: invalid agent_skills.ref %q", cfg.AgentSkills.Ref)
 	}
+	for _, id := range cfg.Roles.RwAllowed {
+		if !validKey(string(id)) {
+			return fmt.Errorf("config: invalid roles.rw_allowed entry %q", id)
+		}
+	}
 	seenRepos := make(map[contract.Key]bool, len(cfg.Repos))
 	for _, r := range cfg.Repos {
 		if !validKey(string(r.ID)) {
@@ -515,76 +520,13 @@ func validateRolesAndRouting(cfg contract.Config, decls []worktype.Declaration) 
 		}
 	}
 
-	for _, roleID := range slices.Sorted(maps.Keys(cfg.Roles)) {
-		if !validKey(roleID) {
-			return fmt.Errorf("config: invalid role id %q", roleID)
-		}
-		bridge := cfg.Roles[roleID]
-		if bridge.Image != nil {
-			if *bridge.Image == worktype.ReservedToolchainImageKey {
-				return fmt.Errorf("config: role %q image %q is reserved for the repo's own toolchain", roleID, *bridge.Image)
-			}
-			if _, ok := cfg.Images[string(*bridge.Image)]; !ok {
-				return fmt.Errorf("config: role %q image %q has no [images.%s] row", roleID, *bridge.Image, *bridge.Image)
-			}
-		}
-		for _, wt := range bridge.WorkTypes {
-			if !validKey(string(wt)) {
-				return fmt.Errorf("config: role %q has invalid work type %q", roleID, wt)
-			}
-			if _, ok := wtStages[string(wt)]; !ok {
-				return fmt.Errorf("config: role %q names unknown work type %q", roleID, wt)
-			}
-		}
-		if bridge.DefaultModel != nil {
-			if !validKey(string(bridge.DefaultModel.Model)) {
-				return fmt.Errorf("config: role %q has invalid default_model.model %q", roleID, bridge.DefaultModel.Model)
-			}
-			if !enabledCLI[bridge.DefaultModel.CLI] {
-				return fmt.Errorf("config: role %q default_model cli %q has no enabled account", roleID, bridge.DefaultModel.CLI)
-			}
-			if !slices.Contains(contract.KnownEffortValues, bridge.DefaultModel.Effort) {
-				return fmt.Errorf("config: role %q default_model effort %q is not one this build knows", roleID, bridge.DefaultModel.Effort)
-			}
-		}
-	}
-
-	if err := validateStageRoles(cfg, decls); err != nil {
-		return err
-	}
-
 	return validateRoutingTable(cfg.Routing.Table, wtStages, allStages, previewWT, accountCLI, enabledCLI)
-}
-
-// validateStageRoles requires every role a stage declares to have a bridge that
-// lists the declaring work type, so a run never inherits a role it cannot use.
-// A preview never runs, so its stages are skipped.
-func validateStageRoles(cfg contract.Config, decls []worktype.Declaration) error {
-	for _, d := range decls {
-		if d.Decl.Status == contract.WorkTypeStatusPreview {
-			continue
-		}
-		for _, s := range d.Decl.Stages {
-			if s.Agent == nil {
-				continue
-			}
-			role := s.Agent.Role
-			bridge, ok := cfg.Roles[string(role)]
-			if !ok {
-				return fmt.Errorf("config: work type %q stage %q names unconfigured role %q", d.Ref.Name, s.ID, role)
-			}
-			if !slices.ContainsFunc(bridge.WorkTypes, func(wt contract.Key) bool { return string(wt) == string(d.Ref.Name) }) {
-				return fmt.Errorf("config: work type %q stage %q role %q does not list that work type", d.Ref.Name, s.ID, role)
-			}
-		}
-	}
-	return nil
 }
 
 // validateStageNeeds requires every declared capacity and image key to name a config row, every
 // capacity and image row (named by a stage or not) to have a key following the key rule and, for an
-// image, a digest-pinned reference, and every agent stage's declared permissions to lie within its
-// role's ceiling (subset, not intersection): config never narrows what a declaration grants.
+// image, a digest-pinned reference. A role's ceiling is checked where the role is read (intake and
+// prepare), since its bridge is agent-skills' and moves with main.
 func validateStageNeeds(cfg contract.Config, decls []worktype.Declaration) error {
 	if err := validateCapacityAndImageRows(cfg); err != nil {
 		return err
@@ -654,7 +596,7 @@ func validateCapacityAndImageRows(cfg contract.Config) error {
 }
 
 // validateStageCapacityAndImage requires one stage's declared capacity and (for an agent stage) image
-// key to each name a config row, and its declared permissions to lie within its role's ceiling.
+// key to each name a config row.
 func validateStageCapacityAndImage(cfg contract.Config, d worktype.Declaration, s contract.WorkTypeStage) error {
 	if _, ok := cfg.Capacity[string(s.Capacity)]; !ok {
 		return fmt.Errorf("config: work type %q stage %q names unconfigured capacity key %q", d.Ref.Name, s.ID, s.Capacity)
@@ -675,16 +617,6 @@ func validateStageCapacityAndImage(cfg contract.Config, d worktype.Declaration, 
 	if s.Agent.Image != worktype.ReservedToolchainImageKey {
 		if _, ok := cfg.Images[string(s.Agent.Image)]; !ok {
 			return fmt.Errorf("config: work type %q stage %q names unconfigured image key %q", d.Ref.Name, s.ID, s.Agent.Image)
-		}
-	}
-	bridge, ok := cfg.Roles[string(s.Agent.Role)]
-	if !ok {
-		return nil // validateStageRoles already refuses an unconfigured role.
-	}
-	for _, p := range s.Agent.Permissions {
-		if !slices.Contains(bridge.PermissionCeiling, p) {
-			return fmt.Errorf("config: work type %q stage %q permission %q is outside role %q's ceiling",
-				d.Ref.Name, s.ID, p, s.Agent.Role)
 		}
 	}
 	return nil

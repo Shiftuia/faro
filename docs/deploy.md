@@ -11,7 +11,7 @@ own images.
    (and `http_listen` when set), `hostres.endpoint` and `hostres.tenant_token_file` (and
    `executable` when set), `git`, `harvest.gitleaks`, `owner`, each repo's `id`, `path`, `remote`,
    `live_path`, `agent_skills`, `work_types_dir`, `capacity`, `images` (each row's `caches` and
-   `private_env` when its toolchain declares them), `roles`, each account's `id`, `cli`,
+   `private_env` when its toolchain declares them), `roles.rw_allowed`, each account's `id`, `cli`,
    `token_file`, `enabled`, `clients`, `notify.target`, `notify.discord`, `notify.agent`,
    `gates.allowed_actors` and `dev` (`git_read_token_file`, `private_module_prefixes`) when dev
    containers fetch a private module. Every other tunable takes `config.v1`'s documented default.

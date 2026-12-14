@@ -3,18 +3,26 @@ package agentrun_test
 import (
 	"testing"
 
+	"github.com/Shiftuia/faro/acceptance/internal/skillstest"
 	"github.com/Shiftuia/faro/contract"
 )
 
 // videoRef is the digest-pinned ref of the fixture's [images.video] row.
 const videoRef = "localhost/faro-toolchain-video@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
 
-// withDesigner adds the video image row and a designer role bound to agent.run that declares it.
-func withDesigner(cfg *contract.Config) {
-	cfg.Images["video"] = contract.ImageRow{Ref: videoRef}
-	image := contract.Key("video")
-	cfg.Roles["designer"] = contract.RoleBridge{PermissionCeiling: []contract.Permission{contract.PermissionRo},
-		WorkTypes: []contract.Key{"agent.run"}, Image: &image}
+// withVideo adds the video image row.
+func withVideo(cfg *contract.Config) { cfg.Images["video"] = contract.ImageRow{Ref: videoRef} }
+
+// designer is a read-only role bound to agent.run whose role.yaml declares image.
+func designer(image contract.Key) contract.RoleBridge {
+	b := skillstest.RO("agent.run")
+	b.Image = &image
+	return b
+}
+
+// designerRoles are agentRunRoles with designer declaring the video image.
+func designerRoles() *skillstest.Roles {
+	return skillstest.New(fixtureCommit, skillstest.With(agentRunRoles(), map[string]contract.RoleBridge{"designer": designer("video")}))
 }
 
 // startJob schedules the task and returns its start job's image, permissions, workspace kind and dev block type.
@@ -29,11 +37,11 @@ func (f *fixture) startJob(task contract.UUID) (image, permissions, workspace, d
 	return image, permissions, workspace, dev
 }
 
-// AC-1: a role whose bridge declares image = "video" runs its agent.run turn on the video image's ref, with the
+// AC-1: a role whose role.yaml declares image = "video" runs its agent.run turn on the video image's ref, with the
 // stage's isolation unchanged (ro, a dir workspace, no repo and no dev block); a role without one, the default
 // agent-run or another client role, stays on the declared agent image.
 func TestAgentRunInARoleWithAnImageLaunchesOnThatImage(t *testing.T) {
-	f := newFixtureWith(t, "held", withDesigner)
+	f := newFixtureOn(t, "held", designerRoles(), withVideo)
 	s := spec("designer")
 	s["role"] = "designer"
 	image, permissions, workspace, dev := f.startJob(f.created(clientAToken, s))
@@ -44,7 +52,7 @@ func TestAgentRunInARoleWithAnImageLaunchesOnThatImage(t *testing.T) {
 
 	// One fixture per role: the fixture's one account slot admits one run at a time.
 	for _, role := range []string{"agent-run", "critic"} {
-		g := newFixtureWith(t, "held", withDesigner)
+		g := newFixtureOn(t, "held", designerRoles(), withVideo)
 		s := spec("plain")
 		if role != "agent-run" {
 			s["role"] = role

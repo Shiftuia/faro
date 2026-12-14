@@ -302,7 +302,7 @@ func (w *writer) applyOps(
 // taskEnv is the context the task aggregate applies in, with the switches in effect now.
 func (w *writer) taskEnv(ctx context.Context, agg aggregate) (task.Env, error) {
 	env := task.Env{
-		Graph: agg.graph, Config: w.cfg, AgentSkillsCommit: w.skillsCommit,
+		Graph: agg.graph, Config: w.cfg, AgentSkillsCommit: w.skillsCommit, Roles: w.roles,
 		OffAccounts: map[string]bool{}, OffCLIs: map[string]bool{}, SignedOut: map[string]bool{},
 	}
 	if rec := agg.state.Task; rec != nil && rec.Record.Spec.ResultSchema != nil {

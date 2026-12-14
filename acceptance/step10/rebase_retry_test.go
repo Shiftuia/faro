@@ -60,7 +60,7 @@ func runRebaseFlow(t *testing.T, f runFixture, flow rebaseFlow) rebaseOutcome {
 	cfg.Capacity["check"] = contract.CapacityRow{CPUTokens: 1, MemMiB: 4096}
 	rev := contract.GitSHA(strings.Repeat("a", 40))
 	local := broker.NewNone()
-	writer := engine.NewWithBroker(db, cfg, rev, fixtureClock, nil, local)
+	writer := engine.NewWithBroker(db, cfg, suiteRoles(), fixtureClock, nil, local)
 	reply := submitDeclared(t, writer, checkDeclaration(t, ""), flow.repo.ID, flow.base)
 
 	out := rebaseOutcome{found: map[contract.UUID]map[string]string{}, heads: map[contract.UUID]string{}}

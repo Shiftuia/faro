@@ -77,7 +77,7 @@ func runReleaseFlow(t *testing.T, f runFixture, flow releaseFlow) releaseOutcome
 	cfg.Capacity["check"] = contract.CapacityRow{CPUTokens: 1, MemMiB: 4096}
 	rev := contract.GitSHA(strings.Repeat("a", 40))
 	local := broker.NewNone()
-	writer := engine.NewWithBroker(db, cfg, rev, fixtureClock, nil, local)
+	writer := engine.NewWithBroker(db, cfg, suiteRoles(), fixtureClock, nil, local)
 	reply := submitDeclared(t, writer, flow.declaration, flow.repo.ID, nil)
 
 	out := releaseOutcome{jobs: map[contract.UUID]contract.Job{}, ended: map[contract.UUID]left{},

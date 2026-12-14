@@ -885,9 +885,9 @@ func buildExecuteJob(
 	if run.Route == nil || run.Role == nil {
 		return nil, "", contract.JobSpec{}, nil, errors.New("task: execute run missing route or role")
 	}
-	bridge, ok := env.Config.Roles[string(*run.Role)]
+	bridge, ok := env.Roles[string(*run.Role)]
 	if !ok {
-		return nil, "", contract.JobSpec{}, nil, errors.New("task: role " + string(*run.Role) + " not in config")
+		return nil, "", contract.JobSpec{}, nil, unknownRole{string(*run.Role) + " at " + string(env.AgentSkillsCommit)}
 	}
 	tokenFile := lookupAccountTokenFile(env.Config.Routing.Accounts, run.Route.AccountID)
 	imageRef := string(stageDef.Agent.Image)

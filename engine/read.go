@@ -36,8 +36,12 @@ func TaskDetailWith(
 ) (contract.TaskDetail, bool, error) {
 	var detail contract.TaskDetail
 	found := false
-	err := store.ReadTx(ctx, db, func(tx *sql.Tx) error {
-		w := readEngine(cfg).writer(tx)
+	skills, err := live.skills(ctx)
+	if err != nil {
+		return contract.TaskDetail{}, false, err
+	}
+	err = store.ReadTx(ctx, db, func(tx *sql.Tx) error {
+		w := readEngine(cfg).writer(tx).with(skills)
 		w.live = live
 		agg, err := w.loadTaskForRead(ctx, string(taskID))
 		if err != nil || agg.state.Task == nil {

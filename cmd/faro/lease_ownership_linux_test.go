@@ -40,7 +40,7 @@ func TestLeaseEventResolvesRunWhoseStoredJobNoLongerDecodes(t *testing.T) {
 		return err
 	}))
 
-	writer := engine.New(db, contract.Config{}, "", time.Now, nil)
+	writer := engine.New(db, contract.Config{}, staticRoles(""), time.Now, nil)
 	if _, err := writer.BrokerRun(ctx, run); err == nil {
 		t.Fatal("the stored start_job with account_home still decodes, so this run proves nothing")
 	}

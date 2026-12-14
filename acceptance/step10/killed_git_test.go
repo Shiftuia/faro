@@ -172,7 +172,7 @@ func runLadder(t *testing.T, f runFixture, run ladderRun) ladderOutcome {
 	clock := newFlowClock()
 	rev := contract.GitSHA(strings.Repeat("a", 40))
 	local := broker.NewNone()
-	writer := engine.NewWithBroker(db, cfg, rev, clock.Now, nil, local)
+	writer := engine.NewWithBroker(db, cfg, suiteRoles(), clock.Now, nil, local)
 	reply := submitDeclared(t, writer, devDeclaration(t), run.repo.ID, nil)
 	units := &quietUnit{}
 	deps := worker.Dependencies{

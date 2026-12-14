@@ -54,13 +54,13 @@ func Run(
 	ctx context.Context,
 	db *sql.DB,
 	cfg contract.Config,
-	skillsCommit contract.GitSHA,
+	roles engine.Roles,
 	remote Remote,
 	deps worker.Dependencies,
 	open ...Serving,
 ) error {
 	capacity := &port{broker.Local(cfg.Broker)}
-	writer := engine.NewWithBroker(db, cfg, skillsCommit, deps.Now, nil, capacity)
+	writer := engine.NewWithBroker(db, cfg, roles, deps.Now, nil, capacity)
 	writer.SetProbedCLIs(worker.UsageReportingCLIs(deps.Runners))
 	// The worker and GC share one clone-lock registry: a prune never runs while the worker is
 	// still fetching, checking out or removing a pin of the same clone.
@@ -194,11 +194,11 @@ func RunAPI(
 	ctx context.Context,
 	db *sql.DB,
 	cfg contract.Config,
-	skillsCommit contract.GitSHA,
+	roles engine.Roles,
 	now func() time.Time,
 	open []Serving,
 ) error {
-	writer := engine.New(db, cfg, skillsCommit, now, nil)
+	writer := engine.New(db, cfg, roles, now, nil)
 	// No run is dispatched here, but intake still reads each task repo's contract, through a worker used for its git alone.
 	guardDeps := worker.Dependencies{Now: now}
 	withRepoGit(cfg, &guardDeps)

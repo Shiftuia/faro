@@ -158,7 +158,7 @@ func runDev(t *testing.T, f runFixture, run devRun) devOutcome {
 	}
 	rev := contract.GitSHA(strings.Repeat("a", 40))
 	local := broker.NewNone()
-	writer := engine.NewWithBroker(db, cfg, rev, fixtureClock, nil, local)
+	writer := engine.NewWithBroker(db, cfg, suiteRoles(), fixtureClock, nil, local)
 	declaration := run.declaration
 	if declaration == nil {
 		declaration = devDeclaration(t)
@@ -227,7 +227,7 @@ func runDev(t *testing.T, f runFixture, run devRun) devOutcome {
 	return out
 }
 
-// withDev gives cfg the dev role, the build toolchain row, the stage's capacity, repo alone, the host's gitleaks
+// withDev gives cfg the build toolchain row, the stage's capacity, repo alone, the host's gitleaks
 // and Faro's commit identity.
 func withDev(t *testing.T, cfg *contract.Config, repo contract.ConfigReposElem, memMiB int) {
 	// The limits and floor as config load leaves them: core copies them, it never defaults them again.
@@ -236,8 +236,6 @@ func withDev(t *testing.T, cfg *contract.Config, repo contract.ConfigReposElem, 
 	cfg.Git = &contract.ConfigGit{CredentialHelper: "/bin/false", Author: &faroAuthor}
 	cfg.Images["build"] = contract.ImageRow{Ref: toolchainImage}
 	cfg.Capacity["agent-build"] = contract.CapacityRow{CPUTokens: 1, MemMiB: memMiB}
-	cfg.Roles["dev"] = contract.RoleBridge{PermissionCeiling: []contract.Permission{contract.PermissionRo, contract.PermissionRw},
-		WorkTypes: []contract.Key{devProbe}}
 	cfg.Repos = []contract.ConfigReposElem{repo}
 }
 

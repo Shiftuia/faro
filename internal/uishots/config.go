@@ -7,8 +7,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-
-	"github.com/Shiftuia/faro/contract"
 )
 
 // configTOML is a broker-none configuration: faro serve then answers reads and intake only (no unit is ever
@@ -83,25 +81,8 @@ mem_mib = 512
 [images.agent]
 ref = "localhost/faro-agent@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
 
-[roles.test-author]
-permission_ceiling = ["rw"]
-work_types = ["dev.repo"]
-default_model = {cli = "subscription", model = "opus", effort = "high"}
-
-[roles.dev]
-permission_ceiling = ["rw"]
-work_types = ["dev.repo"]
-default_model = {cli = "subscription", model = "sonnet", effort = "high"}
-
-[roles.reviewer]
-permission_ceiling = ["ro"]
-work_types = ["dev.repo"]
-default_model = {cli = "subscription", model = "opus", effort = "high"}
-
-[roles.architect]
-permission_ceiling = ["ro"]
-work_types = ["dev.repo"]
-default_model = {cli = "subscription", model = "opus", effort = "high"}
+[roles]
+rw_allowed = ["test-author", "dev"]
 
 [[routing.accounts]]
 id = "alpha"
@@ -149,10 +130,12 @@ outbox_stuck_alert_s = 600
 disk_min_free_mib = 16
 `
 
-// roleManifest and roleInstructions are the smallest agent-skills tree roles.Load accepts for a role.
+// roleManifest and roleText are the smallest agent-skills tree roles.LoadRole accepts for a role: the bridge keys
+// are the role's ceiling and its default model.
 const (
-	roleManifest = "version: \"1\"\nid: %s\nstatus: active\ndescription: \"Fixture role.\"\ninstructions:\n  - instructions.md\nskills: []\n"
-	roleText     = "Fixture instructions.\n"
+	roleManifest = "version: \"1\"\nid: %s\nstatus: active\ndescription: \"Fixture role.\"\ninstructions:\n  - instructions.md\nskills: []\n" +
+		"work_types: [dev.repo]\npermission_ceiling: [%s]\ndefault_model: {cli: subscription, model: %s, effort: high}\n"
+	roleText = "Fixture instructions.\n"
 )
 
 // writeTree writes the configuration, the token files, the work-type declarations and the agent-skills
@@ -168,8 +151,11 @@ func writeTree(ctx context.Context, dir, shipped string) error {
 		"state/alpha.token": "TOKEN=fixture-alpha\n",
 		"state/beta.token":  "TOKEN=fixture-beta\n",
 	}
-	for _, role := range []string{"test-author", "dev", "reviewer", "architect"} {
-		files["skills/roles/"+role+"/role.yaml"] = fmt.Sprintf(roleManifest, role)
+	for _, role := range []struct{ id, ceiling, model string }{
+		{"test-author", "rw", "opus"}, {"dev", "rw", "sonnet"}, {"reviewer", "ro", "opus"}, {"architect", "ro", "opus"},
+	} {
+		role, ceiling, model := role.id, role.ceiling, role.model
+		files["skills/roles/"+role+"/role.yaml"] = fmt.Sprintf(roleManifest, role, ceiling, model)
 		files["skills/roles/"+role+"/instructions.md"] = roleText
 	}
 	if err := copyDeclarations(shipped, filepath.Join(dir, "types")); err != nil {
@@ -200,7 +186,7 @@ func copyDeclarations(shipped, dest string) error {
 	return nil
 }
 
-// commitSkills makes the agent-skills directory a git repository with one commit, which is what roles.Load
+// commitSkills makes the agent-skills directory a git repository with one commit, which is what roles.Source
 // reads the role manifests from. Git is confined the way every git-creating test confines it.
 func commitSkills(ctx context.Context, dir string) error {
 	steps := [][]string{
@@ -218,16 +204,4 @@ func commitSkills(ctx context.Context, dir string) error {
 		}
 	}
 	return nil
-}
-
-// skillsCommit is the commit the agent-skills repository's main points at.
-func skillsCommit(ctx context.Context, dir string) (contract.GitSHA, error) {
-	cmd := exec.CommandContext(ctx, "git", "rev-parse", "HEAD")
-	cmd.Dir = dir
-	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1"}
-	out, err := cmd.Output()
-	if err != nil {
-		return "", fmt.Errorf("uishots: git rev-parse: %w", err)
-	}
-	return contract.GitSHA(strings.TrimSpace(string(out))), nil
 }

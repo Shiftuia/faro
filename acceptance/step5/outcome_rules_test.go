@@ -44,11 +44,10 @@ func TestConfigRefusesAnActiveDeclarationWithoutOutcomeRules(t *testing.T) {
 	})
 
 	t.Run("an rw-main rule without a tree policy", func(t *testing.T) {
-		const dev = "\n[roles.dev]\npermission_ceiling = [\"ro\", \"rw\"]\nwork_types = [\"survey\"]\n"
-		_, err := loadWithTypes(t, configTOML(t, skills, rwSurveyDir(t))+dev+harvestSettings)
+		_, err := loadWithTypes(t, configTOML(t, skills, rwSurveyDir(t))+harvestSettings)
 		check(t, err)
 		dir := rwSurveyDirWith(t, map[string]any{"done": map[string]any{}, "blocked": map[string]any{"tree_policy": "any"}})
-		_, err = loadWithTypes(t, configTOML(t, skills, dir)+dev+harvestSettings)
+		_, err = loadWithTypes(t, configTOML(t, skills, dir)+harvestSettings)
 		if err == nil || !strings.Contains(err.Error(), "execute") || !strings.Contains(err.Error(), "tree_policy") {
 			t.Fatalf("load = %v, want a refusal naming execute and tree_policy", err)
 		}

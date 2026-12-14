@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Shiftuia/faro/acceptance/internal/shipped"
+	"github.com/Shiftuia/faro/acceptance/internal/skillstest"
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/contract/decode"
 	"github.com/Shiftuia/faro/core/ops"
@@ -35,7 +36,8 @@ func example[T any](t *testing.T, name string) T { return shipped.Instance[T](t,
 
 func snapshot(t *testing.T) queue.Snapshot {
 	t.Helper()
-	return queue.Snapshot{Now: at(60), Config: example[contract.Config](t, "config.example"), Runs: make(map[contract.UUID]queue.Run)}
+	return queue.Snapshot{Now: at(60), Config: example[contract.Config](t, "config.example"), Roles: skillstest.Research(),
+		Runs: make(map[contract.UUID]queue.Run)}
 }
 
 func candidate(n, seq int, priority contract.PriorityClass) queue.Task {
@@ -198,5 +200,5 @@ func researchTask(t *testing.T, s queue.Snapshot, taskID contract.UUID, state co
 	rec := contract.TaskRecord{ID: taskID, Seq: 10, WorkType: decls[0].Ref, State: state,
 		Spec: spec, CurrentStage: ptr(stage), EffectivePriorityClass: spec.PriorityClass,
 		Source: contract.Actor{Kind: "human", ID: "reviewer"}, CreatedAt: at(0), UpdatedAt: at(0)}
-	return task.State{Task: &task.Task{Record: rec, EnqueueSeq: 10}}, task.Env{Graph: decls[0].Graph, Config: s.Config}
+	return task.State{Task: &task.Task{Record: rec, EnqueueSeq: 10}}, task.Env{Graph: decls[0].Graph, Config: s.Config, Roles: s.Roles}
 }

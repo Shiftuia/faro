@@ -107,7 +107,7 @@ func newDiscordRig(t *testing.T, agent bool, edit func(*contract.Config)) *disco
 func (r *discordRig) start(t *testing.T) {
 	t.Helper()
 	clock := func() time.Time { return r.now }
-	r.e = engine.New(r.f.db, r.f.cfg, commitSHA(), clock, nil)
+	r.e = engine.New(r.f.db, r.f.cfg, suiteRoles(), clock, nil)
 	must(t, r.e.Startup(t.Context()))
 	chat, err := discord.New(r.webhook, 10*time.Second)
 	must(t, err)

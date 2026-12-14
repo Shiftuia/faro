@@ -58,19 +58,19 @@ func brokerConfig(t *testing.T, cfg contract.Config, kind string) contract.Confi
 }
 
 func (f *fixture) brokerEngine(now func() time.Time, b broker.Broker) *engine.Engine {
-	return engine.NewWithBroker(f.db, f.cfg, commitSHA(), now, nil, b)
+	return engine.NewWithBroker(f.db, f.cfg, suiteRoles(), now, nil, b)
 }
 
 func (f *fixture) engine(now func() time.Time) *engine.Engine {
-	return engine.New(f.db, f.cfg, commitSHA(), now, nil)
+	return engine.New(f.db, f.cfg, suiteRoles(), now, nil)
 }
 
 func (f *fixture) writes(e *engine.Engine) http.Handler { return api.NewWriteHandler(e, f.cfg) }
 
 // reads serves the read API on the independent peer connection, with an
-// injected clock and the host facts of hostFacts unless mod replaces them.
+// injected clock, the suite's roles and the host facts of hostFacts unless mod replaces them.
 func (f *fixture) reads(now func() time.Time, mod ...func(*api.ReadDeps)) http.Handler {
-	deps := api.ReadDeps{Now: now, Host: hostFacts}
+	deps := api.ReadDeps{Now: now, Host: hostFacts, Roles: suiteRoles()}
 	for _, m := range mod {
 		m(&deps)
 	}

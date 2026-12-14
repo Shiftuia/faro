@@ -1467,6 +1467,48 @@
         }
       },
       "description": "A one-shot broker warning or alert event. Identity (host_id, event_id): idempotency key `broker:<host_id>:<event_id>`."
+    },
+    "role_bridge": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "permission_ceiling",
+        "default_model",
+        "work_types"
+      ],
+      "properties": {
+        "permission_ceiling": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/permission"
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "default_model": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/candidate"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "work_types": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/work_type_name"
+          },
+          "minItems": 1,
+          "uniqueItems": true
+        },
+        "image": {
+          "$ref": "#/$defs/key",
+          "description": "The [images.<key>] row an execute run in this role starts in place of its stage's declared image, so a role brings its own tools (a designer's headless browser for an agent.run self-preview); the stage's isolation (permissions, workspace, network) is unchanged, and a stage declaring repo-toolchain keeps its repo contract's image. A configured row, never repo-toolchain: a role naming another is refused where it is used. Absent: the stage's declared image."
+        }
+      },
+      "description": "A role's bridge: the keys of roles/<id>/role.yaml in agent-skills beside its instructions and skills, read at the resolved agent-skills commit, never from faro's config. permission_ceiling: every permission a stage run in this role may hold, rw only for a role config roles.rw_allowed lists; default_model: the candidate routing takes before the routing table, null (absent from role.yaml) for the table; work_types: the work types the role serves."
     }
   },
   "x-faro-semantic-rules": [

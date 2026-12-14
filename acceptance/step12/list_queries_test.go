@@ -183,7 +183,7 @@ func TestListReadQueryCountIsConstant(t *testing.T) {
 	// The one active run stays: the queue loads the task owning it either way.
 	f.retrying(t, 19)
 	db, statements := countingReader(t, f)
-	h := api.NewReadHandlerWith(db, f.cfg, api.ReadDeps{Now: at(minute), Host: hostFacts})
+	h := api.NewReadHandlerWith(db, f.cfg, api.ReadDeps{Now: at(minute), Host: hostFacts, Roles: suiteRoles()})
 	paths := []struct{ path, schema string }{
 		{"/v1/tasks?limit=500", schemaTaskList},
 		{"/v1/tasks?state=done", schemaTaskList},

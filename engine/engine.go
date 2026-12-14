@@ -28,15 +28,24 @@ const capacityInterval = time.Second
 // unresolved past it gets one WARN naming its run, never a repeat of it.
 const capacityQuietWindow = 15 * time.Minute
 
+// Roles is the agent-skills port: the commit agent_skills.ref names now and the bridge of every valid role
+// there. A role is agent-skills', never config's, so the engine asks it for each transaction that takes or
+// prepares work and a push to main is used by the next one with no restart. An adapter keeps the answer
+// cheap and survives its remote failing (roles.Source); the engine never names the tool behind it.
+type Roles interface {
+	Current(ctx context.Context) (contract.GitSHA, map[string]contract.RoleBridge, error)
+}
+
 // Engine is Faro's single writer. Every input it applies reads its facts, runs
 // the owning pure aggregate and persists state, derived events and outbox rows
 // inside one BEGIN IMMEDIATE transaction.
 type Engine struct {
 	db *sql.DB
-	// applied is the one holder of the applied configuration and the agent-skills commit its roles
-	// were validated at: every transaction, read and handler takes its snapshot from here, and
-	// Reload alone replaces it (task 16739).
-	applied   atomic.Pointer[appliedConfig]
+	// applied is the one holder of the applied configuration: every transaction, read and handler
+	// takes its snapshot from here, and Reload alone replaces it (task 16739).
+	applied atomic.Pointer[appliedConfig]
+	// roles is where each transaction takes the agent-skills commit and its roles from.
+	roles     Roles
 	now       func() time.Time
 	afterRead func()
 	// probedCLIs are the CLIs whose accounts get a quota probe; see SetProbedCLIs.
@@ -70,14 +79,15 @@ type Engine struct {
 	nodeProber node.Prober
 }
 
-// New binds an engine to a migrated database, the applied configuration and its
-// agent-skills commit, with the broker that configuration selects when it is an
+// New binds an engine to a migrated database, the applied configuration and the
+// agent-skills port its roles come from, with the broker that configuration selects when it is an
 // in-process one. afterRead, when not nil, observes every read/apply boundary:
 // it runs synchronously, inside the writer transaction, after the facts that
 // determine an outcome are read and before the outcome is applied.
-func New(db *sql.DB, cfg contract.Config, agentSkillsCommit contract.GitSHA, now func() time.Time, afterRead func()) *Engine {
+func New(db *sql.DB, cfg contract.Config, roles Roles, now func() time.Time, afterRead func()) *Engine {
 	e := &Engine{
 		db:        db,
+		roles:     roles,
 		now:       now,
 		afterRead: afterRead,
 		broker:    broker.Local(cfg.Broker),
@@ -86,7 +96,7 @@ func New(db *sql.DB, cfg contract.Config, agentSkillsCommit contract.GitSHA, now
 		due:       make(chan struct{}, 1),
 		nodes:     node.NewBook(cfg, now()),
 	}
-	e.applied.Store(&appliedConfig{cfg: cfg, skillsCommit: agentSkillsCommit})
+	e.applied.Store(&appliedConfig{cfg: cfg})
 	return e
 }
 
@@ -106,12 +116,12 @@ func readEngine(cfg contract.Config) *Engine {
 func NewWithBroker(
 	db *sql.DB,
 	cfg contract.Config,
-	agentSkillsCommit contract.GitSHA,
+	roles Roles,
 	now func() time.Time,
 	afterRead func(),
 	capacity broker.Broker,
 ) *Engine {
-	e := New(db, cfg, agentSkillsCommit, now, afterRead)
+	e := New(db, cfg, roles, now, afterRead)
 	e.broker = capacity
 	return e
 }
@@ -315,10 +325,14 @@ func (e *Engine) drain(ctx context.Context) (time.Time, error) {
 	for {
 		decided := false
 		var next sql.NullString
-		err := e.writeTx(ctx, func(db store.DBTX) error {
+		skills, err := e.skills(ctx)
+		if err != nil {
+			return time.Time{}, fmt.Errorf("engine: schedule: %w", err)
+		}
+		err = e.writeTx(ctx, func(db store.DBTX) error {
 			// Sampled under the reservation, so no committed fact can be newer.
 			now := e.timestamp()
-			w := e.writer(db)
+			w := e.writer(db).with(skills)
 			if archived, err := w.archiveDue(ctx, now); err != nil || archived {
 				decided = archived
 				return err
@@ -362,8 +376,12 @@ func (e *Engine) commit(ctx context.Context, apply func(*writer) error) error {
 // given up, so no other writer sees the new rows beside the old in-memory state.
 func (e *Engine) commitThen(ctx context.Context, apply func(*writer) error, then func()) error {
 	releasable := false
-	err := e.writeTxThen(ctx, func(db store.DBTX) error {
-		w := e.writer(db)
+	skills, err := e.skills(ctx)
+	if err != nil {
+		return err
+	}
+	err = e.writeTxThen(ctx, func(db store.DBTX) error {
+		w := e.writer(db).with(skills)
 		err := apply(w)
 		releasable = w.releasable
 		return err

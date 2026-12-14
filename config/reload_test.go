@@ -85,8 +85,8 @@ func TestReloadNamesAnOptionalRestartOnlyTableTheFileDropped(t *testing.T) {
 }
 
 // liveSections are the only top-level sections a reload applies (task 20274 AC-1): routing (accounts, the
-// routing table and with it the review candidates) and roles, with the agent-skills ref their manifests are
-// read at. Every other section is restart-only.
+// routing table and with it the review candidates) and roles (rw_allowed), with the agent-skills ref the roles
+// are read at. Every other section is restart-only.
 var liveSections = []string{"agent_skills", "roles", "routing"}
 
 // exampleDoc is a fresh copy of the shipped example configuration as a JSON document, so each case edits
@@ -151,7 +151,7 @@ var restartOnlyEdits = map[string]func(doc map[string]any){
 	"work_types_dir": func(d map[string]any) { d["work_types_dir"] = "/home/shiftuia/.config/faro/other-types" },
 }
 
-// liveEdits change every reloadable part: an added account, a changed routing candidate, an added role and
+// liveEdits change every reloadable part: an added account, a changed routing candidate, an added rw_allowed role and
 // the agent-skills ref.
 func liveEdits(d map[string]any) {
 	routing := d["routing"].(section)
@@ -163,7 +163,7 @@ func liveEdits(d map[string]any) {
 	routing["accounts"] = append(routing["accounts"].([]any), spare)
 	routing["table"].([]any)[0].(section)["candidates"].([]any)[0].(section)["model"] = "spare-model"
 	roles := d["roles"].(section)
-	roles["reviewer"] = roles["research"]
+	roles["rw_allowed"] = append(roles["rw_allowed"].([]any), "reviewer")
 	d["agent_skills"].(section)["ref"] = "v2"
 }
 

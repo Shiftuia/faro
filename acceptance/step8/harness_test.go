@@ -18,6 +18,7 @@ import (
 
 	"github.com/Shiftuia/faro/acceptance/internal/brokertest"
 	"github.com/Shiftuia/faro/acceptance/internal/shipped"
+	"github.com/Shiftuia/faro/acceptance/internal/skillstest"
 	host "github.com/Shiftuia/faro/adapters/hostres"
 	"github.com/Shiftuia/faro/broker"
 	"github.com/Shiftuia/faro/contract"
@@ -294,7 +295,7 @@ func (b *lab) bootWithWorker(deps worker.Dependencies) {
 	b.run, b.halt = context.WithCancel(b.t.Context())
 	b.startedSeen = make(chan contract.EventRecord, 8)
 	port := &brokerPort{b.local}
-	b.e = engine.NewWithBroker(b.db, b.cfg, revision, time.Now, nil, port)
+	b.e = engine.NewWithBroker(b.db, b.cfg, skillstest.Pinned(string(revision)), time.Now, nil, port)
 	var launcher broker.Launcher
 	if b.server != nil {
 		b.manager = host.New(host.StateFor(b.e), b.cfg, b.server)

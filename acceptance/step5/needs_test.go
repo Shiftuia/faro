@@ -80,16 +80,3 @@ func TestConfigRefusesUnknownCapacityOrImageKey(t *testing.T) {
 		})
 	}
 }
-
-// A stage is granted exactly the permissions it declares, so each must lie within its role's ceiling: a ceiling
-// lacking one fails the load naming the stage and the permission, never narrowing the grant.
-func TestConfigRefusesPermissionOutsideRoleCeiling(t *testing.T) {
-	src := toml(t, t.TempDir())
-	_, err := load(t, src)
-	check(t, err)
-	narrowed := replace(t, src, "[roles.research]\npermission_ceiling = [\"ro\"]", "[roles.research]\npermission_ceiling = [\"rw\"]")
-	_, err = load(t, narrowed)
-	if err == nil || !strings.Contains(err.Error(), "execute") || !strings.Contains(err.Error(), "ro") {
-		t.Fatalf("load with a ceiling lacking ro = %v, want a refusal naming stage execute and ro", err)
-	}
-}

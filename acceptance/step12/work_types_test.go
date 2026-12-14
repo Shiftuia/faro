@@ -16,14 +16,12 @@ import (
 
 const schemaWorkTypes = "faro/api-read.v1#/$defs/work_type_list"
 
-// routedConfig gives cfg a [roles] row for every role the shipped
-// declarations name, test-author with a default model, and a routing table
-// whose tier-* rows route dev.repo's review over three clis and every
-// implement stage, tie on dev.repo-lite's implement, and whose tier-S row and
-// dev.repo write_tests row a tier-* read must not choose. Its accounts are
-// primary-account (subscription), agy-1, codex-a, a disabled codex-disabled
-// and codex-b, in that order; its capacity rows add agent-build and check to
-// the example's agent and light.
+// routedConfig gives cfg a routing table whose tier-* rows route dev.repo's
+// review over three clis and every implement stage, tie on dev.repo-lite's
+// implement, and whose tier-S row and dev.repo write_tests row a tier-* read
+// must not choose. Its accounts are primary-account (subscription), agy-1,
+// codex-a, a disabled codex-disabled and codex-b, in that order; its capacity
+// rows add agent-build and check to the example's agent and light.
 func routedConfig(t *testing.T, cfg contract.Config) contract.Config {
 	t.Helper()
 	var doc object
@@ -36,16 +34,6 @@ func routedConfig(t *testing.T, cfg contract.Config) contract.Config {
 			cs = append(cs, c)
 		}
 		return object{"work_type": workType, "stage": stage, "tier": tier, "candidates": cs}
-	}
-	role := func(ceiling string, model any, workTypes ...string) object {
-		return object{"permission_ceiling": []any{ceiling}, "default_model": model, "work_types": workTypes}
-	}
-	doc["roles"] = object{
-		"research":    role("ro", nil, "research"),
-		"agent-run":   role("ro", nil, "agent.run"),
-		"test-author": role("rw", candidate("tests-model"), "dev.repo"),
-		"dev":         role("rw", nil, "dev.repo", "dev.repo-lite"),
-		"reviewer":    role("ro", nil, "dev.repo"),
 	}
 	routing := doc["routing"].(object)
 	routing["table"] = []any{
@@ -323,7 +311,7 @@ func TestWorkTypeReadQueryCountIsConstant(t *testing.T) {
 	statementsOf := func(f *fixture, items int) int {
 		t.Helper()
 		db, statements := countingReader(t, f)
-		h := api.NewReadHandlerWith(db, f.cfg, api.ReadDeps{Now: at(minute), Host: hostFacts})
+		h := api.NewReadHandlerWith(db, f.cfg, api.ReadDeps{Now: at(minute), Host: hostFacts, Roles: suiteRoles()})
 		read(t, h, "/v1/work-types", schemaWorkTypes)
 		statements.take()
 		doc := read(t, h, "/v1/work-types", schemaWorkTypes)

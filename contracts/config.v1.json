@@ -439,16 +439,17 @@
       "type": "object",
       "additionalProperties": false,
       "required": [
-        "path",
-        "ref"
+        "path"
       ],
       "properties": {
         "path": {
-          "$ref": "common.v1.json#/$defs/abs_path"
+          "$ref": "common.v1.json#/$defs/abs_path",
+          "description": "faro's own clone of the agent-skills repository, which faro fetches with a plain git fetch, never inside a container."
         },
         "ref": {
           "$ref": "common.v1.json#/$defs/key",
-          "description": "Resolved to a commit at config apply."
+          "default": "main",
+          "description": "A branch of the clone's origin, or a commit. faro fetches the clone at most once a minute and resolves the ref each time it prepares a stage, recording the commit on the stage's job; a failed fetch keeps the last fetched commit. Each role, with its bridge, is read at that commit, so a change pushed there is used by the next stage with no restart and no config change."
         }
       }
     },
@@ -490,14 +491,22 @@
     },
     "roles": {
       "type": "object",
-      "minProperties": 1,
-      "propertyNames": {
-        "minLength": 1,
-        "maxLength": 64
+      "additionalProperties": false,
+      "required": [
+        "rw_allowed"
+      ],
+      "properties": {
+        "rw_allowed": {
+          "type": "array",
+          "items": {
+            "$ref": "common.v1.json#/$defs/key"
+          },
+          "uniqueItems": true,
+          "maxItems": 64,
+          "description": "The role ids whose role.yaml may hold rw in its permission_ceiling. A role whose role.yaml asks for rw while its id is not listed is refused at intake and when its stage is prepared, naming rw_allowed."
+        }
       },
-      "additionalProperties": {
-        "$ref": "#/$defs/role_bridge"
-      }
+      "description": "`[roles]`: the owner's security policy over the agent-skills roles, and nothing else. A role and its bridge are roles/<id>/role.yaml in agent-skills at the resolved commit (common.v1 role_bridge); a former `[roles.<id>]` bridge table is refused at load naming that file. Reloadable."
     },
     "routing": {
       "type": "object",
@@ -1049,48 +1058,6 @@
           "description": "Where /scratch of a dev container on this image lives. tmpfs, or absent: the repo contract's scratch_mib tmpfs. disk: a fresh empty per-run directory on the host (0700, outside the workspace, never harvested) mounted read-write at /scratch instead, not charged to the run's memory and removed when the run ends."
         }
       }
-    },
-    "role_bridge": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "permission_ceiling",
-        "default_model",
-        "work_types"
-      ],
-      "properties": {
-        "permission_ceiling": {
-          "type": "array",
-          "items": {
-            "$ref": "common.v1.json#/$defs/permission"
-          },
-          "minItems": 1,
-          "uniqueItems": true
-        },
-        "default_model": {
-          "anyOf": [
-            {
-              "$ref": "common.v1.json#/$defs/candidate"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "work_types": {
-          "type": "array",
-          "items": {
-            "$ref": "common.v1.json#/$defs/work_type_name"
-          },
-          "minItems": 1,
-          "uniqueItems": true
-        },
-        "image": {
-          "$ref": "common.v1.json#/$defs/key",
-          "description": "The [images.<key>] row an execute run in this role starts in place of its stage's declared image, so a role brings its own tools (a designer's headless browser for an agent.run self-preview); the stage's isolation (permissions, workspace, network) is unchanged, and a stage declaring repo-toolchain keeps its repo contract's image. A configured row, never repo-toolchain (checked at load). Absent: the stage's declared image."
-        }
-      },
-      "description": "`[roles.<id>]`: facts agent-skills role.yaml lacks. A role without an entry cannot be used."
     }
   },
   "x-faro-loader-rules": [

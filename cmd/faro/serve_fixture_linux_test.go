@@ -206,6 +206,7 @@ func writeProductionSkillsTree(t *testing.T, skillsDir, charterText, roleText, t
 		fmt.Fprintf(&registryYAML, "  %s:\n    source: repo:%s\n    target: %s\n", s.id, s.source, s.target)
 		writeFixtureFile(t, filepath.Join(skillsDir, s.source, "SKILL.md"), []byte("Unselected skill "+s.id+".\n"))
 	}
+	roleYAML.WriteString("work_types: [research]\npermission_ceiling: [ro]\n")
 	writeFixtureFile(t, filepath.Join(skillsDir, "roles", "shared", "charter.md"), []byte(charterText+"\n"))
 	writeFixtureFile(t, filepath.Join(skillsDir, "roles", "research", "role.yaml"), []byte(roleYAML.String()))
 	writeFixtureFile(t, filepath.Join(skillsDir, "roles", "research", "instructions.md"), []byte(roleText+"\n"))
@@ -412,7 +413,7 @@ func agentJobFixture(t *testing.T, dir string) contract.Job {
 
 func commitFlatSkills(t *testing.T, skillsDir, roleText, tag string) string {
 	t.Helper()
-	writeFixtureFile(t, filepath.Join(skillsDir, "roles", "research", "role.yaml"), []byte("version: \"1\"\nid: research\nstatus: active\ndescription: \"Flat skill fixture.\"\ninstructions:\n  - instructions.md\nskills:\n  - flat-skill\n"))
+	writeFixtureFile(t, filepath.Join(skillsDir, "roles", "research", "role.yaml"), []byte("version: \"1\"\nid: research\nstatus: active\ndescription: \"Flat skill fixture.\"\ninstructions:\n  - instructions.md\nskills:\n  - flat-skill\nwork_types: [research]\npermission_ceiling: [ro]\n"))
 	writeFixtureFile(t, filepath.Join(skillsDir, "roles", "research", "instructions.md"), []byte(roleText+"\n"))
 	writeFixtureFile(t, filepath.Join(skillsDir, "skills.yaml"), []byte("version: \"1\"\nskills:\n  flat-skill:\n    source: repo:vendor/flat-skill\n    target: flat-skill\n"))
 	writeFixtureFile(t, filepath.Join(skillsDir, "vendor", "flat-skill", "SKILL.md"), []byte(fixtureSkillBody("flat-skill", tag)))
@@ -432,7 +433,7 @@ func seedPendingResearchJob(t *testing.T, f serveFixture, skillsCommit string, m
 	defer func() { fixtureMust(t, db.Close()) }()
 	fixtureMust(t, store.MigrateUp(t.Context(), db))
 
-	writer := engine.New(db, cfg, contract.GitSHA(skillsCommit), time.Now, nil)
+	writer := engine.New(db, cfg, staticRoles(skillsCommit), time.Now, nil)
 	fixtureMust(t, writer.Startup(t.Context()))
 	bodies := make([]engine.WorkTypeBody, 0, len(types))
 	for _, wt := range types {

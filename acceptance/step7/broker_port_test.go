@@ -8,11 +8,11 @@ import (
 	"net/http"
 	"path/filepath"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
 	"github.com/Shiftuia/faro/acceptance/internal/brokertest"
+	"github.com/Shiftuia/faro/acceptance/internal/skillstest"
 	"github.com/Shiftuia/faro/broker"
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/engine"
@@ -25,7 +25,7 @@ import (
 type adapterPort struct{ broker.Broker }
 
 func (f *fixture) wirePort(port broker.Broker) {
-	f.engine = engine.NewWithBroker(f.db, f.cfg, contract.GitSHA(strings.Repeat("a", 40)), time.Now, nil, port)
+	f.engine = engine.NewWithBroker(f.db, f.cfg, skillstest.Pinned(skillstest.Commit40('a')), time.Now, nil, port)
 }
 
 func (b *lab) startPort() {

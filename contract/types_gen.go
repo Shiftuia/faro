@@ -767,7 +767,10 @@ type Config struct {
 	// Retry corresponds to the JSON schema field "retry".
 	Retry ConfigRetry `json:"retry,omitzero"`
 
-	// Roles corresponds to the JSON schema field "roles".
+	// `[roles]`: the owner's security policy over the agent-skills roles, and nothing
+	// else. A role and its bridge are roles/<id>/role.yaml in agent-skills at the
+	// resolved commit (common.v1 role_bridge); a former `[roles.<id>]` bridge table
+	// is refused at load naming that file. Reloadable.
 	Roles ConfigRoles `json:"roles"`
 
 	// Routing corresponds to the JSON schema field "routing".
@@ -784,11 +787,16 @@ type Config struct {
 }
 
 type ConfigAgentSkills struct {
-	// Path corresponds to the JSON schema field "path".
+	// faro's own clone of the agent-skills repository, which faro fetches with a
+	// plain git fetch, never inside a container.
 	Path AbsPath `json:"path"`
 
-	// Resolved to a commit at config apply.
-	Ref Key `json:"ref"`
+	// A branch of the clone's origin, or a commit. faro fetches the clone at most
+	// once a minute and resolves the ref each time it prepares a stage, recording the
+	// commit on the stage's job; a failed fetch keeps the last fetched commit. Each
+	// role, with its bridge, is read at that commit, so a change pushed there is used
+	// by the next stage with no restart and no config change.
+	Ref Key `json:"ref,omitzero"`
 }
 
 type ConfigBroker string
@@ -1117,7 +1125,16 @@ type ConfigRetry struct {
 	TransientBackoffS []int `json:"transient_backoff_s,omitzero"`
 }
 
-type ConfigRoles map[string]RoleBridge
+// `[roles]`: the owner's security policy over the agent-skills roles, and nothing
+// else. A role and its bridge are roles/<id>/role.yaml in agent-skills at the
+// resolved commit (common.v1 role_bridge); a former `[roles.<id>]` bridge table is
+// refused at load naming that file. Reloadable.
+type ConfigRoles struct {
+	// The role ids whose role.yaml may hold rw in its permission_ceiling. A role
+	// whose role.yaml asks for rw while its id is not listed is refused at intake and
+	// when its stage is prepared, naming rw_allowed.
+	RwAllowed []Key `json:"rw_allowed"`
+}
 
 type ConfigRouting struct {
 	// Accounts corresponds to the JSON schema field "accounts".
@@ -4254,8 +4271,12 @@ type ResumeRequest struct {
 	Schema string `json:"schema"`
 }
 
-// `[roles.<id>]`: facts agent-skills role.yaml lacks. A role without an entry
-// cannot be used.
+// A role's bridge: the keys of roles/<id>/role.yaml in agent-skills beside its
+// instructions and skills, read at the resolved agent-skills commit, never from
+// faro's config. permission_ceiling: every permission a stage run in this role may
+// hold, rw only for a role config roles.rw_allowed lists; default_model: the
+// candidate routing takes before the routing table, null (absent from role.yaml)
+// for the table; work_types: the work types the role serves.
 type RoleBridge struct {
 	DefaultModel *Candidate `json:"default_model"`
 
@@ -4263,8 +4284,8 @@ type RoleBridge struct {
 	// stage's declared image, so a role brings its own tools (a designer's headless
 	// browser for an agent.run self-preview); the stage's isolation (permissions,
 	// workspace, network) is unchanged, and a stage declaring repo-toolchain keeps
-	// its repo contract's image. A configured row, never repo-toolchain (checked at
-	// load). Absent: the stage's declared image.
+	// its repo contract's image. A configured row, never repo-toolchain: a role
+	// naming another is refused where it is used. Absent: the stage's declared image.
 	Image *Key `json:"image,omitzero"`
 
 	// PermissionCeiling corresponds to the JSON schema field "permission_ceiling".

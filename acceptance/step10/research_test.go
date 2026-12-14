@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/Shiftuia/faro/acceptance/internal/shipped"
+	"github.com/Shiftuia/faro/acceptance/internal/skillstest"
 	"github.com/Shiftuia/faro/api"
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/engine"
@@ -82,12 +83,7 @@ func TestResearchIntakeRefusesWeb(t *testing.T) {
 // the permission is never narrowed to what the role allows. Intake refuses it and stores nothing.
 func TestRoleOverrideOutsideCeilingIsRefusedAtIntake(t *testing.T) {
 	t.Parallel()
-	db, handler := researchIntakeWith(t, func(cfg *contract.Config) {
-		cfg.Roles["writer"] = contract.RoleBridge{
-			PermissionCeiling: []contract.Permission{contract.PermissionRw},
-			WorkTypes:         []contract.Key{"research"},
-		}
-	})
+	db, handler := researchIntakeWith(t, func(*contract.Config) {})
 	spec := example[map[string]any](t, "task-spec.research")
 	spec["role"], spec["idempotency_key"] = "writer", "step10:writer"
 	reply := postTask(t, handler, spec)
@@ -149,11 +145,7 @@ func TestAStageMayDeclareWeb(t *testing.T) {
 			t.Errorf("stage %q loads with %v, want ro and web", stage.ID, stage.Agent.Permissions)
 		}
 	}
-	_, handler := researchIntakeOf(t, raw, func(cfg *contract.Config) {
-		role := cfg.Roles["research"]
-		role.PermissionCeiling = append(slices.Clone(role.PermissionCeiling), contract.PermissionWeb)
-		cfg.Roles["research"] = role
-	})
+	_, handler := researchIntakeOf(t, raw, func(*contract.Config) {})
 	spec := example[map[string]any](t, "task-spec.research")
 	spec["options"], spec["idempotency_key"] = map[string]bool{"web": true}, "step10:web-stage"
 	if reply := postTask(t, handler, spec); reply.Code != http.StatusCreated {
@@ -170,13 +162,24 @@ func researchIntakeOf(t *testing.T, raw []byte, edit func(*contract.Config)) (*s
 	edit(&cfg)
 	cfg.Clients[0].TokenSHA256 = contract.SHA256(fmt.Sprintf("%x", sha256.Sum256([]byte(fixtureCredential))))
 	cfg.Clients[0].May = []contract.ConfigClientsElemMayElem{contract.ConfigClientsElemMayElemSubmit}
-	rev := contract.GitSHA(strings.Repeat("a", 40))
-	writer := engine.New(db, cfg, rev, fixtureClock, nil)
+	writer := engine.New(db, cfg, suiteRoles(), fixtureClock, nil)
 	applyResearch(t, writer, raw)
 	return db, api.NewWriteHandler(writer, cfg)
 }
 
 func fixtureClock() time.Time { return time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC) }
+
+// suiteRoles is the agent-skills port the suite's writers read: research (with web in its ceiling), writer (rw
+// alone, for research), dev and test-author (ro and rw, for the dev probe) and agent-run.
+func suiteRoles() *skillstest.Roles {
+	return skillstest.New(skillstest.Commit40('a'), map[string]contract.RoleBridge{
+		"research":    skillstest.Bridge([]contract.Permission{contract.PermissionRo, contract.PermissionWeb}, "research"),
+		"writer":      skillstest.Bridge([]contract.Permission{contract.PermissionRw}, "research"),
+		"dev":         skillstest.RW(devProbe),
+		"test-author": skillstest.RW(devProbe),
+		"agent-run":   skillstest.RO("agent.run"),
+	})
+}
 
 func applyResearch(t *testing.T, writer *engine.Engine, raw []byte) {
 	t.Helper()

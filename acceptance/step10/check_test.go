@@ -113,7 +113,7 @@ func runCheckFlow(t *testing.T, f runFixture, flow checkFlow) checkOutcome {
 	}
 	rev := contract.GitSHA(strings.Repeat("a", 40))
 	local := broker.NewNone()
-	writer := engine.NewWithBroker(db, cfg, rev, fixtureClock, nil, local)
+	writer := engine.NewWithBroker(db, cfg, suiteRoles(), fixtureClock, nil, local)
 	reply := submitDeclared(t, writer, checkDeclaration(t, flow.checkImage), flow.repo.ID, nil)
 
 	out := checkOutcome{db: db}

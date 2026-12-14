@@ -2,7 +2,6 @@ package step5_test
 
 import (
 	"encoding/json"
-	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -38,7 +37,7 @@ func surveyTypesDir(t *testing.T, status string, gaps []string) string {
 	return dir
 }
 
-// harvestSettings are the config an active rw stage needs besides its role (E4): the scanner and Faro's identity.
+// harvestSettings are the config an active rw stage needs (E4): the scanner and Faro's identity.
 const harvestSettings = "\n[git]\ncredential_helper = \"/usr/bin/false\"\nauthor = {name = \"Faro Harvest\", email = \"faro@example.invalid\"}\n" +
 	"\n[harvest]\ngitleaks = \"/usr/local/bin/gitleaks\"\n"
 
@@ -78,7 +77,7 @@ func rwSurveyDirWith(t *testing.T, outcomes map[string]any) string {
 // An active rw stage records its tree through the configured gitleaks under Faro's own identity: config without
 // either refuses it naming the stage, and with both it loads, the limits it leaves out defaulting.
 func TestConfigRefusesAnRwStageWithoutHarvestSettings(t *testing.T) {
-	base := configTOML(t, t.TempDir(), rwSurveyDir(t)) + "\n[roles.dev]\npermission_ceiling = [\"ro\", \"rw\"]\nwork_types = [\"survey\"]\n"
+	base := configTOML(t, t.TempDir(), rwSurveyDir(t))
 	git := func(author string) string {
 		return "\n[git]\ncredential_helper = \"/usr/bin/false\"\nauthor = " + author + "\n"
 	}
@@ -118,19 +117,13 @@ func TestConfigRefusesAnRwStageWithoutHarvestSettings(t *testing.T) {
 }
 
 // The reserved image key repo-toolchain names no config row: an active rw stage on rw-main resolves it through the
-// repo contract at run time, so config loads without an [images.repo-toolchain] row; its role still needs rw.
+// repo contract at run time, so config loads without an [images.repo-toolchain] row.
 func TestConfigLoadsAnRwStageWithoutAToolchainRow(t *testing.T) {
 	dir := rwSurveyDir(t)
 	base := configTOML(t, t.TempDir(), dir) + harvestSettings
-	bridge := func(ceiling string) string {
-		return "\n[roles.dev]\npermission_ceiling = " + ceiling + "\nwork_types = [\"survey\"]\n"
-	}
-	types, err := loadWithTypes(t, base+bridge(`["ro", "rw"]`))
+	types, err := loadWithTypes(t, base)
 	check(t, err)
 	equal(t, len(types), 2)
-	if _, err := loadWithTypes(t, base+bridge(`["ro"]`)); err == nil || !strings.Contains(err.Error(), "rw") {
-		t.Fatalf("load with a dev ceiling lacking rw = %v, want a refusal naming rw", err)
-	}
 }
 
 func loadWithTypes(t *testing.T, contents string) ([]config.WorkType, error) {
@@ -141,7 +134,7 @@ func loadWithTypes(t *testing.T, contents string) ([]config.WorkType, error) {
 	return types, err
 }
 
-// Config checks a declaration's bindings (role bridge, capacity and image rows) only when it is active:
+// Config checks a declaration's bindings (capacity and image rows) only when it is active:
 // dev.repo-lite made a preview loads although config holds none of its rows, and a type needing rows config lacks
 // loads as a preview but fails as active, naming what is missing.
 func TestConfigLoadsAPreviewWithoutItsBindings(t *testing.T) {
@@ -165,25 +158,19 @@ func TestConfigLoadsAPreviewWithoutItsBindings(t *testing.T) {
 }
 
 // Config may stage the bindings a preview needs before it turns active: a preview's name and stages are as known
-// to config as an active type's, so a role bridge listing it and routing rows naming it or its stages load. A row
-// naming a stage the preview lacks, or a bridge naming no declared type, still fails.
+// to config as an active type's, so routing rows naming it or its stages load. A row naming a stage the preview
+// lacks still fails.
 func TestConfigAcceptsBindingsStagedForAPreview(t *testing.T) {
 	base := toml(t, t.TempDir())
-	bridge := func(workType string) string {
-		return fmt.Sprintf("\n[roles.dev]\npermission_ceiling = [\"ro\", \"rw\"]\nwork_types = [%q]\n", workType)
-	}
 	for _, v := range []struct {
 		name, src string
 		refusal   string // empty: the config loads; otherwise a word the load error names
 	}{
-		{"role bridge listing the preview", base + bridge("dev.repo-lite"), ""},
 		{"routing row naming the preview", base + routeRow("dev.repo-lite", "*", "*"), ""},
 		{"routing row naming a preview stage", base + routeRow("dev.repo-lite", "implement", "M"), ""},
 		{"wildcard row naming a stage only a preview has", base + routeRow("*", "implement", "*"), ""},
-		{"bridge and rows staged together", base + bridge("dev.repo-lite") +
-			routeRow("dev.repo-lite", "implement", "*") + routeRow("dev.repo-lite", "check", "*"), ""},
+		{"rows staged together", base + routeRow("dev.repo-lite", "implement", "*") + routeRow("dev.repo-lite", "check", "*"), ""},
 		{"routing row naming a stage the preview lacks", base + routeRow("dev.repo-lite", "execute", "*"), "execute"},
-		{"role bridge naming no declared type", base + bridge("dev.repo-full"), "dev.repo-full"},
 	} {
 		t.Run(v.name, func(t *testing.T) {
 			_, err := load(t, v.src)

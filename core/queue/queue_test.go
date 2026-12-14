@@ -7,12 +7,15 @@ import (
 	"github.com/Shiftuia/faro/core/ops"
 )
 
+func baseRoles() map[string]contract.RoleBridge {
+	return map[string]contract.RoleBridge{
+		"dev": {PermissionCeiling: []contract.Permission{contract.PermissionRo}, WorkTypes: []contract.Key{"research"}},
+	}
+}
+
 func baseConfig() contract.Config {
 	return contract.Config{
 		Limits: contract.ConfigLimits{AgentSlots: 2, AgingS: 3600},
-		Roles: map[string]contract.RoleBridge{
-			"dev": {PermissionCeiling: []contract.Permission{contract.PermissionRo}, WorkTypes: []contract.Key{"research"}},
-		},
 		Routing: contract.ConfigRouting{
 			Accounts: []contract.Account{
 				{ID: "primary-account", CLI: contract.CLISubscription, TokenFile: "/accounts/max.token", MaxConcurrent: 2, Enabled: true},
@@ -33,7 +36,7 @@ func TestEvaluateFailClosedAndEdgeCases(t *testing.T) {
 			EnqueuedAt: "2026-11-26T00:00:00Z", PriorityClass: contract.PriorityClassP2,
 			WorkType: "research", Stage: "execute", Role: "dev", Tier: contract.TierM,
 		}
-		s := Snapshot{Now: "2026-11-26T00:01:00Z", Config: baseConfig(), Queued: []Task{q, q}}
+		s := Snapshot{Now: "2026-11-26T00:01:00Z", Config: baseConfig(), Roles: baseRoles(), Queued: []Task{q, q}}
 		if d, _, err := Evaluate(s); err == nil || d != nil {
 			t.Fatalf("expected error on duplicate queued task, got d=%+v err=%v", d, err)
 		}
@@ -43,7 +46,7 @@ func TestEvaluateFailClosedAndEdgeCases(t *testing.T) {
 		one := 1
 		s := Snapshot{
 			Now:    "2026-11-26T00:01:00Z",
-			Config: baseConfig(),
+			Config: baseConfig(), Roles: baseRoles(),
 			Switches: []ops.Switch{
 				{ID: "0193a1b2-0000-7000-8000-000000000010", Kind: contract.SwitchKindPause, Value: &one, SetSeq: 1, CreatedAt: "2026-11-26T00:00:00Z"},
 				{ID: "0193a1b2-0000-7000-8000-000000000011", Kind: contract.SwitchKindPause, Value: &one, SetSeq: 2, CreatedAt: "2026-11-26T00:00:10Z"},
@@ -79,7 +82,7 @@ func TestEvaluateFailClosedAndEdgeCases(t *testing.T) {
 		dl := contract.Timestamp("2026-11-26T00:00:30Z")
 		s := Snapshot{
 			Now:    "2026-11-26T00:01:00Z",
-			Config: baseConfig(),
+			Config: baseConfig(), Roles: baseRoles(),
 			Switches: []ops.Switch{{
 				ID: "0193a1b2-0000-7000-8000-000000000030", Kind: contract.SwitchKindPause,
 				Value: &one, SetSeq: 7, CreatedAt: "2026-11-26T00:00:00Z", ExpiresAt: &exp,
@@ -103,7 +106,7 @@ func TestEvaluateFailClosedAndEdgeCases(t *testing.T) {
 		idB := contract.UUID("0193a1b2-0000-7000-8000-000000000042")
 		s := Snapshot{
 			Now:    "2026-11-26T00:01:00Z",
-			Config: baseConfig(),
+			Config: baseConfig(), Roles: baseRoles(),
 			Runs: map[contract.UUID]Run{
 				idA: {Kind: contract.StageKind("bad_a"), State: contract.ActiveStageRunStateWaiting},
 				idB: {Kind: contract.StageKind("bad_b"), State: contract.ActiveStageRunStateWaiting},

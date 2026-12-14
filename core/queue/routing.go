@@ -14,14 +14,17 @@ type routeOption struct {
 	accounts  []contract.Account
 }
 
-func resolveExecuteCandidates(cfg contract.Config, t Task) ([]contract.Candidate, contract.RouteSource, error) {
-	candidates, source, err := task.RouteCandidates(cfg, t.Role, t.WorkType, t.Stage, t.Tier)
+// errRoleUnusable marks an execute run whose role agent-skills no longer offers in a form faro may run (task.CheckRole).
+var errRoleUnusable = errors.New("queue: role unusable")
+
+func resolveExecuteCandidates(cfg contract.Config, roles map[string]contract.RoleBridge, t Task) ([]contract.Candidate, contract.RouteSource, error) {
+	candidates, source, err := task.RouteCandidates(cfg, roles, t.Role, t.WorkType, t.Stage, t.Tier)
 	if err != nil {
 		return nil, "", err
 	}
 	if source == contract.RouteSourceRoleDefault {
 		if err := validateCandidate(candidates[0]); err != nil {
-			return nil, "", err
+			return nil, "", errors.Join(errRoleUnusable, err) // agent-skills' own default model, not config's
 		}
 	}
 	return candidates, source, nil
@@ -30,9 +33,9 @@ func resolveExecuteCandidates(cfg contract.Config, t Task) ([]contract.Candidate
 // ConfiguredRoutes lists the routes routing would try for t in its order, before any switch, sign-in,
 // limit or load: each candidate once per enabled account of its cli, in config order. It is empty
 // when routing does not resolve t. resolveExecuteRoute walks the same candidates and accounts.
-func ConfiguredRoutes(cfg contract.Config, t Task) []contract.Route {
+func ConfiguredRoutes(cfg contract.Config, roles map[string]contract.RoleBridge, t Task) []contract.Route {
 	routes := []contract.Route{}
-	candidates, source, err := resolveExecuteCandidates(cfg, t)
+	candidates, source, err := resolveExecuteCandidates(cfg, roles, t)
 	if err != nil {
 		return routes
 	}
@@ -61,12 +64,16 @@ type routeResolution struct {
 // like a disabled account, except that it is named: both are temporary, so the run waits rather than fails.
 func resolveExecuteRoute(
 	cfg contract.Config,
+	roles map[string]contract.RoleBridge,
 	accountsByID map[contract.Key]contract.Account,
 	st switchState,
 	accountHolders map[contract.Key][]contract.UUID,
 	runOrder map[contract.UUID]int,
 	r Run,
 ) (routeResolution, error) {
+	if refusal := task.CheckRole(cfg, roles, string(r.Task.Role), r.Task.WorkType); refusal != nil {
+		return routeResolution{}, errRoleUnusable
+	}
 	if r.Route != nil {
 		acct, ok := accountsByID[r.Route.AccountID]
 		if !ok || !acct.Enabled {
@@ -97,7 +104,7 @@ func resolveExecuteRoute(
 		return routeResolution{}, errors.New("queue: waiting execute backoff retry missing pinned route")
 	}
 
-	candidates, source, err := resolveExecuteCandidates(cfg, r.Task)
+	candidates, source, err := resolveExecuteCandidates(cfg, roles, r.Task)
 	if err != nil {
 		return routeResolution{}, err
 	}
@@ -153,7 +160,10 @@ func resolveExecuteRoute(
 		// Nothing but avoided accounts is configured any more (config changed since the limit):
 		// asking one again is better than leaving the run waiting for a route that cannot come.
 		r.Avoid = nil
-		return resolveExecuteRoute(cfg, accountsByID, st, accountHolders, runOrder, r)
+		return resolveExecuteRoute(cfg, roles, accountsByID, st, accountHolders, runOrder, r)
+	}
+	if !foundEnabled && source == contract.RouteSourceRoleDefault {
+		return routeResolution{}, errors.Join(errRoleUnusable, errors.New("no enabled account for the role's default model"))
 	}
 	if !foundEnabled {
 		return routeResolution{}, errors.New("queue: no enabled account for any routing candidate")

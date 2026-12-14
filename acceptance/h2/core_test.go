@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/Shiftuia/faro/acceptance/internal/shipped"
+	"github.com/Shiftuia/faro/acceptance/internal/skillstest"
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/contract/decode"
 	"github.com/Shiftuia/faro/core/task"
@@ -41,7 +42,8 @@ func newTaskFixture(t *testing.T) *taskFixture {
 	cfg := readJSON[contract.Config](t, instance(t, "config.example"))
 	f := &taskFixture{
 		t: t, ids: 1000, seq: 100,
-		env: task.Env{Graph: decls[0].Graph, Config: cfg, AgentSkillsCommit: contract.GitSHA(strings.Repeat("a", 40))},
+		env: task.Env{Graph: decls[0].Graph, Config: cfg, AgentSkillsCommit: contract.GitSHA(strings.Repeat("a", 40)),
+			Roles: skillstest.Research()},
 	}
 	example := readJSON[struct {
 		Payload contract.EventPayloadTaskSubmitted
@@ -300,10 +302,10 @@ func TestH2_AC_3_ResourceProfilesAndCompleteJob(t *testing.T) {
 		if role == nil {
 			t.Fatal("execute run has no role")
 		}
-		if _, ok := f.env.Config.Roles[string(*role)]; !ok {
-			t.Fatalf("fixture does not configure execute role %q", *role)
+		if _, ok := f.env.Roles[string(*role)]; !ok {
+			t.Fatalf("fixture does not name execute role %q", *role)
 		}
-		delete(f.env.Config.Roles, string(*role))
+		delete(f.env.Roles, string(*role))
 
 		out, err := task.Apply(f.state, f.admissionInput(), f.env, &f.ids)
 		if err == nil || len(out.Commands) != 0 {

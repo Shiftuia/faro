@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Shiftuia/faro/acceptance/internal/shipped"
+	"github.com/Shiftuia/faro/acceptance/internal/skillstest"
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/store"
 	"github.com/Shiftuia/faro/worktype"
@@ -264,3 +265,16 @@ func (f *fixture) openGate(t *testing.T, n int, g contract.GateRecord, deadline 
 }
 
 func commitSHA() contract.GitSHA { return contract.GitSHA(strings.Repeat("a", 40)) }
+
+// suiteRoles is the agent-skills port every engine of the suite reads, at commitSHA: research (also bound to the
+// restricted copy http_test applies), research-only, and the four dev.repo roles (architect read-only), dev also bound to dev.repo-lite.
+func suiteRoles() *skillstest.Roles {
+	return skillstest.New(string(commitSHA()), map[string]contract.RoleBridge{
+		"research":      skillstest.RO("research", "restricted"),
+		"research-only": skillstest.RO("research"),
+		"dev":           skillstest.RW("dev.repo", "dev.repo-lite"),
+		"test-author":   skillstest.RW("dev.repo"),
+		"reviewer":      skillstest.RO("dev.repo"),
+		"architect":     skillstest.RO("dev.repo"),
+	})
+}

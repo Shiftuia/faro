@@ -230,8 +230,12 @@ func Queue(
 		Schema: "faro.api.v1.queue", ComputedAt: now,
 		Tasks: []contract.QueueTasksElem{}, StageRuns: []contract.QueueStageRunsElem{},
 	}
-	err := store.ReadTx(ctx, db, func(tx *sql.Tx) error {
-		w := readEngine(cfg).writer(tx)
+	skills, err := live.skills(ctx)
+	if err != nil {
+		return contract.Queue{}, err
+	}
+	err = store.ReadTx(ctx, db, func(tx *sql.Tx) error {
+		w := readEngine(cfg).writer(tx).with(skills)
 		w.live = live
 		snapshot, err := w.snapshot(ctx, now)
 		if err != nil {

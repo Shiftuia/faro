@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime/debug"
+	"slices"
 	"strconv"
 	"time"
 
@@ -104,6 +105,9 @@ func serve(ctx context.Context) error {
 	defer func() { _ = db.Close() }()
 	defer func() { _ = reader.Close() }()
 
+	// The agent-skills port every engine of this process reads, over the live configuration so a reload's ref
+	// is the next stage's.
+	skills := roles.NewSource(reload.config(cfg), time.Now)
 	deps := worker.Dependencies{
 		Systemd: systemdPort, AgentRuntime: agentRuntime, Process: worker.HostProcess{}, Runners: runners,
 		Instructions: instructionsFor(reload.config(cfg), string(cfg.AgentSkills.Path)),
@@ -120,13 +124,13 @@ func serve(ctx context.Context) error {
 	if err := checkStartupIntegrity(ctx, db, cfg); err != nil {
 		return err
 	}
-	if err := registerVocabulary(ctx, db, cfg, ok.skillsCommit, bodies); err != nil {
+	if err := registerVocabulary(ctx, db, cfg, skills, bodies); err != nil {
 		return err
 	}
 	started := time.Now()
 	open := func(ctx context.Context, writer *engine.Engine) (daemon.Loop, error) {
 		handler := routes(
-			api.NewReadHandlerWith(reader, cfg, api.ReadDeps{Host: hostFacts(cfg, started, reload.health(cfg)), Nodes: writer.NodeBook, Config: writer.Config}),
+			api.NewReadHandlerWith(reader, cfg, api.ReadDeps{Host: hostFacts(cfg, started, reload.health(cfg)), Nodes: writer.NodeBook, Config: writer.Config, Roles: skills}),
 			api.NewWriteHandler(writer, cfg),
 		)
 		servers, err := listeners(cfg, handler)
@@ -143,7 +147,7 @@ func serve(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	return runDaemon(ctx, db, cfg, ok.skillsCommit, transport, deps, opens...)
+	return runDaemon(ctx, db, cfg, skills, transport, deps, opens...)
 }
 
 // checkHostresExecutable refuses at startup through the broker adapter's own
@@ -432,8 +436,7 @@ func ptr[T any](v T) *T { return &v }
 // at its own job.Spec.Agent.AgentSkillsCommit, never this daemon's own startup
 // ref, which may have moved since the job was created: a pending job a
 // restart carries forward still prepares at the commit its report recorded,
-// and loads only its own role there, never one a config.toml names only
-// later. The stage's own guidance is the job's own
+// and loads only its own role there, its bridge from that commit's role.yaml. The stage's own guidance is the job's own
 // Spec.Agent.Guidance, from its pinned declaration, carried in the start job
 // (so a declaration bump cannot fail Prepare for want of a binary that knows
 // it). That commit's root `skills.yaml` registry installs the role's
@@ -446,6 +449,11 @@ func instructionsFor(current func() contract.Config, repo string) worker.Instruc
 		role, commit, err := roles.LoadRole(ctx, current(), string(agent.AgentSkillsCommit), string(agent.Role), string(agent.WorkType.Name))
 		if err != nil {
 			return "", err
+		}
+		for _, p := range agent.Permissions {
+			if !slices.Contains(role.Bridge.PermissionCeiling, p) {
+				return "", fmt.Errorf("role %s's ceiling lacks permission %s of its stage", agent.Role, p)
+			}
 		}
 		cliDir := filepath.Join(string(job.Paths.RunDir), "cli")
 		if err := roles.InstallSkills(ctx, repo, commit, role, cliDir); err != nil {

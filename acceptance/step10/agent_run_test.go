@@ -167,13 +167,11 @@ func runAgentRun(t *testing.T, f runFixture, run agentRun) agentRunOutcome {
 	cfg := example[contract.Config](t, "config.example")
 	configureRunRoots(&cfg, f)
 	t.Cleanup(func() { writableTrees(string(cfg.Server.RunRoot), string(cfg.Server.WorkspaceRoot)) })
-	cfg.Roles["agent-run"] = contract.RoleBridge{PermissionCeiling: []contract.Permission{contract.PermissionRo},
-		WorkTypes: []contract.Key{"agent.run"}}
 	sum := sha256.Sum256([]byte(agentRunToken))
 	cfg.Clients[0].TokenSHA256 = contract.SHA256(hex.EncodeToString(sum[:]))
 	rev := contract.GitSHA(strings.Repeat("a", 40))
 	local := broker.NewNone()
-	writer := engine.NewWithBroker(db, cfg, rev, fixtureClock, nil, local)
+	writer := engine.NewWithBroker(db, cfg, suiteRoles(), fixtureClock, nil, local)
 	files := map[string][]byte{"agent.run.json": shipped.WorkType(t, "agent.run"),
 		"schemas/result.agent-run.v1.json": shipped.Read(t, "config/work-types/schemas/result.agent-run.v1.json")}
 	decls, err := worktype.Load(files)

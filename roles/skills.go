@@ -7,15 +7,11 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"maps"
 	"os"
 	"path"
 	"path/filepath"
-	"slices"
 	"strings"
-	"time"
 
-	"github.com/Shiftuia/faro/contract"
 	"gopkg.in/yaml.v3"
 )
 
@@ -92,32 +88,6 @@ func InstallSkills(ctx context.Context, repo, commit string, role Role, dest str
 		}
 		if err := copyPinnedTree(ctx, repo, commit, source, destDir); err != nil {
 			return fmt.Errorf("roles: install skill %q: %w", name, err)
-		}
-	}
-	return nil
-}
-
-// CheckSkills installs every role's selected skills of set into a scratch
-// directory removed before it returns, so an unusable skill source (bundled:,
-// a skill the registry lacks) refuses the config at validate and serve start,
-// not at the first job's prepare. Each error names its role.
-func (s Set) CheckSkills(ctx context.Context, cfg contract.Config) error {
-	repo := string(cfg.AgentSkills.Path)
-	scratch, err := os.MkdirTemp("", "faro-skills-")
-	if err != nil {
-		return fmt.Errorf("roles: scratch for the skill check: %w", err)
-	}
-	defer func() { _ = os.RemoveAll(scratch) }()
-	for _, id := range slices.Sorted(maps.Keys(s.roles)) {
-		dest := filepath.Join(scratch, id)
-		if err := os.Mkdir(dest, 0o700); err != nil {
-			return fmt.Errorf("roles: scratch for role %q: %w", id, err)
-		}
-		gitCtx, cancel := context.WithTimeout(ctx, time.Duration(cfg.Timeouts.GitS)*time.Second)
-		err := InstallSkills(gitCtx, repo, s.Commit, s.roles[id], dest)
-		cancel()
-		if err != nil {
-			return fmt.Errorf("roles: role %q: %w", id, err)
 		}
 	}
 	return nil

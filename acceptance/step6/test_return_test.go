@@ -15,7 +15,7 @@ import (
 )
 
 // devConfig is cfg with what a dev.repo task needs from config: the writable [harvest] and [git] author, both build
-// capacities, the three writing roles bound to dev.repo with an rw ceiling and the read-only architect.
+// capacities; the three roles bound to dev.repo are suiteRoles'.
 func devConfig(cfg contract.Config) contract.Config {
 	cfg.Harvest = &contract.ConfigHarvest{Gitleaks: "/usr/local/bin/gitleaks",
 		MaxChangedFiles: 400, MaxChangedBytes: 8388608, MaxFileBytes: 2097152, MinFreeMiB: 2048}
@@ -24,13 +24,6 @@ func devConfig(cfg contract.Config) contract.Config {
 	for _, key := range []string{"agent-build", "check"} {
 		cfg.Capacity[key] = contract.CapacityRow{CPUTokens: 1, MemMiB: 4096}
 	}
-	for _, role := range []string{"test-author", "dev", "reviewer"} {
-		cfg.Roles[role] = contract.RoleBridge{PermissionCeiling: []contract.Permission{contract.PermissionRo, contract.PermissionRw},
-			WorkTypes: []contract.Key{"dev.repo"}}
-	}
-	// dev.repo v12's design stage runs the read-only architect.
-	cfg.Roles["architect"] = contract.RoleBridge{PermissionCeiling: []contract.Permission{contract.PermissionRo},
-		WorkTypes: []contract.Key{"dev.repo"}}
 	return cfg
 }
 

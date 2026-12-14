@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Shiftuia/faro/acceptance/internal/shipped"
+	"github.com/Shiftuia/faro/acceptance/internal/skillstest"
 	"github.com/Shiftuia/faro/broker"
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/engine"
@@ -75,7 +76,7 @@ func newWriterLab(t *testing.T, f fakeCLI, autoDefault bool) *writerLab {
 func (b *writerLab) restart() {
 	b.t.Helper()
 	b.capacity = broker.NewNone()
-	b.engine = engine.NewWithBroker(b.db, b.cfg, writerRevision, func() time.Time { return b.now }, func() {
+	b.engine = engine.NewWithBroker(b.db, b.cfg, skillstest.Pinned(string(writerRevision)), func() time.Time { return b.now }, func() {
 		if b.observe != nil {
 			b.observe()
 		}

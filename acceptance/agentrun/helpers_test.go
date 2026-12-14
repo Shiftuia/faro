@@ -20,6 +20,7 @@ import (
 
 	"github.com/Shiftuia/faro/acceptance/internal/brokertest"
 	"github.com/Shiftuia/faro/acceptance/internal/shipped"
+	"github.com/Shiftuia/faro/acceptance/internal/skillstest"
 	"github.com/Shiftuia/faro/api"
 	"github.com/Shiftuia/faro/broker"
 	"github.com/Shiftuia/faro/contract"
@@ -94,6 +95,7 @@ type fixture struct {
 	runRoot  string
 	now      time.Time
 	broker   *brokertest.Fake
+	roles    *skillstest.Roles
 	e        *engine.Engine
 	write    http.Handler
 	read     http.Handler
@@ -106,8 +108,7 @@ func client(name, token string, may ...contract.ConfigClientsElemMayElem) contra
 		Actor: contract.Actor{Kind: "external", ID: name}, May: may}
 }
 
-// agentRunConfig is the example config on the fake broker with the agent-run role and a client role ("critic")
-// bound to agent.run, the four clients and its server roots under dir.
+// agentRunConfig is the example config on the fake broker with the four clients and its server roots under dir.
 func agentRunConfig(t *testing.T, dir string) contract.Config {
 	t.Helper()
 	var doc object
@@ -121,10 +122,6 @@ func agentRunConfig(t *testing.T, dir string) contract.Config {
 	cfg.Server.TempRoot = contract.AbsPath(filepath.Join(dir, "tmp"))
 	for _, root := range []contract.AbsPath{cfg.Server.RunRoot, cfg.Server.WorkspaceRoot, cfg.Server.TempRoot} {
 		must(t, os.MkdirAll(string(root), 0o700))
-	}
-	for _, role := range []string{"agent-run", "critic"} {
-		cfg.Roles[role] = contract.RoleBridge{PermissionCeiling: []contract.Permission{contract.PermissionRo},
-			WorkTypes: []contract.Key{"agent.run"}}
 	}
 	read, submit := contract.ConfigClientsElemMayElemRead, contract.ConfigClientsElemMayElemSubmit
 	cfg.Clients = []contract.ConfigClientsElem{
@@ -141,6 +138,17 @@ func agentRunConfig(t *testing.T, dir string) contract.Config {
 
 func newFixture(t *testing.T) *fixture { return newFixtureWith(t, "held", func(*contract.Config) {}) }
 
+// fixtureCommit is the agent-skills commit the fixture's port names until a test pushes another.
+var fixtureCommit = skillstest.Commit40('a')
+
+// agentRunRoles are the roles agent-skills holds for the fixture: research's, and the agent-run role and a client
+// role ("critic") bound to agent.run, all read-only. No config names any of them.
+func agentRunRoles() map[string]contract.RoleBridge {
+	return skillstest.With(skillstest.Research(), map[string]contract.RoleBridge{
+		"agent-run": skillstest.RO("agent.run"), "critic": skillstest.RO("agent.run"),
+	})
+}
+
 // withAgentSink adds the agent sink, which takes every template: the chat takes no per-event notification
 // (task 15686), so a notification is counted on the agent sink.
 func withAgentSink(cfg *contract.Config) {
@@ -148,11 +156,18 @@ func withAgentSink(cfg *contract.Config) {
 		SecretFile: "/run/faro/webhook.secret"}
 }
 
-// newFixtureWith builds the fixture on a fake broker answering status, after edit changes the config.
+// newFixtureWith builds the fixture on a fake broker answering status, after edit changes the config, with
+// agentRunRoles at fixtureCommit.
 func newFixtureWith(t *testing.T, status string, edit func(*contract.Config)) *fixture {
 	t.Helper()
+	return newFixtureOn(t, status, skillstest.New(fixtureCommit, agentRunRoles()), edit)
+}
+
+// newFixtureOn is newFixtureWith whose engine reads its roles and agent-skills commit from roles.
+func newFixtureOn(t *testing.T, status string, roles *skillstest.Roles, edit func(*contract.Config)) *fixture {
+	t.Helper()
 	dir := t.TempDir()
-	f := &fixture{t: t, dbPath: filepath.Join(dir, "faro.db"), now: instant(epoch)}
+	f := &fixture{t: t, dbPath: filepath.Join(dir, "faro.db"), now: instant(epoch), roles: roles}
 	f.cfg = agentRunConfig(t, dir)
 	edit(&f.cfg)
 	f.runRoot = string(f.cfg.Server.RunRoot)
@@ -162,7 +177,7 @@ func newFixtureWith(t *testing.T, status string, edit func(*contract.Config)) *f
 	must(t, store.MigrateUp(t.Context(), f.db))
 	f.broker = brokertest.NewFake(broker.Status(status))
 	clock := func() time.Time { return f.now }
-	f.e = engine.NewWithBroker(f.db, f.cfg, contract.GitSHA(strings.Repeat("a", 40)), clock, nil, f.broker)
+	f.e = engine.NewWithBroker(f.db, f.cfg, f.roles, clock, nil, f.broker)
 	files := shipped.Schemas(t)
 	files["schemas/result.agent-run.v1.json"] = shipped.Read(t, "config/work-types/schemas/result.agent-run.v1.json")
 	files["agent.run.json"] = shipped.WorkType(t, "agent.run")

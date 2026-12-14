@@ -92,7 +92,7 @@ Config with an unknown key, a type error, a duplicate identity, an invalid path,
 - **AND** X-42 residual: `timeouts.git_s` is not range-checked, so a huge value wraps
 
 #### Scenario: Unknown effort (step5: TestConfigRejectsAnUnknownEffortAtEverySite)
-- **WHEN** a role's default model, or any routing candidate, names an effort the build does not know
+- **WHEN** any routing candidate names an effort the build does not know
 - **THEN** load fails, before any admission could write it
 
 #### Scenario: Open CLI (step5: TestConfigLoadLeavesTheCLIToTheRunnerRegistry; faro: TestServeAdmitsExactlyTheRegistrysRunners)
@@ -100,7 +100,7 @@ Config with an unknown key, a type error, a duplicate identity, an invalid path,
 - **THEN** load succeeds; startup refuses it
 
 ### Requirement: Startup integrity checks
-Startup SHALL refuse, naming every conflict: another schema; a non-terminal task with an unconfigured role or repo or no `repos`; a queued task whose pinned declaration cannot resolve its role; an active execute run with a bad role or, unless waiting, no account; a waiting run pinned to a missing or disabled account; a corrupt backoff retry. A run past admission SHALL keep an account the configuration dropped.
+Startup SHALL refuse, naming every conflict: another schema; a non-terminal task with an unconfigured repo or no `repos`; an active execute run that, unless waiting, has no account (a role is agent-skills', judged when work is taken and prepared); a waiting run pinned to a missing or disabled account; a corrupt backoff retry. A run past admission SHALL keep an account the configuration dropped.
 
 #### Scenario: Integrity (step5: TestStartupReferencesInReadTx, TestStartupRetryPins)
 - **WHEN** each conflict is present at startup
@@ -153,7 +153,7 @@ Config SHALL require only host facts: the state dir, the broker's endpoint and t
 `faro config validate [path]` SHALL run, through serve's own code, every check `faro serve` makes before opening its database, and print `ok` with exit 0 or serve's own refusal on stderr with exit 1. It SHALL take no lock and write nothing, with no database, broker or network.
 
 #### Scenario: Validate as serve would (deploy: TestValidateAcceptsAConfigServeWouldStart, TestValidateRefusesWhatServeRefuses)
-- **WHEN** a config serve would start is validated while another process holds the lock; then malformed TOML, a mistyped or relative server path, a missing capacity row, an absent image, a live path that is no checkout and a role missing at the pin
+- **WHEN** a config serve would start is validated while another process holds the lock; then malformed TOML, a mistyped or relative server path, a missing capacity row, an absent image, a live path that is no checkout and an `agent_skills.ref` the clone cannot resolve
 - **THEN** `ok` and exit 0; each refusal exits 1 with serve's own message and an empty state dir, and serve then refuses logging that message
 
 ### Requirement: Dev container facts checked at load
@@ -195,16 +195,16 @@ Each entry of an `[images.<key>]` row's `caches` SHALL name a variable once per 
 - **THEN** validate exits 1 naming the value with an empty state dir; the `cache_env` refusal names `cache_env` and `caches`, and serve refuses with it
 
 ### Requirement: Config reload on SIGHUP
-On SIGHUP `faro serve` SHALL apply only routing and roles to later inputs, after serve's validation of them beside the running restart-only sections, recording one `config.applied`; an invalid result SHALL change nothing, and any other changed section SHALL stay as it was and be named.
+On SIGHUP `faro serve` SHALL apply only routing, `roles.rw_allowed` and the agent-skills ref to later inputs, after serve's validation of them beside the running restart-only sections, recording one `config.applied`; an invalid result SHALL change nothing, and any other changed section SHALL stay as it was and be named.
 
 #### Scenario: Reload (daemon: TestReloadAddsARoutableAccountWithoutDisturbingARunningRun, TestReloadRemovedAccountTakesNoNewWorkButKeepsItsRun)
 - **WHEN** an account is added to the file and faro receives SIGHUP while a run holds the only account; then an account is removed that a run holds
 - **THEN** the added account is listed and a waiting run is no longer held `account_busy`; the removed account takes no new work; each run keeps its account and state; the log names `config_reloaded` with the recorded sha256
 
 #### Scenario: Rejected and restart-only (daemon: TestReloadRejectsAnInvalidFileWholeAndKeepsServing, TestReloadAppliesOnlyRoutingAndRolesAndReportsTheRestForRestart, TestReloadValidatesTheMergedConfigSoARestartOnlyEditCannotFailIt)
-- **WHEN** a file with an unknown key or a role invalid at the pin is reloaded; then a file adds an account and changes images, notify, limits, timeouts, retry, gates, clients, the broker or the agent-skills path
+- **WHEN** a file with an unknown key or a retired `[roles.<id>]` bridge table is reloaded; then a file adds an account and changes images, notify, limits, timeouts, retry, gates, clients, the broker or the agent-skills path
 - **THEN** `config_reload_failed` carries the error and nothing is recorded or applied; one `config_reload_needs_restart` names each other changed field, which no validation reads from the file; the account is applied and `config.applied` holds the running values
-- **AND** a reload the work in flight cannot run under (a waiting run pinned to a removed account, a task or run whose role is removed or no longer allows its work type) is refused whole with the old configuration kept
+- **AND** a reload the work in flight cannot run under (a waiting run pinned to a removed account) is refused whole with the old configuration kept
 
 #### Scenario: Reload outcome in health (daemon: TestHealthConfigAtStartNamesTheFileFaroStartedWith, TestHealthConfigAfterACleanReloadIsReloaded, TestHealthConfigNeedsRestartNamesTheFieldsAndAppliesTheRest, TestHealthConfigRejectedFileIsFailedAndKeepsTheLiveConfig)
 - **WHEN** faro starts, then reloads a clean file, a file with restart-only edits, a file it rejects and a file it cannot read

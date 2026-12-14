@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/Shiftuia/faro/acceptance/internal/shipped"
+	"github.com/Shiftuia/faro/acceptance/internal/skillstest"
 )
 
 // listedType is one work type as health lists it.
@@ -39,22 +40,20 @@ func listsType(types []listedType, want listedType) bool {
 	return false
 }
 
-// bindDevRepoLite gives the fixture what the shipped dev.repo-lite needs to run: the dev role at a new agent-skills
-// pin, its bridge, its capacity rows, the harvest's scanner and identity, and the owner's own clone of every repo as
+// bindDevRepoLite gives the fixture what the shipped dev.repo-lite needs to run: the dev role, its bridge in its
+// role.yaml, at a new agent-skills pin, its capacity rows, the harvest's scanner and identity, and the owner's own clone of every repo as
 // its live path.
 func (f *fixture) bindDevRepoLite(t *testing.T) {
 	t.Helper()
 	skills := filepath.Join(f.dir, "skills")
 	role := filepath.Join(skills, "roles", "dev")
 	must(t, os.MkdirAll(role, 0o700))
-	put(t, filepath.Join(role, "role.yaml"),
-		[]byte("version: '1'\nid: dev\nstatus: active\ndescription: Fixture role\ninstructions: [instructions.md]\nskills: []\n"))
+	put(t, filepath.Join(role, "role.yaml"), []byte(skillstest.Manifest("dev", skillstest.RW("dev.repo-lite", "dev.repo"))))
 	put(t, filepath.Join(role, "instructions.md"), []byte("Change the fixture; it will never run.\n"))
 	// The checkout holds research's active manifest, so the new pin has both roles active.
 	runGit(t, skills, "add", "roles")
 	runGit(t, skills, "commit", "-qm", "dev role")
 	f.cfg["agent_skills"].(document)["ref"] = runGit(t, skills, "rev-parse", "HEAD")
-	f.cfg["roles"].(document)["dev"] = document{"permission_ceiling": []any{"ro", "rw"}, "work_types": []any{"dev.repo-lite"}}
 	capacity := f.cfg["capacity"].(document)
 	capacity["agent-build"] = document{"cpu_tokens": int64(1), "mem_mib": int64(4096)}
 	capacity["check"] = document{"cpu_tokens": int64(1), "mem_mib": int64(2048)}
@@ -145,9 +144,6 @@ func TestServeStartsAnActiveRwMainType(t *testing.T) {
 	shipped.WriteWorkTypes(t, filepath.Join(f.dir, "types"), map[string][]byte{
 		"dev.rw-probe.json": raw, devSchemaFile: shipped.AllSchemas(t)[devSchemaFile],
 	})
-	role := f.cfg["roles"].(document)["research"].(document)
-	role["permission_ceiling"] = []any{"ro", "rw"}
-	role["work_types"] = append(role["work_types"].([]any), "dev.rw-probe")
 	f.cfg["capacity"].(document)[implement["capacity"].(string)] = document{"cpu_tokens": int64(1), "mem_mib": int64(4096)}
 	// E4: an active rw stage records its tree through gitleaks under Faro's own identity.
 	f.cfg["git"] = document{"credential_helper": "/usr/bin/false",

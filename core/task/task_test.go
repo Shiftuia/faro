@@ -106,14 +106,11 @@ func testEnv(t *testing.T, autoDefault bool) Env {
 			Routing: contract.ConfigRouting{Accounts: []contract.Account{
 				{ID: "primary-account", CLI: contract.CLISubscription, MaxConcurrent: 1, Enabled: true},
 			}},
-			Roles: contract.ConfigRoles{
-				"dev": {
-					PermissionCeiling: []contract.Permission{contract.PermissionRo},
-					WorkTypes:         []contract.Key{"research"},
-				},
-			},
 		},
 		AgentSkillsCommit: contract.GitSHA(strings.Repeat("a", 40)),
+		Roles: map[string]contract.RoleBridge{
+			"dev": {PermissionCeiling: []contract.Permission{contract.PermissionRo}, WorkTypes: []contract.Key{"research"}},
+		},
 	}
 }
 

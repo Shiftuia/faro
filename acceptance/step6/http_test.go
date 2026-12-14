@@ -19,7 +19,7 @@ import (
 type object = map[string]any
 
 func (f *fixture) engine(now string, afterRead func()) *engine.Engine {
-	return engine.New(f.db, f.cfg, commitSHA(), func() time.Time { return instant(now) }, afterRead)
+	return engine.New(f.db, f.cfg, suiteRoles(), func() time.Time { return instant(now) }, afterRead)
 }
 
 func (f *fixture) handler(e *engine.Engine) http.Handler { return api.NewWriteHandler(e, f.cfg) }
@@ -365,10 +365,6 @@ func TestDeclarationIntakeRules(t *testing.T) {
 	d.Intake.Aliases = []contract.WorkTypeIntakeAliasesElem{}
 	d.Stages[0].Agent.Workspace.Many = nil
 	cfg := example[contract.Config](t, "config.example")
-	role := cfg.Roles["research"]
-	cfg.Roles["research-only"] = role
-	role.WorkTypes = []contract.Key{"research", "restricted"}
-	cfg.Roles["research"] = role
 	f := setupWithDeclarations(t, cfg, map[string][]byte{"research.json": raw, "restricted.json": []byte(encoded(t, d))})
 	h := f.handler(f.engine(epoch, nil))
 	s := intake(t, "correctable")

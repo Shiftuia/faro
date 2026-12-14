@@ -7,19 +7,30 @@ import (
 	"github.com/Shiftuia/faro/contract"
 )
 
+// ErrUnknownRole is a role agent-skills does not hold at the commit the caller read: a role removed from main
+// while work still names it. The scheduler leaves that work waiting; it never stops over it.
+var ErrUnknownRole = errors.New("task: unknown role")
+
+// unknownRole is ErrUnknownRole naming the role.
+type unknownRole struct{ id string }
+
+func (e unknownRole) Error() string        { return ErrUnknownRole.Error() + " " + e.id }
+func (e unknownRole) Is(target error) bool { return target == ErrUnknownRole }
+
 // RouteCandidates are the candidates routing tries, in order, for a stage of a work type at a
 // tier: the role's own default model when the role has one, else the best matching routing row.
 // Both the scheduler's admission and the retry ladder's failover read it, so they cannot disagree
 // about what remains. The role default is returned as the config states it; admission validates it.
 func RouteCandidates(
 	cfg contract.Config,
+	roles map[string]contract.RoleBridge,
 	role, workType, stage contract.Key,
 	tier contract.Tier,
 ) ([]contract.Candidate, contract.RouteSource, error) {
 	if role != "" {
-		rb, ok := cfg.Roles[string(role)]
+		rb, ok := roles[string(role)]
 		if !ok {
-			return nil, "", errors.New("task: unknown role " + string(role))
+			return nil, "", unknownRole{string(role)}
 		}
 		if rb.DefaultModel != nil {
 			return []contract.Candidate{*rb.DefaultModel}, contract.RouteSourceRoleDefault, nil
@@ -119,7 +130,7 @@ func routeRemains(env Env, s State, rec contract.StageRunRecord, avoid []contrac
 		role = *rec.Role
 	}
 	owner := s.Task.Record
-	candidates, _, err := RouteCandidates(cfg, role, owner.WorkType.Name, rec.Stage, owner.Spec.Tier)
+	candidates, _, err := RouteCandidates(cfg, env.Roles, role, owner.WorkType.Name, rec.Stage, owner.Spec.Tier)
 	if err != nil {
 		return false
 	}

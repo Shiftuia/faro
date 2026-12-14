@@ -19,9 +19,9 @@ A task SHALL pin its work type's name, version and bundle hash at intake, unaffe
 ### Requirement: A new work type is data (FR-13)
 A new work type SHALL need only a declaration, its result schema file, a role, config rows for any new capacity or image key, and tests, with no Go, contract or DDL change: its outcomes and schema ids become reference rows at the next start, and each stage declares its own needs and guidance; a type needing a capability Faro has not built ships as a preview naming its gaps.
 
-#### Scenario: Configured work types (step5: TestConfiguredWorkTypes, TestConfigRejectsMissingStageRole)
-- **WHEN** the configured declarations load; a stage names a role without a bridge listing the work type
-- **THEN** each loads as data and `config.applied` records it; config load fails
+#### Scenario: Configured work types (step5: TestConfiguredWorkTypes; agentrun: TestANewReadOnlyRoleNeedsNoConfigChange)
+- **WHEN** the configured declarations load; a task is submitted whose stage names a role agent-skills lacks
+- **THEN** each loads as data and `config.applied` records it; intake answers `unknown_role`, nothing stored
 
 #### Scenario: A second result schema (results: TestSecondResultSchemaIsData)
 - **WHEN** a second work type with its own schema file is configured beside research
@@ -45,12 +45,16 @@ A new execution primitive SHALL need an enum value and a `StageAdapter` in `work
 - **WHEN** the shipped declaration loads
 - **THEN** each stage holds the capacity, lease, input, role, workspace, image and guidance above, and a load changes nothing between two reads
 
-### Requirement: Roles at the pinned commit (FR-19)
-A role SHALL be `roles/<id>/role.yaml` and its ordered instruction files read by `git show --no-replace-objects` at the commit `config.applied` records, plus a `[roles.<id>]` bridge, validated at load (strict YAML, `status: active`, in-repository regular files, no `null`); intake SHALL refuse an unknown or incompatible role.
+### Requirement: Roles at the resolved commit (FR-19)
+A role SHALL be `roles/<id>/role.yaml` in agent-skills with its ordered instruction files and its own bridge (`work_types`, `permission_ceiling`, `default_model`, `image`), read at the commit the job records by `git show --no-replace-objects` and validated when read (strict YAML, `status: active`, regular files, no `null`). Intake and prepare SHALL refuse an unknown or incompatible role, `rw` outside config's `roles.rw_allowed` and an image config lacks.
 
-#### Scenario: Role loading (step5: TestRolesAtAppliedCommit, TestRoleManifestValidationAtLoad)
-- **WHEN** the ref moves or the worktree is dirty; a manifest breaks a rule; a replacement object targets an instruction
-- **THEN** bytes still come from the pinned commit; the load fails; the pinned bytes stand
+#### Scenario: Role loading (step5: TestRolesAtAppliedCommit, TestRoleManifestValidationAtLoad, TestPrepareRefusesAnRwRoleOutsideRwAllowed)
+- **WHEN** the ref moves or the worktree is dirty; a manifest breaks a rule; a role.yaml asks for `rw` outside `roles.rw_allowed`
+- **THEN** bytes and bridge still come from the job's commit; the load fails, naming the role and `rw_allowed` for rw
+
+#### Scenario: Main is followed (step5: TestAPushToMainIsUsedOnceAMinuteHasPassed, TestAFailedFetchKeepsTheLastFetchedCommit, TestABrokenRoleOnMainLeavesTheOtherRolesUsable; agentrun: TestAPushedRoleChangeIsUsedByTheNextStageWithoutARestart, TestARoleRemovedFromMainLeavesOtherWorkScheduling)
+- **WHEN** a commit is pushed to the agent-skills remote; the remote fails; a role.yaml on main is broken; a role is removed
+- **THEN** faro fetches its clone at most once a minute and resolves `agent_skills.ref` (a branch, default `main`, or a commit) when a task is taken or a stage prepared, so the next stage uses the push with no restart and records its commit; the last fetched commit stands; only the broken role is left out; the removed role's work waits and the other work keeps scheduling
 
 ### Requirement: Workspaces by repo count
 An agent stage SHALL declare its workspace kind per repo count, `dir`, `ro-main` or `ro-main-set` for 0, 1 or 2+ repos or `rw-main` for one, a slot non-null exactly when `intake.repos` takes its count, each checkout independent, pinned and read-only but `rw-main`'s; a deliver stage's workspace SHALL be `dir`, its Deliverer working in the target's clone.
@@ -247,9 +251,9 @@ A run SHALL get exactly its stage's declared permissions, each within its role's
 - **WHEN** a research turn launches
 - **THEN** no tool is denied, the checkout is read-only and nothing else of the host is writable
 
-#### Scenario: Ceiling is a subset check (step5: TestConfigRefusesPermissionOutsideRoleCeiling; step10: TestRoleOverrideOutsideCeilingIsRefusedAtIntake)
-- **WHEN** a role's ceiling lacks a permission its stage declares; a task names such a role for a stage allowing the override
-- **THEN** config load fails naming the stage and permission; intake answers `role_incompatible`, nothing stored
+#### Scenario: Ceiling is a subset check (step10: TestRoleOverrideOutsideCeilingIsRefusedAtIntake; agentrun: TestARoleAskingForRwOutsideRwAllowedIsRefused)
+- **WHEN** a role's ceiling lacks a permission its stage declares; a task names such a role for a stage allowing the override; a role asks for `rw` outside `roles.rw_allowed`
+- **THEN** intake answers `role_incompatible` naming the stage and permission or `rw_allowed`, nothing stored
 
 #### Scenario: Writable checkout only (step10: TestRwTurnMountsTheWholeCheckoutWritable)
 - **WHEN** an `rw` turn launches
@@ -561,11 +565,11 @@ The integrate message's summary SHALL be that of the newest run of the change's 
 - **THEN** the second integrate's message carries the change's own summary, neither the question's nor the rerun's
 
 ### Requirement: A role may declare its toolchain image
-A `[roles.<id>]` bridge MAY declare `image`, the key of a configured `[images.<key>]` row (never `repo-toolchain`), checked at load; an `agent.run` execute run in that role, whose stage does not declare `repo-toolchain`, SHALL start on that row's ref instead of the stage's declared image, with the stage's permissions, workspace and network unchanged.
+A role's role.yaml MAY declare `image`, the key of a configured `[images.<key>]` row (never `repo-toolchain`), checked at intake; an `agent.run` execute run in that role, whose stage does not declare `repo-toolchain`, SHALL start on that row's ref instead of the stage's declared image, with the stage's permissions, workspace and network unchanged.
 
-#### Scenario: A role's image (agentrun: TestAgentRunInARoleWithAnImageLaunchesOnThatImage; step5: TestConfigRejectsARoleImageNamingNoImageRow)
+#### Scenario: A role's image (agentrun: TestAgentRunInARoleWithAnImageLaunchesOnThatImage, TestARoleAskingForRwOutsideRwAllowedIsRefused)
 - **WHEN** a role declares `image = "video"` and an `agent.run` task names it; a role declares an image with no row, or `repo-toolchain`
-- **THEN** the start job's agent image is the video row's ref, read-only with no repo; roles without `image` stay on `agent`, and the same role on another work type keeps that type's image; the load fails naming the role
+- **THEN** the start job's agent image is the video row's ref, read-only with no repo; roles without `image` stay on `agent`, and the same role on another work type keeps that type's image; intake answers `role_incompatible` naming the image
 
 ### Requirement: A task enters at its tier's stage
 A declaration MAY map a task tier to an entry stage (`entry_by_tier`); a task SHALL be claimed at that stage, or at `entry` for an unlisted tier. The loader SHALL refuse a tier other than S, M or L and a stage the declaration lacks, and count a stage reachable from `entry` or any tier's entry.

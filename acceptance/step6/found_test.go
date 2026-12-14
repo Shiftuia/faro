@@ -45,13 +45,9 @@ type pendingRun struct {
 	start, end time.Time
 }
 
-// foundConfig is devConfig with the dev role also bound to dev.repo-lite.
+// foundConfig is devConfig on the fake broker; suiteRoles binds the dev role to dev.repo-lite too.
 func foundConfig(t *testing.T) contract.Config {
-	cfg := devConfig(brokerConfig(t, example[contract.Config](t, "config.example"), "fake"))
-	dev := cfg.Roles["dev"]
-	dev.WorkTypes = append(slices.Clone(dev.WorkTypes), "dev.repo-lite")
-	cfg.Roles["dev"] = dev
-	return cfg
+	return devConfig(brokerConfig(t, example[contract.Config](t, "config.example"), "fake"))
 }
 
 // newDevFlow applies files (declarations and result schemas, keyed as the loader takes them) and submits a task of

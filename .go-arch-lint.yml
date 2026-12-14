@@ -451,9 +451,11 @@ deps:
       - resultschema
     canUse:
       - toml
+  # Only its source tests use the fake-executable writer (a git whose fetch stalls).
   roles:
     mayDependOn:
       - contract
+      - fakebin
     canUse:
       - yaml
   # The generator writes contract, contract/decode and contracts/wire: depending on
@@ -469,6 +471,7 @@ deps:
       - contract
       - dbMigrations
       - engine
+      - roles
       - store
   cmdUishots:
     mayDependOn:

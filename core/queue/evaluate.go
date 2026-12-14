@@ -65,8 +65,10 @@ type GateDeadline struct {
 
 // Snapshot is the read-only input state evaluated by Evaluate.
 type Snapshot struct {
-	Now       contract.Timestamp
-	Config    contract.Config
+	Now    contract.Timestamp
+	Config contract.Config
+	// Roles is the bridge of every role agent-skills holds at the commit the engine read for this evaluation.
+	Roles     map[string]contract.RoleBridge
 	Queued    []Task
 	Runs      map[contract.UUID]Run // active stage runs keyed by run ID
 	Switches  []ops.Switch
@@ -577,7 +579,10 @@ func buildWorkItems(
 			ir.run.Kind == contract.StageKindIntegrate) {
 			continue
 		}
-		item, err := buildWaitingRunItem(s.Config, now, ir, accountsByID, st, agentHolders, accountHolders, repoHolders, runOrder)
+		item, err := buildWaitingRunItem(s.Config, s.Roles, now, ir, accountsByID, st, agentHolders, accountHolders, repoHolders, runOrder)
+		if errors.Is(err, errRoleUnusable) {
+			continue // a role main no longer offers holds its run back; it must never stop the others
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -589,6 +594,7 @@ func buildWorkItems(
 
 func buildWaitingRunItem(
 	cfg contract.Config,
+	roles map[string]contract.RoleBridge,
 	now time.Time,
 	ir *indexedRun,
 	accountsByID map[contract.Key]contract.Account,
@@ -606,6 +612,7 @@ func buildWaitingRunItem(
 		effPriority: effectivePriorityRank(ir.run.Task.PriorityClass, ir.enqueuedAt, now, cfg.Limits.AgingS),
 	}
 	var waits []contract.Wait
+	roleUnusable := false
 	switch {
 	case st.halt != nil:
 		waits = append(waits, holdWait(contract.WaitKindHalted, st.halt))
@@ -621,7 +628,12 @@ func buildWaitingRunItem(
 				Holders: nonNilClone(agentHolders),
 			})
 		}
-		res, err := resolveExecuteRoute(cfg, accountsByID, st, accountHolders, runOrder, ir.run)
+		res, err := resolveExecuteRoute(cfg, roles, accountsByID, st, accountHolders, runOrder, ir.run)
+		if errors.Is(err, errRoleUnusable) {
+			// No route waits for a role main no longer offers; what else holds the run (a halt, a backoff) still shows.
+			roleUnusable = true
+			break
+		}
 		if err != nil {
 			return workItem{}, err
 		}
@@ -662,6 +674,9 @@ func buildWaitingRunItem(
 				Holders: nonNilClone(holders),
 			})
 		}
+	}
+	if roleUnusable && len(waits) == 0 {
+		return workItem{}, errRoleUnusable
 	}
 	item.directWaits = waits
 	return item, nil

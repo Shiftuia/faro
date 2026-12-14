@@ -8,11 +8,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
 	"github.com/Shiftuia/faro/acceptance/internal/shipped"
+	"github.com/Shiftuia/faro/acceptance/internal/skillstest"
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/dispatch"
 	"github.com/Shiftuia/faro/engine"
@@ -132,7 +132,7 @@ func setupWithDeclaration(t *testing.T, now func() time.Time, migrate func(conte
 	payload["config_sha256"] = hash(encode(t, f.cfg))
 	exec(t, f.db, "INSERT INTO events(id,ts,kind,actor_kind,actor_id,payload_json) VALUES(?,?,'config.applied','system','engine',?)", id(1), stamp, encode(t, payload))
 	exec(t, f.db, "INSERT INTO work_types VALUES(?,?,?,?,?)", d.Ref.SHA256, d.Ref.Name, d.Ref.Version, encode(t, d.Decl), id(1))
-	f.engine = engine.New(f.db, f.cfg, contract.GitSHA(strings.Repeat("a", 40)), now, nil)
+	f.engine = engine.New(f.db, f.cfg, skillstest.Pinned(skillstest.Commit40('a')), now, nil)
 	return f
 }
 

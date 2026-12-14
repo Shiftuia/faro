@@ -61,6 +61,9 @@ type ReadDeps struct {
 	// Config answers the configuration in force at each request, so a reload reaches the
 	// handlers; nil means the fixed configuration the handler was built with.
 	Config func() contract.Config
+	// Roles is the agent-skills port the waits and the work types' routed models read the roles from; nil
+	// means no role is known to a read.
+	Roles engine.Roles
 }
 
 // NewReadHandler serves the thirteen read routes with default dependencies: the wall
@@ -114,7 +117,7 @@ func (r reader) timestamp() contract.Timestamp {
 }
 
 func (r reader) live() engine.Live {
-	live := engine.Live{Nodes: r.deps.Nodes}
+	live := engine.Live{Nodes: r.deps.Nodes, Roles: r.deps.Roles}
 	if r.deps.BrokerSample != nil {
 		live.Sample = func(ctx context.Context, run contract.UUID) (engine.BrokerSample, bool) {
 			sample, ok := r.deps.BrokerSample(ctx, run)
@@ -272,7 +275,7 @@ func (r reader) workTypes(w http.ResponseWriter, req *http.Request) {
 		fail(w, req, invalid(err))
 		return
 	}
-	doc, err := engine.WorkTypes(req.Context(), r.db, r.cfg())
+	doc, err := engine.WorkTypes(req.Context(), r.db, r.cfg(), r.deps.Roles)
 	if err != nil {
 		fail(w, req, err)
 		return

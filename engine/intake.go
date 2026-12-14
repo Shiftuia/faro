@@ -363,22 +363,33 @@ func (w *writer) checkSpec(
 	if spec.Options != nil && spec.Options.Web != nil && *spec.Options.Web && !declHasWebStage(decl.decl) {
 		return refuse(contract.ErrorCodeOptionNotAllowed, "no agent stage of this work type declares web")
 	}
+	return w.refuseRoles(spec, workType, decl.decl)
+}
+
+// refuseRoles judges every role the spec's stages would run in against agent-skills as read for this
+// transaction: the spec's override where a stage takes one, else the stage's own. A role is no config's, so
+// this is where a missing role, a work type it does not serve, rw outside roles.rw_allowed, an image with no
+// row or a stage permission above the role's ceiling is refused (task.CheckRole).
+func (w *writer) refuseRoles(spec contract.TaskSpec, workType contract.Key, decl contract.WorkType) *Refusal {
 	if spec.Role != nil {
-		bridge, ok := w.cfg.Roles[string(*spec.Role)]
-		if !ok {
-			return refuse(contract.ErrorCodeUnknownRole, "unknown role "+string(*spec.Role))
+		if refusal := task.CheckRole(w.cfg, w.roles, string(*spec.Role), workType); refusal != nil {
+			return refuse(refusal.Code, refusal.Detail)
 		}
-		if !slices.Contains(bridge.WorkTypes, workType) {
-			return refuse(contract.ErrorCodeRoleIncompatible, "the role does not allow this work type")
+	}
+	for _, stage := range decl.Stages {
+		if stage.Agent == nil {
+			continue
 		}
-		for _, stage := range decl.decl.Stages {
-			if stage.Agent == nil || !stage.Agent.RoleOverride {
-				continue
-			}
-			for _, p := range stage.Agent.Permissions {
-				if !slices.Contains(bridge.PermissionCeiling, p) {
-					return refuse(contract.ErrorCodeRoleIncompatible, "the role's ceiling lacks a permission of stage "+string(stage.ID))
-				}
+		role := stage.Agent.Role
+		if spec.Role != nil && stage.Agent.RoleOverride {
+			role = *spec.Role
+		}
+		if refusal := task.CheckRole(w.cfg, w.roles, string(role), workType); refusal != nil {
+			return refuse(refusal.Code, refusal.Detail)
+		}
+		for _, p := range stage.Agent.Permissions {
+			if !slices.Contains(w.roles[string(role)].PermissionCeiling, p) {
+				return refuse(contract.ErrorCodeRoleIncompatible, "the role's ceiling lacks a permission of stage "+string(stage.ID))
 			}
 		}
 	}

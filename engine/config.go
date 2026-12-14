@@ -34,24 +34,22 @@ func (e *Engine) ApplyConfig(ctx context.Context, revision contract.GitSHA, type
 	return err
 }
 
-// appliedConfig is the configuration in force with the agent-skills commit its roles were
-// validated at, so a reader never pairs one with the other's predecessor.
+// appliedConfig is the configuration in force.
 type appliedConfig struct {
-	cfg          contract.Config
-	skillsCommit contract.GitSHA
+	cfg contract.Config
 }
 
 // Reload records next as the configuration in force, with the declarations it names, and makes
-// it, with the agent-skills commit its roles were validated at, the one every later input, read
-// and handler uses; an input already applying keeps what it started with. The scheduler must be
-// able to evaluate the work already in the database under next and every active task and run must
-// still have its role and, before admission, its account (store.CheckIntegrity): otherwise nothing changes and the error says why, since
-// the scheduler's own failure on it would end the daemon. When the record fails nothing changes
+// it the one every later input, read and handler uses; an input already applying keeps what it
+// started with. The scheduler must be able to evaluate the work already in the database under next
+// and every active task and run must still have, before admission, its account (store.CheckIntegrity):
+// otherwise nothing changes and the error says why, since the scheduler's own failure on it would end
+// the daemon. When the record fails nothing changes
 // and the old configuration stays. It returns the sha256 of the configuration now in force.
 func (e *Engine) Reload(
-	ctx context.Context, next contract.Config, skillsCommit, revision contract.GitSHA, types []WorkTypeBody,
+	ctx context.Context, next contract.Config, revision contract.GitSHA, types []WorkTypeBody,
 ) (contract.SHA256, error) {
-	return e.applyConfig(ctx, appliedConfig{cfg: next, skillsCommit: skillsCommit}, revision, types, true)
+	return e.applyConfig(ctx, appliedConfig{cfg: next}, revision, types, true)
 }
 
 // ConfigSHA256 is the config_sha256 a config.applied records for cfg: the one owner of that digest, which
@@ -74,17 +72,17 @@ func (e *Engine) applyConfig(
 		return "", err
 	}
 	payload := contract.EventPayloadConfigApplied{
-		Config:            cfg,
-		ConfigSHA256:      sum,
-		FaroRevision:      revision,
-		AgentSkillsCommit: next.skillsCommit,
-		WorkTypes:         make([]contract.WorkTypeRef, 0, len(types)),
+		Config:       cfg,
+		ConfigSHA256: sum,
+		FaroRevision: revision,
+		WorkTypes:    make([]contract.WorkTypeRef, 0, len(types)),
 	}
 	for _, t := range types {
 		payload.WorkTypes = append(payload.WorkTypes, t.Ref)
 	}
 	err = e.commitThen(ctx, func(w *writer) error {
-		w.cfg, w.skillsCommit = cfg, next.skillsCommit
+		w.cfg = cfg
+		payload.AgentSkillsCommit = w.skillsCommit
 		if fitsWork {
 			snapshot, err := w.snapshot(ctx, w.e.timestamp())
 			if err != nil {

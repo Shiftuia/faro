@@ -15,7 +15,7 @@ func waitingCheckSnapshot(cacheTrimActive bool) Snapshot {
 		WorkType: "research", Stage: "check", Role: "dev", Tier: contract.TierM,
 	}
 	return Snapshot{
-		Now: "2026-11-26T00:01:00Z", Config: baseConfig(),
+		Now: "2026-11-26T00:01:00Z", Config: baseConfig(), Roles: baseRoles(),
 		Runs: map[contract.UUID]Run{
 			runID: {
 				Task: task, Kind: contract.StageKindCheck, State: contract.ActiveStageRunStateWaiting,

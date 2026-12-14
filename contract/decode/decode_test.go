@@ -402,19 +402,19 @@ func TestErrorBoundsAndUnwrap(t *testing.T) {
 		t.Errorf("duplicate key error len = %d > %d: %s", len(msg), maxErrorTotalBytes, msg)
 	}
 
-	// Validation path bound: a config role name with literal newlines and >64 bytes
+	// Validation path bound: a config image key with literal newlines and >64 bytes
 	// must be escaped first (no raw newline), capped at 64 bytes per segment, and total <= 256 bytes.
 	cfg := loadConfigExample(t)
-	roles := cfg["roles"].(map[string]any)
-	badRole := "bad\nrole\r" + strings.Repeat("x", 50)
-	roles[badRole] = map[string]any{} // invalid role_bridge to trigger validation error under /roles/<badRole>
+	images := cfg["images"].(map[string]any)
+	badKey := "bad\nimage\r" + strings.Repeat("x", 50)
+	images[badKey] = map[string]any{} // invalid image_row to trigger validation error under /images/<badKey>
 	cfgBytes, err := json.Marshal(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
 	_, err = Decode("faro/config.v1", cfgBytes)
 	if err == nil {
-		t.Fatal("accepted invalid config role")
+		t.Fatal("accepted invalid config image row")
 	}
 	vmsg := err.Error()
 	if strings.ContainsAny(vmsg, "\n\r") {
@@ -423,14 +423,14 @@ func TestErrorBoundsAndUnwrap(t *testing.T) {
 	if len(vmsg) > maxErrorTotalBytes {
 		t.Errorf("validation error len = %d > %d", len(vmsg), maxErrorTotalBytes)
 	}
-	if _, rest, ok := strings.Cut(vmsg, "/roles/"); ok {
-		roleSeg, _, _ := strings.Cut(rest, " ")
-		roleSeg, _, _ = strings.Cut(roleSeg, "/")
-		if len(roleSeg) > maxErrorValueBytes {
-			t.Errorf("validation path segment len = %d > %d: %q", len(roleSeg), maxErrorValueBytes, roleSeg)
+	if _, rest, ok := strings.Cut(vmsg, "/images/"); ok {
+		keySeg, _, _ := strings.Cut(rest, " ")
+		keySeg, _, _ = strings.Cut(keySeg, "/")
+		if len(keySeg) > maxErrorValueBytes {
+			t.Errorf("validation path segment len = %d > %d: %q", len(keySeg), maxErrorValueBytes, keySeg)
 		}
 	} else {
-		t.Errorf("expected /roles/ in validation error, got %q", vmsg)
+		t.Errorf("expected /images/ in validation error, got %q", vmsg)
 	}
 
 	// Total error cap tested separately via a multi-segment path > 256 bytes.

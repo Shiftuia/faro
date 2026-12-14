@@ -8,20 +8,26 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Shiftuia/faro/acceptance/internal/shipped"
 	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/engine"
 	"github.com/Shiftuia/faro/roles"
 	"github.com/Shiftuia/faro/store"
 	"github.com/Shiftuia/faro/worktype"
 )
 
+// A queued task keeps its pinned declaration's execute role after the declaration changes. Startup never judges
+// that role (roles are agent-skills'); the scheduler starts the task only when its effective role there, the pinned
+// stage role or the task's own role where the pinned stage allows an override, is one agent-skills offers, and
+// otherwise leaves it waiting while the other queued task takes the one slot.
 func TestQueuedPinnedExecuteRole(t *testing.T) {
 	for _, tt := range []struct {
-		name                    string
-		override, explicit, bad bool
+		name                       string
+		override, explicit, starts bool
 	}{
-		{"default missing", true, false, true}, {"allowed override", true, true, false}, {"ignored override", false, true, true},
+		{"default missing", true, false, false}, {"allowed override", true, true, true}, {"ignored override", false, true, false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			f := setup(t)
@@ -39,20 +45,25 @@ func TestQueuedPinnedExecuteRole(t *testing.T) {
 				research := contract.Key("research")
 				role = &research
 			}
-			f.task(t, f.db, 10, "queued", "", "p2", role, ds[0].Ref)
-			f.task(t, f.db, 11, "queued", "", "p2", nil, f.decl.Ref)
-			err := store.ReadTx(t.Context(), f.db, func(tx *sql.Tx) error { return store.CheckStartup(t.Context(), tx, f.cfg) })
-			if !tt.bad {
-				must(t, err)
-				return
+			f.task(t, f.db, 10, "queued", "execute", "p2", role, ds[0].Ref)
+			f.task(t, f.db, 11, "queued", "execute", "p2", nil, f.decl.Ref)
+			must(t, store.ReadTx(t.Context(), f.db, func(tx *sql.Tx) error { return store.CheckStartup(t.Context(), tx, f.cfg) }))
+
+			eng := engine.New(f.db, f.cfg, suiteRoles(), func() time.Time { return instant(minute) }, nil)
+			must(t, eng.Startup(t.Context()))
+			must(t, eng.Schedule(t.Context()))
+			started := id(11)
+			if tt.starts {
+				started = id(10)
 			}
-			if err == nil || !strings.Contains(err.Error(), id(10)) || strings.Contains(err.Error(), id(11)) {
-				t.Fatalf("expected conflict naming only queued task %s, got %v", id(10), err)
-			}
+			want(t, scalar[int](t, f.peer, "SELECT count(*) FROM outbox WHERE kind='start_job'"), 1)
+			want(t, scalar[string](t, f.peer, `SELECT r.task_id FROM outbox o JOIN stage_runs r ON r.id=o.stage_run_id
+ WHERE o.kind='start_job'`), started)
 		})
 	}
 }
 
+// A git replace object cannot change the instructions LoadRole reads at a pinned commit.
 func TestGitReplacementCannotChangePinnedInstructions(t *testing.T) {
 	repo := t.TempDir()
 	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
@@ -67,10 +78,11 @@ func TestGitReplacementCannotChangePinnedInstructions(t *testing.T) {
 		}
 		return strings.TrimSpace(string(b))
 	}
-	git("init", "-q")
+	git("init", "-q", "-b", "main")
 	dir := filepath.Join(repo, "roles", "research")
 	must(t, os.MkdirAll(dir, 0700))
-	must(t, os.WriteFile(filepath.Join(dir, "role.yaml"), []byte("version: \"1\"\nid: research\nstatus: active\ndescription: role\ninstructions: [instructions.md]\nskills: []\n"), 0600))
+	must(t, os.WriteFile(filepath.Join(dir, "role.yaml"), []byte("version: \"1\"\nid: research\nstatus: active\ndescription: role\n"+
+		"instructions: [instructions.md]\nskills: []\nwork_types: [research]\npermission_ceiling: [ro]\n"), 0600))
 	commit := func(s string) string {
 		must(t, os.WriteFile(filepath.Join(dir, "instructions.md"), []byte(s), 0600))
 		git("add", ".")
@@ -82,11 +94,9 @@ func TestGitReplacementCannotChangePinnedInstructions(t *testing.T) {
 	cfg.AgentSkills.Path = contract.AbsPath(repo)
 	load := func() string {
 		t.Helper()
-		set, e := roles.Load(t.Context(), cfg, pin)
+		r, resolved, e := roles.LoadRole(t.Context(), cfg, pin, "research", "research")
 		must(t, e)
-		want(t, set.Commit, pin)
-		r, e := set.For("research", "research")
-		must(t, e)
+		want(t, resolved, pin)
 		return string(r.Instructions)
 	}
 	before := load()

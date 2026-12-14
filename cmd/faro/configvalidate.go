@@ -21,7 +21,6 @@ type validated struct {
 	types        []config.WorkType
 	runners      map[contract.CLI]worker.Runner
 	sinks        dispatch.Sinks
-	skillsCommit contract.GitSHA
 	systemd      worker.Systemd
 	agentRuntime worker.AgentRuntime
 	executable   string
@@ -70,11 +69,9 @@ func validateServeAs(ctx context.Context, path string, data []byte, merge func(c
 	if err != nil {
 		return validated{}, err
 	}
-	set, err := roles.Load(ctx, cfg, string(cfg.AgentSkills.Ref))
-	if err != nil {
-		return validated{}, &codedError{codeSchemaInvalid, err}
-	}
-	if err := set.CheckSkills(ctx, cfg); err != nil {
+	// Roles are agent-skills' and move with main: only that the clone resolves the ref is the owner's to
+	// get right before start, read-only and offline; each role is judged when a task takes it.
+	if err := roles.CheckRef(ctx, cfg); err != nil {
 		return validated{}, &codedError{codeSchemaInvalid, err}
 	}
 	if cfg.Broker != contract.ConfigBrokerNone && cfg.Broker != contract.ConfigBrokerHostres {
@@ -97,7 +94,7 @@ func validateServeAs(ctx context.Context, path string, data []byte, merge func(c
 	}
 	return validated{
 		cfg: cfg, types: types, runners: runners, sinks: dispatch.Sinks{Chat: chatNotifier, Agent: agentNotifier},
-		skillsCommit: contract.GitSHA(set.Commit), systemd: systemdPort, agentRuntime: agentRuntime, executable: executable,
+		systemd: systemdPort, agentRuntime: agentRuntime, executable: executable,
 	}, nil
 }
 

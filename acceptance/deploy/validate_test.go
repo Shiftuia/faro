@@ -59,18 +59,9 @@ func TestValidateRefusesWhatServeRefuses(t *testing.T) {
 			must(t, os.Mkdir(plain, 0o700))
 			f.cfg["repos"].([]map[string]any)[1]["live_path"] = plain
 		}, []string{"dev.repo", "deliver", "second-brain"}},
-		{"a role is not at the agent-skills pin", func(t *testing.T, f *fixture) {
+		{"a role bridge table the agent-skills role.yaml replaced", func(t *testing.T, f *fixture) {
 			f.cfg["roles"].(document)["ghost"] = document{"permission_ceiling": []any{"ro"}, "work_types": []any{"research"}}
-		}, []string{"ghost"}},
-		{"a role selects a bundled: skill", func(t *testing.T, f *fixture) {
-			f.selectSkills(t, "agent-run", "humanizer")
-		}, []string{"agent-run", "humanizer"}},
-		{"a role selects a bundled: skill after a usable one", func(t *testing.T, f *fixture) {
-			f.selectSkills(t, "reviewer", "codebase-inspection", "humanizer")
-		}, []string{"reviewer", "humanizer"}},
-		{"a role selects a skill the registry lacks", func(t *testing.T, f *fixture) {
-			f.selectSkills(t, "research", "ghost-skill")
-		}, []string{"research", "ghost-skill"}},
+		}, []string{"roles.ghost", "role.yaml"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f := newFixture(t)

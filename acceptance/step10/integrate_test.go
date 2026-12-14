@@ -208,13 +208,10 @@ func runLandingFlow(t *testing.T, f runFixture, flow landingFlow) landingOutcome
 	configureRunRoots(&cfg, f)
 	withDev(t, &cfg, flow.repo, 4096)
 	cfg.Capacity["check"] = contract.CapacityRow{CPUTokens: 1, MemMiB: 4096}
-	if flow.testAuthor {
-		cfg.Roles["test-author"] = cfg.Roles["dev"]
-	}
 	rev := contract.GitSHA(strings.Repeat("a", 40))
 	local := broker.NewNone()
 	clock := newFlowClock()
-	writer := engine.NewWithBroker(db, cfg, rev, clock.Now, nil, local)
+	writer := engine.NewWithBroker(db, cfg, suiteRoles(), clock.Now, nil, local)
 
 	raw := flow.declaration
 	if raw == nil {

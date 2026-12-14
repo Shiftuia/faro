@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Shiftuia/faro/acceptance/internal/shipped"
+	"github.com/Shiftuia/faro/acceptance/internal/skillstest"
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/daemon"
 	"github.com/Shiftuia/faro/engine"
@@ -25,7 +26,7 @@ func TestPrepareChecksOutPinnedRepo(t *testing.T) {
 		defer b.close()
 		b.cfg.Repos[0] = repo
 		b.pin(shipped.WorkTypes(t))
-		b.e = engine.New(b.db, b.cfg, revision, time.Now, nil)
+		b.e = engine.New(b.db, b.cfg, skillstest.Pinned(string(revision)), time.Now, nil)
 		task := b.intakeWithRepos("prepare-pinned-repo", "research.repo", primaryRepo())
 		must(t, b.e.Schedule(t.Context()))
 		run := b.admitted(task, "execute")
@@ -47,7 +48,7 @@ func TestPrepareChecksOutPinnedRepo(t *testing.T) {
 		b.units.execPayload = worker.New(deps).Exec
 		b.run, b.halt = context.WithCancel(t.Context())
 		b.background("production daemon", func(ctx context.Context) error {
-			return daemon.Run(ctx, b.db, b.cfg, revision, nil, deps)
+			return daemon.Run(ctx, b.db, b.cfg, skillstest.Pinned(string(revision)), nil, deps)
 		})
 		b.until("repository checkout and launch", func() bool {
 			return b.state(j) == "failed" || b.units.callCounts().starts > 0

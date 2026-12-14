@@ -25,7 +25,7 @@ func brokerConfig(t *testing.T, cfg contract.Config, kind string) contract.Confi
 }
 
 func (f *fixture) brokerEngine(now func() time.Time, b broker.Broker) *engine.Engine {
-	return engine.NewWithBroker(f.db, f.cfg, commitSHA(), now, nil, b)
+	return engine.NewWithBroker(f.db, f.cfg, suiteRoles(), now, nil, b)
 }
 
 func capacity(t *testing.T, f *fixture, run contract.UUID) string {

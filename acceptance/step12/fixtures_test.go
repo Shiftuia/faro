@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Shiftuia/faro/acceptance/internal/shipped"
+	"github.com/Shiftuia/faro/acceptance/internal/skillstest"
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/store"
 	"github.com/Shiftuia/faro/worktype"
@@ -254,6 +255,21 @@ func (f *fixture) failureGate(t *testing.T, n int) {
 }
 
 func commitSHA() contract.GitSHA { return contract.GitSHA(strings.Repeat("a", 40)) }
+
+// suiteRoles is the agent-skills port every engine and read of the suite takes its roles from, at commitSHA: a
+// role for every role the shipped declarations name, test-author with a default model.
+func suiteRoles() *skillstest.Roles {
+	rw := []contract.Permission{contract.PermissionRw}
+	tests := skillstest.Bridge(rw, "dev.repo")
+	tests.DefaultModel = &contract.Candidate{CLI: "subscription", Model: "tests-model", Effort: "high"}
+	return skillstest.New(string(commitSHA()), map[string]contract.RoleBridge{
+		"research":    skillstest.RO("research"),
+		"agent-run":   skillstest.RO("agent.run"),
+		"test-author": tests,
+		"dev":         skillstest.Bridge(rw, "dev.repo", "dev.repo-lite"),
+		"reviewer":    skillstest.RO("dev.repo"),
+	})
+}
 
 func queryOnly(t *testing.T, path string) *sql.DB {
 	t.Helper()

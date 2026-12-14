@@ -16,6 +16,7 @@ import (
 
 	"github.com/BurntSushi/toml"
 	"github.com/Shiftuia/faro/acceptance/internal/shipped"
+	"github.com/Shiftuia/faro/acceptance/internal/skillstest"
 	"github.com/Shiftuia/faro/config"
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/contract/decode"
@@ -38,7 +39,7 @@ type document = map[string]any
 type fixture struct {
 	dir, data, socket, lock, configPath string
 	cfg                                 document
-	pin, invalidPin                     string
+	pin                                 string
 	declaration                         []byte
 }
 
@@ -78,7 +79,7 @@ func newFixture(t *testing.T) *fixture {
 	f.writeConfig(t)
 	cfg, err := config.Load(f.configPath)
 	must(t, err)
-	_, err = roles.Load(t.Context(), cfg, f.pin)
+	_, _, err = roles.LoadRole(t.Context(), cfg, f.pin, "research", "research")
 	must(t, err)
 	return f
 }
@@ -119,7 +120,6 @@ func (f *fixture) configurePaths() {
 		delete(repo, "live_path")
 	}
 	f.cfg["routing"].(document)["accounts"].([]any)[0].(document)["token_file"] = filepath.Join(f.dir, "state", "account.token")
-	delete(f.cfg["roles"].(document)["research"].(document), "default_model")
 	delete(f.cfg["notify"].(document), "discord")
 	delete(f.cfg["notify"].(document), "target")
 	f.cfg["maintenance"].(document)["backup_dir"] = filepath.Join(f.dir, "backup")
@@ -139,7 +139,7 @@ func (f *fixture) configureRoles(t *testing.T) {
 	role := filepath.Join(repo, "roles", "research")
 	must(t, os.MkdirAll(role, 0700))
 	manifest := filepath.Join(role, "role.yaml")
-	const valid = "version: '1'\nid: research\nstatus: active\ndescription: Fixture role\ninstructions: [instructions.md]\nskills: []\n"
+	valid := skillstest.Manifest("research", skillstest.RO("research"))
 	put(t, manifest, []byte(valid))
 	put(t, filepath.Join(role, "instructions.md"), []byte("Read the fixture; it will never run.\n"))
 	runGit(t, repo, "add", ".")
@@ -147,7 +147,6 @@ func (f *fixture) configureRoles(t *testing.T) {
 	f.pin = runGit(t, repo, "rev-parse", "HEAD")
 	put(t, manifest, []byte(strings.Replace(valid, "status: active", "status: inactive", 1)))
 	runGit(t, repo, "commit", "-qam", "inactive role")
-	f.invalidPin = runGit(t, repo, "rev-parse", "HEAD")
 	// Leave an active manifest in the checkout while HEAD has the inactive one.
 	put(t, manifest, []byte(valid))
 }
@@ -237,7 +236,7 @@ func seedTask(t *testing.T, db *sql.DB, cfg contract.Config, pin string) contrac
 }
 
 func fixtureEngine(db *sql.DB, cfg contract.Config, pin string) *engine.Engine {
-	return engine.New(db, cfg, contract.GitSHA(pin), func() time.Time {
+	return engine.New(db, cfg, skillstest.Pinned(pin), func() time.Time {
 		return time.Date(2026, 11, 26, 0, 0, 0, 0, time.UTC)
 	}, nil)
 }

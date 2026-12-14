@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/Shiftuia/faro/acceptance/internal/shipped"
+	"github.com/Shiftuia/faro/acceptance/internal/skillstest"
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/engine"
 	"github.com/Shiftuia/faro/store"
@@ -56,7 +57,7 @@ func TestSecondResultSchemaIsData(t *testing.T) {
 	now := func() time.Time { return time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC) }
 	start := func() {
 		t.Helper()
-		e := engine.New(w, shipped.Instance[contract.Config](t, "config.example"), revision, now, nil)
+		e := engine.New(w, shipped.Instance[contract.Config](t, "config.example"), skillstest.Pinned(string(revision)), now, nil)
 		must(t, e.ApplyConfig(t.Context(), revision, bodies))
 	}
 	start()

@@ -154,10 +154,9 @@ func runReturnFlow(t *testing.T, f runFixture, flow returnFlow) returnOutcome {
 	configureRunRoots(&cfg, f)
 	withDev(t, &cfg, flow.repo, 4096)
 	cfg.Capacity["check"] = contract.CapacityRow{CPUTokens: 1, MemMiB: 4096}
-	cfg.Roles["test-author"] = cfg.Roles["dev"]
 	rev := contract.GitSHA(strings.Repeat("a", 40))
 	local := broker.NewNone()
-	writer := engine.NewWithBroker(db, cfg, rev, fixtureClock, nil, local)
+	writer := engine.NewWithBroker(db, cfg, suiteRoles(), fixtureClock, nil, local)
 
 	raw := flow.declaration
 	if raw == nil {

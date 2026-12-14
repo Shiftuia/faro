@@ -139,7 +139,7 @@ func (f *fixture) sinksWith(chat, hook *sinkFake) *sinks {
 	if hook != nil {
 		adapters.Agent = hook
 	}
-	s.e = engine.New(f.db, f.cfg, commitSHA(), s.clock, nil)
+	s.e = engine.New(f.db, f.cfg, suiteRoles(), s.clock, nil)
 	s.n = dispatch.NewNotifications(f.db, s.e, adapters, f.cfg, s.clock)
 	return s
 }

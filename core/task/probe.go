@@ -64,7 +64,7 @@ func ProbeRoute(cfg contract.Config, spec contract.TaskSpec, workType, stage con
 		return nil, false
 	}
 	// The role's own default model is left out: it names one CLI and a probe must use the account's.
-	candidates, _, err := RouteCandidates(cfg, "", workType, stage, spec.Tier)
+	candidates, _, err := RouteCandidates(cfg, nil, "", workType, stage, spec.Tier)
 	if err != nil {
 		return nil, false
 	}

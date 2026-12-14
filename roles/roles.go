@@ -1,5 +1,5 @@
-// Package roles loads and validates agent-skills role manifests and ordered
-// instruction bytes from a pinned git commit together with [roles.<id>] config bridges.
+// Package roles reads agent-skills role manifests, their bridges and ordered instruction bytes at a git
+// commit, and keeps faro's clone of agent-skills current (Source).
 package roles
 
 import (
@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"os"
 	osexec "os/exec"
 	"path"
@@ -21,14 +20,8 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// Set holds validated roles loaded from a single resolved agent-skills commit.
-type Set struct {
-	Commit string
-	roles  map[string]Role
-}
-
-// Role is one validated role's ordered instruction bytes paired with its config
-// bridge and the names of the skills its manifest selects.
+// Role is one validated role's ordered instruction bytes paired with the bridge of its role.yaml and the
+// names of the skills its manifest selects.
 type Role struct {
 	Instructions []byte
 	Bridge       contract.RoleBridge
@@ -73,132 +66,144 @@ type roleManifest struct {
 	Description  strictString    `yaml:"description"`
 	Instructions instructionList `yaml:"instructions"`
 	Skills       []strictString  `yaml:"skills"`
+	// The bridge keys.
+	WorkTypes         instructionList `yaml:"work_types"`
+	PermissionCeiling instructionList `yaml:"permission_ceiling"`
+	DefaultModel      *defaultModel   `yaml:"default_model"`
+	Image             *strictString   `yaml:"image"`
 }
 
-// Load resolves ref to a commit in cfg.AgentSkills.Path and validates every
-// configured role's manifest and instruction blobs at that commit. A caller
-// that prepares one job's own role at its own pinned commit uses LoadRole
-// instead, never this: a job pinned to an older commit must not fail over a
-// role config.toml named only later.
-func Load(ctx context.Context, cfg contract.Config, ref string) (Set, error) {
-	repo, gitCtx, cancel, err := loadInputs(ctx, cfg, ref)
-	if err != nil {
-		return Set{}, err
-	}
-	defer cancel()
-
-	commit, err := resolveCommit(gitCtx, repo, ref)
-	if err != nil {
-		return Set{}, err
-	}
-
-	loaded := make(map[string]Role, len(cfg.Roles))
-	for _, roleID := range slices.Sorted(maps.Keys(cfg.Roles)) {
-		if !validRoleSegment(roleID) {
-			return Set{}, fmt.Errorf("roles: invalid role id %q", roleID)
-		}
-		instr, skills, err := loadOneRole(gitCtx, repo, commit, roleID)
-		if err != nil {
-			return Set{}, err
-		}
-		loaded[roleID] = Role{
-			Instructions: instr,
-			Bridge:       cloneBridge(cfg.Roles[roleID]),
-			Skills:       skills,
-		}
-	}
-	return Set{Commit: commit, roles: loaded}, nil
+type defaultModel struct {
+	CLI    strictString `yaml:"cli"`
+	Model  strictString `yaml:"model"`
+	Effort strictString `yaml:"effort"`
 }
 
-// LoadRole resolves ref to a commit in cfg.AgentSkills.Path and validates and
-// returns only roleID's own manifest and instruction blobs there, together
-// with the resolved commit InstallSkills must install its skills at: never
-// another configured role's, so a pending job still prepares at the commit
-// its report recorded regardless of a role config.toml names only later.
+// LoadRole resolves ref to a commit in cfg.AgentSkills.Path and validates and returns roleID's own manifest,
+// bridge and instruction blobs there, together with the resolved commit InstallSkills must install its skills
+// at: a pending job prepares at the commit it recorded, whatever main holds now. The role is refused when it
+// does not serve workType or asks for rw outside cfg.Roles.RwAllowed.
 func LoadRole(ctx context.Context, cfg contract.Config, ref, roleID, workType string) (Role, string, error) {
-	repo, gitCtx, cancel, err := loadInputs(ctx, cfg, ref)
+	repo, err := checkInputs(cfg, ref)
 	if err != nil {
 		return Role{}, "", err
 	}
+	gitCtx, cancel := gitBound(ctx, cfg)
 	defer cancel()
 
-	bridge, ok := cfg.Roles[roleID]
-	if !ok {
-		return Role{}, "", fmt.Errorf("roles: unknown or unconfigured role %q", roleID)
-	}
 	if !validRoleSegment(roleID) {
 		return Role{}, "", fmt.Errorf("roles: invalid role id %q", roleID)
 	}
-	if !slices.Contains(bridge.WorkTypes, contract.Key(workType)) {
-		return Role{}, "", fmt.Errorf("roles: role %q is not compatible with work type %q", roleID, workType)
-	}
 	commit, err := resolveCommit(gitCtx, repo, ref)
 	if err != nil {
 		return Role{}, "", err
 	}
-	instr, skills, err := loadOneRole(gitCtx, repo, commit, roleID)
+	manifest, err := readManifest(gitCtx, repo, commit, roleID)
 	if err != nil {
 		return Role{}, "", err
 	}
-	return Role{Instructions: instr, Bridge: cloneBridge(bridge), Skills: skills}, commit, nil
+	bridge := manifest.bridge()
+	if !slices.Contains(bridge.WorkTypes, contract.Key(workType)) {
+		return Role{}, "", fmt.Errorf("roles: role %q is not compatible with work type %q", roleID, workType)
+	}
+	if why := cfg.Roles.RwRefusal(roleID, bridge.PermissionCeiling); why != "" {
+		return Role{}, "", errors.New("roles: " + why)
+	}
+	instr, err := loadInstructions(gitCtx, repo, commit, roleID, manifest)
+	if err != nil {
+		return Role{}, "", err
+	}
+	skills := make([]string, 0, len(manifest.Skills))
+	for _, s := range manifest.Skills {
+		skills = append(skills, string(s))
+	}
+	return Role{Instructions: instr, Bridge: bridge, Skills: skills}, commit, nil
 }
 
-// loadInputs validates cfg and ref shared by Load and LoadRole, and returns
-// the bounded context every git call under ref makes.
-func loadInputs(ctx context.Context, cfg contract.Config, ref string) (repo string, gitCtx context.Context, cancel context.CancelFunc, err error) {
+// checkInputs validates cfg and ref and returns the clone's path.
+func checkInputs(cfg contract.Config, ref string) (string, error) {
 	if cfg.Timeouts.GitS <= 0 {
-		return "", nil, nil, errors.New("roles: invalid timeouts.git_s")
+		return "", errors.New("roles: invalid timeouts.git_s")
 	}
 	if !validGitRef(ref) {
-		return "", nil, nil, fmt.Errorf("roles: invalid git ref %q", ref)
+		return "", fmt.Errorf("roles: invalid git ref %q", ref)
 	}
-	repo = string(cfg.AgentSkills.Path)
+	repo := string(cfg.AgentSkills.Path)
 	if repo == "" || !filepath.IsAbs(repo) {
-		return "", nil, nil, fmt.Errorf("roles: invalid agent_skills.path %q", repo)
+		return "", fmt.Errorf("roles: invalid agent_skills.path %q", repo)
 	}
-	gitCtx, cancel = context.WithTimeout(ctx, time.Duration(cfg.Timeouts.GitS)*time.Second)
-	return repo, gitCtx, cancel, nil
+	return repo, nil
 }
 
-// For returns a defensive copy of the validated role if id is configured and
-// compatible with workType.
-func (s Set) For(id, workType string) (Role, error) {
-	r, ok := s.roles[id]
-	if !ok {
-		return Role{}, fmt.Errorf("roles: unknown or unconfigured role %q", id)
-	}
-	if !slices.Contains(r.Bridge.WorkTypes, contract.Key(workType)) {
-		return Role{}, fmt.Errorf("roles: role %q is not compatible with work type %q", id, workType)
-	}
-	return Role{
-		Instructions: bytes.Clone(r.Instructions),
-		Bridge:       cloneBridge(r.Bridge),
-		Skills:       slices.Clone(r.Skills),
-	}, nil
+// gitBound bounds the local git calls under one ref by timeouts.git_s.
+func gitBound(ctx context.Context, cfg contract.Config) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(ctx, time.Duration(cfg.Timeouts.GitS)*time.Second)
 }
 
-func loadOneRole(ctx context.Context, repo, commit, roleID string) ([]byte, []string, error) {
+// CheckRef is whether agent_skills.ref resolves in the clone as it stands: no fetch, no role read and no log, so
+// faro config validate stays read-only and offline.
+func CheckRef(ctx context.Context, cfg contract.Config) error {
+	ref := string(cfg.AgentSkills.Ref)
+	repo, err := checkInputs(cfg, ref)
+	if err != nil {
+		return err
+	}
+	gitCtx, cancel := gitBound(ctx, cfg)
+	defer cancel()
+	_, err = resolveRef(gitCtx, repo, ref)
+	return err
+}
+
+// readManifest reads and validates roles/<roleID>/role.yaml at commit.
+func readManifest(ctx context.Context, repo, commit, roleID string) (roleManifest, error) {
 	manifestPath := path.Join("roles", roleID, "role.yaml")
 	raw, err := readGitBlob(ctx, repo, commit, manifestPath)
 	if err != nil {
-		return nil, nil, fmt.Errorf("roles: read %s at %s: %w", manifestPath, commit, err)
+		return roleManifest{}, fmt.Errorf("roles: read %s at %s: %w", manifestPath, commit, err)
 	}
 	manifest, err := decodeManifest(raw, roleID)
 	if err != nil {
-		return nil, nil, fmt.Errorf("roles: %s: %w", manifestPath, err)
+		return roleManifest{}, fmt.Errorf("roles: %s: %w", manifestPath, err)
 	}
+	return manifest, nil
+}
+
+// bridge is the role's bridge, built from decodeManifest's validated keys.
+func (m roleManifest) bridge() contract.RoleBridge {
+	b := contract.RoleBridge{
+		WorkTypes:         make([]contract.Key, 0, len(m.WorkTypes)),
+		PermissionCeiling: make([]contract.Permission, 0, len(m.PermissionCeiling)),
+	}
+	for _, wt := range m.WorkTypes {
+		b.WorkTypes = append(b.WorkTypes, contract.Key(wt))
+	}
+	for _, p := range m.PermissionCeiling {
+		b.PermissionCeiling = append(b.PermissionCeiling, contract.Permission(p))
+	}
+	if m.DefaultModel != nil {
+		dm := m.DefaultModel
+		b.DefaultModel = &contract.Candidate{CLI: contract.CLI(dm.CLI), Model: contract.Key(dm.Model), Effort: contract.Effort(dm.Effort)}
+	}
+	if m.Image != nil {
+		img := contract.Key(*m.Image)
+		b.Image = &img
+	}
+	return b
+}
+
+func loadInstructions(ctx context.Context, repo, commit, roleID string, manifest roleManifest) ([]byte, error) {
 	var buf bytes.Buffer
 	for i, instr := range manifest.Instructions {
 		repoRel, err := resolveInstructionPath(roleID, string(instr))
 		if err != nil {
-			return nil, nil, fmt.Errorf("roles: %s instruction[%d]: %w", roleID, i, err)
+			return nil, fmt.Errorf("roles: %s instruction[%d]: %w", roleID, i, err)
 		}
 		if err := requireRegularFile(ctx, repo, commit, repoRel); err != nil {
-			return nil, nil, fmt.Errorf("roles: %s instruction %q (%s): %w", roleID, instr, repoRel, err)
+			return nil, fmt.Errorf("roles: %s instruction %q (%s): %w", roleID, instr, repoRel, err)
 		}
 		body, err := readGitBlob(ctx, repo, commit, repoRel)
 		if err != nil {
-			return nil, nil, fmt.Errorf("roles: %s read instruction %q (%s): %w", roleID, instr, repoRel, err)
+			return nil, fmt.Errorf("roles: %s read instruction %q (%s): %w", roleID, instr, repoRel, err)
 		}
 		if buf.Len() > 0 && !bytes.HasSuffix(buf.Bytes(), []byte("\n")) {
 			buf.WriteByte('\n')
@@ -208,14 +213,16 @@ func loadOneRole(ctx context.Context, repo, commit, roleID string) ([]byte, []st
 		}
 		buf.Write(body)
 	}
-	skills := make([]string, 0, len(manifest.Skills))
-	for _, s := range manifest.Skills {
-		skills = append(skills, string(s))
-	}
-	return buf.Bytes(), skills, nil
+	return buf.Bytes(), nil
 }
 
 func decodeManifest(raw []byte, wantID string) (roleManifest, error) {
+	var doc yaml.Node
+	if err := yaml.Unmarshal(raw, &doc); err == nil {
+		if key := nullBridgeKey(&doc); key != "" {
+			return roleManifest{}, fmt.Errorf("%s must be absent, not null", key)
+		}
+	}
 	var m roleManifest
 	dec := yaml.NewDecoder(bytes.NewReader(raw))
 	dec.KnownFields(true)
@@ -238,7 +245,60 @@ func decodeManifest(raw []byte, wantID string) (roleManifest, error) {
 	if len(m.Instructions) == 0 {
 		return roleManifest{}, errors.New("instructions must not be empty")
 	}
+	if err := m.checkBridge(); err != nil {
+		return roleManifest{}, err
+	}
 	return m, nil
+}
+
+// nullBridgeKey is an optional bridge key the document sets to null: yaml.v3 reads that as absent, which would
+// hide a role.yaml that meant a default model or an image and wrote none.
+func nullBridgeKey(doc *yaml.Node) string {
+	if doc.Kind != yaml.DocumentNode || len(doc.Content) != 1 || doc.Content[0].Kind != yaml.MappingNode {
+		return ""
+	}
+	pairs := doc.Content[0].Content
+	for i := 0; i+1 < len(pairs); i += 2 {
+		if (pairs[i].Value == "default_model" || pairs[i].Value == "image") && pairs[i+1].Tag == "!!null" {
+			return pairs[i].Value
+		}
+	}
+	return ""
+}
+
+// checkBridge requires the keys a role's bridge is made of: the work types it serves and its permission
+// ceiling, never empty or repeated, and a default model that names a cli, a model and a known effort.
+func (m roleManifest) checkBridge() error {
+	if len(m.WorkTypes) == 0 || len(m.PermissionCeiling) == 0 {
+		return errors.New("work_types and permission_ceiling must not be empty")
+	}
+	seen := map[strictString]bool{}
+	for _, wt := range m.WorkTypes {
+		if !validRoleSegment(string(wt)) || seen[wt] {
+			return fmt.Errorf("work_types: invalid or repeated work type %q", wt)
+		}
+		seen[wt] = true
+	}
+	clear(seen)
+	for _, p := range m.PermissionCeiling {
+		switch contract.Permission(p) {
+		case contract.PermissionRo, contract.PermissionRw, contract.PermissionWeb:
+		default:
+			return fmt.Errorf("permission_ceiling: unknown permission %q", p)
+		}
+		if seen[p] {
+			return fmt.Errorf("permission_ceiling: repeated permission %q", p)
+		}
+		seen[p] = true
+	}
+	if m.Image != nil && !validRoleSegment(string(*m.Image)) {
+		return fmt.Errorf("image: invalid key %q", *m.Image)
+	}
+	if dm := m.DefaultModel; dm != nil && (dm.CLI == "" || dm.Model == "" ||
+		!slices.Contains(contract.KnownEffortValues, contract.Effort(dm.Effort))) {
+		return errors.New("default_model must name a cli, a model and a known effort")
+	}
+	return nil
 }
 
 func resolveInstructionPath(roleID, rel string) (string, error) {

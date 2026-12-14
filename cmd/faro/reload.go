@@ -147,7 +147,7 @@ func (r *reloader) apply(ctx context.Context, writer *engine.Engine, data []byte
 	for _, t := range ok.types {
 		bodies = append(bodies, engine.WorkTypeBody{Ref: t.Ref, JSON: t.JSON, Schemas: t.Schemas})
 	}
-	sum, err := writer.Reload(ctx, ok.cfg, ok.skillsCommit, revision(), bodies)
+	sum, err := writer.Reload(ctx, ok.cfg, revision(), bodies)
 	if err != nil {
 		return nil, err
 	}

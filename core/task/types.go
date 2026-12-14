@@ -32,6 +32,8 @@ type Env struct {
 	Graph             *graph.Graph
 	Config            contract.Config
 	AgentSkillsCommit contract.GitSHA
+	// Roles is the bridge of every role agent-skills holds at AgentSkillsCommit: a role is not config's.
+	Roles map[string]contract.RoleBridge
 	// OffAccounts and OffCLIs are the accounts and clis the runtime switches turn off now, the same
 	// ones the router skips: a limit's failover must not count a route it cannot use.
 	OffAccounts, OffCLIs map[string]bool

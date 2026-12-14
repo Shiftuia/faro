@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Shiftuia/faro/acceptance/internal/shipped"
+	"github.com/Shiftuia/faro/acceptance/internal/skillstest"
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/engine"
 	"github.com/Shiftuia/faro/store"
@@ -47,7 +48,7 @@ func newRegistry(t *testing.T) *registry {
 func (r *registry) start(t *testing.T) error {
 	t.Helper()
 	now := func() time.Time { return time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC) }
-	return engine.New(r.db, r.cfg, revision, now, nil).ApplyConfig(t.Context(), revision, r.types)
+	return engine.New(r.db, r.cfg, skillstest.Pinned(string(revision)), now, nil).ApplyConfig(t.Context(), revision, r.types)
 }
 
 func column[T any](t *testing.T, db *sql.DB, query string, args ...any) []T {

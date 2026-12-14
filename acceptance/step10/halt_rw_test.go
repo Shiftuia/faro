@@ -75,7 +75,7 @@ func runHaltedDev(t *testing.T, f runFixture, repo contract.ConfigReposElem) hal
 	withDev(t, &cfg, repo, 4096)
 	rev := contract.GitSHA(strings.Repeat("a", 40))
 	local := broker.NewNone()
-	writer := engine.NewWithBroker(db, cfg, rev, fixtureClock, nil, local)
+	writer := engine.NewWithBroker(db, cfg, suiteRoles(), fixtureClock, nil, local)
 	reply := submitDev(t, writer, repo.ID, nil)
 	owner := contract.Actor{Kind: contract.ActorKindHuman, ID: "reviewer"}
 	pause := func(key string, value int) {

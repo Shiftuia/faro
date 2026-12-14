@@ -40,7 +40,7 @@ func TestWorkerRecoveryPrecedesBind(t *testing.T) {
 	}
 	cfg := contract.Config{Broker: contract.ConfigBrokerFake}
 	deps := worker.Dependencies{Now: time.Now}
-	err = runDaemon(ctx, db, cfg, "", nil, deps, bind)
+	err = runDaemon(ctx, db, cfg, staticRoles(""), nil, deps, bind)
 	if err == nil || !strings.Contains(err.Error(), "ended runs") || !strings.Contains(err.Error(), "stage_run_id") {
 		t.Fatalf("want the worker recovery query error, got %v", err)
 	}
@@ -86,7 +86,7 @@ func TestDaemonReconcilesLeftoverPins(t *testing.T) {
 		Repos: []contract.ConfigReposElem{{ID: "fixture", Path: contract.AbsPath(clone), Remote: clone}}}
 	errBound := errors.New("bound after startup")
 	bind := func(context.Context, *engine.Engine) (daemon.Loop, error) { return nil, errBound }
-	if err := runDaemon(ctx, db, cfg, "", nil, worker.Dependencies{Now: time.Now}, bind); !errors.Is(err, errBound) {
+	if err := runDaemon(ctx, db, cfg, staticRoles(""), nil, worker.Dependencies{Now: time.Now}, bind); !errors.Is(err, errBound) {
 		t.Fatalf("want the daemon to reach its listeners after startup, got %v", err)
 	}
 	if got := git("for-each-ref", "--format=%(refname)", "refs/faro/pin/"); got != "" {

@@ -18,6 +18,7 @@ import (
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/db"
 	"github.com/Shiftuia/faro/engine"
+	"github.com/Shiftuia/faro/roles"
 	"github.com/Shiftuia/faro/store"
 )
 
@@ -116,16 +117,12 @@ const zeroRevision contract.GitSHA = "0000000000000000000000000000000000000000"
 // gives its config.applied event the fixed identity the other seeded rows are named by: the engine draws that one
 // id at random, and work_types.applied_event_id follows it in the same transaction (the foreign key is deferred).
 func applyConfig(ctx context.Context, conn *sql.DB, cfg contract.Config, types []config.WorkType, dir string) error {
-	commit, err := skillsCommit(ctx, filepath.Join(dir, "skills"))
-	if err != nil {
-		return err
-	}
 	bodies := make([]engine.WorkTypeBody, 0, len(types))
 	for _, t := range types {
 		bodies = append(bodies, engine.WorkTypeBody{Ref: t.Ref, JSON: t.JSON, Schemas: t.Schemas})
 	}
 	now := func() time.Time { return epoch }
-	if err := engine.New(conn, cfg, commit, now, nil).ApplyConfig(ctx, zeroRevision, bodies); err != nil {
+	if err := engine.New(conn, cfg, roles.NewSource(func() contract.Config { return cfg }, now), now, nil).ApplyConfig(ctx, zeroRevision, bodies); err != nil {
 		return fmt.Errorf("uishots: apply config: %w", err)
 	}
 	return inTx(ctx, conn, func(tx *sql.Tx) error {

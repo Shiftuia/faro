@@ -106,6 +106,7 @@ func buildProdSkillsRepo(t *testing.T) (repo, pin string, role roles.Role) {
 	}
 	kfix7Write(t, filepath.Join(repo, "roles", "shared", "charter.md"), []byte("Pinned shared charter.\n"))
 	kfix7Write(t, filepath.Join(repo, "roles", "research", "instructions.md"), []byte("Pinned research instructions.\n"))
+	roleYAML.WriteString("work_types: [research]\npermission_ceiling: [ro]\n")
 	kfix7Write(t, filepath.Join(repo, "roles", "research", "role.yaml"), []byte(roleYAML.String()))
 	kfix7Write(t, filepath.Join(repo, "skills.yaml"), []byte(regYAML.String()))
 
@@ -122,20 +123,12 @@ func buildProdSkillsRepo(t *testing.T) (repo, pin string, role roles.Role) {
 	cfg := contract.Config{
 		Timeouts:    contract.ConfigTimeouts{GitS: 10},
 		AgentSkills: contract.ConfigAgentSkills{Path: contract.AbsPath(repo), Ref: "selected"},
-		Roles: map[string]contract.RoleBridge{
-			"research": {
-				PermissionCeiling: []contract.Permission{contract.PermissionRo},
-				WorkTypes:         []contract.Key{"research"},
-			},
-		},
 	}
-	set, err := roles.Load(t.Context(), cfg, "selected")
+	role, commit, err := roles.LoadRole(t.Context(), cfg, pin, "research", "research")
 	kfix7Must(t, err)
-	if set.Commit != pin {
-		t.Fatalf("loaded commit = %s, want %s", set.Commit, pin)
+	if commit != pin {
+		t.Fatalf("loaded commit = %s, want %s", commit, pin)
 	}
-	role, err = set.For("research", "research")
-	kfix7Must(t, err)
 	return repo, pin, role
 }
 

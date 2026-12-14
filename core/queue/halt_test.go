@@ -14,7 +14,7 @@ func TestHaltDefersTimedGateDefaults(t *testing.T) {
 	dl := contract.Timestamp("2026-11-26T00:00:30Z")
 	snap := func(sw ops.Switch) Snapshot {
 		return Snapshot{
-			Now: "2026-11-26T00:01:00Z", Config: baseConfig(), Switches: []ops.Switch{sw},
+			Now: "2026-11-26T00:01:00Z", Config: baseConfig(), Roles: baseRoles(), Switches: []ops.Switch{sw},
 			OpenGates: []GateDeadline{{
 				ID: "0193a1b2-0000-7000-8000-000000000031", TaskID: "0193a1b2-0000-7000-8000-000000000032",
 				Kind: contract.GateKindDecision, DefaultOption: "cancel", Deadline: &dl, OpenedSeq: 3,

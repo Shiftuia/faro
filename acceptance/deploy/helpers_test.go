@@ -15,6 +15,7 @@ import (
 	"github.com/BurntSushi/toml"
 	"github.com/Shiftuia/faro/acceptance/internal/livewait"
 	"github.com/Shiftuia/faro/acceptance/internal/shipped"
+	"github.com/Shiftuia/faro/acceptance/internal/skillstest"
 	"github.com/Shiftuia/faro/config"
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/internal/fakebin"
@@ -94,16 +95,33 @@ func newFixture(t *testing.T) *fixture {
 	return f
 }
 
+// shippedRoles are the bridges of the roles the shipped work types name, as their role.yaml files hold them.
+func shippedRoles() map[string]contract.RoleBridge {
+	opus := &contract.Candidate{CLI: "subscription", Model: "opus", Effort: "high"}
+	roles := map[string]contract.RoleBridge{
+		"research":    skillstest.RO("research"),
+		"dev":         skillstest.RW("dev.repo-lite", "dev.repo"),
+		"test-author": skillstest.RW("dev.repo"),
+		"reviewer":    skillstest.RO("dev.repo"),
+		"architect":   skillstest.RO("dev.repo"),
+		"agent-run":   skillstest.RO("agent.run"),
+	}
+	for id, b := range roles {
+		b.DefaultModel = opus
+		roles[id] = b
+	}
+	return roles
+}
+
 // skills commits every role a shipped work type names to a fresh agent-skills repo and returns the pin.
 func (f *fixture) skills(t *testing.T) string {
 	t.Helper()
 	repo := filepath.Join(f.root, "skills")
 	git(t, repo, "init", "-q", "--object-format=sha1")
-	for _, role := range []string{"research", "dev", "test-author", "reviewer", "architect", "agent-run"} {
+	for role, bridge := range shippedRoles() {
 		dir := filepath.Join(repo, "roles", role)
 		must(t, os.MkdirAll(dir, 0o700))
-		put(t, filepath.Join(dir, "role.yaml"), "version: '1'\nid: "+role+
-			"\nstatus: active\ndescription: Fixture role\ninstructions: [instructions.md]\nskills: []\n")
+		put(t, filepath.Join(dir, "role.yaml"), skillstest.Manifest(role, bridge))
 		put(t, filepath.Join(dir, "instructions.md"), "A fixture role; it never runs.\n")
 	}
 	git(t, repo, "add", ".")
