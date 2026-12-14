@@ -1182,7 +1182,7 @@
         "account_signed_out",
         "check_capacity"
       ],
-      "description": "check_capacity: a waiting check run that no healthy node fits now while the host has no capacity free now (only while some placeable node could take it at all; with none the check waits for the host in the broker); its holders are the check runs holding node or host capacity, in creation order, and it is admitted where capacity frees first. halted: pause 2 is on; nothing is claimed or admitted until it clears. account_off: every account the run's routing candidates (or its pinned route) could use is switched off by account_off or cli_off. account_signed_out: as account_off, where at least one of those accounts is signed out (an open account_signed_out alert); a wait of each kind then names its own accounts."
+      "description": "check_capacity: a waiting check run that no healthy node fits now while the host has no capacity free now (only while some placeable node could take it at all; with none the check waits for the host in the broker); its holders are the check runs holding node or host capacity, in creation order, and it is admitted where capacity frees first. paused: pause 1, the drain, is on; nothing is claimed or admitted until it clears, while runs already starting or running go on. halted: pause 2 is on; nothing is claimed or admitted until it clears. account_off: every account the run's routing candidates (or its pinned route) could use is switched off by account_off or cli_off. account_signed_out: as account_off, where at least one of those accounts is signed out (an open account_signed_out alert); a wait of each kind then names its own accounts."
     },
     "nodes": {
       "type": "object",
@@ -1639,6 +1639,7 @@
         "disk",
         "maintenance",
         "switches",
+        "running_runs",
         "open_alerts",
         "broker_warnings_24h",
         "notifications",
@@ -1870,11 +1871,17 @@
           "additionalProperties": false,
           "required": [
             "paused",
+            "draining",
             "agent_slots"
           ],
           "properties": {
             "paused": {
-              "type": "boolean"
+              "type": "boolean",
+              "description": "The pause switch is 1 (the drain) or 2 (the halt)."
+            },
+            "draining": {
+              "type": "boolean",
+              "description": "The pause switch is 1, the drain: nothing is claimed or admitted, and every run already starting, running or stopping goes on to its own end. False at 0 and during the halt (2)."
             },
             "agent_slots": {
               "type": "integer",
@@ -1882,6 +1889,12 @@
               "maximum": 9223372036854775807
             }
           }
+        },
+        "running_runs": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854775807,
+          "description": "Stage runs starting, running or stopping now, of every kind; waiting runs are not counted. A drain is complete, and faro can restart without stopping any run, once this is 0."
         },
         "open_alerts": {
           "type": "array",

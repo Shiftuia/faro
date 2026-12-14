@@ -101,7 +101,8 @@ func TestQueueRead(t *testing.T) {
 			want(t, w.(object)["until"], any(minute))
 		}
 	}
-	want(t, encoded(t, kinds), encoded(t, []string{"retry_backoff"}))
+	// Task 25576: pause 1 is the drain, which holds a running task's waiting run too, paused first.
+	want(t, encoded(t, kinds), encoded(t, []string{"paused", "retry_backoff"}))
 
 	want(t, running["stage_run_id"], any(id(140)))
 	want(t, running["task_id"], any(id(14)))

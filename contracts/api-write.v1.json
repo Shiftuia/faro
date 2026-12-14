@@ -92,7 +92,7 @@
       "properties": {
         "schema": {"const": "faro.switch-set.v1"},
         "kind": {"$ref": "common.v1.json#/$defs/switch_kind"},
-        "value": {"anyOf": [{"type": "integer", "minimum": 0, "maximum": 64}, {"type": "null"}], "description": "pause: 0 off, 1 no claims, 2 halt; agent_slots: override, null = config; account_off, cli_off: 1 off, 0 back on."},
+        "value": {"anyOf": [{"type": "integer", "minimum": 0, "maximum": 64}, {"type": "null"}], "description": "pause: 0 off, 1 drain (no claims or admissions; running runs go on to their end), 2 halt; agent_slots: override, null = config; account_off, cli_off: 1 off, 0 back on."},
         "subject": {"$ref": "common.v1.json#/$defs/key", "description": "account_off: a configured routing.accounts id; cli_off: a cli some configured account names. Required for those kinds, refused for pause and agent_slots (422 schema_invalid)."},
         "reason": {"$ref": "common.v1.json#/$defs/reason_text"},
         "expires_at": {"anyOf": [{"$ref": "common.v1.json#/$defs/timestamp"}, {"type": "null"}]},

@@ -188,7 +188,9 @@ func parse(args []string) (request, error) {
 		}
 		return request{path: "/v1/nodes", schema: readSchema + "nodes"}, nil
 	case "halt":
-		return parseHalt(rest)
+		return parsePauseLevel("halt", haltOnLevel, rest)
+	case "drain":
+		return parsePauseLevel("drain", drainOnLevel, rest)
 	case "quota":
 		if len(rest) != 0 {
 			return request{}, usageErr("quota takes no argument")
@@ -295,20 +297,23 @@ func parseResume(args []string) (request, error) {
 	return request{path: "/v1/tasks/" + url.PathEscape(ref) + "/resume", schema: schemaIntake, post: true, body: raw}, nil
 }
 
-// haltOnLevel is the pause level that stops every run now.
-const haltOnLevel = 2
+// The pause levels the owner sets: the drain admits nothing and lets running runs end, the halt also stops them.
+const (
+	drainOnLevel = 1
+	haltOnLevel  = 2
+)
 
-// parseHalt is `halt on --reason TEXT` and `halt off [--reason TEXT]`: the pause switch at its halt level
-// or back at 0.
-func parseHalt(args []string) (request, error) {
+// parsePauseLevel is `NOUN on --reason TEXT` and `NOUN off [--reason TEXT]`: the pause switch at onLevel or
+// back at 0.
+func parsePauseLevel(noun string, onLevel int, args []string) (request, error) {
 	if len(args) == 0 || (args[0] != "on" && args[0] != "off") {
-		return request{}, usageErr("halt takes on or off")
+		return request{}, usageErr("%s takes on or off", noun)
 	}
 	level := 0
 	if args[0] == "on" {
-		level = haltOnLevel
+		level = onLevel
 	}
-	return switchRequest(args[1:], "halt "+args[0], contract.SwitchKindPause, "", level)
+	return switchRequest(args[1:], noun+" "+args[0], contract.SwitchKindPause, "", level)
 }
 
 // parseOffSwitch is `account off ID --reason TEXT`, `cli off ID [--reason TEXT]` and `account|cli on ID [--reason TEXT]`.

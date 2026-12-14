@@ -689,7 +689,8 @@ const healthCounts = `-- name: HealthCounts :one
 SELECT (SELECT count(*) FROM events e1) AS event_count, (SELECT max(e2.seq) FROM events e2) AS last_seq,
        (SELECT count(*) FROM outbox o1 WHERE o1.state = 'pending' AND (o1.not_before IS NULL OR o1.not_before <= CAST(?1 AS TEXT))) AS outbox_due,
        (SELECT min(coalesce(o2.not_before, o2.created_at)) FROM outbox o2 WHERE o2.state = 'pending' AND (o2.not_before IS NULL OR o2.not_before <= CAST(?1 AS TEXT))) AS outbox_oldest_due_at,
-       (SELECT count(*) FROM events e3 WHERE e3.kind = 'broker.event_imported' AND e3.ts > CAST(?2 AS TEXT)) AS broker_warnings_24h
+       (SELECT count(*) FROM events e3 WHERE e3.kind = 'broker.event_imported' AND e3.ts > CAST(?2 AS TEXT)) AS broker_warnings_24h,
+       (SELECT count(*) FROM stage_runs r1 WHERE r1.state IN ('starting', 'running', 'stopping')) AS running_runs
 `
 
 type HealthCountsParams struct {
@@ -703,6 +704,7 @@ type HealthCountsRow struct {
 	OutboxDue         int64
 	OutboxOldestDueAt interface{}
 	BrokerWarnings24h int64
+	RunningRuns       int64
 }
 
 func (q *Queries) HealthCounts(ctx context.Context, arg HealthCountsParams) (HealthCountsRow, error) {
@@ -714,6 +716,7 @@ func (q *Queries) HealthCounts(ctx context.Context, arg HealthCountsParams) (Hea
 		&i.OutboxDue,
 		&i.OutboxOldestDueAt,
 		&i.BrokerWarnings24h,
+		&i.RunningRuns,
 	)
 	return i, err
 }
@@ -1040,6 +1043,7 @@ func (q *Queries) LastDigestDay(ctx context.Context) (string, error) {
 }
 
 const lastMaintenance = `-- name: LastMaintenance :many
+
 SELECT CAST(json_extract(e.payload_json, '$.result.kind') AS TEXT) AS kind, CAST(max(e.ts) AS TEXT) AS at FROM events e
 WHERE e.kind = 'command.finished' AND json_extract(e.payload_json, '$.kind') = 'run_maintenance' AND json_extract(e.payload_json, '$.ok') = 1
   AND NOT EXISTS (SELECT 1 FROM events r
@@ -1052,6 +1056,7 @@ type LastMaintenanceRow struct {
 	At   string
 }
 
+// enum: common.v1.json#/$defs/active_stage_run_state minus waiting
 // A rejected report (a superseded attempt) is not a success.
 func (q *Queries) LastMaintenance(ctx context.Context) ([]LastMaintenanceRow, error) {
 	rows, err := q.db.QueryContext(ctx, lastMaintenance)

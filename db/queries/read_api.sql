@@ -188,7 +188,8 @@ FROM switches s WHERE s.superseded_at IS NULL ORDER BY s.kind, s.subject;
 SELECT (SELECT count(*) FROM events e1) AS event_count, (SELECT max(e2.seq) FROM events e2) AS last_seq,
        (SELECT count(*) FROM outbox o1 WHERE o1.state = 'pending' AND (o1.not_before IS NULL OR o1.not_before <= CAST(sqlc.arg(now) AS TEXT))) AS outbox_due,
        (SELECT min(coalesce(o2.not_before, o2.created_at)) FROM outbox o2 WHERE o2.state = 'pending' AND (o2.not_before IS NULL OR o2.not_before <= CAST(sqlc.arg(now) AS TEXT))) AS outbox_oldest_due_at,
-       (SELECT count(*) FROM events e3 WHERE e3.kind = 'broker.event_imported' AND e3.ts > CAST(sqlc.arg(day_ago) AS TEXT)) AS broker_warnings_24h;
+       (SELECT count(*) FROM events e3 WHERE e3.kind = 'broker.event_imported' AND e3.ts > CAST(sqlc.arg(day_ago) AS TEXT)) AS broker_warnings_24h,
+       (SELECT count(*) FROM stage_runs r1 WHERE r1.state IN ('starting', 'running', 'stopping')) AS running_runs; -- enum: common.v1.json#/$defs/active_stage_run_state minus waiting
 
 -- name: LastMaintenance :many
 -- A rejected report (a superseded attempt) is not a success.

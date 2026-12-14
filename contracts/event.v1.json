@@ -1001,7 +1001,7 @@
                 "type": "null"
               }
             ],
-            "description": "pause: 0 off, 1 no claims, 2 halt; agent_slots: the override, null = config; account_off, cli_off: 1 off, 0 back on."
+            "description": "pause: 0 off, 1 drain (no claims or admissions; running runs go on to their end), 2 halt; agent_slots: the override, null = config; account_off, cli_off: 1 off, 0 back on."
           },
           "subject": {
             "$ref": "common.v1.json#/$defs/key",

@@ -199,8 +199,8 @@ func TestSwitchSubjectsAndValues(t *testing.T) {
 }
 
 // Task 1142 AC-1. While pause is 2 nothing starts: a queued task is not claimed and no waiting
-// run of any kind is admitted, each showing a halted wait naming the switch; pause 1 still admits
-// the waiting runs, and clearing the halt resumes both.
+// run of any kind is admitted, each showing a halted wait naming the switch; pause 1, the drain
+// (task 25576), admits none of them either, each showing a paused wait, and clearing it resumes both.
 func TestHaltWithholdsEveryClaimAndAdmission(t *testing.T) {
 	s := snapshot(t)
 	s.Config.Limits.AgentSlots = 8
@@ -220,12 +220,17 @@ func TestHaltWithholdsEveryClaimAndAdmission(t *testing.T) {
 		equal(t, "halt expiry", w.Until, ptr(at(7200)))
 	}
 
-	setSwitch(t, &s, switchSet(761, at(1), "pause", ptr(1), nil))
+	drain := switchSet(761, at(1), "pause", ptr(1), nil)
+	setSwitch(t, &s, drain)
 	d, waits = evaluate(t, s)
-	if d == nil || d.Event.Kind != "stage_run.admitted" {
-		t.Fatalf("pause 1 must still admit a running task's waiting run, got %+v (waits %v)", d, waits)
+	if d != nil {
+		t.Fatalf("started work while draining: %+v", d)
 	}
-	waitFor(t, waits, q.ID, "paused")
+	for _, entity := range append([]contract.UUID{q.ID}, runs...) {
+		w := waitFor(t, waits, entity, "paused")
+		equal(t, "draining switch", w.SwitchID, ptr(drain.Payload.(contract.EventPayloadSwitchSet).SwitchID))
+		equal(t, "first wait under the drain", waits[entity][0].Kind, contract.WaitKind("paused"))
+	}
 
 	setSwitch(t, &s, switchSet(762, at(2), "pause", ptr(0), nil))
 	s.Runs = map[contract.UUID]queue.Run{}

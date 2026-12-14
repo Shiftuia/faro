@@ -53,7 +53,9 @@ func TestHealthReport(t *testing.T) {
 	want(t, b["detail"], nil)
 	want(t, encoded(t, doc["runners"]), encoded(t, []object{{"cli": "subscription", "version": "2.1.322", "fixture_tested": true}}))
 	want(t, integer(t, doc["disk"].(object)["run_root_free_mib"]), 1234)
-	want(t, encoded(t, doc["switches"]), encoded(t, object{"paused": false, "agent_slots": f.cfg.Limits.AgentSlots}))
+	want(t, encoded(t, doc["switches"]), encoded(t, object{"paused": false, "draining": false, "agent_slots": f.cfg.Limits.AgentSlots}))
+	// Task 25576 AC-1: no stage run is starting, running or stopping.
+	want(t, integer(t, doc["running_runs"]), 0)
 	want(t, encoded(t, doc["open_alerts"]), "[]")
 	want(t, integer(t, doc["broker_warnings_24h"]), 0)
 	want(t, encoded(t, doc["maintenance"]), encoded(t, object{"last_gc_at": nil, "last_backup_at": nil}))
@@ -69,7 +71,11 @@ func TestHealthReport(t *testing.T) {
 	operatorSwitch(t, f.db, 50, "pause", 1, epoch, nil)
 	operatorSwitch(t, f.db, 51, "agent_slots", 1, epoch, nil)
 	sw := read(t, h, "/v1/health", schemaHealth)["switches"]
-	want(t, encoded(t, sw), encoded(t, object{"paused": true, "agent_slots": 1}))
+	want(t, encoded(t, sw), encoded(t, object{"paused": true, "draining": true, "agent_slots": 1}))
+	// Task 25576 AC-1: the halt is paused but not the drain.
+	operatorSwitch(t, f.db, 52, "pause", 2, epoch, nil)
+	sw = read(t, h, "/v1/health", schemaHealth)["switches"]
+	want(t, encoded(t, sw), encoded(t, object{"paused": true, "draining": false, "agent_slots": 1}))
 }
 
 // TestHealthIdleDatabase pins AC-8: with nothing due the engine block has

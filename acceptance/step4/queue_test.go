@@ -387,19 +387,23 @@ func TestFR76PauseStopsClaims(t *testing.T) {
 	decision(t, d, waits, "task.claimed", q.ID, nil)
 	pause := switchSet(20, s.Now, "pause", ptr(1), ptr(at(120)))
 	setSwitch(t, &s, pause)
+	// Task 25576: pause 1 is the drain. Neither the queued task nor the running task's waiting run
+	// starts; each shows the paused wait naming the switch and its expiry.
 	d, waits = evaluate(t, s)
-	decision(t, d, waits, "stage_run.admitted", r.Task.ID, ptr(id(2)))
-	w := waitFor(t, waits, q.ID, "paused")
-	equal(t, "blocking switch", w.SwitchID, ptr(pause.Payload.(contract.EventPayloadSwitchSet).SwitchID))
-	equal(t, "pause expiry", w.Until, ptr(at(120)))
-	r.State, r.Route = "starting", d.Payload.(contract.EventPayloadStageRunAdmitted).Route
-	s.Runs[id(2)] = r
-	if d, _ := evaluate(t, s); d != nil {
-		t.Fatalf("claim while paused: %+v", d)
+	if d != nil {
+		t.Fatalf("started work while paused: %+v", d)
+	}
+	for _, entity := range []contract.UUID{q.ID, id(2)} {
+		w := waitFor(t, waits, entity, "paused")
+		equal(t, "blocking switch", w.SwitchID, ptr(pause.Payload.(contract.EventPayloadSwitchSet).SwitchID))
+		equal(t, "pause expiry", w.Until, ptr(at(120)))
 	}
 	setSwitch(t, &s, switchSet(21, s.Now, "pause", ptr(0), nil))
 	d, waits = evaluate(t, s)
 	decision(t, d, waits, "task.claimed", q.ID, nil)
+	s.Queued = nil
+	d, waits = evaluate(t, s)
+	decision(t, d, waits, "stage_run.admitted", r.Task.ID, ptr(id(2)))
 }
 
 // AC-10. Reconstruct both splits from completed pause intervals. The

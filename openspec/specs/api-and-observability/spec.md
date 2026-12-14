@@ -97,7 +97,7 @@ Tokens and `cost_usd` SHALL be summed exactly in Go per run, stage, task and ins
 - **THEN** the defined figures; `422 schema_invalid`; `404 not_found`
 
 ### Requirement: Health (FR-80)
-`GET /v1/health` SHALL answer the `api-read.v1` `health` document: red for a failed schema check or a bad broker, yellow for an open alert, else green; it SHALL carry `config`, the digest of the configuration in force and the outcome of the last read of the config file; a missing host fact SHALL be `internal`.
+`GET /v1/health` SHALL answer the `api-read.v1` `health` document: red for a failed schema check or a bad broker, yellow for an open alert, else green; it SHALL carry `config`, the digest of the configuration in force and the outcome of the last read of the config file, `switches.draining` (pause is 1) and `running_runs` (runs starting, running or stopping); a missing host fact SHALL be `internal`.
 
 #### Scenario: Health report (step12: TestHealthIdleDatabase, TestHealthAlertsStatusAndWarnings)
 - **WHEN** health is read idle, with an open alert, with broker warnings, without a host fact

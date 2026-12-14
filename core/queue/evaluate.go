@@ -437,8 +437,8 @@ func validateTaskMeta(t Task) (time.Time, error) {
 // switchState is what the active switches decide for one evaluation.
 type switchState struct {
 	slots int
-	// pause is the active pause level 1 row, halt the level 2 row: either holds back every claim,
-	// only the halt also holds back every admission.
+	// pause is the active pause level 1 row (the drain), halt the level 2 row: either holds back every
+	// claim and admission, only the halt also stops the running runs.
 	pause, halt *parsedSwitch
 	// off holds the accounts switched off by account_off and the clis switched off by cli_off.
 	offAccounts, offCLIs map[string]bool
@@ -606,8 +606,11 @@ func buildWaitingRunItem(
 		effPriority: effectivePriorityRank(ir.run.Task.PriorityClass, ir.enqueuedAt, now, cfg.Limits.AgingS),
 	}
 	var waits []contract.Wait
-	if st.halt != nil {
+	switch {
+	case st.halt != nil:
 		waits = append(waits, holdWait(contract.WaitKindHalted, st.halt))
+	case st.pause != nil:
+		waits = append(waits, holdWait(contract.WaitKindPaused, st.pause))
 	}
 	switch ir.run.Kind {
 	case contract.StageKindExecute:

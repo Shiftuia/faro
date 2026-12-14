@@ -2221,8 +2221,9 @@ type EventPayloadSwitchSet struct {
 	// SwitchID corresponds to the JSON schema field "switch_id".
 	SwitchID UUID `json:"switch_id"`
 
-	// pause: 0 off, 1 no claims, 2 halt; agent_slots: the override, null = config;
-	// account_off, cli_off: 1 off, 0 back on.
+	// pause: 0 off, 1 drain (no claims or admissions; running runs go on to their
+	// end), 2 halt; agent_slots: the override, null = config; account_off, cli_off:
+	// 1 off, 0 back on.
 	Value *int `json:"value"`
 }
 
@@ -2555,6 +2556,11 @@ type Health struct {
 	// Runners corresponds to the JSON schema field "runners".
 	Runners []HealthRunnersElem `json:"runners"`
 
+	// Stage runs starting, running or stopping now, of every kind; waiting runs are
+	// not counted. A drain is complete, and faro can restart without stopping any
+	// run, once this is 0.
+	RunningRuns int `json:"running_runs"`
+
 	// Schema corresponds to the JSON schema field "schema".
 	Schema string `json:"schema"`
 
@@ -2745,7 +2751,12 @@ type HealthSwitches struct {
 	// AgentSlots corresponds to the JSON schema field "agent_slots".
 	AgentSlots int `json:"agent_slots"`
 
-	// Paused corresponds to the JSON schema field "paused".
+	// The pause switch is 1, the drain: nothing is claimed or admitted, and every run
+	// already starting, running or stopping goes on to its own end. False at 0 and
+	// during the halt (2).
+	Draining bool `json:"draining"`
+
+	// The pause switch is 1 (the drain) or 2 (the halt).
 	Paused bool `json:"paused"`
 }
 
@@ -4755,8 +4766,9 @@ type SwitchRequest struct {
 	// schema_invalid).
 	Subject *Key `json:"subject,omitzero"`
 
-	// pause: 0 off, 1 no claims, 2 halt; agent_slots: override, null = config;
-	// account_off, cli_off: 1 off, 0 back on.
+	// pause: 0 off, 1 drain (no claims or admissions; running runs go on to their
+	// end), 2 halt; agent_slots: override, null = config; account_off, cli_off: 1
+	// off, 0 back on.
 	Value *int `json:"value"`
 }
 

@@ -87,16 +87,20 @@ A rebasing check's Prepare SHALL put every commit its commit holds that the pin 
 - **THEN** `failed(rebase_conflict)` with no container, result, output or out ref, and a failure gate at once offering `rebase_retry`; main and the implement output unchanged
 
 ### Requirement: Pause levels (INV-14, FR-76)
-The `pause` switch SHALL be 0 (off), 1, which blocks new claims only and still admits waiting runs of running tasks, or 2 (halt); queued tasks SHALL show `paused` (`halted` at 2), and intake SHALL queue while paused unless a fresh key sets `reject_if_paused`.
+The `pause` switch SHALL be 0 (off), 1 (drain) or 2 (halt); while it is 1 nothing SHALL be claimed or admitted, waiting runs of running tasks included, and no run SHALL be stopped. Queued tasks and waiting runs SHALL show `paused` (`halted` at 2), and intake SHALL queue while paused unless a fresh key sets `reject_if_paused`. `faro drain on|off` SHALL set pause 1 or 0.
 
 #### Scenario: Pause (step4: TestFR76PauseStopsClaims, TestFR23SwitchValueBounds)
 - **WHEN** pause 1 commits; a waiting run is due; a fresh intake sets `reject_if_paused`; an earlier intake replays; pause 3 is set
-- **THEN** no claim, a `paused` wait; admitted; `409 paused`, nothing stored; the original `200`; refused
+- **THEN** no claim, a `paused` wait; not admitted, a `paused` wait; `409 paused`, nothing stored; the original `200`; refused
+
+#### Scenario: Drain (step12: TestDrainLetsTheRunningRunEndAndStartsNothingNew, TestCLIDrainSetsAndClearsTheDrain)
+- **WHEN** pause 1 commits with a run running; it ends; the writer restarts and schedules; pause 0 commits
+- **THEN** no stop, health `draining` with 1 running run; its own outcome, its next stage waiting `paused`, 0 running; nothing claimed or admitted; both start
 
 ### Requirement: Emergency stop
 While pause is 2 nothing SHALL be claimed, admitted or retried and no gate answer SHALL queue-progress beyond `queued`; in the transaction that sets it, each starting run, and each running interruptible one, SHALL get one `stop_job` with cause `halted` and `stop_grace_s`, end `stopped` with no failure, retry or gate, and its task SHALL be `queued` at that stage with its enqueue position; a running delivery is never cut off. Clearing SHALL start that stage as a fresh run.
 
-#### Scenario: Halt (step12: TestHaltStopsTheRunningRunAndRequeuesItsStage, TestHaltSurvivesRestart; step4: TestHaltWithholdsEveryClaimAndAdmission; step10: TestRealprocHaltStopsTheRunningContainerAndRequeues)
+#### Scenario: Halt (step12: TestHaltStopsTheRunningRunAndRequeuesItsStage, TestHaltSurvivesRestart, TestHaltDuringADrainStopsTheRunningRun; step4: TestHaltWithholdsEveryClaimAndAdmission; step10: TestRealprocHaltStopsTheRunningContainerAndRequeues)
 - **WHEN** pause 2 commits with a run running; the writer restarts and schedules; pause 0 commits
 - **THEN** one stop, `stopped/halted`, the task `queued` with a `halted` wait and nothing started, however often it schedules; the stop still owed after a restart; a fresh run (new session, no `previous_failure`, the owner's gate answer kept) whose first transient failure takes the first backoff step; open gates stay open, no timed default fires; a delivery reporting other than stopped keeps its outcome
 

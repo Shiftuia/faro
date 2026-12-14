@@ -579,7 +579,7 @@
         "account_off",
         "cli_off"
       ],
-      "description": "pause and agent_slots are global. pause: 0 = off, 1 = no claims, 2 = halt (every active run stopped now, nothing starts); agent_slots: capacity override. account_off (subject: a routing.accounts id) and cli_off (subject: a runner cli), one active row per subject: 1 = off, 0 = back on; the router treats an off account, or every account of an off cli, as unavailable and never stops a run already on it."
+      "description": "pause and agent_slots are global. pause: 0 = off, 1 = drain (nothing claimed or admitted; every run already starting, running or stopping goes on to its own end), 2 = halt (every active run stopped now, nothing starts); agent_slots: capacity override. account_off (subject: a routing.accounts id) and cli_off (subject: a runner cli), one active row per subject: 1 = off, 0 = back on; the router treats an off account, or every account of an off cli, as unavailable and never stops a run already on it."
     },
     "deliver_target": {
       "$ref": "#/$defs/key",

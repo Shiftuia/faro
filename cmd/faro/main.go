@@ -56,6 +56,8 @@ func commandTable() []command {
 		{name: "quota"},
 		{name: "halt on", args: "--reason text", local: true},
 		{name: "halt off", args: "[--reason text]", local: true},
+		{name: "drain on", args: "--reason text", local: true},
+		{name: "drain off", args: "[--reason text]", local: true},
 		{name: "account off", args: "<id> --reason text", local: true},
 		{name: "account on", args: "<id> [--reason text]", local: true},
 		{name: "account signed-in", args: "<id>", local: true},

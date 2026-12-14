@@ -610,6 +610,7 @@ func Health(
 			out.DB.LastSeq = &seq
 		}
 		out.BrokerWarnings24H = int(counts.BrokerWarnings24h)
+		out.RunningRuns = int(counts.RunningRuns)
 		out.Engine.OutboxDue = int(counts.OutboxDue)
 		if oldest, ok := counts.OutboxOldestDueAt.(string); ok {
 			since, err := time.Parse(time.RFC3339Nano, oldest)
@@ -728,7 +729,7 @@ func (w *writer) appliedRefs(ctx context.Context) ([]contract.WorkTypeRef, error
 	return applied.WorkTypes, nil
 }
 
-// effectiveSwitches is the pause and slot count the scheduler works with.
+// effectiveSwitches is the pause, the drain (pause level 1) and slot count the scheduler works with.
 func (w *writer) effectiveSwitches(ctx context.Context) (contract.HealthSwitches, error) {
 	rows, err := w.switches(ctx, activeSwitchesOnly)
 	if err != nil {
@@ -742,6 +743,7 @@ func (w *writer) effectiveSwitches(ctx context.Context) (contract.HealthSwitches
 		switch s.Kind {
 		case contract.SwitchKindPause:
 			out.Paused = *s.Value >= 1
+			out.Draining = *s.Value == 1
 		case contract.SwitchKindAgentSlots:
 			out.AgentSlots = *s.Value
 		case contract.SwitchKindAccountOff, contract.SwitchKindCLIOff:
