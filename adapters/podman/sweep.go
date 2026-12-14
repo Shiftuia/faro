@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/Shiftuia/faro/contract"
 )
@@ -16,7 +17,20 @@ import (
 // tolerated. owned's error aborts the sweep at once, before removing a container whose ownership
 // it could not verify (INV-3).
 func (r *Runtime) Sweep(ctx context.Context, owned func(context.Context, contract.UUID) (bool, error)) error {
-	out, err := r.podman(ctx, "ps", "--all", "--format", "json")
+	return r.sweep(ctx, []string{"ps", "--all", "--format", "json"}, owned)
+}
+
+// SweepStale force-removes every run's container created more than age ago, whatever its run: a
+// container the machine holds past the job's wall budget belongs to no live run, the budget being what
+// its own timeout enforces. Containers of any other name stay.
+func (r *Runtime) SweepStale(ctx context.Context, age time.Duration) error {
+	return r.sweep(ctx, []string{"ps", "--all", "--filter", "until=" + age.String(), "--format", "json"},
+		func(context.Context, contract.UUID) (bool, error) { return false, nil })
+}
+
+// sweep is Sweep over the containers list names.
+func (r *Runtime) sweep(ctx context.Context, list []string, owned func(context.Context, contract.UUID) (bool, error)) error {
+	out, err := r.podman(ctx, list...)
 	if err != nil {
 		return fmt.Errorf("adapters/podman: sweep: %w", err)
 	}

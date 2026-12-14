@@ -15,6 +15,7 @@ import (
 
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/core/node"
+	"github.com/Shiftuia/faro/internal/sshcmd"
 )
 
 // probeScript is the one command a probe runs on the node, over `sh -s` so the node's login shell never matters:
@@ -59,8 +60,7 @@ func execSSH(ctx context.Context, script string, args ...string) ([]byte, error)
 func (p *Prober) Probe(ctx context.Context, n contract.NodeRow) (node.Facts, error) {
 	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()
-	// BatchMode: a probe never waits on a prompt. "--" ends the options, so no alias can pose as one.
-	out, err := p.run(ctx, probeScript, "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "--", string(n.Ssh), "sh", "-s")
+	out, err := p.run(ctx, probeScript, append(sshcmd.Options(), "--", string(n.Ssh), "sh", "-s")...)
 	if err != nil {
 		return node.Facts{}, err
 	}

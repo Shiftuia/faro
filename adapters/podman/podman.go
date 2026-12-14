@@ -4,7 +4,8 @@
 // default rootless network, and bounded tmpfs for /tmp. It sits behind the
 // worker's AgentRuntime port and runs its invocation's own Runner through
 // podman exec, framing whatever command, environment and secret that Runner
-// plans: it names no CLI of its own.
+// plans: it names no CLI of its own. A check placed on a LAN node runs the same container there, the
+// Runtime's podman reached over ssh (NodeSandbox).
 package podman
 
 import (
@@ -27,8 +28,10 @@ import (
 // own container: a launch with no verifier configured is refused before any
 // agent command can reach the container.
 type Settings struct {
-	// Executable is the podman binary; empty means "podman" resolved on PATH.
+	// Executable is the local podman binary; empty means "podman" resolved on PATH.
 	Executable string
+	// Transport reaches the podman the runtime drives; nil is the local one, by Executable.
+	Transport Transport
 	// VerifyPlacement checks that the container's host PID sits under the run's
 	// granted lease. A nil VerifyPlacement refuses the launch.
 	VerifyPlacement func(ctx context.Context, pid int) error
@@ -51,6 +54,13 @@ func (s Settings) executable() string {
 		return s.Executable
 	}
 	return "podman"
+}
+
+func (s Settings) transport() Transport {
+	if s.Transport != nil {
+		return s.Transport
+	}
+	return Local(s.Executable)
 }
 
 // Runtime is the worker's AgentRuntime, one per daemon.
@@ -210,13 +220,13 @@ func (r *Runtime) launch(ctx context.Context, job contract.Job, homes []string) 
 // reports that podman create was attempted, so launch knows a container may
 // need removing.
 func (r *Runtime) launchSteps(ctx context.Context, job contract.Job, homes []string) (c *container, created bool, err error) {
-	if err := r.verifyHost(ctx); err != nil {
+	if err := r.Verify(ctx); err != nil {
 		return nil, false, err
 	}
 	if job.Spec.Agent == nil {
 		return nil, false, errors.New("adapters/podman: an isolated run needs an agent spec")
 	}
-	if err := verifyImagePin(job.Spec.Agent.Image); err != nil {
+	if err := VerifyImagePin(job.Spec.Agent.Image); err != nil {
 		return nil, false, err
 	}
 	name := runName(job.StageRunID)
@@ -313,9 +323,9 @@ func (r *Runtime) inspect(ctx context.Context, name string) (pid int, running bo
 	return inspected[0].State.Pid, inspected[0].State.Running, nil
 }
 
-// verifyHost reads podman's own facts and refuses an unverifiable or
+// Verify reads podman's own facts and refuses an unverifiable or
 // disallowed runtime before any container is touched.
-func (r *Runtime) verifyHost(ctx context.Context) error {
+func (r *Runtime) Verify(ctx context.Context) error {
 	out, err := r.podman(ctx, "info", "--format", "json")
 	if err != nil {
 		return fmt.Errorf("adapters/podman: info: %w", err)
@@ -346,8 +356,8 @@ func (r *Runtime) verifyHost(ctx context.Context) error {
 	return nil
 }
 
-// verifyImagePin refuses an image that is not pinned by digest.
-func verifyImagePin(image string) error {
+// VerifyImagePin refuses an image that is not pinned by digest.
+func VerifyImagePin(image string) error {
 	_, digest, ok := strings.Cut(image, "@sha256:")
 	if !ok || len(digest) != 64 || !isHex(digest) {
 		return errors.New("adapters/podman: image is not pinned by digest: " + image)
@@ -369,14 +379,24 @@ func runName(run contract.UUID) string {
 	return "faro-" + strings.ReplaceAll(string(run), "-", "")
 }
 
+// command is podman with args over the runtime's transport, in the runtime's environment.
+func (r *Runtime) command(ctx context.Context, args ...string) *exec.Cmd {
+	cmd := r.settings.transport().Podman(ctx, args...)
+	cmd.Env = r.settings.environ()
+	return cmd
+}
+
 // podman runs one podman command and returns its stdout.
 func (r *Runtime) podman(ctx context.Context, args ...string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, r.settings.executable(), args...)
-	cmd.Env = r.settings.environ()
+	return output(r.command(ctx, args...))
+}
+
+// output runs cmd and returns its stdout; a failure names the command and carries its stderr.
+func output(cmd *exec.Cmd) ([]byte, error) {
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {
-		return nil, fmt.Errorf("%s %s: %w: %s", r.settings.executable(), strings.Join(args, " "), err, strings.TrimSpace(stderr.String()))
+		return nil, fmt.Errorf("%s: %w: %s", strings.Join(cmd.Args, " "), err, strings.TrimSpace(stderr.String()))
 	}
 	return stdout.Bytes(), nil
 }

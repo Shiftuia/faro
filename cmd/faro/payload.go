@@ -69,6 +69,11 @@ func payloadDependencies(agentRuntime worker.AgentRuntime) (worker.Dependencies,
 	// implements worker.Sandbox too, and a nil AgentRuntime (no container
 	// isolation on this platform) carries no Sandbox either.
 	sandbox, _ := agentRuntime.(worker.Sandbox)
+	nodes, err := nodesFromEnv()
+	if err != nil {
+		return worker.Dependencies{}, err
+	}
+	sandbox = newPlacedSandbox(sandbox, nodes)
 	deps := worker.Dependencies{
 		Process: worker.HostProcess{}, AgentRuntime: agentRuntime, Sandbox: sandbox, Now: time.Now, Deliverers: deliverers,
 		Runners: buildRunners(), SecretScanner: buildSecretScanner(), GitTimeout: time.Duration(gitS) * time.Second,

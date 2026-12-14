@@ -3,6 +3,8 @@
 package main
 
 import (
+	"encoding/json"
+	"maps"
 	"math"
 	"testing"
 	"time"
@@ -46,5 +48,36 @@ func TestHostPortsBindTheSystemdPortToItsConfiguredTimeout(t *testing.T) {
 		if port, err := ports(overflow); err == nil {
 			t.Errorf("timeouts.systemd_s=%d was accepted with timeout %s", overflow, port.Timeout)
 		}
+	}
+}
+
+// Task 17709: the payload reads no config (ADR 0031), so the daemon hands every unit the configured nodes as one
+// JSON object of node id to ssh alias in FARO_NODES, which the payload resolves a check's placement through; with
+// no node configured the variable is absent.
+func TestHostPortsCarryTheConfiguredNodesToEveryUnit(t *testing.T) {
+	cfg := contract.Config{Broker: contract.ConfigBrokerHostres}
+	cfg.Server.DataDir = contract.AbsPath(t.TempDir())
+	cfg.Timeouts.SystemdS, cfg.Timeouts.GitS, cfg.Timeouts.GitFetchS = 7, 17, 23
+	port, _, err := hostPorts(cfg)
+	fixtureMust(t, err)
+	if v, ok := port.(*systemd.Systemd).Env["FARO_NODES"]; ok {
+		t.Errorf("without nodes the unit environment carries FARO_NODES=%q", v)
+	}
+	cfg.Nodes = []contract.NodeRow{
+		{ID: "mini", Ssh: "mini-lan", CPUTokens: 8, MemMiB: 18432},
+		{ID: "n=2,x", Ssh: "faro@nuc.lan", CPUTokens: 4, MemMiB: 8192},
+	}
+	port, _, err = hostPorts(cfg)
+	fixtureMust(t, err)
+	raw, ok := port.(*systemd.Systemd).Env["FARO_NODES"]
+	if !ok {
+		t.Fatal("the unit environment carries no FARO_NODES with nodes configured")
+	}
+	var got map[string]string
+	if err := json.Unmarshal([]byte(raw), &got); err != nil {
+		t.Fatalf("FARO_NODES=%q is no JSON object: %v", raw, err)
+	}
+	if want := map[string]string{"mini": "mini-lan", "n=2,x": "faro@nuc.lan"}; !maps.Equal(got, want) {
+		t.Errorf("FARO_NODES = %v, want %v", got, want)
 	}
 }

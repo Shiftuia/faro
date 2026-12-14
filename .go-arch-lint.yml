@@ -127,6 +127,10 @@ components:
     in: internal/uishots
   cmdUishots:
     in: cmd/uishots
+  # The one owner of the ssh client's options, quoting and failure status; the adapters that reach a node build
+  # on it.
+  sshcmd:
+    in: internal/sshcmd
 
 deps:
   contractDecode:
@@ -259,18 +263,25 @@ deps:
       - contract
       - contractDecode
       - worker
-  # Only its tests use the fake-executable writer.
+  # adapterPodman also runs a check on a LAN node: the same container over ssh, the image moved by save and
+  # load, the workspace by rsync (the one package that names rsync). Only its tests use the fake-executable
+  # writer.
   adapterPodman:
     mayDependOn:
       - contract
       - contracts
       - fakebin
+      - sshcmd
       - worker
-  # adapterSshnode is the Prober adapter of the LAN nodes: the only package that names ssh.
+      - workerPrepare
+    canUse:
+      - sysUnix
+  # adapterSshnode is the Prober adapter of the LAN nodes.
   adapterSshnode:
     mayDependOn:
       - contract
       - coreNode
+      - sshcmd
   adapterSystemd:
     mayDependOn:
       - contract
@@ -397,6 +408,7 @@ deps:
       - config
       - contract
       - contractDecode
+      - coreNode
       - coreTask
       - daemon
       - dbMigrations

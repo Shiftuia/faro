@@ -39,6 +39,13 @@ func hostPorts(cfg contract.Config) (worker.Systemd, worker.AgentRuntime, error)
 	if cfg.Harvest != nil {
 		env[gitleaksEnv] = string(cfg.Harvest.Gitleaks)
 	}
+	nodes, err := nodesEnvValue(cfg)
+	if err != nil {
+		return nil, nil, err
+	}
+	if nodes != "" {
+		env[nodesEnv] = nodes
+	}
 	// This daemon's own runtime never runs a turn, only the startup sweep and a drain's own close:
 	// it needs no placement verifier.
 	runtime := podman.New(podman.Settings{})

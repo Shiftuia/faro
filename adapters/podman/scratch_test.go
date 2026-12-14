@@ -59,7 +59,7 @@ func TestDevTMPDIRPointsAtScratchOnlyWhenDeclared(t *testing.T) {
 
 func TestCheckArgsPointTMPDIRAtScratchWhenDeclared(t *testing.T) {
 	job := withScratch(scratchJob(), 1024)
-	create := checkCreateArgs("faro-check", job)
+	create := checkCreateArgs("faro-check", job, localPlan(job))
 	if !hasOption(create, "--tmpfs", "/scratch:size=1024m,mode=1777") {
 		t.Errorf("create args %q, want a 1024m /scratch tmpfs", create)
 	}
@@ -71,7 +71,7 @@ func TestCheckArgsPointTMPDIRAtScratchWhenDeclared(t *testing.T) {
 
 func TestCheckArgsKeepTMPDIRAtTmpWithoutScratch(t *testing.T) {
 	job := scratchJob()
-	create := checkCreateArgs("faro-check", job)
+	create := checkCreateArgs("faro-check", job, localPlan(job))
 	if hasTmpfsPrefix(create, "/scratch:") {
 		t.Errorf("create args %q, want no /scratch tmpfs", create)
 	}

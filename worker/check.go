@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/gitx"
 	"github.com/Shiftuia/faro/worker/checkresult"
+	"github.com/Shiftuia/faro/worker/prepare"
 )
 
 // checkLogFile is the check's capped combined stdout and stderr (run-isolation: "Check output and
@@ -18,7 +20,8 @@ const checkLogFile = "check.log"
 
 // Sandbox isolates a check stage's one command inside its own fresh container (run-isolation:
 // "One container per check run"): one call does its whole lifecycle, create through removal,
-// whatever its command does.
+// whatever its command does. An error is the sandbox failing, never a verdict of the command: one wrapping
+// prepare.ErrToolchainMissing ends the run toolchain_missing, any other spawn_error.
 type Sandbox interface {
 	RunCommand(ctx context.Context, spec CommandSpec) (CommandResult, error)
 }
@@ -66,7 +69,13 @@ func (w *Worker) execCheck(ctx context.Context, job contract.Job) error {
 			out.Interrupted = true
 			return writeJSON(filepath.Join(runDir, exitFile), out)
 		}
-		out.Failure = failure(contract.FailureClassSpawnError, "sandbox", nil)
+		class := contract.FailureClassSpawnError
+		// A node the toolchain's read-only sources are missing on is no transient spawn failure.
+		if errors.Is(err, prepare.ErrToolchainMissing) {
+			class = contract.FailureClassToolchainMissing
+		}
+		slog.WarnContext(ctx, "worker_check_sandbox_failed", "stage_run_id", string(job.StageRunID), "class", string(class), "error", err.Error())
+		out.Failure = failure(class, "sandbox", nil)
 		return writeJSON(filepath.Join(runDir, exitFile), out)
 	}
 	result := checkresult.Result(job, got.ExitCode, got.Signal, got.TimedOut, capped.Len(), capped.Truncated(), capped.Tail())
