@@ -16,6 +16,7 @@ import (
 	"github.com/Shiftuia/faro/adapters/codexcli"
 	"github.com/Shiftuia/faro/adapters/podman"
 	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/internal/fakebin"
 	"github.com/Shiftuia/faro/worker"
 )
 
@@ -34,8 +35,7 @@ func TestCodexAccountHomeIsMountedNeverCopied(t *testing.T) {
 		t.Skip("Linux container runtime test")
 	}
 	f := newFakeCodex(t)
-	write(t, filepath.Join(f.root, "podman"), read(t, "testdata/fake-podman"))
-	must(t, os.Chmod(filepath.Join(f.root, "podman"), 0o700))
+	must(t, fakebin.Write(filepath.Join(f.root, "podman"), read(t, "testdata/fake-podman"), 0o700))
 	accounts := filepath.Join(f.root, "accounts")
 	a := newAccount(t, accounts)
 	job := codexJob(t, f.root, a)

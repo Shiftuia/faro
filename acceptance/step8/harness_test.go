@@ -24,6 +24,7 @@ import (
 	"github.com/Shiftuia/faro/contract/decode"
 	"github.com/Shiftuia/faro/dispatch"
 	"github.com/Shiftuia/faro/engine"
+	"github.com/Shiftuia/faro/internal/fakebin"
 	"github.com/Shiftuia/faro/store"
 	"github.com/Shiftuia/faro/worker"
 	"github.com/Shiftuia/faro/worker/delivertest"
@@ -202,7 +203,7 @@ func newLab(t *testing.T, mode string) *lab {
 		must(t, os.WriteFile(string(b.cfg.Hostres.TenantTokenFile), []byte(fixtureSecret), 0600))
 		// The adapter resolves its own executable; the unit fake checks argv[0].
 		executable := contract.AbsPath(filepath.Join(dir, "hostres"))
-		must(t, os.WriteFile(string(executable), []byte("#!/bin/sh\nexit 70\n"), 0700))
+		must(t, fakebin.Write(string(executable), []byte("#!/bin/sh\nexit 70\n"), 0700))
 		b.cfg.Hostres.Executable = &executable
 		b.server = newWireServer(b)
 	case "fake":

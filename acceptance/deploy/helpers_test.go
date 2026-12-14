@@ -17,6 +17,7 @@ import (
 	"github.com/Shiftuia/faro/acceptance/internal/shipped"
 	"github.com/Shiftuia/faro/config"
 	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/internal/fakebin"
 )
 
 type document = map[string]any
@@ -215,7 +216,7 @@ func put(t *testing.T, path, text string) {
 
 func executable(t *testing.T, path, script string) {
 	t.Helper()
-	must(t, os.WriteFile(path, []byte(script), 0o700))
+	must(t, fakebin.Write(path, []byte(script), 0o700))
 }
 
 func must(t *testing.T, err error) {

@@ -16,6 +16,7 @@ import (
 	"github.com/Shiftuia/faro/adapters/agycli"
 	"github.com/Shiftuia/faro/adapters/podman"
 	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/internal/fakebin"
 	"github.com/Shiftuia/faro/worker"
 )
 
@@ -72,8 +73,7 @@ func TestAgyAccountHomeIsMountedNeverCopied(t *testing.T) {
 		t.Skip("Linux container runtime test")
 	}
 	f := newFakeAgy(t)
-	write(t, filepath.Join(f.root, "podman"), read(t, "testdata/fake-podman"))
-	must(t, os.Chmod(filepath.Join(f.root, "podman"), 0o700))
+	must(t, fakebin.Write(filepath.Join(f.root, "podman"), read(t, "testdata/fake-podman"), 0o700))
 	a := newAccount(t, filepath.Join(f.root, "accounts"))
 	job := agyJob(t, f.root, a, geminiModel)
 	job.WorkspaceKind = contract.WorkspaceKindRoMain

@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/Shiftuia/faro/internal/fakebin"
 )
 
 // hangingGitGC replaces the daemon's git with one that runs every subcommand on the host's git but gc, which waits
@@ -22,7 +24,7 @@ func hangingGitGC(t *testing.T, f *fixture) {
 	must(t, err)
 	must(t, os.Remove(link))
 	script := "#!/bin/sh\nfor arg in \"$@\"; do\n\tif [ \"$arg\" = gc ]; then exec '" + sleep + "' 120; fi\ndone\nexec '" + real + "' \"$@\"\n"
-	must(t, os.WriteFile(link, []byte(script), 0o700))
+	must(t, fakebin.Write(link, []byte(script), 0o700))
 }
 
 // regularBytes is the size of the regular files under each of paths, a file counted as itself.

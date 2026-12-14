@@ -59,6 +59,8 @@ components:
     in: worker/delivertest
   workerRunnertest:
     in: worker/runnertest
+  fakebin:
+    in: internal/fakebin
   workerPrepare:
     in: worker/prepare
   workerCheckresult:
@@ -257,10 +259,12 @@ deps:
       - contract
       - contractDecode
       - worker
+  # Only its tests use the fake-executable writer.
   adapterPodman:
     mayDependOn:
       - contract
       - contracts
+      - fakebin
       - worker
   # adapterSshnode is the Prober adapter of the LAN nodes: the only package that names ssh.
   adapterSshnode:
@@ -343,9 +347,14 @@ deps:
       - workerDelivertest
   # The conformance suite every Runner adapter passes (ADR 0030) and its fake
   # runner: test-only, so it sits outside worker itself.
+  # Only its test uses the fake-executable writer.
+  gitx:
+    mayDependOn:
+      - fakebin
   workerRunnertest:
     mayDependOn:
       - contract
+      - fakebin
       - worker
       - workerPrepare
   cli:
@@ -393,6 +402,7 @@ deps:
       - dbMigrations
       - dispatch
       - engine
+      - fakebin
       - gitx
       - harvest
       - maintenance

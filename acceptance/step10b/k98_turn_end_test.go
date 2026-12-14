@@ -12,6 +12,7 @@ import (
 	"github.com/Shiftuia/faro/acceptance/internal/livewait"
 	"github.com/Shiftuia/faro/adapters/podman"
 	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/internal/fakebin"
 	"github.com/Shiftuia/faro/worker"
 )
 
@@ -80,7 +81,7 @@ func newK98Fixture(t *testing.T) *k98Fixture {
 	state := filepath.Join(dir, "podman")
 	podmanPath := filepath.Join(state, "bin", "podman")
 	kfix7Must(t, os.MkdirAll(filepath.Dir(podmanPath), 0o700))
-	kfix7Must(t, os.WriteFile(podmanPath, []byte(k98FakePodman), 0o700))
+	kfix7Must(t, fakebin.Write(podmanPath, []byte(k98FakePodman), 0o700))
 	t.Cleanup(func() { _ = os.Remove(filepath.Join(state, "running")) })
 
 	job := kfix7AgentJob(t, dir)

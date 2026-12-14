@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/internal/fakebin"
 	"github.com/Shiftuia/faro/worker"
 )
 
@@ -106,7 +107,7 @@ func NewFake(t *testing.T) *Fake {
 		}
 	}
 	script := filepath.Join(root, "fake-runner")
-	if err := os.WriteFile(script, []byte(fakeScript), 0o700); err != nil {
+	if err := fakebin.Write(script, []byte(fakeScript), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	return &Fake{root: root, script: script}

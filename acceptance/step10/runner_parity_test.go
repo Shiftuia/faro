@@ -17,6 +17,7 @@ import (
 	"github.com/Shiftuia/faro/acceptance/internal/shipped"
 	"github.com/Shiftuia/faro/adapters/claudecli"
 	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/internal/fakebin"
 	"github.com/Shiftuia/faro/worker"
 )
 
@@ -85,7 +86,7 @@ func replayOnAdapters(t *testing.T, f runFixture, replay streamReplay) (worker.I
 		host += "exec /bin/sleep " + strconv.FormatFloat(replay.hold.Seconds(), 'f', -1, 64) + "\n"
 	}
 	host += "exit " + strconv.Itoa(replay.code) + "\n"
-	must(t, os.WriteFile(filepath.Join(f.fake.root, "claude"), []byte(host), 0700))
+	must(t, fakebin.Write(filepath.Join(f.fake.root, "claude"), []byte(host), 0700))
 	in := invocationFor(f.job)
 	hostOut, containerOut := sha256.New(), sha256.New()
 	hostIn := in

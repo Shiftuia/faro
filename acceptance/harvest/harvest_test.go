@@ -16,6 +16,7 @@ import (
 	"github.com/Shiftuia/faro/adapters/gitleaks"
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/harvest"
+	"github.com/Shiftuia/faro/internal/fakebin"
 )
 
 // treeEntry is one ls-tree line of a commit: mode and blob bytes by path.
@@ -342,7 +343,7 @@ func TestHarvestRunsNothingTheWorkspaceGitConfigNames(t *testing.T) {
 	markers := t.TempDir()
 	script := func(name string) string {
 		path := filepath.Join(markers, name+".sh")
-		must(t, os.WriteFile(path, []byte("#!/bin/sh\ntouch "+filepath.Join(markers, name)+"\ncat\n"), 0o755))
+		must(t, fakebin.Write(path, []byte("#!/bin/sh\ntouch "+filepath.Join(markers, name)+"\ncat\n"), 0o755))
 		return path
 	}
 	config, err := os.OpenFile(filepath.Join(f.ws, ".git", "config"), os.O_APPEND|os.O_WRONLY, 0)

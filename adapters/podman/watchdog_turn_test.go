@@ -5,13 +5,13 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/internal/fakebin"
 	"github.com/Shiftuia/faro/worker"
 )
 
@@ -38,7 +38,7 @@ func terminalResult() worker.InvocationResult {
 func killedPodman(t *testing.T) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "podman")
-	if err := os.WriteFile(path, []byte("#!/bin/sh\nkill -KILL $$\n"), 0o755); err != nil {
+	if err := fakebin.Write(path, []byte("#!/bin/sh\nkill -KILL $$\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	return path

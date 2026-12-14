@@ -17,6 +17,7 @@ import (
 	"github.com/Shiftuia/faro/acceptance/internal/livewait"
 	"github.com/Shiftuia/faro/acceptance/internal/shipped"
 	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/internal/fakebin"
 	"github.com/Shiftuia/faro/worker"
 )
 
@@ -65,7 +66,7 @@ func runWithGitOnlyPath(m *testing.M) int {
 			_, _ = fmt.Fprintln(os.Stderr, err)
 			return 1
 		}
-		if err := os.WriteFile(filepath.Join(bin, "git"), []byte(faultingGit(git, rm)), 0o700); err != nil {
+		if err := fakebin.Write(filepath.Join(bin, "git"), []byte(faultingGit(git, rm)), 0o700); err != nil {
 			_, _ = fmt.Fprintln(os.Stderr, err)
 			return 1
 		}

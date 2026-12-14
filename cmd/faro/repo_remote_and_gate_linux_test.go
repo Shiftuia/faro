@@ -18,6 +18,7 @@ import (
 
 	"github.com/BurntSushi/toml"
 	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/internal/fakebin"
 	"github.com/godbus/dbus/v5"
 )
 
@@ -409,8 +410,8 @@ func pilotRepoConfig(cfg map[string]any) map[string]any {
 
 func pilotExecutable(t *testing.T, path, script string) {
 	t.Helper()
-	writeFixtureFile(t, path, []byte(script))
-	fixtureMust(t, os.Chmod(path, 0700))
+	fixtureMust(t, os.MkdirAll(filepath.Dir(path), 0700))
+	fixtureMust(t, fakebin.Write(path, []byte(script), 0700))
 }
 
 func startPilotResearch(t *testing.T, f serveFixture, setup func(*fakeUserManager, string)) (*http.Client, string) {

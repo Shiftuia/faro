@@ -2,11 +2,12 @@ package daemon_test
 
 import (
 	"net/url"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/Shiftuia/faro/internal/fakebin"
 )
 
 const spareImage = "localhost/faro-spare@sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
@@ -40,8 +41,8 @@ func imageFixture(t *testing.T) (*fixture, []string) {
 		"    missing=\n    [ -f '" + bin + "/missing' ] && read -r missing < '" + bin + "/missing'\n" +
 		"    [ \"$3\" = \"$missing\" ] && exit 1\n    exit 0;;\n" +
 		"  *) exit 125;;\nesac\n"
-	must(t, os.WriteFile(filepath.Join(bin, "podman"), []byte(program), 0700))
-	must(t, os.WriteFile(filepath.Join(bin, "hostres"), []byte("#!/bin/sh\nexit 97\n"), 0700))
+	must(t, fakebin.Write(filepath.Join(bin, "podman"), []byte(program), 0700))
+	must(t, fakebin.Write(filepath.Join(bin, "hostres"), []byte("#!/bin/sh\nexit 97\n"), 0700))
 	serveFixtureHostres(t, socket)
 	return f, refs
 }

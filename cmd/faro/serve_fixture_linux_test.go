@@ -7,7 +7,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -26,6 +25,7 @@ import (
 	"github.com/Shiftuia/faro/config"
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/engine"
+	"github.com/Shiftuia/faro/internal/fakebin"
 	"github.com/Shiftuia/faro/store"
 )
 
@@ -313,13 +313,7 @@ func faroExecutable(t *testing.T, dir string) string {
 		if shared.dir, shared.err = os.MkdirTemp("", "faro-sv-bin-"); shared.err != nil {
 			return
 		}
-		dst, err := os.OpenFile(filepath.Join(shared.dir, faroAlias), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o700)
-		if err != nil {
-			shared.err = err
-			return
-		}
-		_, err = io.Copy(dst, src)
-		shared.err = errors.Join(err, dst.Close())
+		shared.err = fakebin.WriteFrom(filepath.Join(shared.dir, faroAlias), src, 0o700)
 	})
 	fixtureMust(t, shared.err)
 	bin := filepath.Join(dir, faroAlias)
@@ -327,10 +321,7 @@ func faroExecutable(t *testing.T, dir string) string {
 		src, err := os.Open(filepath.Join(shared.dir, faroAlias))
 		fixtureMust(t, err)
 		defer func() { _ = src.Close() }()
-		dst, err := os.OpenFile(bin, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o700)
-		fixtureMust(t, err)
-		_, err = io.Copy(dst, src)
-		fixtureMust(t, errors.Join(err, dst.Close()))
+		fixtureMust(t, fakebin.WriteFrom(bin, src, 0o700))
 	}
 	return bin
 }

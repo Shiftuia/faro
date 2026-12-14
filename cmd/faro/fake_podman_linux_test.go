@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/Shiftuia/faro/adapters/podman"
+	"github.com/Shiftuia/faro/internal/fakebin"
 )
 
 const fakePodmanProgram = `#!/bin/sh
@@ -142,8 +143,8 @@ func installFakePodman(t *testing.T, dir string) string {
 	bin := filepath.Join(dir, "bin")
 	fixtureMust(t, os.MkdirAll(bin, 0700))
 	path := filepath.Join(bin, "podman")
-	fixtureMust(t, os.WriteFile(path, []byte(fakePodmanProgram), 0700))
-	fixtureMust(t, os.WriteFile(filepath.Join(bin, "model-fixture"), []byte(fakeModelProgram), 0700))
+	fixtureMust(t, fakebin.Write(path, []byte(fakePodmanProgram), 0700))
+	fixtureMust(t, fakebin.Write(filepath.Join(bin, "model-fixture"), []byte(fakeModelProgram), 0700))
 	t.Cleanup(func() { fixtureMust(t, os.RemoveAll(filepath.Join(dir, "running"))) })
 	result := researchDoneResult(t)
 	result["status"] = "blocked"

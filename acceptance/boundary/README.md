@@ -55,3 +55,6 @@ and Step 4 also fail on the old contracts, pin and actor names. H2 and Steps
 broker, read handler and adapter. Kfix needs the hostres v0.7.0 exports.
 
 `outcome_vocabulary_test.go`: no string literal of `core/graph`, the worker or `harvest` equals a shipped execute outcome but `done` and `blocked`.
+
+`fake_executable_test.go`: test code writes every fake executable with `internal/fakebin.Write(path, content, perm) error` only: exact content and perm whatever the umask, an
+existing file replaced, nothing else left beside it, and no "text file busy" while goroutines fork (renaming a temp file into place is not enough).

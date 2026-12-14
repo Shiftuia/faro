@@ -17,6 +17,7 @@ import (
 	"github.com/Shiftuia/faro/acceptance/internal/livewait"
 	"github.com/Shiftuia/faro/acceptance/internal/shipped"
 	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/internal/fakebin"
 )
 
 type replay struct {
@@ -46,8 +47,7 @@ func fakeClaude(t *testing.T, plans ...replay) fakeCLI {
 	for i, p := range plans {
 		f.plan(t, i+1, p)
 	}
-	write(t, filepath.Join(root, "claude"), read(t, "testdata/fake-claude"))
-	must(t, os.Chmod(filepath.Join(root, "claude"), 0700))
+	must(t, fakebin.Write(filepath.Join(root, "claude"), read(t, "testdata/fake-claude"), 0700))
 	// Install an exclusive PATH. Even a failed fake lookup cannot find a host CLI.
 	t.Setenv("PATH", root)
 	t.Setenv("HOME", filepath.Join(root, "home"))

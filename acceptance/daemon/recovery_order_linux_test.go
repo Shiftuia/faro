@@ -3,13 +3,13 @@ package daemon_test
 import (
 	"database/sql"
 	"net/url"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/Shiftuia/faro/acceptance/internal/shipped"
+	"github.com/Shiftuia/faro/internal/fakebin"
 )
 
 // TestRefusedNotifierRegistersNothing: startup checks come before
@@ -84,8 +84,8 @@ func useFixtureHostres(t *testing.T, f *fixture) []string {
 		"session_ttl_s": 300, "timeout_s": 2, "alert_after_s": 120,
 	}
 	f.writeConfig(t)
-	must(t, os.WriteFile(filepath.Join(f.dir, "bin", "podman"), []byte("#!/bin/sh\n[ \"$1 $2\" = \"image exists\" ] && exit 0\n[ \"$1\" = ps ] || exit 125\nprintf '[]\\n'\n"), 0o700))
-	must(t, os.WriteFile(filepath.Join(f.dir, "bin", "hostres"), []byte("#!/bin/sh\nexit 97\n"), 0o700))
+	must(t, fakebin.Write(filepath.Join(f.dir, "bin", "podman"), []byte("#!/bin/sh\n[ \"$1 $2\" = \"image exists\" ] && exit 0\n[ \"$1\" = ps ] || exit 125\nprintf '[]\\n'\n"), 0o700))
+	must(t, fakebin.Write(filepath.Join(f.dir, "bin", "hostres"), []byte("#!/bin/sh\nexit 97\n"), 0o700))
 	serveFixtureHostres(t, socket)
 	return []string{"DBUS_SESSION_BUS_ADDRESS=unix:path=" + filepath.Join(f.dir, "no-user-bus.sock")}
 }

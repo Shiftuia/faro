@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/Shiftuia/faro/acceptance/internal/brokertest"
+	"github.com/Shiftuia/faro/internal/fakebin"
 	wire "github.com/Shiftuia/hostres/contractv1"
 )
 
@@ -35,8 +36,8 @@ func TestServeHostresOverUnix(t *testing.T) {
 	}
 	f.writeConfig(t)
 	// A fresh store has no unit to recover. Limit Podman to an empty inventory and every configured image present.
-	must(t, os.WriteFile(filepath.Join(f.dir, "bin", "podman"), []byte("#!/bin/sh\n[ \"$1 $2\" = \"image exists\" ] && exit 0\n[ \"$1\" = ps ] || exit 125\nprintf '[]\\n'\n"), 0700))
-	must(t, os.WriteFile(filepath.Join(f.dir, "bin", "hostres"), []byte("#!/bin/sh\nexit 97\n"), 0700))
+	must(t, fakebin.Write(filepath.Join(f.dir, "bin", "podman"), []byte("#!/bin/sh\n[ \"$1 $2\" = \"image exists\" ] && exit 0\n[ \"$1\" = ps ] || exit 125\nprintf '[]\\n'\n"), 0700))
+	must(t, fakebin.Write(filepath.Join(f.dir, "bin", "hostres"), []byte("#!/bin/sh\nexit 97\n"), 0700))
 	open := serveFixtureHostres(t, socket)
 	p := start(t, faroBinary, f,
 		"DBUS_SESSION_BUS_ADDRESS=unix:path="+filepath.Join(f.dir, "no-user-bus.sock"),

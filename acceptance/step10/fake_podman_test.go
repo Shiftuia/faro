@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/Shiftuia/faro/acceptance/internal/livewait"
+	"github.com/Shiftuia/faro/internal/fakebin"
 )
 
 const fakeDirEnv = "FARO_STEP10_FAKE_PODMAN_DIR"
@@ -44,7 +45,7 @@ func newFakePodman(t *testing.T) fakePodman {
 	quote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'" }
 	wrapper := "#!/bin/sh\n" + fakeDirEnv + "=" + quote(root) +
 		" exec " + quote(binary) + " -test.run=TestStep10PodmanFixture -- \"$@\"\n"
-	must(t, os.WriteFile(executable, []byte(wrapper), 0700))
+	must(t, fakebin.Write(executable, []byte(wrapper), 0700))
 	// The adapter reaches this fake by its path (containerSettings.executable) and never by PATH, which TestMain
 	// leaves holding the host's git alone, so tests sharing the process can run in parallel.
 	f := fakePodman{root: root, executable: executable}

@@ -15,6 +15,7 @@ import (
 	"github.com/Shiftuia/faro/acceptance/internal/shipped"
 	"github.com/Shiftuia/faro/adapters/agycli"
 	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/internal/fakebin"
 	"github.com/Shiftuia/faro/worker"
 )
 
@@ -90,8 +91,7 @@ func newFakeAgy(t *testing.T) *fakeAgy {
 	for _, dir := range []string{"calls", "plan", "host-home"} {
 		must(t, os.MkdirAll(filepath.Join(root, dir), 0o700))
 	}
-	write(t, filepath.Join(root, "agy"), read(t, "testdata/fake-agy"))
-	must(t, os.Chmod(filepath.Join(root, "agy"), 0o700))
+	must(t, fakebin.Write(filepath.Join(root, "agy"), read(t, "testdata/fake-agy"), 0o700))
 	// An exclusive PATH, a host home that is no account's, and a poisoned environment the turn
 	// must not hand its CLI: API keys and cloud credentials that would bill or choose otherwise.
 	t.Setenv("PATH", root)

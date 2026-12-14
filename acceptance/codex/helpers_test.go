@@ -15,6 +15,7 @@ import (
 	"github.com/Shiftuia/faro/acceptance/internal/shipped"
 	"github.com/Shiftuia/faro/adapters/codexcli"
 	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/internal/fakebin"
 	"github.com/Shiftuia/faro/worker"
 )
 
@@ -86,8 +87,7 @@ func newFakeCodex(t *testing.T) *fakeCodex {
 	for _, dir := range []string{"calls", "plan", "home", "ambient-codex-home"} {
 		must(t, os.MkdirAll(filepath.Join(root, dir), 0o700))
 	}
-	write(t, filepath.Join(root, "codex"), read(t, "testdata/fake-codex"))
-	must(t, os.Chmod(filepath.Join(root, "codex"), 0o700))
+	must(t, fakebin.Write(filepath.Join(root, "codex"), read(t, "testdata/fake-codex"), 0o700))
 	// An exclusive PATH, a home of its own, and a poisoned environment the turn must not reach
 	// its CLI: an ambient CODEX_HOME and API keys that would choose another account.
 	t.Setenv("PATH", root)

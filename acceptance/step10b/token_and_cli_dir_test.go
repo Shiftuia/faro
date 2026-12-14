@@ -22,6 +22,7 @@ import (
 	"github.com/Shiftuia/faro/adapters/podman"
 	"github.com/Shiftuia/faro/config"
 	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/internal/fakebin"
 	"github.com/Shiftuia/faro/roles"
 	"github.com/Shiftuia/faro/worker"
 	"github.com/Shiftuia/faro/worker/prepare"
@@ -481,11 +482,9 @@ case "$1" in
 esac
 `
 		inner := filepath.Join(stateDir, "podman-inner")
-		kfix7Write(t, inner, []byte(script))
-		kfix7Must(t, os.Chmod(inner, 0o700))
+		kfix7Must(t, fakebin.Write(inner, []byte(script), 0o700))
 		wrapper := filepath.Join(stateDir, "podman")
-		kfix7Write(t, wrapper, []byte("#!/bin/sh\nexec '"+inner+"' '"+stateDir+"' \"$@\"\n"))
-		kfix7Must(t, os.Chmod(wrapper, 0o700))
+		kfix7Must(t, fakebin.Write(wrapper, []byte("#!/bin/sh\nexec '"+inner+"' '"+stateDir+"' \"$@\"\n"), 0o700))
 		var compact bytes.Buffer
 		kfix7Must(t, json.Compact(&compact, shipped.ResearchDone[json.RawMessage](t)))
 		kfix7Write(t, filepath.Join(stateDir, "result"), compact.Bytes())

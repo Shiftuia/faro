@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/internal/fakebin"
 )
 
 func moveRepoRefOnLookup(t *testing.T, repo contract.ConfigReposElem, next string) {
@@ -27,7 +28,7 @@ func tracePrepareGit(t *testing.T) string {
 	t.Setenv("FARO_TEST_REAL_GIT", git)
 	t.Setenv("FARO_TEST_GIT_TRACE", trace)
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
-	must(t, os.WriteFile(filepath.Join(dir, "git"), []byte(`#!/bin/sh
+	must(t, fakebin.Write(filepath.Join(dir, "git"), []byte(`#!/bin/sh
 args=$(printf '\t%s' "$@")
 printf 'call\t%s%s\n' "$PWD" "$args" >> "$FARO_TEST_GIT_TRACE" || exit 1
 if [ "$PWD" = "$FARO_TEST_CRASH_WORKTREE_CLONE" ]; then

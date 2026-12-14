@@ -16,6 +16,7 @@ import (
 	"github.com/Shiftuia/faro/adapters/gitleaks"
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/harvest"
+	"github.com/Shiftuia/faro/internal/fakebin"
 )
 
 // run is the stage run every fixture harvests for; its out ref is refs/faro/out/<its 32 hex>.
@@ -241,7 +242,7 @@ func fakeGitleaks(t *testing.T, code, report string) string {
 		"if [ -s " + reportFile + " ]; then\n\tif [ \"$out\" = - ]; then cat " + reportFile + "; elif [ -n \"$out\" ]; then cat " +
 		reportFile + " >\"$out\"; fi\nfi\n" +
 		"exit " + strings.ReplaceAll(code, "FOUND", "$found") + "\n"
-	must(t, os.WriteFile(path, []byte(script), 0o755))
+	must(t, fakebin.Write(path, []byte(script), 0o755))
 	return path
 }
 
