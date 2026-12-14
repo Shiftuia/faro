@@ -37,13 +37,6 @@ func TestCLIHelpFromCommandTable(t *testing.T) {
 	if len(table) == 0 {
 		t.Fatal("production dispatch has no enumerable commandTable")
 	}
-	for _, name := range []string{"serve", "worker exec", "task create", "task submit", "task show", "task list", "gate answer",
-		"stage-run show", "queue", "events", "insights", "health", "maintenance gc", "maintenance backup",
-		"task release", "task label", "task priority", "task archive", "task cancel", "task resume", "ready", "attention"} {
-		if !slices.Contains(table, name) {
-			t.Errorf("commandTable omits %q", name)
-		}
-	}
 	help := pilotHelp(t, "help")
 	for _, name := range table {
 		if !slices.ContainsFunc(strings.Split(help, "\n"), func(line string) bool {

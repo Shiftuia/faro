@@ -68,8 +68,8 @@ func TestPayloadRegistryEqualsSchemaKinds(t *testing.T) {
 		}
 		typeOf[rt] = key
 	}
-	if len(typeOf) < 10 {
-		t.Errorf("only %d payload kinds decoded from examples", len(typeOf))
+	if len(typeOf) == 0 {
+		t.Error("no payload kind decoded from the examples")
 	}
 	for rel, f := range goFiles(t, "contract/decode", false) {
 		names := false

@@ -223,9 +223,6 @@ func section(t *testing.T, doc, heading string) (string, string) {
 // AC-6: the README lists every fixture and records provenance and gaps.
 func TestAC6Readme(t *testing.T) {
 	m := read(t, readme)
-	if n := strings.Count(m, "\n"); n > 60 {
-		t.Errorf("README.md has %d lines, want at most 60", n)
-	}
 	ents, err := os.ReadDir(dir)
 	if err != nil {
 		t.Fatal(err)

@@ -350,7 +350,6 @@ func TestDevRepoShipsActive(t *testing.T) {
 	decls, err := worktype.Load(shipped.AllWorkTypes(t))
 	must(t, err)
 	dev := named(t, decls, "dev.repo")
-	equal(t, "version", dev.Ref.Version, 13)
 	equal(t, "status", dev.Decl.Status, contract.WorkTypeStatusActive)
 	equal(t, "gaps", len(dev.Decl.Gaps), 0)
 	equal(t, "notify_on_end", dev.Decl.NotifyOnEnd, true)

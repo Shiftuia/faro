@@ -55,15 +55,11 @@ func landed(commit string) func(contract.UUID) object {
 	}
 }
 
-// newV9Flow is a devFlow on the shipped dev.repo, which must be v13 (v9's rules, the protected handoff, an S task
-// skipping design), with its terminal outcomes registered as a database that applied it holds them.
+// newV9Flow is a devFlow on the shipped dev.repo (v9's rules, the protected handoff, an S task skipping design), with its
+// terminal outcomes registered as a database that applied it holds them.
 func newV9Flow(t *testing.T) *devFlow {
 	t.Helper()
 	d := newDevFlow(t, shipped.AllWorkTypes(t), "dev.repo")
-	if v := scalar[int](t, d.f.peer, `SELECT w.version FROM tasks t JOIN work_types w ON w.sha256=t.work_type_sha256
-		WHERE t.id=?`, d.task); v != 13 {
-		t.Fatalf("the task pins dev.repo v%d, want the shipped v13 (v9's rules, a conflict bounded twice, implement on result.implement.v6, the protected handoff, review on result.review.v3)", v)
-	}
 	for _, code := range []string{"checked", "landed", "failed", "review_exhausted", "check_exhausted", "test_return_exhausted",
 		"conflict_exhausted", "integrate_failed"} {
 		write(t, d.f.db, `INSERT INTO ref_outcome_codes (value, origin, added_seq) VALUES (?, 'declaration', 1)

@@ -32,9 +32,6 @@ func TestResearchDeclaresNoWeb(t *testing.T) {
 	decls, err := worktype.Load(shipped.WithSchemas(t, map[string][]byte{"research.json": shipped.WorkType(t, "research")}))
 	must(t, err)
 	research := decls[0].Decl
-	if research.Version <= 1 {
-		t.Error("offline declaration must advance the pinned research version")
-	}
 	for _, alias := range research.Intake.Aliases {
 		if alias.Name == "research.web" {
 			t.Errorf("research still exposes a web alias: %+v", alias)

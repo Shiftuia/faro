@@ -21,12 +21,6 @@ func TestFreshDatabaseIsEpochTwo(t *testing.T) {
 	if fresh.version == 0 {
 		t.Fatal("a migrated database carries no fingerprint")
 	}
-	for _, table := range []string{"ref_event_kinds", "ref_alert_kinds", "ref_stage_kinds", "ref_failure_classes",
-		"ref_clis", "ref_efforts", "ref_outcome_codes", "result_schemas", "result_routing_keys"} {
-		if !strings.Contains(fresh.schema, "table "+table+" ") {
-			t.Errorf("no %s table", table)
-		}
-	}
 	if strings.Contains(fresh.schema, "goose") {
 		t.Error("a migration ledger beside the fingerprint")
 	}

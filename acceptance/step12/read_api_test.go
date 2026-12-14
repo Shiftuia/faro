@@ -7,11 +7,50 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/Shiftuia/faro/acceptance/internal/shipped"
 	"github.com/Shiftuia/faro/contract"
+	"gopkg.in/yaml.v3"
 	"modernc.org/sqlite"
 )
 
-// readPaths lists every read route with the schema its 200 body decodes as.
+// readOperation is one GET operation of contracts/api.v1.yaml: its path with every {parameter} replaced by a
+// well-formed id, and whether it declares no security (security: []).
+type readOperation struct {
+	path string
+	open bool
+}
+
+// readOperations are every GET operation contracts/api.v1.yaml declares, so a read route added there is held to the
+// bearer rule without a list kept here.
+func readOperations(t *testing.T) []readOperation {
+	t.Helper()
+	var doc struct {
+		Paths map[string]map[string]any `yaml:"paths"`
+	}
+	must(t, yaml.Unmarshal(shipped.Read(t, "contracts/api.v1.yaml"), &doc))
+	var out []readOperation
+	for template, methods := range doc.Paths {
+		op, ok := methods["get"].(map[string]any)
+		if !ok {
+			continue
+		}
+		security, declared := op["security"].([]any)
+		var segments []string
+		for segment := range strings.SplitSeq(template, "/") {
+			if strings.HasPrefix(segment, "{") && strings.HasSuffix(segment, "}") {
+				segment = id(999)
+			}
+			segments = append(segments, segment)
+		}
+		out = append(out, readOperation{strings.Join(segments, "/"), declared && len(security) == 0})
+	}
+	if len(out) == 0 {
+		t.Fatal("contracts/api.v1.yaml declares no GET operation")
+	}
+	return out
+}
+
+// readPaths lists the read routes this suite seeds an answer for, with the schema its 200 body decodes as.
 func readPaths(task, run contract.UUID) []struct{ path, schema string } {
 	return []struct{ path, schema string }{
 		{"/v1/tasks", schemaTaskList},
@@ -87,9 +126,10 @@ func watchQueueSelects(t *testing.T, db *sql.DB, watch func(sqlite.AuthorizerAct
 	}
 }
 
-// TestReadAuthAndSchemas pins AC-1: every read route needs a known bearer
-// token whose client may read, except health; every 200 body decodes against
-// its schema; and no read writes (the pool under the handler is query-only).
+// TestReadAuthAndSchemas pins AC-1: every read route of the contract needs a
+// known bearer token whose client may read, except one declaring no security
+// (health); every 200 body decodes against its schema; and no read writes (the
+// pool under the handler is query-only).
 // INV-9
 func TestReadAuthAndSchemas(t *testing.T) {
 	f := setup(t)
@@ -102,20 +142,22 @@ func TestReadAuthAndSchemas(t *testing.T) {
 	events := total(t, f, "events")
 
 	for _, p := range readPaths(contract.UUID(id(10)), contract.UUID(id(100))) {
-		t.Run(p.path, func(t *testing.T) {
-			read(t, h, p.path, p.schema)
-			if strings.HasPrefix(p.path, "/v1/health") {
+		t.Run(p.path, func(t *testing.T) { read(t, h, p.path, p.schema) })
+	}
+	for _, op := range readOperations(t) {
+		t.Run("auth "+op.path, func(t *testing.T) {
+			if op.open {
 				// Health is for probes: no credential is needed or checked.
 				for _, authorization := range []string{"", "Bearer nonsense", "Bearer write-only", "Basic abc"} {
-					w := getAs(t, h, p.path, authorization)
+					w := getAs(t, h, op.path, authorization)
 					want(t, w.Code, http.StatusOK)
 				}
 				return
 			}
 			for _, authorization := range []string{"", "Bearer", "Bearer ", "Bearer nonsense", "bearer " + token, "Basic " + token, token} {
-				refuse(t, h, p.path, authorization, http.StatusUnauthorized, "unauthenticated")
+				refuse(t, h, op.path, authorization, http.StatusUnauthorized, "unauthenticated")
 			}
-			refuse(t, h, p.path, "Bearer write-only", http.StatusForbidden, "forbidden")
+			refuse(t, h, op.path, "Bearer write-only", http.StatusForbidden, "forbidden")
 		})
 	}
 	want(t, total(t, f, "events"), events)

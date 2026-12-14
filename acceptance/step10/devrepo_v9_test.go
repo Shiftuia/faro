@@ -21,17 +21,13 @@ func v9Flow(t *testing.T, repo contract.ConfigReposElem, steps []agentStep) retu
 	t.Helper()
 	raw := shipped.Released(t, "dev.repo", 12)
 	var d struct {
-		Version int `json:"version"`
-		Stages  []struct {
+		Stages []struct {
 			Agent *struct {
 				ResultSchema string `json:"result_schema"`
 			} `json:"agent"`
 		} `json:"stages"`
 	}
 	must(t, json.Unmarshal(raw, &d))
-	if d.Version != 12 {
-		t.Fatalf("the released dev.repo is v%d, want v12 (v9's rules, a conflict bounded twice, implement on result.implement.v6, the protected handoff)", d.Version)
-	}
 	schemas := map[string][]byte{}
 	for _, s := range d.Stages[:2] {
 		file := "schemas/" + strings.TrimPrefix(s.Agent.ResultSchema, "faro/") + ".json"

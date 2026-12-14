@@ -207,8 +207,8 @@ func reachableStringEnums(t *testing.T) map[string]string {
 // name is accepted.
 func TestSchemaEnumsAreTypedConstants(t *testing.T) {
 	enums := reachableStringEnums(t)
-	if len(enums) < 30 {
-		t.Fatalf("found only %d string enums; the walk is broken", len(enums))
+	if len(enums) == 0 {
+		t.Fatal("found no string enum; the walk is broken")
 	}
 	consts := typedStringConstants(t)
 	for _, values := range slices.Sorted(maps.Keys(enums)) {

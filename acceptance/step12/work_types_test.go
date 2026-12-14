@@ -91,6 +91,19 @@ func workTypesFixture(t *testing.T, copies int, mutate func(files map[string][]b
 	return f
 }
 
+// loadedNames are the names of the declarations the fixture's config.applied loaded, sorted: every key of f.types that
+// is its declaration's own name, so a revision pinned beside them (research@1) is not one.
+func (f *fixture) loadedNames() []string {
+	var names []string
+	for key, d := range f.types {
+		if key == d.Ref.Name {
+			names = append(names, string(key))
+		}
+	}
+	slices.Sort(names)
+	return names
+}
+
 // workTypeItems are the read's items by name, and the names in the read's
 // order.
 func workTypeItems(t *testing.T, doc object) (map[string]object, []string) {
@@ -165,7 +178,7 @@ func TestWorkTypeReadListsEveryLoadedDeclaration(t *testing.T) {
 	doc := read(t, f.reads(at(minute)), "/v1/work-types", schemaWorkTypes)
 	want(t, doc["schema"], any("faro.api.v1.work_type_list"))
 	items, order := workTypeItems(t, doc)
-	want(t, encoded(t, order), encoded(t, []string{"agent.run", "dev.repo", "dev.repo-lite", "research"}))
+	want(t, encoded(t, order), encoded(t, f.loadedNames()))
 
 	for _, name := range order {
 		d := f.types[contract.Key(name)]
@@ -230,18 +243,6 @@ func TestWorkTypeReadListsEveryLoadedDeclaration(t *testing.T) {
 			}
 		})
 	}
-
-	var bounds []string
-	for _, e := range list(t, items["dev.repo"]["edges"]) {
-		edge := e.(object)
-		if edge["max_traversals"] != nil {
-			bounds = append(bounds, fmt.Sprintf("%s %s→%s ×%d", edge["on"], edge["from"],
-				edge["to"].(object)["stage"], integer(t, edge["max_traversals"])))
-		}
-	}
-	slices.Sort(bounds)
-	want(t, encoded(t, bounds), encoded(t, []string{"changes review→implement ×2", "conflict integrate→implement ×1",
-		"failed check→implement ×2", "failed integrate→implement ×1", "test_wrong implement→write_tests ×1"}))
 }
 
 // TestWorkTypeReadStatusAsDeclared pins AC-1's status and notify_on_end: a
@@ -293,10 +294,11 @@ func TestWorkTypeReadCountsPinnedTasks(t *testing.T) {
 
 	doc := read(t, f.reads(at(minute)), "/v1/work-types", schemaWorkTypes)
 	items, order := workTypeItems(t, doc)
-	want(t, encoded(t, order), encoded(t, []string{"agent.run", "dev.repo", "dev.repo-lite", "research"}))
+	want(t, encoded(t, order), encoded(t, f.loadedNames()))
 	want(t, items["research"]["sha256"], any(string(f.types["research"].Ref.SHA256)))
-	for name, counts := range map[string][2]int{"research": {3, 5}, "dev.repo-lite": {1, 2}, "dev.repo": {0, 0},
-		"agent.run": {0, 0}} {
+	pinned := map[string][2]int{"research": {3, 5}, "dev.repo-lite": {1, 2}}
+	for _, name := range order {
+		counts := pinned[name] // a declaration no seeded task pins counts none
 		tasks := items[name]["tasks"].(object)
 		if got := [2]int{integer(t, tasks["open"]), integer(t, tasks["total"])}; got != counts {
 			t.Errorf("%s pinned tasks open/total %v, want %v", name, got, counts)
@@ -305,8 +307,9 @@ func TestWorkTypeReadCountsPinnedTasks(t *testing.T) {
 }
 
 // TestWorkTypeReadQueryCountIsConstant pins AC-1's read discipline: the read
-// runs as many store statements over the four shipped declarations and one task
-// as over 24 declarations with 96 tasks, half pinning older revisions.
+// runs as many store statements over the shipped declarations and one task
+// as over those plus 20 copies with four tasks per declaration, half
+// pinning older revisions.
 func TestWorkTypeReadQueryCountIsConstant(t *testing.T) {
 	statementsOf := func(f *fixture, items int) int {
 		t.Helper()
@@ -324,6 +327,7 @@ func TestWorkTypeReadQueryCountIsConstant(t *testing.T) {
 	small.seedTask(t, 10, "research", "queued")
 
 	large := workTypesFixture(t, 20, nil)
+	largeItems, smallItems := len(large.loadedNames()), len(small.loadedNames())
 	n := 10
 	for _, name := range slices.Sorted(maps.Keys(large.types)) {
 		older := large.revision(t, name, 100+n)
@@ -334,7 +338,7 @@ func TestWorkTypeReadQueryCountIsConstant(t *testing.T) {
 			n += 2
 		}
 	}
-	want(t, statementsOf(large, 24), statementsOf(small, 4))
+	want(t, statementsOf(large, largeItems), statementsOf(small, smallItems))
 }
 
 // TestWorkTypeReadNeedsTheReadPermission pins AC-1's surface: the read is

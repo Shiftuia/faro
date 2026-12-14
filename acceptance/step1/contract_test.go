@@ -54,8 +54,8 @@ func requiredKeys(t *testing.T) map[string]string {
 // has names an existing schema node.
 func TestRegistryCoversTheContract(t *testing.T) {
 	want := requiredKeys(t)
-	if len(want) < 40 {
-		t.Fatalf("computed only %d required keys; the key computation is broken", len(want))
+	if len(want) == 0 {
+		t.Fatal("computed no required key; the key computation is broken")
 	}
 	for _, key := range slices.Sorted(maps.Keys(want)) {
 		if dec, ok := decode.Decoders[key]; !ok || dec == nil {

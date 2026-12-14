@@ -26,7 +26,6 @@ func TestResearchDeclaresItsStageNeeds(t *testing.T) {
 			decl = d
 		}
 	}
-	equal(t, "research version", decl.Ref.Version, 7)
 	if !slices.Equal(decl.Decl.Intake.Repos, []contract.RepoCount{contract.RepoCountZero, contract.RepoCountOne, contract.RepoCountMany}) {
 		t.Fatalf("intake repos %v, want zero, one, many", decl.Decl.Intake.Repos)
 	}

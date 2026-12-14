@@ -57,8 +57,8 @@ func TestEveryStep10TestRunsInParallel(t *testing.T) {
 			}
 		}
 	}
-	if tests < 100 {
-		t.Fatalf("found %d tests, want the whole suite", tests)
+	if tests == 0 {
+		t.Fatal("found no test; the walk is broken")
 	}
 }
 

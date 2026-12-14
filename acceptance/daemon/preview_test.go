@@ -22,10 +22,11 @@ var devGaps = []string{"later"}
 func TestServeListsAPreviewAndRefusesItsTasks(t *testing.T) {
 	f := newFixture(t)
 	preview := shipped.DevPreview(t)
-	var decl struct {
+	var decl, research struct {
 		Version int `json:"version"`
 	}
 	must(t, json.Unmarshal(preview, &decl))
+	must(t, json.Unmarshal(shipped.WorkType(t, "research"), &research))
 	shipped.WriteWorkTypes(t, filepath.Join(f.dir, "types"), map[string][]byte{
 		"dev.repo-lite.json": preview,
 		devSchemaFile:        shipped.AllSchemas(t)[devSchemaFile],
@@ -61,7 +62,7 @@ func TestServeListsAPreviewAndRefusesItsTasks(t *testing.T) {
 	for _, w := range health.WorkTypes {
 		listed = append(listed, row{w.Name, w.Status, w.Version, w.Gaps})
 	}
-	want := []row{{"dev.repo-lite", "preview", decl.Version, devGaps}, {"research", "active", 7, []string{}}}
+	want := []row{{"dev.repo-lite", "preview", decl.Version, devGaps}, {"research", "active", research.Version, []string{}}}
 	if !reflect.DeepEqual(listed, want) {
 		t.Errorf("health work types %+v, want %+v", listed, want)
 	}

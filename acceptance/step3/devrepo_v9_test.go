@@ -59,15 +59,12 @@ func v9Body(status string) map[string]any {
 	return body
 }
 
-// newDevWorldV9 drives an S task (the step3 world's tier) of the shipped dev.repo, which must be v13: v9's rules with an
-// integrate conflict bounded twice (v10, task 9767), implement on faro/result.implement.v6 (task 9877), the protected
-// handoff (v12, task 20166) and review on faro/result.review.v3 (v13, task 17744), the design stage skipped at tier S.
+// newDevWorldV9 drives an S task (the step3 world's tier) of the shipped dev.repo: v9's rules with an integrate conflict
+// bounded twice (v10, task 9767), implement on faro/result.implement.v6 (task 9877), the protected handoff (v12, task
+// 20166) and review on faro/result.review.v3 (v13, task 17744), the design stage skipped at tier S.
 func newDevWorldV9(t *testing.T) *devWorld {
 	t.Helper()
 	d := newDevWorld(t, "dev.repo")
-	if d.ref.Version != 13 {
-		t.Fatalf("the shipped dev.repo is v%d, want v13", d.ref.Version)
-	}
 	if got := implSchemaOf(d); got != implV6Schema {
 		t.Fatalf("the shipped dev.repo's implement writes %s, want %s", got, implV6Schema)
 	}

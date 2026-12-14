@@ -13,8 +13,12 @@ import (
 func TestSQLCBindings(t *testing.T) {
 	root := filepath.Join("..", "..")
 	calls := storeCalls(t)
-	for _, file := range []string{"queue.sql", "read_api.sql"} {
-		b, err := os.ReadFile(filepath.Join(root, "db", "queries", file))
+	files, err := filepath.Glob(filepath.Join(root, "db", "queries", "*.sql"))
+	if err != nil || len(files) == 0 {
+		t.Fatalf("no query files under db/queries: %v", err)
+	}
+	for _, file := range files {
+		b, err := os.ReadFile(file)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -5,8 +5,10 @@ import (
 	"go/build"
 	"go/parser"
 	"go/token"
+	"maps"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/Shiftuia/faro/store"
@@ -61,14 +63,33 @@ func storeCalls(t *testing.T) map[string][]string {
 	return calls
 }
 
-// INV-7
+// INV-7 as a rule over the store package: timestamp.go is the only file that
+// handles time, so every other file moves timestamps through CanonicalTS.
 func TestSoleTimestampCodec(t *testing.T) {
-	calls := storeCalls(t)
-	for _, method := range []string{"SwitchRows", "NextDeadline", "DispatchableCommands", "ClaimCommandAttempt",
-		"HealthCounts", "InsightCost", "InsightRunTimes", "InsightWaits", "InsightFailureRate"} {
-		if !reachesCall(calls, "."+method, "CanonicalTS", map[string]bool{}) {
-			t.Errorf("store.%s has no call path to CanonicalTS", method)
+	const dir = "../../store"
+	pkg, err := build.Default.ImportDir(dir, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range pkg.GoFiles {
+		if name == "timestamp.go" {
+			continue
 		}
+		file, err := parser.ParseFile(token.NewFileSet(), filepath.Join(dir, name), nil, parser.ImportsOnly)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, imp := range file.Imports {
+			if imp.Path.Value == `"time"` {
+				t.Errorf("store/%s imports time: only timestamp.go handles timestamps", name)
+			}
+		}
+	}
+	calls := storeCalls(t)
+	if len(calls["CanonicalTS"]) == 0 || !slices.ContainsFunc(slices.Collect(maps.Keys(calls)), func(name string) bool {
+		return name != "CanonicalTS" && reachesCall(calls, name, "CanonicalTS", map[string]bool{})
+	}) {
+		t.Error("no store function calls CanonicalTS")
 	}
 }
 

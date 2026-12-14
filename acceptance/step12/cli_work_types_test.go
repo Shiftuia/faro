@@ -40,14 +40,27 @@ func TestCLIWorkTypeListPrintsOneLinePerType(t *testing.T) {
 	want(t, errOut, "")
 	want(t, len(l.seen), 1)
 	want(t, l.seen[0], seen{http.MethodGet, "/v1/work-types", "", "Bearer " + token})
-	expected := typeLine(f, "agent.run", "active", []string{"execute"}) +
-		typeLine(f, "dev.repo", "active", []string{"write_tests", "implement", "check", "review", "deliver", "integrate"},
-		"implement→write_tests ×1", "check→implement ×2", "review→implement ×2", "integrate→implement ×1",
-		"integrate→implement ×1") +
-		typeLine(f, "dev.repo-lite", "preview", []string{"implement", "check", "deliver"}, "check→implement ×2") +
-		typeLine(f, "research", "active", []string{"execute", "deliver"})
-	if out != expected {
-		t.Fatalf("stdout\n got %q\nwant %q", out, expected)
+	// One line per loaded declaration in name order; the lines of the four declarations this test shapes are exact.
+	checked := map[string]string{
+		"agent.run": typeLine(f, "agent.run", "active", []string{"execute"}),
+		"dev.repo": typeLine(f, "dev.repo", "active", []string{"write_tests", "implement", "check", "review", "deliver", "integrate"},
+			"implement→write_tests ×1", "check→implement ×2", "review→implement ×2", "integrate→implement ×1",
+			"integrate→implement ×1"),
+		"dev.repo-lite": typeLine(f, "dev.repo-lite", "preview", []string{"implement", "check", "deliver"}, "check→implement ×2"),
+		"research":      typeLine(f, "research", "active", []string{"execute", "deliver"}),
+	}
+	lines := strings.SplitAfter(out, "\n")
+	lines = lines[:len(lines)-1] // SplitAfter leaves the empty tail after the last newline
+	names := f.loadedNames()
+	if len(lines) != len(names) {
+		t.Fatalf("stdout has %d lines for %d loaded work types:\n%s", len(lines), len(names), out)
+	}
+	for i, name := range names {
+		if exact, ok := checked[name]; ok {
+			want(t, lines[i], exact)
+		} else if !strings.HasPrefix(lines[i], name+" v") {
+			t.Errorf("line %d = %q, want the line of %s", i, lines[i], name)
+		}
 	}
 }
 

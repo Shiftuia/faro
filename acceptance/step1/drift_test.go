@@ -92,6 +92,7 @@ func TestHostresCheckoutDrift(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skipf("git not on PATH: %v", err)
 	}
+	hostresPin := readHostresPin(t).Commit
 	if _, err := gitIn(dir, "cat-file", "-e", hostresPin+"^{commit}"); err != nil {
 		t.Skipf("hostres checkout %s lacks the pinned commit %s; fetch it to compare", dir, hostresPin[:12])
 	}

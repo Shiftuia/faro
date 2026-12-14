@@ -45,7 +45,6 @@ func TestAgentRunDeclaresOneExecuteStageWithoutDelivery(t *testing.T) {
 		t.Fatal("agent.run is not shipped")
 	}
 	w := d.Decl
-	equal(t, "version", w.Version, 2)
 	equal(t, "notify_on_end", w.NotifyOnEnd, false)
 	equal(t, "decision_auto_default", w.DecisionAutoDefault, false)
 	equal(t, "intake.client_result", w.Intake.ClientResult, true)

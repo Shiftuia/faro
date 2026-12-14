@@ -199,42 +199,82 @@ func TestAdapterNamesStayInTheirAdapter(t *testing.T) {
 // reach a CLI through the Runner port.
 var cliNames = []string{"claude", "anthropic", "codex"}
 
-// cliNameOwners may name a CLI. Test-only trees are not production. The
-// generated contract holds the Runner registry's typed keys, whose schema
-// TestFaroVocabulary admits as whole registry values alone. The agy adapter
-// names the Claude models because agy meters them in a limit pool of its own.
-var cliNameOwners = []string{
-	faro + "/adapters/claudecli", faro + "/adapters/codexcli", faro + "/adapters/agycli",
-	faro + "/contract", faro + "/cmd/faro",
-	faro + "/acceptance", faro + "/tools",
-}
+// cliNameRoles may name a CLI besides the Runner adapters themselves: the
+// composition root, the generated contract (it holds the Runner registry's
+// typed keys, whose schema TestFaroVocabulary admits as whole registry values
+// alone) and the test-only trees, which are not production.
+var cliNameRoles = []string{faro + "/contract", faro + "/cmd/faro", faro + "/acceptance", faro + "/tools"}
 
 // TestCLINamesStayInTheRunnerAdapter reads every production file of the
-// module outside the Runner adapter and the composition root, whatever its
-// build constraints, comments included.
+// module outside the Runner adapters and the composition root, whatever its
+// build constraints, comments included. A Runner adapter is a package under
+// adapters that asserts it implements the port (var _ worker.Runner = ...),
+// so a new CLI's adapter owns its names without a list kept here; an agy-like
+// adapter may name another vendor's models it meters in a pool of its own.
 func TestCLINamesStayInTheRunnerAdapter(t *testing.T) {
 	packages := listPackages(t, "../..")
-	scanned := map[string]bool{}
+	owners := slices.Concat(runnerAdapters(t, packages), cliNameRoles)
+	if len(owners) == len(cliNameRoles) {
+		t.Fatal("go list found no Runner adapter under " + faro + "/adapters")
+	}
+	scanned := 0
 	for path, pkg := range packages {
-		if pkg.Standard || !under(path, faro) || allowed(path, cliNameOwners) {
+		if pkg.Standard || !under(path, faro) || allowed(path, owners) {
 			continue
 		}
-		if scanNames(t, path, pkg, cliNames) > 0 {
-			scanned[path] = true
+		scanned += scanNames(t, path, pkg, cliNames)
+	}
+	if scanned == 0 {
+		t.Error("go list found no production files outside the Runner adapters")
+	}
+}
+
+// runnerAdapters are the packages under adapters whose production files
+// assert the Runner port with a blank variable of type worker.Runner.
+func runnerAdapters(t *testing.T, packages map[string]listedPackage) []string {
+	t.Helper()
+	var out []string
+	for path, pkg := range packages {
+		if !under(path, faro+"/adapters") {
+			continue
+		}
+		for _, file := range pkg.GoFiles {
+			parsed, err := parser.ParseFile(token.NewFileSet(), filepath.Join(pkg.Dir, file), nil, parser.SkipObjectResolution)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if assertsRunner(parsed) {
+				out = append(out, path)
+				break
+			}
 		}
 	}
-	for _, want := range []string{faro + "/worker", faro + "/adapters/podman", faro + "/roles", faro + "/adapters/systemd"} {
-		if !scanned[want] {
-			t.Errorf("go list found no production files of %s", want)
+	slices.Sort(out)
+	return out
+}
+
+// assertsRunner reports a top-level `var _ worker.Runner = ...` in file.
+func assertsRunner(file *ast.File) bool {
+	for _, decl := range file.Decls {
+		gen, ok := decl.(*ast.GenDecl)
+		if !ok || gen.Tok != token.VAR {
+			continue
+		}
+		for _, spec := range gen.Specs {
+			value, ok := spec.(*ast.ValueSpec)
+			if !ok || len(value.Names) != 1 || value.Names[0].Name != "_" {
+				continue
+			}
+			sel, ok := value.Type.(*ast.SelectorExpr)
+			if !ok || sel.Sel.Name != "Runner" {
+				continue
+			}
+			if pkg, ok := sel.X.(*ast.Ident); ok && pkg.Name == "worker" {
+				return true
+			}
 		}
 	}
-	// Task 882 AC-1: the Codex CLI is a Runner adapter of its own, reached only through the port.
-	if _, ok := packages[faro+"/adapters/codexcli"]; !ok {
-		t.Error(faro + "/adapters/codexcli is missing: the Codex CLI's Runner adapter lives there")
-	}
-	if _, ok := packages[faro+"/internal/claudecli"]; ok {
-		t.Error(faro + "/internal/claudecli still exists: the Claude CLI is the Runner adapter " + faro + "/adapters/claudecli")
-	}
+	return false
 }
 
 // scanNames reports each line of pkg's production files that names one of

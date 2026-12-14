@@ -17,8 +17,60 @@ import (
 	"github.com/Shiftuia/faro/worker"
 )
 
-// runnerAdapters are the CLI Runner adapters that share one process runner.
-var runnerAdapters = []string{"claudecli", "codexcli", "agycli"}
+// runnerAdapters are the CLI Runner adapters, by directory under adapters/: every adapter whose production
+// files assert the port (var _ worker.Runner = ...), so a new CLI's adapter is held to the shared runner without
+// a list kept here.
+func runnerAdapters(t *testing.T) []string {
+	t.Helper()
+	root := filepath.Join("..", "..", "adapters")
+	entries, err := os.ReadDir(root)
+	must(t, err)
+	var out []string
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		files, err := filepath.Glob(filepath.Join(root, entry.Name(), "*.go"))
+		must(t, err)
+		for _, path := range files {
+			if strings.HasSuffix(path, "_test.go") {
+				continue
+			}
+			file, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.SkipObjectResolution)
+			must(t, err)
+			if assertsRunner(file) {
+				out = append(out, entry.Name())
+				break
+			}
+		}
+	}
+	if len(out) == 0 {
+		t.Fatal("no adapter under adapters/ asserts worker.Runner")
+	}
+	return out
+}
+
+// assertsRunner reports a top-level `var _ worker.Runner = ...` in file.
+func assertsRunner(file *ast.File) bool {
+	for _, decl := range file.Decls {
+		gen, ok := decl.(*ast.GenDecl)
+		if !ok || gen.Tok != token.VAR {
+			continue
+		}
+		for _, spec := range gen.Specs {
+			value, ok := spec.(*ast.ValueSpec)
+			if !ok || len(value.Names) != 1 || value.Names[0].Name != "_" {
+				continue
+			}
+			if sel, ok := value.Type.(*ast.SelectorExpr); ok && sel.Sel.Name == "Runner" {
+				if pkg, ok := sel.X.(*ast.Ident); ok && pkg.Name == "worker" {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
 
 // The runners share one runtime environment, the one Claude and Codex turns took before it was
 // shared: what a program needs to run and nothing that carries a credential or chooses an
@@ -62,9 +114,9 @@ func TestRunnersShareOneRuntimeEnvironment(t *testing.T) {
 
 // Every CLI Runner adapter starts and watches its process through the one shared runner,
 // worker.RunCLI, and takes its environment from worker.RuntimeEnv: none frames its own process
-// group, supervision loop or list of inherited variables, so a fix to one reaches all three.
+// group, supervision loop or list of inherited variables, so a fix to one reaches every one.
 func TestRunnerAdaptersRunTheirCLIThroughTheSharedRunner(t *testing.T) {
-	for _, adapter := range runnerAdapters {
+	for _, adapter := range runnerAdapters(t) {
 		t.Run(adapter, func(t *testing.T) {
 			dir := filepath.Join("..", "..", "adapters", adapter)
 			entries, err := os.ReadDir(dir)

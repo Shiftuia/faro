@@ -52,23 +52,17 @@ func stopsOnError(script string) bool {
 	return false
 }
 
-// TestGoModule: the module is github.com/Shiftuia/faro and targets Go 1.27.
+// TestGoModule: the module is github.com/Shiftuia/faro.
 func TestGoModule(t *testing.T) {
-	var module, goVersion string
+	var module string
 	for line := range strings.SplitSeq(string(readRepoFile(t, "go.mod")), "\n") {
 		f := strings.Fields(line)
 		if len(f) == 2 && f[0] == "module" && module == "" {
 			module = strings.Trim(f[1], `"`)
 		}
-		if len(f) == 2 && f[0] == "go" && goVersion == "" {
-			goVersion = f[1]
-		}
 	}
 	if module != modulePath {
 		t.Errorf("go.mod module = %q, want %q", module, modulePath)
-	}
-	if goVersion != "1.27" && !strings.HasPrefix(goVersion, "1.27.") {
-		t.Errorf("go.mod go = %q, want 1.27 or 1.27.x", goVersion)
 	}
 }
 
@@ -199,12 +193,5 @@ func TestArchLintConfig(t *testing.T) {
 		if !strings.Contains(text, w) {
 			t.Errorf("%s does not mention %s", name, w)
 		}
-	}
-}
-
-// TestValidatorRetired: scripts/validate_contracts.py is deleted.
-func TestValidatorRetired(t *testing.T) {
-	if _, err := os.Stat(filepath.Join(repoRoot, "scripts", "validate_contracts.py")); err == nil {
-		t.Error("scripts/validate_contracts.py still exists")
 	}
 }

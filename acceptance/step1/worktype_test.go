@@ -91,6 +91,13 @@ func workTypeErrors(wt map[string]any, d map[string]any, fname string) []string 
 		}
 	}
 	owned := object(wt["x-faro-stage-objects"])
+	var subObjects []string
+	for kind, sub := range owned {
+		if name, ok := sub.(string); ok && kind != "description" {
+			subObjects = append(subObjects, name)
+		}
+	}
+	allCounts, _ := stringList(dig(wt, "$defs", "repo_count", "enum"))
 	repoCounts, _ := stringList(dig(d, "intake", "repos"))
 	for _, sid := range slices.Sorted(maps.Keys(stages)) {
 		s := stages[sid]
@@ -105,14 +112,14 @@ func workTypeErrors(wt map[string]any, d map[string]any, fname string) []string 
 			errs = append(errs, "stage "+sid+": contract "+contract+" names no outcomes")
 		}
 		own, _ := owned[kind].(string)
-		for _, sub := range []string{"agent", "deliver", "check", "integrate"} {
+		for _, sub := range subObjects {
 			if (s[sub] != nil) != (sub == own) {
 				errs = append(errs, "stage "+sid+": kind "+kind+" owns "+own+", not "+sub)
 			}
 		}
 		if agent, ok := s["agent"].(map[string]any); ok {
 			workspace := object(agent["workspace"])
-			for _, count := range []string{"zero", "one", "many"} {
+			for _, count := range allCounts {
 				if (workspace[count] != nil) != slices.Contains(repoCounts, count) {
 					errs = append(errs, "stage "+sid+": workspace slot "+count+" disagrees with intake.repos")
 				}
@@ -160,18 +167,14 @@ func workTypeErrors(wt map[string]any, d map[string]any, fname string) []string 
 	return errs
 }
 
-// checkOutcomes stands for the fixed outcomes of a check stage (work-type.v2 loader rules), which no contract file
-// holds yet.
-const checkOutcomes = "check: passed, failed"
-
 // stageContract is the contract a stage's outcomes come from: an execute stage's agent result schema, a deliver
-// stage's delivery.v2, a check stage's fixed pair, an integrate stage's result.integrate.v3.
+// stage's delivery.v2, a check stage's result.check.v1, an integrate stage's result.integrate.v3.
 func stageContract(s map[string]any) string {
 	switch s["kind"] {
 	case "deliver":
 		return "faro/delivery.v2"
 	case "check":
-		return checkOutcomes
+		return "faro/result.check.v1"
 	case "integrate":
 		return "faro/result.integrate.v3"
 	}
@@ -218,24 +221,20 @@ func producible(stages map[string]map[string]any, edges []any) map[string][]stri
 	return out
 }
 
-// stageOutcomes maps each output contract the stages name to its routing keys: Faro's delivery.v2 and
-// result.integrate.v3 from contracts/, an execute stage's result schema from config/work-types/schemas/<id minus faro/>.json. A contract with no such
-// file maps to nil.
+// stageOutcomes maps each output contract the stages name to its routing keys, the status enum of its schema: an
+// execute stage's result schema from config/work-types/schemas/<id minus faro/>.json, every other kind's from
+// contracts/. A contract with no such file maps to nil.
 func stageOutcomes(stages map[string]map[string]any) map[string][]string {
 	out := map[string][]string{}
 	for _, s := range stages {
 		id := stageContract(s)
-		if id == checkOutcomes {
-			out[id] = []string{"passed", "failed"}
-			continue
-		}
 		name, ok := strings.CutPrefix(id, "faro/")
 		if !ok {
 			continue
 		}
-		path := filepath.Join(workTypesDir, "schemas", name+".json")
-		if id == "faro/delivery.v2" || id == "faro/result.integrate.v3" {
-			path = filepath.Join(contractsDir, name+".json")
+		path := filepath.Join(contractsDir, name+".json")
+		if s["kind"] == "execute" {
+			path = filepath.Join(workTypesDir, "schemas", name+".json")
 		}
 		raw, err := os.ReadFile(path)
 		if err != nil {
@@ -276,8 +275,8 @@ func TestWorkTypeGraphRules(t *testing.T) {
 			aliasOwner[alias] = name
 		}
 	}
-	if len(aliasOwner) == 0 || !strings.HasPrefix(slices.Sorted(maps.Keys(aliasOwner))[0], "research") {
-		t.Errorf("aliases = %v; want the research aliases (docs/SPEC.md §3)", slices.Sorted(maps.Keys(aliasOwner)))
+	if len(aliasOwner) == 0 {
+		t.Error("no declaration names an alias; the scan is broken")
 	}
 }
 

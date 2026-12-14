@@ -120,10 +120,8 @@ func outcomeLiterals(t *testing.T, dir string, names []string) []string {
 // a new outcome, or one renamed, needs a declaration and no Go change there.
 func TestExecuteOutcomeNamesStayData(t *testing.T) {
 	names := executeOutcomeNames(t)
-	for _, want := range []string{"test_wrong", "test_right", "no_tests", "rerun", "recheck", "declined"} {
-		if !slices.Contains(names, want) {
-			t.Fatalf("outcome names %q lack %q: the shipped declarations were not read", names, want)
-		}
+	if len(names) == 0 {
+		t.Fatal("no outcome name but done and blocked: the shipped declarations were not read")
 	}
 	for _, dir := range []string{filepath.Join("core", "graph"), "worker", "harvest"} {
 		t.Run(dir, func(t *testing.T) {

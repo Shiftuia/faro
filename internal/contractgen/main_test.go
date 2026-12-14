@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -47,8 +48,13 @@ func TestCollectPayloadSpecsAndMismatchFailure(t *testing.T) {
 	if err != nil {
 		t.Fatalf("collectPayloadSpecs: %v", err)
 	}
-	if len(specs) != 29 {
-		t.Fatalf("got %d payload specs, want 29 (25 event + 4 command)", len(specs))
+	kinds := 0
+	for _, file := range []string{"command.v1.json", "event.v1.json"} {
+		enum, _ := schemas[file]["$defs"].(map[string]any)["kind"].(map[string]any)["enum"].([]any)
+		kinds += len(enum)
+	}
+	if kinds == 0 || len(specs) != kinds {
+		t.Fatalf("got %d payload specs, want one per command and event kind (%d)", len(specs), kinds)
 	}
 
 	// Missing payload def for a kind must fail.
@@ -163,20 +169,27 @@ func TestCollectAndGenerateGateKindsTable(t *testing.T) {
 	if err != nil {
 		t.Fatalf("collectGateKindSpecs: %v", err)
 	}
-	if len(specs) != 2 {
-		t.Fatalf("got %d gate kind specs, want 2 (decision, failure)", len(specs))
+	var gate struct {
+		Kinds map[string]struct {
+			Options json.RawMessage `json:"options"`
+		} `json:"x-faro-gate-kinds"`
 	}
-	// Failure options follow contract order (cancel, retry, extend_budget, rebase_retry, one_more_traversal).
-	var failIDs []string
+	if err := json.Unmarshal(gateRaw, &gate); err != nil {
+		t.Fatalf("decode gate.v1.json: %v", err)
+	}
+	if len(gate.Kinds) == 0 || len(specs) != len(gate.Kinds) {
+		t.Fatalf("got %d gate kind specs, want one per x-faro-gate-kinds entry (%d)", len(specs), len(gate.Kinds))
+	}
+	// Fixed options follow contract order: the order gate.v1.json lists them in.
 	for _, sp := range specs {
-		if sp.Kind == "failure" {
-			for _, fo := range sp.FixedOptions {
-				failIDs = append(failIDs, fo.ID)
-			}
+		want := objectKeys(t, gate.Kinds[sp.Kind].Options)
+		var ids []string
+		for _, fo := range sp.FixedOptions {
+			ids = append(ids, fo.ID)
 		}
-	}
-	if strings.Join(failIDs, ",") != "cancel,retry,extend_budget,rebase_retry,one_more_traversal" {
-		t.Fatalf("failure fixed options order = %v, want [cancel retry extend_budget rebase_retry one_more_traversal]", failIDs)
+		if strings.Join(ids, ",") != strings.Join(want, ",") {
+			t.Fatalf("%s fixed options order = %v, want the contract's %v", sp.Kind, ids, want)
+		}
 	}
 
 	dst := filepath.Join(t.TempDir(), "gate_kinds_gen.go")
@@ -280,4 +293,26 @@ func TestLoadFaroSchemasRejectsDuplicateMembers(t *testing.T) {
 			}
 		})
 	}
+}
+
+// objectKeys are the member names of the JSON object raw in document order, which a Go map loses.
+func objectKeys(t *testing.T, raw json.RawMessage) []string {
+	t.Helper()
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
+		t.Fatalf("not a JSON object: %s", raw)
+	}
+	var keys []string
+	for dec.More() {
+		tok, err := dec.Token()
+		if err != nil {
+			t.Fatal(err)
+		}
+		keys = append(keys, tok.(string))
+		var skip json.RawMessage
+		if err := dec.Decode(&skip); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return keys
 }

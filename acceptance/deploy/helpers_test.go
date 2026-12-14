@@ -3,11 +3,13 @@ package deploy_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -95,30 +97,12 @@ func newFixture(t *testing.T) *fixture {
 	return f
 }
 
-// shippedRoles are the bridges of the roles the shipped work types name, as their role.yaml files hold them.
-func shippedRoles() map[string]contract.RoleBridge {
-	opus := &contract.Candidate{CLI: "subscription", Model: "opus", Effort: "high"}
-	roles := map[string]contract.RoleBridge{
-		"research":    skillstest.RO("research"),
-		"dev":         skillstest.RW("dev.repo-lite", "dev.repo"),
-		"test-author": skillstest.RW("dev.repo"),
-		"reviewer":    skillstest.RO("dev.repo"),
-		"architect":   skillstest.RO("dev.repo"),
-		"agent-run":   skillstest.RO("agent.run"),
-	}
-	for id, b := range roles {
-		b.DefaultModel = opus
-		roles[id] = b
-	}
-	return roles
-}
-
 // skills commits every role a shipped work type names to a fresh agent-skills repo and returns the pin.
 func (f *fixture) skills(t *testing.T) string {
 	t.Helper()
 	repo := filepath.Join(f.root, "skills")
 	git(t, repo, "init", "-q", "--object-format=sha1")
-	for role, bridge := range shippedRoles() {
+	for role, bridge := range shippedRoles(t) {
 		dir := filepath.Join(repo, "roles", role)
 		must(t, os.MkdirAll(dir, 0o700))
 		put(t, filepath.Join(dir, "role.yaml"), skillstest.Manifest(role, bridge))
@@ -127,6 +111,51 @@ func (f *fixture) skills(t *testing.T) string {
 	git(t, repo, "add", ".")
 	git(t, repo, "commit", "-qm", "roles")
 	return git(t, repo, "rev-parse", "HEAD")
+}
+
+// shippedRoles are the role bridges the shipped declarations' agent stages imply: a role serves every work
+// type naming it, its ceiling holds ro and every permission its stages ask for.
+func shippedRoles(t *testing.T) map[string]contract.RoleBridge {
+	t.Helper()
+	opus := &contract.Candidate{CLI: "subscription", Model: "opus", Effort: "high"}
+	roles := map[string]contract.RoleBridge{}
+	for file, raw := range shipped.AllWorkTypes(t) {
+		if strings.Contains(file, "/") {
+			continue // a result schema
+		}
+		var d struct {
+			Stages []struct {
+				Agent *struct {
+					Role        string                `json:"role"`
+					Permissions []contract.Permission `json:"permissions"`
+				} `json:"agent"`
+			} `json:"stages"`
+		}
+		must(t, json.Unmarshal(raw, &d))
+		for _, s := range d.Stages {
+			if s.Agent == nil {
+				continue
+			}
+			b, ok := roles[s.Agent.Role]
+			if !ok {
+				b = skillstest.RO()
+				b.DefaultModel = opus
+			}
+			if !slices.Contains(b.WorkTypes, contract.Key(strings.TrimSuffix(file, ".json"))) {
+				b.WorkTypes = append(b.WorkTypes, contract.Key(strings.TrimSuffix(file, ".json")))
+			}
+			for _, p := range s.Agent.Permissions {
+				if !slices.Contains(b.PermissionCeiling, p) {
+					b.PermissionCeiling = append(b.PermissionCeiling, p)
+				}
+			}
+			roles[s.Agent.Role] = b
+		}
+	}
+	if len(roles) == 0 {
+		t.Fatal("no shipped declaration names a role")
+	}
+	return roles
 }
 
 // decode reads a testdata config for this host.

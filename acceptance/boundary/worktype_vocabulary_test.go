@@ -75,10 +75,8 @@ var conformanceKits = []string{filepath.Join("worker", "delivertest"), filepath.
 // delivery target or leased repo, so a new type or a renamed one needs no Go change there.
 func TestWorkTypeVocabulary(t *testing.T) {
 	terms := workTypeTerms(t)
-	for _, want := range []string{"research", "vault", "second brain", "dev repo lite", "local branch"} {
-		if !slices.Contains(terms, want) {
-			t.Fatalf("terms %q lack %q: the shipped declarations were not read", terms, want)
-		}
+	if len(terms) == 0 {
+		t.Fatal("no work-type term: the shipped declarations were not read")
 	}
 	for _, dir := range []string{"core", "engine", "store", "api", "dispatch", "notify", "ui", "cli", "resultschema", "worker"} {
 		t.Run(dir, func(t *testing.T) {

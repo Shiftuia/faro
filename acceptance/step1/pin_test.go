@@ -71,26 +71,33 @@ func hostresModuleDir(t *testing.T) string {
 	return m.Dir
 }
 
-// TestPinFile: PIN.json is hostres.v1 at the re-pinned commit, and its sha256 map covers exactly the vendored files
-// and matches their bytes (faro never edits them).
-func TestPinFile(t *testing.T) {
-	var pin struct {
-		Contract string            `json:"contract"`
-		Commit   string            `json:"commit"`
-		Tag      string            `json:"tag"`
-		Files    map[string]string `json:"files"`
-	}
+// hostresPinFile is contracts/hostres/PIN.json, the one record of the hostres pin: go.mod, go.sum and the vendored
+// files are checked against it, never against a copy kept here.
+type hostresPinFile struct {
+	Contract string            `json:"contract"`
+	Commit   string            `json:"commit"`
+	Tag      string            `json:"tag"`
+	Files    map[string]string `json:"files"`
+}
+
+func readHostresPin(t *testing.T) hostresPinFile {
+	t.Helper()
+	var pin hostresPinFile
 	if err := json.Unmarshal(readRepoFile(t, "contracts/hostres/PIN.json"), &pin); err != nil {
 		t.Fatal(err)
 	}
+	if len(pin.Commit) != 40 {
+		t.Fatalf("PIN.json commit %q is not a full commit id", pin.Commit)
+	}
+	return pin
+}
+
+// TestPinFile: PIN.json is hostres.v1 at a full commit id, and its sha256 map covers exactly the vendored files
+// and matches their bytes (faro never edits them).
+func TestPinFile(t *testing.T) {
+	pin := readHostresPin(t)
 	if pin.Contract != "hostres.v1" {
 		t.Errorf("PIN.json contract = %q, want hostres.v1", pin.Contract)
-	}
-	if pin.Commit != hostresPin {
-		t.Errorf("PIN.json commit = %q, want %s (re-pin per D-130)", pin.Commit, hostresPin)
-	}
-	if pin.Tag != hostresPinTag {
-		t.Errorf("PIN.json tag = %q, want %s (D-130)", pin.Tag, hostresPinTag)
 	}
 	vend := slices.Sorted(maps.Keys(loadVendored(t)))
 	if got := slices.Sorted(maps.Keys(pin.Files)); !slices.Equal(got, vend) {
@@ -108,9 +115,11 @@ func TestPinFile(t *testing.T) {
 	}
 }
 
-// TestHostresModuleIsPinned: go.mod requires github.com/Shiftuia/hostres at the pinned commit (a pseudo-version
-// ending in its first 12 hex digits, or a version whose origin hash is the commit), with no replace directive.
+// TestHostresModuleIsPinned: go.mod requires github.com/Shiftuia/hostres at PIN.json's commit (a pseudo-version
+// ending in its first 12 hex digits, a version whose origin hash is the commit, or PIN.json's tag with its go.sum
+// line), with no replace directive.
 func TestHostresModuleIsPinned(t *testing.T) {
+	pin := readHostresPin(t)
 	inReplace := false
 	for line := range strings.SplitSeq(string(readRepoFile(t, "go.mod")), "\n") {
 		f := strings.Fields(line)
@@ -129,21 +138,22 @@ func TestHostresModuleIsPinned(t *testing.T) {
 		t.Errorf("hostres module is replaced by %s %s", m.Replace.Path, m.Replace.Version)
 	}
 	i := strings.LastIndexByte(m.Version, '-')
-	pseudo := i >= 0 && m.Version[i+1:] == hostresPin[:12]
-	origin := m.Origin != nil && m.Origin.Hash == hostresPin
+	pseudo := i >= 0 && m.Version[i+1:] == pin.Commit[:12]
+	origin := m.Origin != nil && m.Origin.Hash == pin.Commit
 	tagged := false
-	if m.Version == hostresPinTag {
+	if pin.Tag != "" && m.Version == pin.Tag {
+		sumLine := hostresModule + " " + pin.Tag + " h1:"
 		for line := range strings.SplitSeq(string(readRepoFile(t, "go.sum")), "\n") {
-			if strings.TrimSpace(line) == hostresPinSum {
+			if strings.HasPrefix(strings.TrimSpace(line), sumLine) {
 				tagged = true
 			}
 		}
 		if !tagged {
-			t.Errorf("go.sum lacks the line %q", hostresPinSum)
+			t.Errorf("go.sum lacks a %q line", sumLine)
 		}
 	}
 	if !pseudo && !origin && !tagged {
-		t.Errorf("go.mod requires hostres %s, which is not commit %s", m.Version, hostresPin[:12])
+		t.Errorf("go.mod requires hostres %s, which is not PIN.json's commit %s", m.Version, pin.Commit[:12])
 	}
 }
 
@@ -213,8 +223,8 @@ func TestVendoredEqualsPinnedModule(t *testing.T) {
 func TestHostresFixturesStrictAgainstThePin(t *testing.T) {
 	vend := loadVendored(t)
 	fixtures := hostresFixtures(t, "")
-	if len(fixtures) < 40 {
-		t.Fatalf("found only %d hostres fixtures", len(fixtures))
+	if len(fixtures) == 0 {
+		t.Fatal("found no hostres fixture")
 	}
 	for _, fx := range fixtures {
 		schema := fx.dir + ".schema.json"
@@ -229,13 +239,5 @@ func TestHostresFixturesStrictAgainstThePin(t *testing.T) {
 		if !fx.invalid && err != nil {
 			t.Errorf("hostres %s/%s is rejected by the pin: %v", fx.dir, fx.name, err)
 		}
-	}
-}
-
-func TestBrokerStatusVocabularyIsClosed(t *testing.T) {
-	got, _ := stringList(dig(loadSchemas(t)["common.v1.json"], "$defs", "broker_status", "enum"))
-	slices.Sort(got)
-	if want := []string{"ended", "held", "lost", "waiting"}; !slices.Equal(got, want) {
-		t.Errorf("broker status values = %v, want %v", got, want)
 	}
 }

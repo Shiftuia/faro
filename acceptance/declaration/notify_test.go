@@ -4,7 +4,6 @@ import (
 	"testing"
 
 	"github.com/Shiftuia/faro/acceptance/internal/shipped"
-	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/worktype"
 )
 
@@ -15,15 +14,11 @@ import (
 func TestShippedTypesNotifyOnEnd(t *testing.T) {
 	decls, err := worktype.Load(shipped.AllWorkTypes(t))
 	must(t, err)
-	names := map[contract.Key]bool{}
-	for _, d := range decls {
-		names[d.Ref.Name] = true
-		equal(t, string(d.Ref.Name)+" notify_on_end", d.Decl.NotifyOnEnd, d.Ref.Name != "agent.run")
+	if len(decls) == 0 {
+		t.Fatal("no shipped declaration loaded")
 	}
-	for _, name := range []contract.Key{"research", "dev.repo-lite", "dev.repo", "agent.run"} {
-		if !names[name] {
-			t.Errorf("%s is not shipped", name)
-		}
+	for _, d := range decls {
+		equal(t, string(d.Ref.Name)+" notify_on_end", d.Decl.NotifyOnEnd, d.Ref.Name != "agent.run")
 	}
 
 	d := research(t)

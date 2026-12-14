@@ -136,7 +136,15 @@ func TestUIWorkTypesShowsOnePipelinePerLoadedTypeActiveFirst(t *testing.T) {
 	for _, b := range pipelines(t, body) {
 		names = append(names, pipelineName(t, b))
 	}
-	want(t, encoded(t, names), encoded(t, []string{"agent.run", "copy-01", "dev.repo", "research", "dev.repo-lite"}))
+	var active, previews []string
+	for _, name := range f.loadedNames() {
+		if f.types[contract.Key(name)].Decl.Status == contract.WorkTypeStatusPreview {
+			previews = append(previews, name)
+		} else {
+			active = append(active, name)
+		}
+	}
+	want(t, encoded(t, names), encoded(t, append(active, previews...)))
 
 	for _, c := range []struct {
 		name        string
@@ -440,7 +448,7 @@ func TestUIWorkTypesIsADesktopStripWithoutNewScript(t *testing.T) {
 
 // TestUIWorkTypesReadsAreConstant pins the page's reads: the work-type read
 // plus the queue and quota reads that own the accounts' state, the same
-// three over 4 and over 16 types, whatever the number of stages and routes.
+// three over every loaded type and over 12 more, whatever the number of stages and routes.
 func TestUIWorkTypesReadsAreConstant(t *testing.T) {
 	for _, copies := range []int{0, 12} {
 		f := workTypesFixture(t, copies, nil)
@@ -449,7 +457,7 @@ func TestUIWorkTypesReadsAreConstant(t *testing.T) {
 		reads := log.take()
 		slices.Sort(reads)
 		want(t, encoded(t, reads), encoded(t, []string{"/v1/queue", "/v1/quota", "/v1/work-types"}))
-		want(t, len(pipelines(t, body)), 4+copies)
+		want(t, len(pipelines(t, body)), len(f.loadedNames()))
 	}
 }
 

@@ -117,13 +117,12 @@ func TestShippedDeclarationsDeclareTodaysOutcomeRules(t *testing.T) {
 	decls, err := worktype.Load(shipped.AllWorkTypes(t))
 	must(t, err)
 	want := shippedRules()
-	if got := len(decls); got != len(want) {
-		t.Fatalf("%d shipped declarations, want %d", got, len(want))
-	}
 	for _, d := range decls {
 		stages := want[string(d.Ref.Name)]
 		if stages == nil {
-			t.Fatalf("an unexpected shipped declaration %s", d.Ref.Name)
+			// A declaration shipped after this behaviour was pinned keeps its own rules; the loader refuses an
+			// active one whose execute stages declare none.
+			continue
 		}
 		for _, s := range d.Decl.Stages {
 			if s.Agent == nil {

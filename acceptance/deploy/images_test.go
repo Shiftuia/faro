@@ -59,10 +59,8 @@ func TestImageManifestCoversEveryShippedImageKey(t *testing.T) {
 		}
 	}
 	keys = slices.DeleteFunc(keys, func(k string) bool { return k == string(graph.ReservedToolchainImageKey) })
-	for _, key := range []string{"agent", "go"} {
-		if !slices.Contains(keys, key) {
-			t.Fatalf("shipped declarations and faro's repo contract resolve %q, not image %s", keys, key)
-		}
+	if len(keys) == 0 {
+		t.Fatal("shipped declarations and faro's repo contract resolve no image key")
 	}
 	names := map[string]string{}
 	for _, key := range keys {

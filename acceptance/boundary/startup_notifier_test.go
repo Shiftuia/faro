@@ -14,8 +14,46 @@ import (
 )
 
 // notifierAdapters are the packages of the Notifier adapters serve builds:
-// the chat sink's and the webhook sink's.
-var notifierAdapters = []string{"github.com/Shiftuia/faro/adapters/discord", "github.com/Shiftuia/faro/adapters/webhook"}
+// every package under adapters whose production files import the Notifier
+// port's package notify, so a new sink is held to the rule without a list
+// kept here.
+func notifierAdapters(t *testing.T) []string {
+	t.Helper()
+	const module = "github.com/Shiftuia/faro"
+	root := filepath.Join(repoRoot, "adapters")
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		files, err := filepath.Glob(filepath.Join(root, e.Name(), "*.go"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if slices.ContainsFunc(files, func(file string) bool {
+			if strings.HasSuffix(file, "_test.go") {
+				return false
+			}
+			parsed, err := parser.ParseFile(token.NewFileSet(), file, nil, parser.ImportsOnly)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return slices.ContainsFunc(parsed.Imports, func(imp *ast.ImportSpec) bool {
+				return imp.Path.Value == strconv.Quote(module+"/notify")
+			})
+		}) {
+			out = append(out, module+"/adapters/"+e.Name())
+		}
+	}
+	if len(out) == 0 {
+		t.Fatal("no adapter under adapters/ imports the Notifier port")
+	}
+	return out
+}
 
 // callSite is one call in cmd/faro's production source: the function it sits
 // in and its position.
@@ -35,6 +73,7 @@ func productionCalls(t *testing.T) map[string][]callSite {
 		t.Fatal(err)
 	}
 	fset := token.NewFileSet()
+	notifiers := notifierAdapters(t)
 	calls := map[string][]callSite{}
 	for _, e := range entries {
 		name := e.Name()
@@ -49,7 +88,7 @@ func productionCalls(t *testing.T) map[string][]callSite {
 		adapters := map[string]string{}
 		for _, imp := range file.Imports {
 			p, _ := strconv.Unquote(imp.Path.Value)
-			if !slices.Contains(notifierAdapters, p) {
+			if !slices.Contains(notifiers, p) {
 				continue
 			}
 			local := path.Base(p)
@@ -106,7 +145,7 @@ func TestServeBuildsItsNotifierOnceBeforeRegistering(t *testing.T) {
 	if len(registered) != 1 {
 		t.Fatalf("cmd/faro registers the vocabulary at %v; want exactly one", registered)
 	}
-	for _, adapter := range notifierAdapters {
+	for _, adapter := range notifierAdapters(t) {
 		constructor := path.Base(adapter) + ".New"
 		t.Run(path.Base(adapter), func(t *testing.T) {
 			if constructed := calls[constructor]; len(constructed) != 1 {

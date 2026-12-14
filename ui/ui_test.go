@@ -59,7 +59,7 @@ func TestUIServesStylesheet(t *testing.T) {
 	}
 	guarded(t, "GET faro.css", w)
 	css := w.Body.String()
-	for _, state := range []string{"gate", "gatefail", "run", "retry", "done", "fail", "skip", "pending"} {
+	for _, state := range circleStates {
 		if !strings.Contains(css, ".node-"+state) {
 			t.Errorf("the stylesheet does not style .node-%s", state)
 		}

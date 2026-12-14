@@ -25,7 +25,7 @@ result over `/v1`. Run `go test -short ./acceptance/agentrun`.
 | AC-1 | `openspec/specs/work-types-and-roles/spec.md` (The agent.run work type, with its API and failure semantics in `api-and-observability` and `task-lifecycle`); declaration: `TestAgentRunDeclaresOneExecuteStageWithoutDelivery`, `TestEndsOnFailureNeedsAFailedEndAndNoWait`, `TestShippedTypesNotifyOnEnd` (agent.run alone is quiet) |
 | AC-2 | `TestAgentRunIntakeStoresInputFilesOnDisk`, `TestAgentRunIntakeStreamsInputs`, `TestAgentRunJobCarriesTheClientSchemaAndInputs`, `TestAgentRunSucceedsWithTheValidatedOutput`, `TestTheResultReadDerivesStatusFromStateAndOutcome`, `TestAgentRunDeclinedIsFinal`; step10: `TestAgentRunInputsAreFilesTheTurnReads`; daemon: `TestGCRemovesAClosedTasksInputFiles` |
 | AC-3 | `TestAgentRunIntakeRefusesAMissingOrUnfitResultSchema`, `TestOtherWorkTypesRefuseInputsAndResultSchema`, `TestAgentRunIntakeBoundsInputs`, `TestAgentRunIntakeRefusesPartsThatDisagreeWithTheManifest`, `TestOutputBreakingTheClientSchemaEndsTheTaskFailed`, `TestAgentRunAuthFailureStillOpensTheFailureGate`, `TestAgentRunLimitWithNoRouteLeftIsAWait`, `TestAgentRunWithoutCapacityIsAWait`, `TestAgentRunResubmitWithTheSameKeyIsIdempotent`, `TestCancelEndsAQueuedOrRunningAgentRun`, `TestAClientsFailureStreakRaisesOneAlert`; step10: `TestAgentRunOutputIsCheckedAgainstTheClientSchema` |
-| AC-4 | step1: `TestOpenAPIRefsResolve` (20 operations), `TestOpenAPIDocumentsTheClientFlow` |
+| AC-4 | step1: `TestOpenAPIRefsResolve`, `TestOpenAPIDocumentsTheClientFlow` |
 
 Bounds: at most 100 files, each at most 20 MiB, 25 MiB together; the schema at most 64 KiB in RFC 8785 form.
 `TestAgentRunIntakeStreamsInputs` sends 24 MiB from readers never held whole and requires intake to allocate less

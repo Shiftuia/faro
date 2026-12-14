@@ -59,8 +59,8 @@ func BuildVocabulary(t testing.TB) Vocabulary {
 			}
 		}
 	}
-	if len(v.Values) != 7 || len(known) == 0 {
-		t.Fatalf("contracts name %d reference tables and %d result schemas; want 7 and some", len(v.Values), len(known))
+	if len(v.Values) == 0 || len(known) == 0 {
+		t.Fatalf("contracts name %d reference tables and %d result schemas; want some of each", len(v.Values), len(known))
 	}
 	for _, id := range known {
 		v.Schemas = append(v.Schemas, resultSchema(t, id, "contracts/", "build"))

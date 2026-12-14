@@ -3,6 +3,7 @@ package epoch2_test
 import (
 	"database/sql"
 	"encoding/json"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -114,19 +115,15 @@ func TestFirstStartRegistersTheVocabulary(t *testing.T) {
 		clis = append(clis, string(a.CLI))
 	}
 	clis = slices.Compact(slices.Sorted(slices.Values(clis)))
-	want := map[string][]string{
-		"ref_event_kinds": build.Values["ref_event_kinds"], "ref_alert_kinds": build.Values["ref_alert_kinds"],
-		"ref_stage_kinds": build.Values["ref_stage_kinds"], "ref_failure_classes": build.Values["ref_failure_classes"],
-		"ref_efforts": build.Values["ref_efforts"], "ref_clis": clis,
-		"ref_outcome_codes": {"cancelled", "delivered"},
-	}
-	domain := map[string]string{
-		"ref_event_kinds": "event_kinds", "ref_alert_kinds": "alert_kinds", "ref_stage_kinds": "stage_kinds",
-		"ref_failure_classes": "failure_classes", "ref_efforts": "efforts", "ref_clis": "clis", "ref_outcome_codes": "outcome_codes",
-	}
+	// Every reference table the contracts name holds the build's values, but the configured accounts' CLIs and
+	// the loaded declarations' outcomes (research's), and config.applied lists them under the table's domain.
+	want := maps.Clone(build.Values)
+	want["ref_clis"] = clis
+	want["ref_outcome_codes"] = []string{"cancelled", "delivered"}
 	for table, values := range want {
+		domain := strings.TrimPrefix(table, "ref_")
 		sameSet(t, table, column[string](t, r.db, "SELECT value FROM "+table), values)
-		sameSet(t, table+" in config.applied", listed(t, payload[domain[table]]), values)
+		sameSet(t, table+" in config.applied", listed(t, payload[domain]), values)
 		equal(t, scalar[int](t, r.db, "SELECT count(*) FROM "+table+" WHERE added_seq <> ?", seq), 0)
 	}
 	if slices.Contains(column[string](t, r.db, "SELECT value FROM ref_alert_kinds"), "broker_history_reset") {

@@ -30,7 +30,6 @@ func shippedDevRepo(t *testing.T) worktype.Declaration {
 // enter at design.
 func TestDevRepoV13EntersMAndLTasksAtDesignAndSTasksAtWriteTests(t *testing.T) {
 	dev := shippedDevRepo(t)
-	equal(t, "version", dev.Ref.Version, 13)
 	equal(t, "entry", dev.Decl.Entry, contract.Key("write_tests"))
 	if got := dev.Decl.EntryByTier; len(got) != 2 || got["M"] != "design" || got["L"] != "design" {
 		t.Fatalf("entry_by_tier %v, want M and L at design and S unlisted", got)

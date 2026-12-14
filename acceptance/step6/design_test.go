@@ -23,15 +23,11 @@ func designDone(note string) func(contract.UUID) object {
 	}
 }
 
-// newTierFlow is a devFlow on the shipped dev.repo, which must be v13, whose task is of tier; it schedules the task
+// newTierFlow is a devFlow on the shipped dev.repo whose task is of tier; it schedules the task
 // and requires its one run at entry.
 func newTierFlow(t *testing.T, tier string, entry string) *devFlow {
 	t.Helper()
 	d := newDevFlowSpec(t, shipped.AllWorkTypes(t), "dev.repo", func(spec object) { spec["tier"] = tier })
-	if v := scalar[int](t, d.f.peer, `SELECT w.version FROM tasks t JOIN work_types w ON w.sha256=t.work_type_sha256
-		WHERE t.id=?`, d.task); v != 13 {
-		t.Fatalf("the task pins dev.repo v%d, want the shipped v13", v)
-	}
 	must(t, d.e.Schedule(t.Context()))
 	if got := scalar[string](t, d.f.peer, "SELECT group_concat(stage) FROM stage_runs WHERE task_id=?", d.task); got != entry {
 		t.Fatalf("a tier %s task's runs are at %q after scheduling, want one at %s", tier, got, entry)

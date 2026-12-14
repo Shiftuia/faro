@@ -105,10 +105,11 @@ func frozenSchemaViolations(t testing.TB, released map[contract.OutputContract]c
 func TestShippedResultSchemasKeepTheirReleasedBytes(t *testing.T) {
 	schemas := shippedResultSchemas(t)
 	// Both sources are covered: faro's own schemas and the declarations'.
-	for _, id := range []contract.OutputContract{"faro/result.integrate.v3", "faro/result.protected-edit.v1", "faro/result.tests.v3"} {
-		if _, ok := schemas[id]; !ok {
-			t.Fatalf("shipped result schemas miss %s", id)
-		}
+	if len(contract.KnownResultSchemas) == 0 {
+		t.Fatal("faro ships no result schema of its own")
+	}
+	if len(schemas) == len(contract.KnownResultSchemas) {
+		t.Fatal("no shipped declaration names a result schema")
 	}
 	for _, v := range frozenSchemaViolations(t, releasedSchemas(t), schemas) {
 		t.Error(v)
@@ -132,12 +133,13 @@ func TestTheRecordedDigestIsTheRegisteredOne(t *testing.T) {
 	}
 }
 
-// The live defect of 2026-12-07: a description edited in place in faro/result.integrate.v1, here in its successor
-// faro/result.integrate.v3. The check refuses it, and a schema no release recorded, naming each.
+// The live defect of 2026-12-07: a description edited in place in faro/result.integrate.v1, here in one shipped
+// schema. The check refuses it, and a schema no release recorded, naming each.
 func TestTheFrozenSchemaCheckRefusesAnEditedDescriptionAndAnUnrecordedSchema(t *testing.T) {
 	released := releasedSchemas(t)
 	schemas := shippedResultSchemas(t)
-	const id = contract.OutputContract("faro/result.integrate.v3")
+	ids := slices.Sorted(maps.Keys(schemas))
+	id, other := ids[0], ids[1]
 	edited, n := strings.CutPrefix(string(schemas[id]), "{")
 	if !n || !strings.Contains(edited, `"description": "`) {
 		t.Fatalf("%s has no description to edit", id)
@@ -145,10 +147,11 @@ func TestTheFrozenSchemaCheckRefusesAnEditedDescriptionAndAnUnrecordedSchema(t *
 	edited = "{" + strings.Replace(edited, `"description": "`, `"description": "Edited in place. `, 1)
 	schemas[id] = []byte(edited)
 	const added = contract.OutputContract("faro/result.added.v1")
-	schemas[added] = schemas["faro/result.check.v1"]
+	schemas[added] = schemas[other]
 
 	got := frozenSchemaViolations(t, released, schemas)
-	if len(got) != 2 || !strings.HasPrefix(got[0], string(added)+" ") || !strings.HasPrefix(got[1], string(id)+" ") {
+	if len(got) != 2 || !slices.ContainsFunc(got, func(v string) bool { return strings.HasPrefix(v, string(added)+" ") }) ||
+		!slices.ContainsFunc(got, func(v string) bool { return strings.HasPrefix(v, string(id)+" ") }) {
 		t.Fatalf("violations = %q, want one naming %s and one naming %s", got, added, id)
 	}
 }
