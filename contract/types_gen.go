@@ -1673,7 +1673,11 @@ type EnvVar struct {
 // table where the work type needs one, an unknown toolchain, an invalid contract)
 // with 422 repo_contract_unusable, the message naming the repo and what is
 // missing. GET /v1/tasks/{id}/result refuses a task whose work type takes no
-// client result (intake.client_result) with 409 no_client_result.
+// client result (intake.client_result) with 409 no_client_result. Resume refuses a
+// task that has not ended, or ended landed, with 409 invalid_transition; one that
+// recorded no rw-main output with 409 no_output; a from_stage its work type lacks,
+// or whose run checks out no rw-main output, with 422 schema_invalid at
+// /from_stage, checked in that order; each stores nothing.
 type Error struct {
 	// Code corresponds to the JSON schema field "code".
 	Code ErrorCode `json:"code"`
@@ -1696,6 +1700,7 @@ const ErrorCodeIdempotencyConflict ErrorCode = "idempotency_conflict"
 const ErrorCodeInternal ErrorCode = "internal"
 const ErrorCodeInvalidTransition ErrorCode = "invalid_transition"
 const ErrorCodeNoClientResult ErrorCode = "no_client_result"
+const ErrorCodeNoOutput ErrorCode = "no_output"
 const ErrorCodeNotAllowedActor ErrorCode = "not_allowed_actor"
 const ErrorCodeNotFound ErrorCode = "not_found"
 const ErrorCodeOptionNotAllowed ErrorCode = "option_not_allowed"
@@ -2295,6 +2300,11 @@ type EventPayloadTaskStateChanged struct {
 // Creates a queued task, or a backlog one when spec.release is false. Its seq
 // becomes tasks.seq and enqueue_seq; its ts becomes created_at (the note date).
 type EventPayloadTaskSubmitted struct {
+	// Present exactly on a task POST /v1/tasks/{id}/resume created: spec is the ended
+	// task's own with rerun_of_task_id naming it and the resume note before its
+	// brief; submit_sha256 hashes the resume request and the ended task's id.
+	Resume *TaskResume `json:"resume,omitzero"`
+
 	// Spec corresponds to the JSON schema field "spec".
 	Spec TaskSpec `json:"spec"`
 
@@ -4207,6 +4217,32 @@ const RepoKindPrimary RepoKind = "primary"
 // A top-level property of the stage's result schema other than status.
 type ResultMember string
 
+// POST /v1/tasks/{id}/resume (needs submit) on a task that ended without landing
+// (done with any outcome but landed, or cancelled): creates a task with its spec
+// (title, brief, acceptance, tier, priority, repos), rerun_of_task_id naming it
+// and a resume record naming its newest recorded rw-main output, checked against
+// the current config as intake checks a spec. The new task's first run checking
+// out an output starts from that output's change rebased onto the main branch's
+// pin (no branch is pushed anywhere), entering at from_stage. Answered as intake
+// is: 201 intake_response; the same key and body again, 200 with the first task;
+// the same key with another body, 409 idempotency_conflict.
+type ResumeRequest struct {
+	// The stage the new task enters at: one of its work type's stages whose run
+	// checks out the task's rw-main output (an agent stage with an rw-main workspace,
+	// or a check stage). Absent: the work type's entry stage (dev.repo: write_tests).
+	FromStage *Key `json:"from_stage,omitzero"`
+
+	// IdempotencyKey corresponds to the JSON schema field "idempotency_key".
+	IdempotencyKey IdempotencyKey `json:"idempotency_key"`
+
+	// Why it resumes. The new brief starts with the line 'Resumed from #<seq> (ended
+	// <outcome code>): <note>', then the ended task's brief.
+	Note *string `json:"note,omitzero"`
+
+	// Schema corresponds to the JSON schema field "schema".
+	Schema string `json:"schema"`
+}
+
 // `[roles.<id>]`: facts agent-skills role.yaml lacks. A role without an entry
 // cannot be used.
 type RoleBridge struct {
@@ -4864,6 +4900,10 @@ type TaskRecord struct {
 	// The earlier task this one runs again.
 	RerunOfTaskID *UUID `json:"rerun_of_task_id"`
 
+	// Set exactly on a task a resume created: the rerun_of_task_id task's output it
+	// continues from and the stage it entered at.
+	Resume *TaskResume `json:"resume"`
+
 	// Seq corresponds to the JSON schema field "seq".
 	Seq Seq `json:"seq"`
 
@@ -4984,6 +5024,29 @@ const TaskResultStatusFailed TaskResultStatus = "failed"
 const TaskResultStatusQueued TaskResultStatus = "queued"
 const TaskResultStatusRunning TaskResultStatus = "running"
 const TaskResultStatusSucceeded TaskResultStatus = "succeeded"
+
+// A task created by POST /v1/tasks/{id}/resume: it continues from the ended task's
+// last recorded output instead of the main branch. Until a run of its own records
+// an output, every run that checks out an rw-main output checks out commit's
+// change rebased onto the main branch's pin.
+type TaskResume struct {
+	// That output's commit.
+	Commit GitSHA `json:"commit"`
+
+	// Where the resumed task's change is measured from: the root of the chain of
+	// bases of its outputs up to commit. The change from diff_base to commit is what
+	// this task's first run checking out an output puts on the main branch's pin.
+	DiffBase GitSHA `json:"diff_base"`
+
+	// The stage this task entered at: the resume request's from_stage, else its work
+	// type's entry stage.
+	FromStage Key `json:"from_stage"`
+
+	// The run of the rerun_of_task_id task whose recorded output this task continues
+	// from: that task's newest rw-main output when it was resumed. GC keeps the run's
+	// refs/faro/out ref while this task has not ended.
+	RunID UUID `json:"run_id"`
+}
 
 // Shape only: per-type rules (repo counts, minimum acceptance, allowed options,
 // aliases) live in the declaration's `intake` and `workspace` blocks and are

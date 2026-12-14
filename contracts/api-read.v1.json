@@ -303,6 +303,7 @@
         "updated_at",
         "closed_at",
         "rerun_of_task_id",
+        "resume",
         "labels",
         "archived_at"
       ],
@@ -388,6 +389,17 @@
             }
           ],
           "description": "The earlier task this one runs again."
+        },
+        "resume": {
+          "anyOf": [
+            {
+              "$ref": "common.v1.json#/$defs/task_resume"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Set exactly on a task a resume created: the rerun_of_task_id task's output it continues from and the stage it entered at."
         },
         "labels": {
           "type": "array",

@@ -194,3 +194,22 @@ A run on an account that ends failed `auth` SHALL raise that account's one `acco
 #### Scenario: An expired login (step12: TestAuthFailureSignsTheAccountOut, TestCodexAuthFailureGatesWithoutFailover)
 - **WHEN** a codex login expires, then another account's
 - **THEN** the gate opens on that run and no other run starts for the task; one alert and one alert notification per account; `/v1/quota` shows each `signed_out` since its end
+
+### Requirement: A resumed task continues from an ended task's output
+A task that ended without landing and recorded an output SHALL be resumable into a new task with the old spec, `rerun_of_task_id`, the note's line `Resumed from #<seq> (ended <code>): <note>` before the old brief and a `resume` record of its newest output, entering at the request's stage or the work type's entry. A task with input files SHALL NOT be resumed.
+
+#### Scenario: Resume after a spent test return (step10: TestResumeAfterTestReturnExhaustedStartsAtWriteTestsOnTheOldOutputRebasedOnMain)
+- **WHEN** a task ended `test_return_exhausted`, main moved, and one resume with a note is made
+- **THEN** the new task has the old spec, the note line, `rerun_of_task_id` and the resume record, and its first run is `write_tests`; no branch appears on origin
+- **AND** the same key and request answers the same task, the same key with another note is `idempotency_conflict`, a stage the work type lacks is `schema_invalid`
+
+### Requirement: A resumed task starts rebased on main
+The new task SHALL enter at a check stage or an agent stage with an `rw-main` workspace; until a run of its own records an output, every run of it that checks out an output SHALL check out the ended task's change rebased onto the main branch's pin, so that pin is its one parent and its output's base.
+
+#### Scenario: The rebased first run (step10: TestResumeAfterTestReturnExhaustedStartsAtWriteTestsOnTheOldOutputRebasedOnMain)
+- **WHEN** main moved after the task ended
+- **THEN** the first checkout holds main's fix, the old test and the old code over main's new head
+
+#### Scenario: Resume at the check (step10: TestResumeAfterCheckExhaustedFromCheckChecksTheOldOutputRebasedOnMain)
+- **WHEN** a task ended `check_exhausted`, main was fixed, and the resume names `check`
+- **THEN** the check runs first, on the old output rebased onto main's new head, and its output is based on that head

@@ -116,6 +116,7 @@ func cloneTask(t Task) Task {
 	rec.ArchivedAt = copyPtr(rec.ArchivedAt)
 	rec.Labels = slices.Clone(rec.Labels)
 	rec.RerunOfTaskID = copyPtr(rec.RerunOfTaskID)
+	rec.Resume = copyPtr(rec.Resume)
 	rec.CurrentStage = copyPtr(rec.CurrentStage)
 	rec.Outcome = cloneOutcome(rec.Outcome)
 	rec.PendingIntent = copyPtr(rec.PendingIntent)

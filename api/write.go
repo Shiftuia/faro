@@ -41,6 +41,7 @@ func NewWriteHandler(e *engine.Engine, cfg contract.Config) http.Handler {
 		{"POST /v1/tasks/{id}/labels", contract.ConfigClientsElemMayElemSubmit, false, labelTask(e)},
 		{"POST /v1/tasks/{id}/priority", contract.ConfigClientsElemMayElemSubmit, false, prioritizeTask(e)},
 		{"POST /v1/tasks/{id}/archive", contract.ConfigClientsElemMayElemSubmit, false, archiveTask(e)},
+		{"POST /v1/tasks/{id}/resume", contract.ConfigClientsElemMayElemSubmit, false, resumeTask(e)},
 		{"POST /v1/gates/{id}/answer", contract.ConfigClientsElemMayElemAnswerGates, false, answerGate(e)},
 		{"POST /v1/switches", contract.ConfigClientsElemMayElemControl, false, setSwitch(e)},
 		{"POST /v1/quota/{account}/signed-in", contract.ConfigClientsElemMayElemControl, false, signIn(e)},
@@ -192,6 +193,17 @@ func archiveTask(e *engine.Engine) write {
 	}
 }
 
+func resumeTask(e *engine.Engine) write {
+	return func(ctx context.Context, actor contract.Actor, id contract.UUID, body []byte) (int, any, error) {
+		req, err := request[contract.ResumeRequest]("faro/api-write.v1#/$defs/resume_request", body)
+		if err != nil {
+			return 0, nil, err
+		}
+		reply, err := e.ResumeTask(ctx, actor, id, req)
+		return intakeStatus(reply), reply, err
+	}
+}
+
 func answerGate(e *engine.Engine) write {
 	return func(ctx context.Context, actor contract.Actor, id contract.UUID, body []byte) (int, any, error) {
 		req, err := request[contract.AnswerRequest]("faro/gate.v1#/$defs/answer_request", body)
@@ -315,7 +327,7 @@ func status(code contract.ErrorCode) int {
 	case contract.ErrorCodeUnknownTask, contract.ErrorCodeNotFound:
 		return http.StatusNotFound
 	case contract.ErrorCodeIdempotencyConflict, contract.ErrorCodePaused, contract.ErrorCodeInvalidTransition,
-		contract.ErrorCodeGateClosed, contract.ErrorCodeWorkTypePreview, contract.ErrorCodeNoClientResult:
+		contract.ErrorCodeGateClosed, contract.ErrorCodeWorkTypePreview, contract.ErrorCodeNoClientResult, contract.ErrorCodeNoOutput:
 		return http.StatusConflict
 	case contract.ErrorCodeNotAllowedActor, contract.ErrorCodeForbidden:
 		return http.StatusForbidden

@@ -16,7 +16,8 @@ import (
 // ends rebase_conflict before any container.
 var errRebaseConflict = errors.New("worker: the change does not apply on the main branch")
 
-// rebasing reports a check job that checks its change on the main branch's pin (job.v1 checkout.rebase).
+// rebasing reports a job that runs on its change put on the main branch's pin (job.v1 checkout.rebase): a failure
+// gate's rebasing check, and a resumed task's first run of a stage that checks out an output.
 func rebasing(repo contract.JobReposElem) bool {
 	return repo.Checkout != nil && repo.Checkout.Rebase != nil && *repo.Checkout.Rebase
 }

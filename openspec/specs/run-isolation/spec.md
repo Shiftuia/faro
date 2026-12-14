@@ -534,3 +534,10 @@ A git step Faro runs for a run, Prepare's checkout or fetch, the harvest's or an
 #### Scenario: A git step that exits (step10: TestAHarvestGitStepThatExitsWithAStatusGatesAtOnce)
 - **WHEN** the harvest's `ls-files` exits 128
 - **THEN** `failed(protocol_error)`, a failure gate at once and no retry
+
+### Requirement: GC keeps the output a resumed task continues from
+GC SHALL NOT delete the out and start refs of a run an open resumed task's `resume.run_id` names, whatever its own task's age, and SHALL delete them in the first sweep after the resumed task has closed.
+
+#### Scenario: The kept ref (step10: TestTheResumedOutputsRefOutlivesGCUntilTheResumedTaskEnds)
+- **WHEN** a sweep runs past `workspace_retention_days` while the resumed task is queued, and again after it has ended
+- **THEN** the first keeps the old output's out ref and the second deletes it

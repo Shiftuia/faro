@@ -140,6 +140,16 @@ paths:
       responses:
         '200': {$ref: '#/components/responses/Accepted'}
         default: {$ref: '#/components/responses/Error'}
+  /v1/tasks/{id}/resume:
+    parameters: [{$ref: '#/components/parameters/taskId'}]
+    post:
+      operationId: resumeTask
+      description: Creates a task continuing an ended, non-landed task from its newest recorded rw-main output rebased onto main, entering at from_stage or the work type's entry (needs submit). 409 invalid_transition for a task not ended or landed, 409 no_output for one that recorded no output, 422 schema_invalid for a from_stage that cannot start from it.
+      requestBody: {required: true, content: {application/json: {schema: {$ref: './api-write.v1.json#/$defs/resume_request'}}}}
+      responses:
+        '201': {description: Created., content: {application/json: {schema: {$ref: './api-write.v1.json#/$defs/intake_response'}}}}
+        '200': {description: Idempotent repeat., content: {application/json: {schema: {$ref: './api-write.v1.json#/$defs/intake_response'}}}}
+        default: {$ref: '#/components/responses/Error'}
   /v1/stage-runs/{id}:
     parameters: [{$ref: '#/components/parameters/uuidId'}]
     get:

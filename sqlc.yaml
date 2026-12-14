@@ -18,6 +18,7 @@ sql:
       - "db/migrations/0009_pass_indexes.sql"
       - "db/migrations/0010_stranded_since.sql"
       - "db/migrations/0011_not_placed.sql"
+      - "db/migrations/0012_task_resume.sql"
     gen:
       go:
         package: "sqlcgen"

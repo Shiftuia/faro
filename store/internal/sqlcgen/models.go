@@ -290,6 +290,7 @@ type Task struct {
 	RerunOfTaskID  sql.NullString
 	NotifyOnEnd    int64
 	ArchivedAt     sql.NullString
+	ResumeJson     sql.NullString
 }
 
 type TaskLabel struct {

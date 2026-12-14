@@ -229,7 +229,7 @@ func oneArgument(args []string, command string) (string, error) {
 
 func parseTask(args []string) (request, error) {
 	if len(args) == 0 {
-		return request{}, usageErr("task takes the subcommand list, show, create, submit, release, cancel, label, priority or archive")
+		return request{}, usageErr("task takes the subcommand list, show, create, submit, release, resume, cancel, label, priority or archive")
 	}
 	switch args[0] {
 	case "create":
@@ -254,9 +254,45 @@ func parseTask(args []string) (request, error) {
 		return request{path: "/v1/tasks/" + url.PathEscape(id), schema: readSchema + "task_detail"}, err
 	case "list":
 		return parseTaskList(args[1:])
+	case "resume":
+		return parseResume(args[1:])
 	default:
-		return request{}, usageErr("task takes the subcommand list, show, create, submit, release, cancel, label, priority or archive")
+		return request{}, usageErr("task takes the subcommand list, show, create, submit, release, resume, cancel, label, priority or archive")
 	}
+}
+
+// parseResume is `task resume <id|#seq> [--from-stage S] [--note TEXT]`: the one ended task to continue from its
+// last recorded output, entering at the stage named or the work type's entry.
+func parseResume(args []string) (request, error) {
+	if len(args) == 0 {
+		return request{}, usageErr("task resume takes one task id or #seq")
+	}
+	ref, err := taskRef(args[0])
+	if err != nil {
+		return request{}, err
+	}
+	flags, err := parseFlags(args[1:], "from-stage", "note")
+	if err != nil {
+		return request{}, err
+	}
+	key, err := randomIdempotencyKey()
+	if err != nil {
+		return request{}, err
+	}
+	body := map[string]any{"schema": "faro.task-resume.v1", "idempotency_key": key}
+	for flag, member := range map[string]string{"from-stage": "from_stage", "note": "note"} {
+		if value, given := flags[flag]; given {
+			if value == "" {
+				return request{}, usageErr("--%s is empty", flag)
+			}
+			body[member] = value
+		}
+	}
+	raw, err := json.Marshal(body)
+	if err != nil {
+		return request{}, fmt.Errorf("build resume request: %w", err)
+	}
+	return request{path: "/v1/tasks/" + url.PathEscape(ref) + "/resume", schema: schemaIntake, post: true, body: raw}, nil
 }
 
 // haltOnLevel is the pause level that stops every run now.

@@ -151,8 +151,13 @@ type TaskEnded struct {
 	End    contract.TaskEnd
 }
 
+// outRefPrefix starts the ref of a run's recorded output. An end that names one (a spent bound's, common.v1
+// outcome.delivery_ref) left work `faro task resume` can continue.
+const outRefPrefix = "refs/faro/out/"
+
 // RenderTaskEnded renders a task's end: its title, seq, work type, outcome,
-// delivery ref, failure class, cost, duration and the command that shows it.
+// delivery ref, failure class, cost, duration, the resume that continues it when
+// it recorded work, and the command that shows it.
 func RenderTaskEnded(e TaskEnded) (title, body string) {
 	title = fmt.Sprintf("%s: %s", e.End.Outcome.Code, e.End.Title)
 	var b strings.Builder
@@ -168,6 +173,9 @@ func RenderTaskEnded(e TaskEnded) (title, body string) {
 		fmt.Fprintf(&b, "cost_usd %s\n", *e.End.CostUSD)
 	}
 	fmt.Fprintf(&b, "duration_s %d\n", e.End.DurationS)
+	if ref := e.End.Outcome.DeliveryRef; ref != nil && strings.HasPrefix(*ref, outRefPrefix) {
+		fmt.Fprintf(&b, "next: faro task resume #%d\n", e.Seq)
+	}
 	fmt.Fprintf(&b, "faro task show %s", e.TaskID)
 	return title, b.String()
 }

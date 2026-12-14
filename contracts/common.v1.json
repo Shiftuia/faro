@@ -886,6 +886,35 @@
         }
       }
     },
+    "task_resume": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "run_id",
+        "commit",
+        "diff_base",
+        "from_stage"
+      ],
+      "properties": {
+        "run_id": {
+          "$ref": "#/$defs/uuid",
+          "description": "The run of the rerun_of_task_id task whose recorded output this task continues from: that task's newest rw-main output when it was resumed. GC keeps the run's refs/faro/out ref while this task has not ended."
+        },
+        "commit": {
+          "$ref": "#/$defs/git_sha",
+          "description": "That output's commit."
+        },
+        "diff_base": {
+          "$ref": "#/$defs/git_sha",
+          "description": "Where the resumed task's change is measured from: the root of the chain of bases of its outputs up to commit. The change from diff_base to commit is what this task's first run checking out an output puts on the main branch's pin."
+        },
+        "from_stage": {
+          "$ref": "#/$defs/stage_id",
+          "description": "The stage this task entered at: the resume request's from_stage, else its work type's entry stage."
+        }
+      },
+      "description": "A task created by POST /v1/tasks/{id}/resume: it continues from the ended task's last recorded output instead of the main branch. Until a run of its own records an output, every run that checks out an rw-main output checks out commit's change rebased onto the main branch's pin."
+    },
     "task_end": {
       "type": "object",
       "additionalProperties": false,

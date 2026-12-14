@@ -612,7 +612,7 @@ func (q *Queries) GetStageRun(ctx context.Context, id string) (StageRun, error) 
 }
 
 const getTask = `-- name: GetTask :one
-SELECT t.id, t.seq, t.source_kind, t.source_id, t.idempotency_key, t.submit_sha256, t.spec_json, t.title, t.work_type_sha256, t.priority_class, t.tier, t.role, t.primary_repo, t.state, t.pending_intent, t.outcome_code, t.outcome_json, t.current_stage, t.enqueued_at, t.enqueue_seq, t.created_at, t.updated_at, t.closed_at, t.rerun_of_task_id, t.notify_on_end, t.archived_at, w.name AS work_type_name, w.version AS work_type_version
+SELECT t.id, t.seq, t.source_kind, t.source_id, t.idempotency_key, t.submit_sha256, t.spec_json, t.title, t.work_type_sha256, t.priority_class, t.tier, t.role, t.primary_repo, t.state, t.pending_intent, t.outcome_code, t.outcome_json, t.current_stage, t.enqueued_at, t.enqueue_seq, t.created_at, t.updated_at, t.closed_at, t.rerun_of_task_id, t.notify_on_end, t.archived_at, t.resume_json, w.name AS work_type_name, w.version AS work_type_version
 FROM tasks t JOIN work_types w ON w.sha256 = t.work_type_sha256 WHERE t.id = ?1
 `
 
@@ -643,6 +643,7 @@ type GetTaskRow struct {
 	RerunOfTaskID   sql.NullString
 	NotifyOnEnd     int64
 	ArchivedAt      sql.NullString
+	ResumeJson      sql.NullString
 	WorkTypeName    string
 	WorkTypeVersion int64
 }
@@ -677,6 +678,7 @@ func (q *Queries) GetTask(ctx context.Context, id string) (GetTaskRow, error) {
 		&i.RerunOfTaskID,
 		&i.NotifyOnEnd,
 		&i.ArchivedAt,
+		&i.ResumeJson,
 		&i.WorkTypeName,
 		&i.WorkTypeVersion,
 	)

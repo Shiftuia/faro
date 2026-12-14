@@ -138,6 +138,11 @@ func applySubmitted(s State, in Input, p contract.EventPayloadTaskSubmitted, ids
 	// A held task is recorded, not admitted: the scheduler reads only queued tasks, and task.released queues it later.
 	state, labels := InitialState(p.Spec), append([]contract.TaskLabel{}, p.Spec.Labels...)
 	slices.Sort(labels)
+	var resume *contract.TaskResume
+	var current *contract.Key
+	if p.Resume != nil {
+		resume, current = ptr(*p.Resume), ptr(p.Resume.FromStage)
+	}
 	s.Task = &Task{
 		EnqueueSeq: in.Event.Seq,
 		Record: contract.TaskRecord{
@@ -148,6 +153,8 @@ func applySubmitted(s State, in Input, p contract.EventPayloadTaskSubmitted, ids
 			SubmitSHA256:           p.SubmitSHA256,
 			Source:                 in.Event.Actor,
 			RerunOfTaskID:          copyPtr(p.Spec.RerunOfTaskID),
+			Resume:                 resume,
+			CurrentStage:           current,
 			State:                  state,
 			Labels:                 labels,
 			EffectivePriorityClass: p.Spec.PriorityClass,
@@ -925,14 +932,16 @@ func buildExecuteJob(
 		case contract.WorkspaceKindRwMain:
 			if src := latestOutputAmong(s.Runs, stageDef.InputFrom); src != nil {
 				repos[0].Checkout = &contract.JobReposElemCheckout{Commit: src.Output.Commit, FromRun: src.ID}
+			} else {
+				repos[0].Checkout = resumeCheckout(taskRec)
 			}
 		case contract.WorkspaceKindRoMain:
-			if src := latestOutputAmong(s.Runs, stageDef.InputFrom); src != nil {
+			if src := roMainOutput(s.Runs, stageDef.InputFrom, taskRec.Resume != nil); src != nil {
 				repos[0].Checkout = &contract.JobReposElemCheckout{
 					Commit: src.Output.Commit, FromRun: src.ID, DiffBase: diffBaseOf(s.Runs, src.Output.Commit),
 				}
 				reviewed = src
-				previous, deltaBase = earlierRound(s.Runs[:rIdx], stageDef, &src.Output.Commit, repos[0].Checkout.DiffBase)
+				previous, deltaBase = earlierRound(s.Runs[:rIdx], stageDef, taskRec.Resume != nil, &src.Output.Commit, repos[0].Checkout.DiffBase)
 				repos[0].Checkout.DeltaBase = deltaBase
 			}
 		case contract.WorkspaceKindDir, contract.WorkspaceKindRoMainSet:
@@ -1065,6 +1074,8 @@ func buildCheckJob(
 				repos[0].Checkout.Rebase = ptr(true)
 				repos[0].Checkout.DiffBase = diffBaseOf(s.Runs, src.Output.Commit)
 			}
+		} else {
+			repos[0].Checkout = resumeCheckout(taskRec)
 		}
 	}
 	spec := contract.JobSpec{Type: contract.JobSpecTypeCheck, Check: &contract.CheckSpec{Image: imageRef, Env: []contract.CheckSpecEnvElem{}}}

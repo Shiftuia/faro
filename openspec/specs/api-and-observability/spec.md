@@ -357,3 +357,25 @@ The screen SHALL show the accounts in one block of their own: one row per config
 #### Scenario: Account rows (step12: TestUIAccountsAreOneRowEach, TestUIAccountRowStates, TestUIAccountRowIsOneLineAndOnlyALimitIsRed)
 - **WHEN** accounts are fresh, stale, off, at a limit, past a reset, never observed and signed out
 - **THEN** one row each in config order; a stale reading carries its age; no data carries the age of the last observation, when there is one; the 24 h spend shows only when known; a row never wraps and only a reached limit and a signed-out login are red; the status line names no account
+
+### Requirement: Resume is an intake write
+`POST /v1/tasks/{id}/resume` (permission `submit`) SHALL create the task through intake's path: `201 intake_response`, or `200` with the first task for the same key and request. A refusal SHALL store nothing and consume no key.
+
+#### Scenario: Refusals (backlog: TestResumeWithoutARecordedOutputIsRefusedNoOutput, TestResumeRefusesTasksThatHaveNotEndedAndMalformedRequests)
+- **WHEN** a task cancelled before any run, a queued task, an unknown task, a reader or a malformed body is resumed
+- **THEN** `409 no_output`, `409 invalid_transition`, `404 unknown_task`, `403 forbidden` or `422 schema_invalid`, nothing stored
+- **AND** a task not ended or ended landed is checked first, then the recorded output, then a `from_stage` the work type lacks or whose run checks out no output (`422` at `/from_stage`)
+
+### Requirement: The resume command
+`faro task resume <id|#seq> [--from-stage S] [--note TEXT]` SHALL post one `faro.task-resume.v1` for exactly one task, each flag at most once and non-empty; a usage error SHALL exit 2 before any request and a refusal exit 1 naming its code.
+
+#### Scenario: The command (backlog: TestCLITaskResumePostsTheResumeWithItsStageAndNote, TestCLITaskResumeUsageErrorsSendNothing)
+- **WHEN** `faro task resume #N --from-stage check --note why` runs, or a flag is repeated, empty or unknown
+- **THEN** one request carries the stage and note given; a refusal exits 1, a usage error exits 2 with nothing sent
+
+### Requirement: An end that left work names the resume
+The `task_ended` notice of an end whose `delivery_ref` names an out ref SHALL name `faro task resume #<seq>` before the show command.
+
+#### Scenario: The end notice (step10: TestResumeAfterTestReturnExhaustedStartsAtWriteTestsOnTheOldOutputRebasedOnMain)
+- **WHEN** a task ends `test_return_exhausted` with a notice asked for
+- **THEN** the chat notice names `faro task resume #<seq>`

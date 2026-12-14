@@ -76,6 +76,7 @@ var staticDecoders = map[string]boundedDecoder{
 	"faro/api-write.v1#/$defs/labels_request":      makeBoundedDecoder[contract.LabelsRequest]("faro/api-write.v1#/$defs/labels_request"),
 	"faro/api-write.v1#/$defs/priority_request":    makeBoundedDecoder[contract.PriorityRequest]("faro/api-write.v1#/$defs/priority_request"),
 	"faro/api-write.v1#/$defs/archive_request":     makeBoundedDecoder[contract.ArchiveRequest]("faro/api-write.v1#/$defs/archive_request"),
+	"faro/api-write.v1#/$defs/resume_request":      makeBoundedDecoder[contract.ResumeRequest]("faro/api-write.v1#/$defs/resume_request"),
 
 	// gate.v1 $defs (1)
 	"faro/gate.v1#/$defs/answer_request": makeBoundedDecoder[contract.AnswerRequest]("faro/gate.v1#/$defs/answer_request"),

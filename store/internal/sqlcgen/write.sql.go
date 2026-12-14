@@ -758,13 +758,13 @@ func (q *Queries) InsertSwitch(ctx context.Context, arg InsertSwitchParams) erro
 const insertTask = `-- name: InsertTask :exec
 INSERT INTO tasks (id, seq, source_kind, source_id, idempotency_key, submit_sha256, spec_json, title, work_type_sha256,
                    priority_class, tier, role, primary_repo, state, current_stage, enqueued_at, enqueue_seq,
-                   created_at, updated_at, rerun_of_task_id, notify_on_end)
+                   created_at, updated_at, rerun_of_task_id, notify_on_end, resume_json)
 VALUES (?1, ?2, ?3, ?4, ?5,
         ?6, ?7, ?8, ?9,
         ?10, ?11, ?12, ?13, ?14,
         ?15, CAST(?16 AS TEXT), ?17,
         CAST(?18 AS TEXT), CAST(?19 AS TEXT), ?20,
-        ?21)
+        ?21, ?22)
 `
 
 type InsertTaskParams struct {
@@ -789,6 +789,7 @@ type InsertTaskParams struct {
 	UpdatedAt      string
 	RerunOfTaskID  sql.NullString
 	NotifyOnEnd    int64
+	ResumeJson     sql.NullString
 }
 
 func (q *Queries) InsertTask(ctx context.Context, arg InsertTaskParams) error {
@@ -814,6 +815,7 @@ func (q *Queries) InsertTask(ctx context.Context, arg InsertTaskParams) error {
 		arg.UpdatedAt,
 		arg.RerunOfTaskID,
 		arg.NotifyOnEnd,
+		arg.ResumeJson,
 	)
 	return err
 }
@@ -999,13 +1001,16 @@ const runsOfTasksClosedBefore = `-- name: RunsOfTasksClosedBefore :many
 SELECT stage_runs.id FROM stage_runs
 JOIN tasks ON tasks.id = stage_runs.task_id
 WHERE tasks.closed_at IS NOT NULL AND tasks.closed_at < CAST(?1 AS TEXT)
+  AND NOT EXISTS (SELECT 1 FROM tasks AS resumed
+                  WHERE resumed.closed_at IS NULL AND json_extract(resumed.resume_json, '$.run_id') = stage_runs.id)
 ORDER BY stage_runs.created_seq
 `
 
 // Runs of a task that closed before the given time, for GC's out-ref sweep: a
 // task's own closed_at decides, never a run's own ended_at, since a task
 // closed after its last run's own retention window has already passed still
-// keeps the out ref until its task closes.
+// keeps the out ref until its task closes. A run an open resumed task continues from stays, whatever its own
+// task's age: that task's first run checks its output out.
 func (q *Queries) RunsOfTasksClosedBefore(ctx context.Context, before string) ([]string, error) {
 	rows, err := q.db.QueryContext(ctx, runsOfTasksClosedBefore, before)
 	if err != nil {

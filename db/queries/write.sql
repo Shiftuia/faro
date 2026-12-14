@@ -37,10 +37,13 @@ ORDER BY created_seq;
 -- Runs of a task that closed before the given time, for GC's out-ref sweep: a
 -- task's own closed_at decides, never a run's own ended_at, since a task
 -- closed after its last run's own retention window has already passed still
--- keeps the out ref until its task closes.
+-- keeps the out ref until its task closes. A run an open resumed task continues from stays, whatever its own
+-- task's age: that task's first run checks its output out.
 SELECT stage_runs.id FROM stage_runs
 JOIN tasks ON tasks.id = stage_runs.task_id
 WHERE tasks.closed_at IS NOT NULL AND tasks.closed_at < CAST(sqlc.arg(before) AS TEXT)
+  AND NOT EXISTS (SELECT 1 FROM tasks AS resumed
+                  WHERE resumed.closed_at IS NULL AND json_extract(resumed.resume_json, '$.run_id') = stage_runs.id)
 ORDER BY stage_runs.created_seq;
 
 -- name: TasksClosedBefore :many
@@ -75,13 +78,13 @@ ON CONFLICT (sha256) DO NOTHING;
 -- name: InsertTask :exec
 INSERT INTO tasks (id, seq, source_kind, source_id, idempotency_key, submit_sha256, spec_json, title, work_type_sha256,
                    priority_class, tier, role, primary_repo, state, current_stage, enqueued_at, enqueue_seq,
-                   created_at, updated_at, rerun_of_task_id, notify_on_end)
+                   created_at, updated_at, rerun_of_task_id, notify_on_end, resume_json)
 VALUES (sqlc.arg(id), sqlc.arg(seq), sqlc.arg(source_kind), sqlc.arg(source_id), sqlc.arg(idempotency_key),
         sqlc.arg(submit_sha256), sqlc.arg(spec_json), sqlc.arg(title), sqlc.arg(work_type_sha256),
         sqlc.arg(priority_class), sqlc.arg(tier), sqlc.narg(role), sqlc.narg(primary_repo), sqlc.arg(state),
         sqlc.narg(current_stage), CAST(sqlc.arg(enqueued_at) AS TEXT), sqlc.arg(enqueue_seq),
         CAST(sqlc.arg(created_at) AS TEXT), CAST(sqlc.arg(updated_at) AS TEXT), sqlc.narg(rerun_of_task_id),
-        sqlc.arg(notify_on_end));
+        sqlc.arg(notify_on_end), sqlc.narg(resume_json));
 
 -- name: TaskNotifyOnEnd :one
 -- The effective notify_on_end intake recorded for a task, read fresh by

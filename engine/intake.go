@@ -26,7 +26,25 @@ func (e *Engine) CreateTask(
 	spec contract.TaskSpec,
 	submit contract.SHA256,
 ) (contract.IntakeResponse, error) {
-	return e.createTask(ctx, actor, spec, submit, nil)
+	return e.createTask(ctx, actor, intakeOf(spec, submit), nil)
+}
+
+// intake is one request that creates a task: the key its repeats are matched by, the hash of what the caller sent,
+// the spec the intake guard reads (its work type and repos), and the step that checks it against the current rules
+// and builds the task.submitted payload.
+type intake struct {
+	key    contract.IdempotencyKey
+	submit contract.SHA256
+	spec   contract.TaskSpec
+	admit  func(context.Context, *writer) (contract.EventPayloadTaskSubmitted, declaration, *Refusal, error)
+}
+
+// intakeOf is the intake of a task spec the caller sent whole.
+func intakeOf(spec contract.TaskSpec, submit contract.SHA256) intake {
+	return intake{key: spec.IdempotencyKey, submit: submit, spec: spec,
+		admit: func(ctx context.Context, w *writer) (contract.EventPayloadTaskSubmitted, declaration, *Refusal, error) {
+			return w.admitIntake(ctx, spec, submit)
+		}}
 }
 
 // InputsRoot is the directory a created task's input files live under, one directory per task named by its id
@@ -49,7 +67,7 @@ func (e *Engine) CreateTaskWithInputs(
 	staged string,
 ) (contract.IntakeResponse, error) {
 	var placed string
-	reply, err := e.createTask(ctx, actor, spec, submit, func(id contract.UUID) error {
+	reply, err := e.createTask(ctx, actor, intakeOf(spec, submit), func(id contract.UUID) error {
 		placed = TaskInputsDir(string(e.Config().Server.RunRoot), id)
 		return os.Rename(staged, placed)
 	})
@@ -104,17 +122,16 @@ func declNeedsDev(decl contract.WorkType) bool {
 func (e *Engine) createTask(
 	ctx context.Context,
 	actor contract.Actor,
-	spec contract.TaskSpec,
-	submit contract.SHA256,
+	in intake,
 	place func(contract.UUID) error,
 ) (contract.IntakeResponse, error) {
 	var reply contract.IntakeResponse
-	guarded, err := e.guardRepos(ctx, spec)
+	guarded, err := e.guardRepos(ctx, in.spec)
 	if err != nil {
 		return contract.IntakeResponse{}, err
 	}
 	err = e.commit(ctx, func(w *writer) error {
-		prior, found, err := w.prior(ctx, actor, spec.IdempotencyKey)
+		prior, found, err := w.prior(ctx, actor, in.key)
 		if err != nil {
 			return err
 		}
@@ -128,7 +145,7 @@ func (e *Engine) createTask(
 			if err != nil {
 				return err
 			}
-			if original.SubmitSHA256 != submit {
+			if original.SubmitSHA256 != in.submit {
 				return errConflict
 			}
 			existing, err := w.q.GetTask(ctx, prior.TaskID.String)
@@ -139,7 +156,7 @@ func (e *Engine) createTask(
 				contract.TaskState(existing.State), original, false)
 			return nil
 		}
-		payload, graphed, refusal, err := w.admitIntake(ctx, spec, submit)
+		payload, graphed, refusal, err := in.admit(ctx, w)
 		if err != nil {
 			return err
 		}
@@ -157,9 +174,9 @@ func (e *Engine) createTask(
 			Kind:           contract.EventKindTaskSubmitted,
 			TaskID:         &taskID,
 			Actor:          actor,
-			IdempotencyKey: &spec.IdempotencyKey,
+			IdempotencyKey: &in.key,
 		}
-		result, err := w.applyTask(ctx, ev, payload, aggregate{graph: graphed.graph, notifyOnEnd: effectiveNotifyOnEnd(spec, graphed.decl)})
+		result, err := w.applyTask(ctx, ev, payload, aggregate{graph: graphed.graph, notifyOnEnd: effectiveNotifyOnEnd(payload.Spec, graphed.decl)})
 		if err != nil {
 			return err
 		}
@@ -171,7 +188,7 @@ func (e *Engine) createTask(
 				return fmt.Errorf("engine: place input files of task %s: %w", taskID, err)
 			}
 		}
-		reply = intakeResponse(taskID, result.seq, task.InitialState(spec), payload, true)
+		reply = intakeResponse(taskID, result.seq, task.InitialState(payload.Spec), payload, true)
 		return nil
 	})
 	if err != nil {

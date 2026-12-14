@@ -67,14 +67,14 @@ func TestEarlierRoundIsTheReviewOfAnOlderOutputOnTheSameDiffBase(t *testing.T) {
 	def := contract.WorkTypeStage{ID: "review", InputFrom: []contract.Key{"implement"}}
 	root := shaOf("0")
 	runs := []Run{stageRun("implement", "0", "a"), reviewRun(), stageRun("implement", "0", "b")}
-	rec, delta := earlierRound(runs, def, new(shaOf("b")), &root)
+	rec, delta := earlierRound(runs, def, false, new(shaOf("b")), &root)
 	if rec == nil || delta == nil || *delta != shaOf("a") {
 		t.Fatalf("earlier round %v, delta base %v, want the review of commit a", rec, delta)
 	}
 	// An integrate conflict rebased the change onto a newer main: another diff base, so the round reviews it whole.
 	runs = []Run{stageRun("implement", "0", "a"), reviewRun(), stageRun("implement", "m", "r")}
 	main := shaOf("m")
-	if rec, delta := earlierRound(runs, def, new(shaOf("r")), &main); rec != nil || delta != nil {
+	if rec, delta := earlierRound(runs, def, false, new(shaOf("r")), &main); rec != nil || delta != nil {
 		t.Fatalf("a rebased round carries %v and %v, want neither", rec, delta)
 	}
 }
@@ -84,7 +84,37 @@ func TestEarlierRoundIsNoneWhenTheReviewRerunsOnTheSameOutput(t *testing.T) {
 	def := contract.WorkTypeStage{ID: "review", InputFrom: []contract.Key{"implement"}}
 	root := shaOf("0")
 	runs := []Run{stageRun("implement", "0", "a"), reviewRun()}
-	if rec, delta := earlierRound(runs, def, new(shaOf("a")), &root); rec != nil || delta != nil {
+	if rec, delta := earlierRound(runs, def, false, new(shaOf("a")), &root); rec != nil || delta != nil {
 		t.Fatalf("a rerun on the same output carries %v and %v, want neither", rec, delta)
+	}
+}
+
+// A resumed task entered at check has no implement run: review reads the rebasing check's output, in round one and,
+// once implement has run, in round two's earlier-round lookup.
+func TestRoMainOutputFallsBackToTheNewestOutputOnlyForAResumedTask(t *testing.T) {
+	inputFrom := []contract.Key{"implement"}
+	runs := []Run{stageRun("check", "m", "r")}
+	if got := roMainOutput(runs, inputFrom, false); got != nil {
+		t.Fatalf("a task that was not resumed read %v, want none", got)
+	}
+	if got := roMainOutput(runs, inputFrom, true); got == nil || got.Output.Commit != shaOf("r") {
+		t.Fatalf("a resumed task read %v, want the check's output", got)
+	}
+	runs = append(runs, stageRun("implement", "m", "i"))
+	if got := roMainOutput(runs, inputFrom, true); got == nil || got.Output.Commit != shaOf("i") {
+		t.Fatalf("a resumed task read %v, want implement's own output once it ran", got)
+	}
+}
+
+func TestEarlierRoundOfAResumedTaskReadsTheRebasingCheckOutput(t *testing.T) {
+	def := contract.WorkTypeStage{ID: "review", InputFrom: []contract.Key{"implement"}}
+	main := shaOf("m")
+	runs := []Run{stageRun("check", "m", "r"), reviewRun(), stageRun("implement", "r", "i")}
+	rec, delta := earlierRound(runs, def, true, new(shaOf("i")), &main)
+	if rec == nil || delta == nil || *delta != shaOf("r") {
+		t.Fatalf("earlier round %v, delta base %v, want the review of the check's commit r", rec, delta)
+	}
+	if rec, delta := earlierRound(runs, def, false, new(shaOf("i")), &main); rec != nil || delta != nil {
+		t.Fatalf("a task that was not resumed carries %v and %v, want neither", rec, delta)
 	}
 }

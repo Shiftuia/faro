@@ -107,6 +107,10 @@ func (w *writer) saveTaskRow(ctx context.Context, before aggregate, after task.T
 				primary = nullable(&repo.RepoID)
 			}
 		}
+		resume, err := encodeResume(rec.Resume)
+		if err != nil {
+			return err
+		}
 		err = w.q.InsertTask(ctx, store.InsertTaskParams{
 			ID:             string(rec.ID),
 			Seq:            int64(rec.Seq),
@@ -129,6 +133,7 @@ func (w *writer) saveTaskRow(ctx context.Context, before aggregate, after task.T
 			UpdatedAt:      string(rec.UpdatedAt),
 			RerunOfTaskID:  nullable(rec.RerunOfTaskID),
 			NotifyOnEnd:    flag(before.notifyOnEnd),
+			ResumeJson:     resume,
 		})
 		if err != nil {
 			return fmt.Errorf("engine: create task %s: %w", rec.ID, err)
@@ -481,4 +486,16 @@ func flag(b bool) int64 {
 		return 1
 	}
 	return 0
+}
+
+// encodeResume is a task's resume record as its resume_json column holds it, NULL for a task that was not resumed.
+func encodeResume(resume *contract.TaskResume) (sql.NullString, error) {
+	if resume == nil {
+		return sql.NullString{}, nil
+	}
+	raw, err := json.Marshal(resume)
+	if err != nil {
+		return sql.NullString{}, fmt.Errorf("engine: encode resume: %w", err)
+	}
+	return sql.NullString{String: string(raw), Valid: true}, nil
 }

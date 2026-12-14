@@ -849,6 +849,10 @@
           },
           "submit_sha256": {
             "$ref": "common.v1.json#/$defs/sha256"
+          },
+          "resume": {
+            "$ref": "common.v1.json#/$defs/task_resume",
+            "description": "Present exactly on a task POST /v1/tasks/{id}/resume created: spec is the ended task's own with rerun_of_task_id naming it and the resume note before its brief; submit_sha256 hashes the resume request and the ended task's id."
           }
         },
         "description": "Creates a queued task, or a backlog one when spec.release is false. Its seq becomes tasks.seq and enqueue_seq; its ts becomes created_at (the note date)."

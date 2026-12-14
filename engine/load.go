@@ -293,6 +293,13 @@ func (w *writer) loadTaskWith(ctx context.Context, id string, tolerant bool) (ag
 		ArchivedAt:             optional[contract.Timestamp](row.ArchivedAt),
 		Labels:                 []contract.TaskLabel{},
 	}
+	if row.ResumeJson.Valid {
+		var resume contract.TaskResume
+		if err := json.Unmarshal([]byte(row.ResumeJson.String), &resume); err != nil {
+			return aggregate{}, fmt.Errorf("engine: task %s resume: %w", id, err)
+		}
+		record.Resume = &resume
+	}
 	labels, err := w.q.TaskLabels(ctx, id)
 	if err != nil {
 		return aggregate{}, fmt.Errorf("engine: labels of %s: %w", id, err)

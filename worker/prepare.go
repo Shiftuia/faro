@@ -221,6 +221,14 @@ func (h *handling) prepareRwMainAgent(ctx context.Context, job contract.Job, rep
 	}
 	job.Dev.ProtectedExact = exact
 	job.Dev.Base = &checkoutCommit
+	if rebasing(repo) {
+		// A resumed task's first run: the ended task's change goes onto main's pin as an integrate conflict's goes
+		// onto the main it names, through the same start commit.
+		if repo.Checkout.DiffBase == nil {
+			return nil, fmt.Errorf("worker: rebasing run of repo %s names no diff base", repo.RepoID)
+		}
+		job.Dev.Rebase = &contract.DevRebase{Onto: mainPin, From: *repo.Checkout.DiffBase}
+	}
 	if job.Dev.Rebase != nil {
 		// After the protected sets: a conflict in a path the run may not edit stops here, before any container.
 		start, err := h.w.rebaseStart(ctx, job, repo)

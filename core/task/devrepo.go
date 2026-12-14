@@ -136,14 +136,14 @@ func diffBaseOf(runs []Run, commit contract.GitSHA) *contract.GitSHA {
 // gate's answer, nothing new to judge), and when that run's change was measured from another diff base than diffBase:
 // an integrate conflict rebased the change onto a newer main, so a delta would carry main's own commits and the round
 // reviews it whole.
-func earlierRound(runs []Run, stageDef contract.WorkTypeStage, current, diffBase *contract.GitSHA) (*contract.StageRunRecord, *contract.GitSHA) {
+func earlierRound(runs []Run, stageDef contract.WorkTypeStage, resumed bool, current, diffBase *contract.GitSHA) (*contract.StageRunRecord, *contract.GitSHA) {
 	for i := len(runs) - 1; i >= 0; i-- {
 		rec := &runs[i].Record
 		if rec.Stage != stageDef.ID || rec.State != contract.StageRunStateSucceeded || rec.Result == nil ||
 			rec.ResultSchema == nil || rec.RoutingKey == nil {
 			continue
 		}
-		read := latestOutputAmong(runs[:i], stageDef.InputFrom)
+		read := roMainOutput(runs[:i], stageDef.InputFrom, resumed)
 		if read == nil {
 			return nil, nil
 		}
@@ -230,16 +230,35 @@ func testWeakeningInput(runs []Run, inputFrom []contract.Key) []contract.RunTest
 	return out
 }
 
-// newestOutputRef is the ref@commit of the newest output any run of the task recorded, "" never: nil without one. An
-// end an exhausted edge takes names it, so a resubmitted task continues from the last tree (work-types-and-roles:
-// "Bounded edges"); the out ref stays until workspace retention.
-func newestOutputRef(runs []Run) *string {
+// roMainOutput is the output an ro-main run checks out: the newest one of its input_from stages. A resumed task entered
+// past those stages (at check, say) has none of them, so the newest output of any stage stands in: the rebasing run's
+// tree, which review then judges from main's pin.
+func roMainOutput(runs []Run, inputFrom []contract.Key, resumed bool) *contract.StageRunRecord {
+	if src := latestOutputAmong(runs, inputFrom); src != nil || !resumed {
+		return src
+	}
+	return newestOutputRun(runs)
+}
+
+// newestOutputRun is the newest succeeded run of the task that recorded an output, nil without one.
+func newestOutputRun(runs []Run) *contract.StageRunRecord {
 	for i := len(runs) - 1; i >= 0; i-- {
-		rec := runs[i].Record
+		rec := &runs[i].Record
 		if rec.State == contract.StageRunStateSucceeded && rec.Output != nil {
-			v := rec.Output.Ref + "@" + string(rec.Output.Commit)
-			return &v
+			return rec
 		}
 	}
 	return nil
+}
+
+// newestOutputRef is the ref@commit of the newest output any run of the task recorded, "" never: nil without one. An
+// end an exhausted edge takes names it, so `faro task resume` continues from the last tree (work-types-and-roles:
+// "Bounded edges"); the out ref stays until workspace retention.
+func newestOutputRef(runs []Run) *string {
+	rec := newestOutputRun(runs)
+	if rec == nil {
+		return nil
+	}
+	v := rec.Output.Ref + "@" + string(rec.Output.Commit)
+	return &v
 }

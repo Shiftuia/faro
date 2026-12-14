@@ -39,7 +39,7 @@ func TestCLIHelpFromCommandTable(t *testing.T) {
 	}
 	for _, name := range []string{"serve", "worker exec", "task create", "task submit", "task show", "task list", "gate answer",
 		"stage-run show", "queue", "events", "insights", "health", "maintenance gc", "maintenance backup",
-		"task release", "task label", "task priority", "task archive", "task cancel", "ready", "attention"} {
+		"task release", "task label", "task priority", "task archive", "task cancel", "task resume", "ready", "attention"} {
 		if !slices.Contains(table, name) {
 			t.Errorf("commandTable omits %q", name)
 		}
