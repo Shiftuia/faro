@@ -108,11 +108,11 @@ func (f *fixture) notifyOnEnd(t *testing.T) {
 	put(t, filepath.Join(f.dir, "types", "research.json"), f.declaration)
 }
 
-// A task created and cancelled through a running daemon reaches the chat and
-// the agent's webhook once each: the chat with the task and its outcome, the
-// webhook signed, as JSON naming the task, its seq and outcome, with the
-// notification id the store queued for it.
-func TestServeSendsATaskEndToBothSinks(t *testing.T) {
+// A task created and cancelled through a running daemon reaches the agent's
+// webhook once, signed, as JSON naming the task, its seq and outcome, with the
+// notification id the store queued for it; the chat gets no per-event post
+// (task 15686), only, by the wall clock, perhaps the day's digest.
+func TestServeSendsATaskEndToTheAgentSinkAlone(t *testing.T) {
 	f := newFixture(t)
 	f.notifyOnEnd(t)
 	chat, agent := newHook(t), newAgentHook(t)
@@ -128,12 +128,6 @@ func TestServeSendsATaskEndToBothSinks(t *testing.T) {
 		"http://faro/v1/tasks/"+string(reply.TaskID)+"/cancel", "", jsonBytes(t, cancel))
 	response(t, resp, err, http.StatusOK)
 
-	content := chat.next(t)
-	for _, part := range []string{spec["title"].(string), "cancelled", "faro task show " + string(reply.TaskID)} {
-		if !strings.Contains(content, part) {
-			t.Errorf("chat message lacks %q:\n%s", part, content)
-		}
-	}
 	post := agent.next(t)
 	if !post.verified {
 		t.Errorf("the webhook post's signature does not verify: %s", post.raw)
@@ -144,11 +138,11 @@ func TestServeSendsATaskEndToBothSinks(t *testing.T) {
 		t.Errorf("webhook body = %s", post.raw)
 	}
 	peer := f.openDB(t, "ro")
-	p.await(t, "both task_ended rows sent", func(ctx context.Context) bool {
+	p.await(t, "the agent's task_ended row sent", func(ctx context.Context) bool {
 		var n int
 		err := peer.QueryRowContext(ctx, `SELECT count(*) FROM outbox WHERE kind='send_notification' AND state='done'
-			AND json_extract(payload_json,'$.template')='task_ended'`).Scan(&n)
-		return err == nil && n == 2
+			AND json_extract(payload_json,'$.template')='task_ended' AND json_extract(payload_json,'$.sink')='agent'`).Scan(&n)
+		return err == nil && n == 1
 	})
 	var queued string
 	must(t, peer.QueryRowContext(t.Context(), `SELECT json_extract(payload_json,'$.notification_id') FROM outbox
@@ -156,7 +150,11 @@ func TestServeSendsATaskEndToBothSinks(t *testing.T) {
 	want(t, "X-Request-ID", post.requestID, queued)
 	want(t, "notification_id", string(b.NotificationID), queued)
 	p.terminate(t)
-	want(t, "chat posts", chat.count(), 1)
+	want(t, "chat posts", chat.count(), 0)
+	var rows int
+	must(t, peer.QueryRowContext(t.Context(), `SELECT count(*) FROM outbox WHERE kind='send_notification'
+		AND json_extract(payload_json,'$.template')='task_ended'`).Scan(&rows))
+	want(t, "task_ended rows", rows, 1)
 	want(t, "agent posts", agent.count(), 1)
 	if strings.Contains(p.output.String(), agentSecret) {
 		t.Error("the daemon's output names the webhook secret")

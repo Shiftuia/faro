@@ -67,8 +67,12 @@ type allowedMentions struct {
 // a transport error to unavailable, the deadline to timeout. No error it
 // returns names the webhook address.
 func (n *Notifier) Send(ctx context.Context, m notify.Message) (string, error) {
+	content := m.Body
+	if m.Title != "" {
+		content = m.Title + "\n" + m.Body
+	}
 	body, err := json.Marshal(postBody{
-		Content:         m.Title + "\n" + m.Body,
+		Content:         content,
 		AllowedMentions: allowedMentions{Parse: []string{}},
 	})
 	if err != nil {

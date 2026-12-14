@@ -9,9 +9,11 @@ import (
 )
 
 // Task 1142 AC-1. Turning the halt (pause 2) on and off each sends one halt notification through
-// the switch notification path, naming who did it and why; a pause 1 on and off sends none.
+// the switch notification path, naming who did it and why; a pause 1 on and off sends none. Task
+// 15686: the agent sink gets them, the chat none.
 func TestHaltOnAndOffNotifyOnce(t *testing.T) {
 	f := setup(t)
+	f.cfg = withAgentSink(f.cfg)
 	s := f.notifier(t)
 	owner := contract.Actor{Kind: "human", ID: "owner-on-call"}
 	set := func(key string, value int, reason string, at time.Duration) {
@@ -45,6 +47,9 @@ func TestHaltOnAndOffNotifyOnce(t *testing.T) {
 	sent := halts()
 	want(t, len(sent), 2)
 	want(t, len(s.out.sent), 2)
+	for _, m := range s.out.sent {
+		want(t, m.Target, agentTarget)
+	}
 	for i, reason := range []string{"runaway spend on primary", "spend understood"} {
 		for _, part := range []string{owner.ID, reason} {
 			if !strings.Contains(sent[i], part) {

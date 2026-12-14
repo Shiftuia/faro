@@ -602,9 +602,10 @@
         "disk_low",
         "client_failures",
         "account_signed_out",
-        "node_unhealthy"
+        "node_unhealthy",
+        "no_runnable_account"
       ],
-      "description": "Stateful conditions: each is raised and cleared by the health checker, except that the broker adapter raises the broker alerts; a detected broker history regression raises broker_contract with the host id as subject; the writer raises client_failures, subject the source's actor id, when one source's last limits.client_failure_alert_after ended client-result tasks all ended failed, and clears it at that source's next other done end. The writer raises account_signed_out, subject the account id, in the stage_run.ended transaction of a run on that account ending failed auth; while it is open the account is signed out and leaves routing, and only the owner's POST /v1/quota/{account}/signed-in clears it. Open: a key the reference data registers from the build. The health checker raises node_unhealthy, subject the node id, when a configured node has been unhealthy for 30 minutes, and clears it at the node's next good probe. One-shot broker warnings are not alerts (broker.event_imported)."
+      "description": "Stateful conditions: each is raised and cleared by the health checker, except that the broker adapter raises the broker alerts; a detected broker history regression raises broker_contract with the host id as subject; the writer raises client_failures, subject the source's actor id, when one source's last limits.client_failure_alert_after ended client-result tasks all ended failed, and clears it at that source's next other done end. The writer raises account_signed_out, subject the account id, in the stage_run.ended transaction of a run on that account ending failed auth; while it is open the account is signed out and leaves routing, and only the owner's POST /v1/quota/{account}/signed-in clears it. With the chat sink configured, the writer raises no_runnable_account, subject `queue`, once work has waited the chat sink's no_account_after_min with no account able to run any waiting stage (every candidate off, signed out or at its limit), and clears it once an account can run one or nothing waits. Open: a key the reference data registers from the build. The health checker raises node_unhealthy, subject the node id, when a configured node has been unhealthy for 30 minutes, and clears it at the node's next good probe. One-shot broker warnings are not alerts (broker.event_imported)."
     },
     "invocation_kind": {
       "enum": [
@@ -633,16 +634,17 @@
         "broker_event",
         "switch_expired",
         "task_ended",
-        "halt"
+        "halt",
+        "digest"
       ],
-      "description": "halt: an accepted operator switch.set that turns the halt (pause 2) on or off, naming its actor and reason; an expiry notifies switch_expired."
+      "description": "halt: an accepted operator switch.set that turns the halt (pause 2) on or off, naming its actor and reason; an expiry notifies switch_expired. digest: the day's digest.composed, its text as written."
     },
     "notification_sink": {
       "enum": [
         "chat",
         "agent"
       ],
-      "description": "The kind of sink a notification goes through: chat, the chat Notifier under notify.target; agent, the signed agent sink under notify.agent."
+      "description": "The kind of sink a notification goes through: chat, the chat Notifier under notify.target, which takes only the digest and the no_runnable_account alert; agent, the signed agent sink under notify.agent."
     },
     "state_cause": {
       "enum": [

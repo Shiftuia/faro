@@ -376,6 +376,8 @@ func maintenance(t *testing.T, f *fixture) raceCase {
 }
 
 func expiry(t *testing.T, f *fixture) raceCase {
+	// The expiry's notification goes to the agent sink alone: the chat takes no per-event notification.
+	f.cfg = withAgentSink(f.cfg)
 	operatorSwitch(t, f.db, 50, "pause", 1, epoch, minute)
 	return raceCase{
 		compete: func(conn *sql.Conn) { operatorSwitch(t, conn, 51, "pause", 1, minute, nil) },

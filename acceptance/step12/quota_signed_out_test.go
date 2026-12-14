@@ -57,6 +57,9 @@ func routeOf(t *testing.T, f *fixture, e *engine.Engine, task contract.UUID) (jo
 // once the owner signs the account in, the alert clears and the account takes work again.
 func TestAuthFailureSignsTheAccountOut(t *testing.T) {
 	f := codexRouting(t)
+	// The alert is notified on the agent sink: the chat takes no per-event notification (task 15686).
+	f.cfg.Notify.Agent = &contract.ConfigNotifyAgent{Target: "agent", URL: "http://127.0.0.1:9/hooks/faro",
+		SecretFile: "/run/faro/webhook.secret"}
 	now := instant(epoch)
 	e := f.brokerEngine(func() time.Time { return now }, brokertest.NewFake("held"))
 	w := f.writes(e)

@@ -14,6 +14,7 @@ var generatedPayloadDecoders = map[string]boundedDecoder{
 	"faro/event.v1#/$defs/payload/broker_event_imported":       makeBoundedDecoder[contract.EventPayloadBrokerEventImported]("faro/event.v1#/$defs/payload/broker_event_imported"),
 	"faro/event.v1#/$defs/payload/command_finished":            makeBoundedDecoder[contract.EventPayloadCommandFinished]("faro/event.v1#/$defs/payload/command_finished"),
 	"faro/event.v1#/$defs/payload/config_applied":              makeBoundedDecoder[contract.EventPayloadConfigApplied]("faro/event.v1#/$defs/payload/config_applied"),
+	"faro/event.v1#/$defs/payload/digest_composed":             makeBoundedDecoder[contract.EventPayloadDigestComposed]("faro/event.v1#/$defs/payload/digest_composed"),
 	"faro/event.v1#/$defs/payload/event_rejected":              makeBoundedDecoder[contract.EventPayloadEventRejected]("faro/event.v1#/$defs/payload/event_rejected"),
 	"faro/event.v1#/$defs/payload/gate_answered":               makeBoundedDecoder[contract.EventPayloadGateAnswered]("faro/event.v1#/$defs/payload/gate_answered"),
 	"faro/event.v1#/$defs/payload/gate_closed":                 makeBoundedDecoder[contract.EventPayloadGateClosed]("faro/event.v1#/$defs/payload/gate_closed"),

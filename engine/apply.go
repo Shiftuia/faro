@@ -103,7 +103,14 @@ func (w *writer) appendCommands(
 	if err != nil {
 		return err
 	}
-	routes := notify.Routes{Sinks: notify.Sinks(w.cfg.Notify), NotifyOnEnd: notifyOnEnd, HaltStarted: halt.started, HaltEnded: halt.ended}
+	alertKind, err := w.alertKindOf(ctx, in)
+	if err != nil {
+		return err
+	}
+	routes := notify.Routes{
+		Sinks: notify.Sinks(w.cfg.Notify), NotifyOnEnd: notifyOnEnd, HaltStarted: halt.started, HaltEnded: halt.ended,
+		AlertKind: alertKind,
+	}
 	for _, c := range notify.For(in, derived, routes, ids.Next) {
 		if err := w.insertCommand(ctx, c, c.Payload); err != nil {
 			return err

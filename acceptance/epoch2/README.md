@@ -31,6 +31,9 @@
 - An edited applied migration, a newer database, an epoch-1 file and a
   foreign file are refused, byte-identical; the epoch-1 refusal names the
   runbook.
+- A database migrated by release v0.53.0's migrations (0001 to
+  `0009_pass_indexes.sql`) is upgraded by the build, `stranded_since`
+  included, to the same schema and fingerprint as a fresh file.
 - The first start registers the build vocabulary, the configured CLIs and
   the declared outcomes; only a new value records another `config.applied`.
 - A result schema id with other bytes refuses the start.

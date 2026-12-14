@@ -605,3 +605,55 @@ func SchemaVersion(ctx context.Context, tx DBTX) (int, bool, error) {
 	}
 	return 0, false, nil
 }
+
+// DigestEnds returns the tasks that closed after the first bound and up to the second.
+func (q *Queries) DigestEnds(ctx context.Context, after, until string) ([]sqlcgen.DigestEndsRow, error) {
+	a, u, err := canonicalPair(after, until)
+	if err != nil {
+		return nil, err
+	}
+	return q.gen.DigestEnds(ctx, sqlcgen.DigestEndsParams{After: a, Until: u})
+}
+
+// DigestInvocationCosts returns the costs of the invocations that ended after the first bound and up to the second.
+func (q *Queries) DigestInvocationCosts(ctx context.Context, after, until string) ([]sql.NullString, error) {
+	a, u, err := canonicalPair(after, until)
+	if err != nil {
+		return nil, err
+	}
+	return q.gen.DigestInvocationCosts(ctx, sqlcgen.DigestInvocationCostsParams{After: a, Until: u})
+}
+
+func canonicalPair(after, until string) (string, string, error) {
+	a, err := CanonicalTS(after)
+	if err != nil {
+		return "", "", err
+	}
+	u, err := CanonicalTS(until)
+	return a, u, err
+}
+
+// DigestOpenTasks returns the queued, running and blocked tasks in seq order.
+func (q *Queries) DigestOpenTasks(ctx context.Context) ([]sqlcgen.DigestOpenTasksRow, error) {
+	return q.gen.DigestOpenTasks(ctx)
+}
+
+// DigestStageRuns returns the stage runs of every running or blocked task in creation order.
+func (q *Queries) DigestStageRuns(ctx context.Context) ([]sqlcgen.DigestStageRunsRow, error) {
+	return q.gen.DigestStageRuns(ctx)
+}
+
+// DigestClaims returns when each running task last entered running.
+func (q *Queries) DigestClaims(ctx context.Context) ([]sqlcgen.DigestClaimsRow, error) {
+	return q.gen.DigestClaims(ctx)
+}
+
+// DigestOpenGates returns when each task's oldest open gate opened.
+func (q *Queries) DigestOpenGates(ctx context.Context) ([]sqlcgen.DigestOpenGatesRow, error) {
+	return q.gen.DigestOpenGates(ctx)
+}
+
+// LastDigestDay returns the local day of the newest digest, empty when none.
+func (q *Queries) LastDigestDay(ctx context.Context) (string, error) {
+	return q.gen.LastDigestDay(ctx)
+}

@@ -173,6 +173,15 @@ func (q *Queries) ClearAlert(ctx context.Context, arg ClearAlertParams) (int64, 
 	return result.RowsAffected()
 }
 
+const clearStrandedSince = `-- name: ClearStrandedSince :exec
+DELETE FROM stranded_since
+`
+
+func (q *Queries) ClearStrandedSince(ctx context.Context) error {
+	_, err := q.db.ExecContext(ctx, clearStrandedSince)
+	return err
+}
+
 const clientResultOutcomes = `-- name: ClientResultOutcomes :many
 SELECT CAST(tasks.outcome_code AS TEXT) AS outcome_code FROM tasks
 WHERE tasks.source_kind = ?1 AND tasks.source_id = ?2 AND tasks.state = 'done'
@@ -1080,6 +1089,16 @@ func (q *Queries) SetStageRunProcess(ctx context.Context, arg SetStageRunProcess
 	return result.RowsAffected()
 }
 
+const setStrandedSince = `-- name: SetStrandedSince :exec
+INSERT INTO stranded_since (id, since) VALUES (1, ?1) ON CONFLICT (id) DO NOTHING
+`
+
+// The start is written once: a later call while the condition holds leaves it.
+func (q *Queries) SetStrandedSince(ctx context.Context, since string) error {
+	_, err := q.db.ExecContext(ctx, setStrandedSince, since)
+	return err
+}
+
 const settleRefusedRequest = `-- name: SettleRefusedRequest :execrows
 UPDATE stage_runs SET broker_pending = 0, broker_settled = 1
 WHERE id = ?1 AND broker_status IS NULL
@@ -1123,6 +1142,18 @@ func (q *Queries) StageRunInvocationNumbers(ctx context.Context, stageRunID stri
 		return nil, err
 	}
 	return items, nil
+}
+
+const strandedSince = `-- name: StrandedSince :one
+SELECT CAST(coalesce(min(since), '') AS TEXT) AS since FROM stranded_since
+`
+
+// When the stranded condition began, empty while it does not hold.
+func (q *Queries) StrandedSince(ctx context.Context) (string, error) {
+	row := q.db.QueryRowContext(ctx, strandedSince)
+	var since string
+	err := row.Scan(&since)
+	return since, err
 }
 
 const supersedeSwitch = `-- name: SupersedeSwitch :execrows

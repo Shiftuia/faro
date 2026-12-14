@@ -352,6 +352,11 @@ func validateNotify(n contract.ConfigNotify) error {
 	if (n.Target != nil) != (n.Discord != nil) {
 		return fmt.Errorf("config: notify.target and an adapter must both be set or both be null")
 	}
+	if n.Discord != nil {
+		if err := validateDigestSlot(*n.Discord); err != nil {
+			return err
+		}
+	}
 	if n.Agent == nil {
 		return nil
 	}
@@ -363,6 +368,19 @@ func validateNotify(n contract.ConfigNotify) error {
 	}
 	if n.Target != nil && n.Agent.Target == *n.Target {
 		return fmt.Errorf("config: notify.agent.target %q must differ from notify.target", n.Agent.Target)
+	}
+	return nil
+}
+
+// validateDigestSlot refuses a digest_at that is no 24-hour HH:MM and a timezone the host cannot load: the
+// schema only bounds their length, and a slot the writer cannot read would silently never fire.
+func validateDigestSlot(d contract.ConfigNotifyDiscord) error {
+	// An empty slot or zone is unset, which a decoded file never is (the schema defaults them).
+	if _, _, ok := contract.ParseDigestAt(d.DigestAt); !ok && d.DigestAt != "" {
+		return fmt.Errorf("config: notify.discord.digest_at %q is not an HH:MM time of day", d.DigestAt)
+	}
+	if _, err := time.LoadLocation(d.Timezone); d.Timezone != "" && (err != nil || d.Timezone == "Local") {
+		return fmt.Errorf("config: notify.discord.timezone %q is not an IANA time zone", d.Timezone)
 	}
 	return nil
 }

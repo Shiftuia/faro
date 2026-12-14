@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -25,13 +26,18 @@ import (
 )
 
 // recorder is the acceptance implementation of the Notifier port: it keeps
-// every message it is handed and fails those fail returns an error for.
+// every message it is handed and fails those fail returns an error for. One
+// pass sends each sink's rows side by side, so a send takes the lock; the
+// test reads sent only between passes.
 type recorder struct {
+	mu   sync.Mutex
 	sent []notify.Message
 	fail func(notify.Message) error
 }
 
 func (r *recorder) Send(_ context.Context, m notify.Message) (string, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	r.sent = append(r.sent, m)
 	if r.fail != nil {
 		if err := r.fail(m); err != nil {
@@ -39,6 +45,17 @@ func (r *recorder) Send(_ context.Context, m notify.Message) (string, error) {
 		}
 	}
 	return "message-" + strconv.Itoa(len(r.sent)), nil
+}
+
+// ofKind lists the sent messages of one template, in send order.
+func (r *recorder) ofKind(kind contract.NotificationTemplate) []notify.Message {
+	var out []notify.Message
+	for _, m := range r.sent {
+		if m.Kind == kind {
+			out = append(out, m)
+		}
+	}
+	return out
 }
 
 // sends counts the messages of one notification handed to the port.
@@ -52,7 +69,9 @@ func (r *recorder) sends(id contract.UUID) int {
 	return n
 }
 
-// notifier is the writer and the notification sender over one fake clock.
+// notifier is the writer and the notification sender over one fake clock;
+// its recorder stands for the chat sink and, when f.cfg configures one, the
+// agent sink (each message names its target).
 type notifier struct {
 	now time.Time
 	e   *engine.Engine
@@ -65,7 +84,7 @@ func (f *fixture) notifier(t *testing.T) *notifier {
 	s := &notifier{now: instant(minute), out: &recorder{}}
 	clock := func() time.Time { return s.now }
 	s.e = engine.New(f.db, f.cfg, commitSHA(), clock, nil)
-	s.n = dispatch.NewNotifications(f.db, s.e, dispatch.Sinks{Chat: s.out}, f.cfg, clock)
+	s.n = dispatch.NewNotifications(f.db, s.e, dispatch.Sinks{Chat: s.out, Agent: s.out}, f.cfg, clock)
 	return s
 }
 
@@ -76,12 +95,19 @@ func (s *notifier) pass(t *testing.T, offset time.Duration) {
 	must(t, s.n.Once(t.Context()))
 }
 
-// queueGateNotification stores the send_notification the writer queues with
-// task n's gate.opened, as notify.For builds it.
+// withGateAgent adds the agent sink taking only gate_opened: since task
+// 15686 a gate reaches the agent sink alone, never the chat, and every other
+// template stays with the chat.
+func withGateAgent(cfg contract.Config) contract.Config {
+	return withAgentSink(cfg, contract.NotificationTemplateGateOpened)
+}
+
+// queueGateNotification stores the send_notification the writer queues for
+// the agent sink with task n's gate.opened, as notify.For builds it.
 func (f *fixture) queueGateNotification(t *testing.T, n int) (command, notification string) {
 	t.Helper()
 	command, notification = id(n+500), id(n+501)
-	payload := object{"notification_id": notification, "target": *f.cfg.Notify.Target,
+	payload := object{"notification_id": notification, "target": agentTarget, "sink": "agent",
 		"template": "gate_opened", "about_event_id": id(n + 400)}
 	write(t, f.db, `INSERT INTO outbox(id,kind,task_id,caused_by_event,payload_json,state,created_at)
  VALUES(?,'send_notification',?,?,?,'pending',?)`, command, id(n), id(n+400), encoded(t, payload), minute)
@@ -106,6 +132,7 @@ func requireSent(t *testing.T, f *fixture, command string, attempt int, ref stri
 // notification is never sent again.
 func TestGateNotificationMessage(t *testing.T) {
 	f := setup(t)
+	f.cfg = withGateAgent(f.cfg)
 	f.failureGate(t, 10)
 	command, notification := f.queueGateNotification(t, 10)
 	s := f.notifier(t)
@@ -113,7 +140,7 @@ func TestGateNotificationMessage(t *testing.T) {
 	want(t, len(s.out.sent), 1)
 	m := s.out.sent[0]
 	want(t, m.ID, contract.UUID(notification))
-	want(t, m.Target, *f.cfg.Notify.Target)
+	want(t, m.Target, agentTarget)
 	want(t, m.Kind, contract.NotificationTemplateGateOpened)
 	if m.GateID == nil || *m.GateID != contract.UUID(id(310)) || m.TaskID == nil || *m.TaskID != contract.UUID(id(10)) {
 		t.Fatalf("message ids: gate %v task %v", m.GateID, m.TaskID)
@@ -167,12 +194,12 @@ func TestAlertNotificationMessages(t *testing.T) {
 	f := setup(t)
 	f.cfg.Notify.PerKindMinIntervalS = 0
 	s := f.notifier(t)
-	must(t, s.e.RaiseAlert(t.Context(), contract.AlertKindDiskLow, "run-root"))
+	must(t, s.e.RaiseAlert(t.Context(), contract.AlertKindNoRunnableAccount, "run-root"))
 	s.pass(t, 0)
-	must(t, s.e.ClearAlert(t.Context(), contract.AlertKindDiskLow, "run-root"))
+	must(t, s.e.ClearAlert(t.Context(), contract.AlertKindNoRunnableAccount, "run-root"))
 	s.pass(t, time.Second)
 	want(t, len(s.out.sent), 2)
-	for i, parts := range [][]string{{"disk_low", "run-root", "alert"}, {"disk_low", "run-root", "cleared"}} {
+	for i, parts := range [][]string{{"no_runnable_account", "run-root", "alert"}, {"no_runnable_account", "run-root", "cleared"}} {
 		want(t, s.out.sent[i].Kind, contract.NotificationTemplateAlert)
 		for _, part := range parts {
 			if text := notificationText(s.out.sent[i]); !strings.Contains(text, part) {
@@ -211,7 +238,7 @@ func TestNotificationFailureRetriesThenAlerts(t *testing.T) {
 	f.cfg.Notify.PerKindMinIntervalS = 0
 	f.cfg.Retry.TransientBackoffS = []int{60, 300}
 	s := f.notifier(t)
-	must(t, s.e.RaiseAlert(t.Context(), contract.AlertKindDiskLow, "run-root"))
+	must(t, s.e.RaiseAlert(t.Context(), contract.AlertKindNoRunnableAccount, "run-root"))
 	first := scalar[string](t, f.peer, "SELECT id FROM outbox WHERE kind='send_notification'")
 	notification := scalar[string](t, f.peer, "SELECT json_extract(payload_json,'$.notification_id') FROM outbox WHERE id=?", first)
 	s.out.fail = func(notify.Message) error {
@@ -239,7 +266,7 @@ func TestNotificationFailureRetriesThenAlerts(t *testing.T) {
 func TestRefusedNotificationIsNotRetried(t *testing.T) {
 	f := setup(t)
 	s := f.notifier(t)
-	must(t, s.e.RaiseAlert(t.Context(), contract.AlertKindDiskLow, "run-root"))
+	must(t, s.e.RaiseAlert(t.Context(), contract.AlertKindNoRunnableAccount, "run-root"))
 	first := scalar[string](t, f.peer, "SELECT id FROM outbox WHERE kind='send_notification'")
 	s.out.fail = func(notify.Message) error {
 		return &notify.Failure{Code: contract.EventPayloadCommandFinishedErrorCodeRejected, Detail: "status 400"}
@@ -254,21 +281,23 @@ func TestRefusedNotificationIsNotRetried(t *testing.T) {
 }
 
 // A template other than gate_opened waits the configured interval after its
-// last sent message, unclaimed; a gate never waits.
+// last sent message, unclaimed; a gate (the agent sink's) never waits.
 func TestNotificationRateLimitPerKind(t *testing.T) {
 	f := setup(t)
+	f.cfg = withGateAgent(f.cfg)
 	f.cfg.Notify.PerKindMinIntervalS = 600
 	s := f.notifier(t)
-	must(t, s.e.RaiseAlert(t.Context(), contract.AlertKindDiskLow, "first"))
+	must(t, s.e.RaiseAlert(t.Context(), contract.AlertKindNoRunnableAccount, "first"))
 	s.pass(t, 0)
 	want(t, len(s.out.sent), 1)
-	must(t, s.e.RaiseAlert(t.Context(), contract.AlertKindDiskLow, "second"))
+	must(t, s.e.RaiseAlert(t.Context(), contract.AlertKindNoRunnableAccount, "second"))
 	second := scalar[string](t, f.peer, "SELECT id FROM outbox WHERE kind='send_notification' AND state='pending'")
 	f.failureGate(t, 10)
 	f.queueGateNotification(t, 10)
 	s.pass(t, 0)
 	want(t, len(s.out.sent), 2)
 	want(t, s.out.sent[1].Kind, contract.NotificationTemplateGateOpened)
+	want(t, s.out.sent[1].Target, agentTarget)
 	s.pass(t, 599*time.Second)
 	want(t, len(s.out.sent), 2)
 	want(t, scalar[string](t, f.peer, "SELECT state||'/'||attempts FROM outbox WHERE id=?", second), "pending/0")
@@ -281,16 +310,18 @@ func TestNotificationRateLimitPerKind(t *testing.T) {
 // still one interval apart: a send counts at once, not from the next pass.
 func TestNotificationRateLimitWithinOnePass(t *testing.T) {
 	f := setup(t)
+	f.cfg = withGateAgent(f.cfg)
 	f.cfg.Notify.PerKindMinIntervalS = 600
 	s := f.notifier(t)
 	for _, subject := range []string{"first", "second", "third"} {
-		must(t, s.e.RaiseAlert(t.Context(), contract.AlertKindDiskLow, subject))
+		must(t, s.e.RaiseAlert(t.Context(), contract.AlertKindNoRunnableAccount, subject))
 	}
 	f.failureGate(t, 10)
 	f.queueGateNotification(t, 10)
 	s.pass(t, 0)
 	want(t, len(s.out.sent), 2)
-	want(t, s.out.sent[1].Kind, contract.NotificationTemplateGateOpened)
+	want(t, len(s.out.ofKind(contract.NotificationTemplateGateOpened)), 1)
+	want(t, len(s.out.ofKind(contract.NotificationTemplateAlert)), 1)
 	want(t, scalar[string](t, f.peer, `SELECT group_concat(state||'/'||attempts) FROM (SELECT state, attempts FROM outbox
 		WHERE kind='send_notification' AND json_extract(payload_json,'$.template')='alert' ORDER BY seq)`), "done/1,pending/0,pending/0")
 	s.pass(t, 599*time.Second)
@@ -307,6 +338,7 @@ func TestNotificationRateLimitWithinOnePass(t *testing.T) {
 // history.
 func TestFailedGateNotificationKeepsItsTask(t *testing.T) {
 	f := setup(t)
+	f.cfg = withGateAgent(f.cfg)
 	f.cfg.Retry.TransientBackoffS = []int{60}
 	f.failureGate(t, 10)
 	first, notification := f.queueGateNotification(t, 10)
@@ -431,6 +463,7 @@ func TestNotifierAdapterPostsWithoutSecrets(t *testing.T) {
 // every other option's line is the bare command.
 func TestGateNotificationExtendBudgetLineNamesSeconds(t *testing.T) {
 	f := setup(t)
+	f.cfg = withGateAgent(f.cfg)
 	f.failureGate(t, 10)
 	f.queueGateNotification(t, 10)
 	s := f.notifier(t)

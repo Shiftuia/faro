@@ -662,6 +662,34 @@
                 "webhook_url_file": {
                   "$ref": "common.v1.json#/$defs/abs_path",
                   "description": "A secret: one absolute http or https URL, read at startup, never logged or recorded."
+                },
+                "digest_at": {
+                  "type": "string",
+                  "minLength": 5,
+                  "maxLength": 5,
+                  "default": "09:00",
+                  "description": "HH:MM, 00:00 to 23:59, local to timezone: the daily digest's slot; a digest missed while Faro was down goes out once at its next start the same day."
+                },
+                "timezone": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64,
+                  "default": "Asia/Jerusalem",
+                  "description": "An IANA time zone name: the digest's slot and day are counted in it."
+                },
+                "stuck_after_h": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 8760,
+                  "default": 96,
+                  "description": "A task whose current stage, open gate or queued state has lasted longer than this many hours is listed as stuck in the digest."
+                },
+                "no_account_after_min": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 10080,
+                  "default": 30,
+                  "description": "Minutes work may wait with no runnable account before no_runnable_account is raised."
                 }
               }
             },
@@ -669,7 +697,7 @@
               "type": "null"
             }
           ],
-          "description": "Settings of the Notifier adapter that posts to a chat webhook; selects it."
+          "description": "Settings of the Notifier adapter that posts to a chat webhook; selects it. The chat takes no per-event notification: only the daily digest and the start and clear of no_runnable_account."
         },
         "per_kind_min_interval_s": {
           "type": "integer",

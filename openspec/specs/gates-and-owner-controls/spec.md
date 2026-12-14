@@ -131,12 +131,23 @@ Gate openings, accepted alert changes, imported broker warnings, switch expiry a
 
 #### Scenario: Sinks and task ends (step4: TestTaskEndNotifiesEachSinkThatTakesIt, TestSinksFollowTheConfiguredTemplates; step6: TestReplayedTaskEndNotifiesOnce)
 - **WHEN** a task becomes `done` or `cancelled`, its `notify_on_end` true or false; a gate opens with an agent sink taking only `task_ended`; the end is replayed after a restart
-- **THEN** one `task_ended` per sink about the state change, with its own notification id, or none; one row, for the chat; no further row and one send per sink
+- **THEN** one `task_ended` per sink about the state change, with its own notification id, or none; no row, the chat taking none; no further row and one send per sink
+
+### Requirement: Chat digest and breakage alert
+The chat sink SHALL take no per-event notification, only the `digest` and the `no_runnable_account` alert's raise and clear. With `[notify.discord]` set, the writer SHALL record one `digest.composed` per local day once `digest_at` has passed in `timezone`, and SHALL raise `no_runnable_account` after `no_account_after_min` with every waiting run's accounts unusable.
+
+#### Scenario: Digest (step6: TestDigestReportsTheLast24Hours, TestQuietDigestIsOneLine, TestDigestNamesTheAccountsWithQuotaData, TestDigestGoesOutOncePerDayAcrossRestarts, TestMissedDigestGoesOutAtTheNextStartTheSameDay, TestDigestFollowsTheConfiguredSlot; step5: TestConfigLoadsTheDigestAndAlertSettings)
+- **WHEN** the slot passes, before and after restarts, on a missed day and in another zone; a bad slot or zone is configured
+- **THEN** one post a day with the 24 hours' counts of every closed task by outcome, cost, the tasks past `stuck_after_h` counted from their stage's latest claim, and the accounts, or one quiet line; refused at load; a send lost between its receipt and its record repeats under X-54
+
+#### Scenario: Breakage alert (step6: TestNoRunnableAccountPostsOnceWhenItStartsAndOnceWhenItClears, TestNoRunnableAccountNeedsWaitingWorkAndItsDelay, TestDiscordGetsNoPerEventPost)
+- **WHEN** the only account is off while work waits, then comes back; nothing waits; any other alert, a halt and a task end occur
+- **THEN** one post after the delay, counted from the switch, sign-in alert or quota observation so a restart keeps it, with an account off, signed out or inside a rejected quota window unusable, and one at the clear; none for the rest; the agent sink alone gets the others
 
 ### Requirement: Notification messages
 `faro serve` SHALL send each sink's due `send_notification` rows one at a time in `seq` order through that sink's Notifier as one message of at most 2,000 characters mentioning no one: a gate's task title, stage, kind, question, options, default, failure class and source and `faro gate answer <gate-id> <option>` per option; an alert's kind, subject and severity; a task end's title, seq, work type, outcome, delivery ref, failure class, cost, duration and `faro task show <task-id>`.
 
-#### Scenario: Messages (step6: TestGateNotificationMessage, TestAlertNotificationMessages; daemon: TestServeSendsGateNotificationOnce)
+#### Scenario: Messages (step6: TestGateNotificationMessage, TestAlertNotificationMessages; daemon: TestServeSendsChatAlertOnce)
 - **WHEN** a failure gate's notification is due, also with a 4,000-character question; an alert is raised, then cleared
 - **THEN** one message and one `command.finished` with its reference; the question cut on a character, every answer kept; each state
 
@@ -166,16 +177,16 @@ A failed send SHALL close its command `failed` and, unless the message was refus
 ### Requirement: Signed agent sink
 `[notify.agent]` SHALL add a sink that posts, through a webhook at an http(s) URL naming a host, each notification it takes as `common.v1` `notification` JSON, with `X-Webhook-Timestamp` (unix seconds), `X-Webhook-Signature-V2` (hex HMAC-SHA256 of `<timestamp>.<body>` keyed by its secret file's line) and `X-Request-ID` (the notification id); serve SHALL read the 0600, non-symlink secret file once at startup, never logging it, and refuse to start without it.
 
-#### Scenario: Signed webhook (step6: TestWebhookSinkSignsEachPost, TestWebhookSinkMapsAnswersWithoutTheSecret, TestWebhookSinkRefusesAnUnsafeSecretFile; step5: TestConfigLoadsTheAgentSink; daemon: TestServeSendsATaskEndToBothSinks, TestServeRefusesAnUnsafeWebhookSecret; boundary: TestServeBuildsItsNotifierOnceBeforeRegistering)
+#### Scenario: Signed webhook (step6: TestWebhookSinkSignsEachPost, TestWebhookSinkMapsAnswersWithoutTheSecret, TestWebhookSinkRefusesAnUnsafeSecretFile; step5: TestConfigLoadsTheAgentSink; daemon: TestServeSendsATaskEndToTheAgentSinkAlone, TestServeRefusesAnUnsafeWebhookSecret; boundary: TestServeBuildsItsNotifierOnceBeforeRegistering)
 - **WHEN** a notification is posted; the receiver answers 2xx, 400, 503 or too late; the secret file is group-readable, a symlink, empty or two lines; config names the chat's target, an unknown template or a URL with no host; serve runs with both sinks
-- **THEN** a signature an independent HMAC verifies and the notification id; ok, `rejected`, `unavailable`, `timeout`, never naming the secret; refused; refused; a cancelled task reaches both sinks once each, and an unsafe secret stops serve and validate
+- **THEN** a signature an independent HMAC verifies and the notification id; ok, `rejected`, `unavailable`, `timeout`, never naming the secret; refused; refused; a cancelled task reaches the agent sink once and the chat none, and an unsafe secret stops serve and validate
 
 ### Requirement: Sink ownership and send timing
-Each `send_notification` row SHALL name its sink, `chat` or `agent`, which its retries keep; that sink, never the row's target, SHALL send it, and a row whose sink is no longer configured SHALL close `failed(rejected)`. Each sink SHALL take up rows queued while another sink's send is pending, never two sends of its own at once; a send's `command.finished`, its retry's due time and its template's interval SHALL count from the send's answer.
+Each `send_notification` row SHALL name its sink, `chat` or `agent`, which its retries keep; that sink, never the row's target, SHALL send it, and a row whose sink is no longer configured or no longer takes it SHALL close `failed(rejected)` unsent. Each sink SHALL take up rows queued while another sink's send is pending, never two sends of its own at once; a send's `command.finished`, its retry's due time and its template's interval SHALL count from the send's answer.
 
 #### Scenario: Sink ownership (step4: TestTaskEndNotifiesEachSinkThatTakesIt, TestSinksFollowTheConfiguredTemplates, TestFailedNotificationQueuesItsRetry; step6: TestQueuedRetryStaysWithItsSink, TestHungWebhookNeverHoldsANewChatNotification)
 - **WHEN** a notification is built for both sinks and fails; the restarted config drops the agent sink, renames its target or renames the chat's; an alert is raised while the webhook hangs
-- **THEN** each row and its retry name the sink; `failed(rejected)`, never the chat, the webhook, the chat; the chat sends it at once, the webhook after its first answer
+- **THEN** each row and its retry name the sink; `failed(rejected)`, never the chat, the webhook, the chat; the chat sends it at once, the webhook after its first answer; a chat row the chat no longer takes, or a digest a newer one replaced, closes `failed(rejected)` unsent
 
 #### Scenario: Slow sends (step6: TestSlowFailedSendBacksOffFromItsAnswer, TestSlowSentAlertStartsItsIntervalWhenItEnds)
 - **WHEN** a send fails 90 s after it began; an alert's send takes 300 s under a 600 s interval

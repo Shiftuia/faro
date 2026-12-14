@@ -73,6 +73,17 @@ func (d decimal) plus(o decimal) decimal {
 	return decimal{mantissa: scaled.Add(scaled, lo.mantissa), exp: lo.exp}
 }
 
+// wholeDollars is the value rounded half up to a whole number, as digits.
+func (d decimal) wholeDollars() string {
+	if d.exp >= 0 {
+		return new(big.Int).Mul(d.mantissa, new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(d.exp)), nil)).String()
+	}
+	scale := new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(-d.exp)), nil)
+	twice := new(big.Int).Mul(d.mantissa, big.NewInt(2))
+	twice.Add(twice, scale)
+	return twice.Div(twice, new(big.Int).Mul(scale, big.NewInt(2))).String()
+}
+
 // literal writes the value as plain digits when that fits a number literal and in
 // scientific notation otherwise. A value that neither can carry exactly is
 // refused.

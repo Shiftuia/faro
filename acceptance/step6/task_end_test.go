@@ -182,7 +182,8 @@ func endRows(t *testing.T, f *fixture, task string) string {
 
 // A task notifies on its end exactly when its spec says so, or, when the spec
 // leaves it out or null, when its work type declares so (off by default); the
-// end then queues one task_ended per sink, only the chat's with no agent sink.
+// end then queues one task_ended for the agent sink and none for the chat,
+// which takes no per-event notification (task 15686).
 func TestTaskEndNotificationFollowsTheWorkTypeAndTheTask(t *testing.T) {
 	yes, no := true, false
 	type override struct {
@@ -217,11 +218,8 @@ func TestTaskEndNotificationFollowsTheWorkTypeAndTheTask(t *testing.T) {
 						effective = b
 					}
 					expected := ""
-					switch {
-					case effective && agentSink:
-						expected = agentTarget + ":1," + *cfg.Notify.Target + ":1"
-					case effective:
-						expected = *cfg.Notify.Target + ":1"
+					if effective && agentSink {
+						expected = agentTarget + ":1"
 					}
 					want(t, endRows(t, f, task), expected)
 				})
@@ -298,14 +296,14 @@ func requireTaskEnded(t *testing.T, f *fixture, m notify.Message, target string,
 	}
 }
 
-// A delivered task's end reaches each sink once with its title, work type,
-// outcome, delivery ref, the cost its invocations reported, its duration and
-// the command that shows it.
+// A delivered task's end reaches the agent sink once with its title, work
+// type, outcome, delivery ref, the cost its invocations reported, its duration
+// and the command that shows it; the chat gets nothing (task 15686).
 func TestTaskEndedMessageReportsTheDelivery(t *testing.T) {
 	cfg := withAgentSink(brokerConfig(t, example[contract.Config](t, "config.example"), "none"))
 	f := setupWithDeclarations(t, cfg, researchDeclaring(t, new(true)))
 	task, ref := deliveredTask(t, f)
-	want(t, endRows(t, f, string(task)), agentTarget+":1,"+*cfg.Notify.Target+":1")
+	want(t, endRows(t, f, string(task)), agentTarget+":1")
 
 	s := f.sinks(t)
 	s.pass(t, time.Hour)
@@ -314,18 +312,15 @@ func TestTaskEndedMessageReportsTheDelivery(t *testing.T) {
 		Title: example[contract.TaskSpec](t, "task-spec.research").Title, WorkType: "research",
 		Outcome: contract.Outcome{Code: "delivered", DeliveryRef: &ref}, CostUSD: &cost, DurationS: 60,
 	}
-	for _, sink := range []struct {
-		target string
-		fake   *sinkFake
-	}{{*cfg.Notify.Target, s.chat}, {agentTarget, s.hook}} {
-		sent := sink.fake.messages()
-		want(t, len(sent), 1)
-		requireTaskEnded(t, f, sent[0], sink.target, task, end)
-	}
+	sent := s.hook.messages()
+	want(t, len(sent), 1)
+	requireTaskEnded(t, f, sent[0], agentTarget, task, end)
+	want(t, len(s.chat.messages()), 0)
 }
 
 // A task blocked at a failure gate and cancelled by its answer reports the
-// gate and the class its failed run ended with, no delivery and no cost.
+// gate and the class its failed run ended with, no delivery and no cost, to
+// the agent sink alone.
 func TestTaskEndedAtAFailureGateNamesItsClass(t *testing.T) {
 	f := setup(t)
 	f.cfg = withAgentSink(f.cfg)
@@ -343,25 +338,21 @@ func TestTaskEndedAtAFailureGateNamesItsClass(t *testing.T) {
 		Outcome: contract.Outcome{Code: "cancelled", GateID: &gate}, FailureClass: g.Context.FailureClass,
 		DurationS: int(instant(gateTime).Sub(instant(epoch)) / time.Second),
 	}
-	for _, sink := range []struct {
-		target string
-		fake   *sinkFake
-	}{{*f.cfg.Notify.Target, s.chat}, {agentTarget, s.hook}} {
-		sent := sink.fake.messages()
-		want(t, len(sent), 1)
-		requireTaskEnded(t, f, sent[0], sink.target, contract.UUID(id(10)), end)
-	}
+	sent := s.hook.messages()
+	want(t, len(sent), 1)
+	requireTaskEnded(t, f, sent[0], agentTarget, contract.UUID(id(10)), end)
+	want(t, len(s.chat.messages()), 0)
 }
 
 // An end the writer already recorded queues nothing more when its report
 // comes again, as a worker resends it after a crash, nor after a restart; the
-// rows a crash left unsent are sent once per sink and never again.
+// rows a crash left unsent are sent once and never again.
 func TestReplayedTaskEndNotifiesOnce(t *testing.T) {
 	cfg := withAgentSink(brokerConfig(t, example[contract.Config](t, "config.example"), "none"))
 	f := setupWithDeclarations(t, cfg, researchDeclaring(t, new(true)))
 	task, _ := deliveredTask(t, f)
 	rows := endRows(t, f, string(task))
-	want(t, rows, agentTarget+":1,"+*cfg.Notify.Target+":1")
+	want(t, rows, agentTarget+":1")
 
 	var ended contract.EventRecord
 	var payload string
@@ -384,10 +375,10 @@ func TestReplayedTaskEndNotifiesOnce(t *testing.T) {
 	s := f.sinks(t)
 	s.pass(t, time.Hour)
 	s.pass(t, 2*time.Hour)
-	want(t, len(s.chat.messages()), 1)
+	want(t, len(s.chat.messages()), 0)
 	want(t, len(s.hook.messages()), 1)
 	want(t, scalar[string](t, f.peer, `SELECT group_concat(state||'/'||attempts, ',') FROM outbox
-		WHERE kind='send_notification' AND task_id=?`, task), "done/1,done/1")
+		WHERE kind='send_notification' AND task_id=?`, task), "done/1")
 }
 
 // A webhook that hangs does not hold back the chat: with two alerts due to
@@ -401,7 +392,7 @@ func TestHungWebhookNeverHoldsTheChat(t *testing.T) {
 	release := make(chan struct{})
 	s.hook.hold = release
 	for _, subject := range []string{"first", "second"} {
-		must(t, s.e.RaiseAlert(t.Context(), contract.AlertKindDiskLow, subject))
+		must(t, s.e.RaiseAlert(t.Context(), contract.AlertKindNoRunnableAccount, subject))
 	}
 	done := make(chan error, 1)
 	go func() { done <- s.n.Once(t.Context()) }()
@@ -433,7 +424,7 @@ func TestRefusedWebhookAlertsOnlyItsTarget(t *testing.T) {
 	s.hook.fail = func(notify.Message) error {
 		return &notify.Failure{Code: contract.EventPayloadCommandFinishedErrorCodeRejected, Detail: "status 400"}
 	}
-	must(t, s.e.RaiseAlert(t.Context(), contract.AlertKindDiskLow, "run-root"))
+	must(t, s.e.RaiseAlert(t.Context(), contract.AlertKindNoRunnableAccount, "run-root"))
 	s.pass(t, 0)
 	want(t, len(s.chat.messages()), 1)
 	want(t, len(s.hook.messages()), 1)
@@ -459,11 +450,11 @@ func TestRateLimitIsPerSink(t *testing.T) {
 	f.cfg = withAgentSink(f.cfg)
 	f.cfg.Notify.PerKindMinIntervalS = 600
 	s := f.sinks(t)
-	must(t, s.e.RaiseAlert(t.Context(), contract.AlertKindDiskLow, "first"))
+	must(t, s.e.RaiseAlert(t.Context(), contract.AlertKindNoRunnableAccount, "first"))
 	s.pass(t, 0)
 	want(t, len(s.chat.messages()), 1)
 	want(t, len(s.hook.messages()), 1)
-	must(t, s.e.RaiseAlert(t.Context(), contract.AlertKindDiskLow, "second"))
+	must(t, s.e.RaiseAlert(t.Context(), contract.AlertKindNoRunnableAccount, "second"))
 	s.pass(t, 599*time.Second)
 	want(t, len(s.chat.messages()), 1)
 	want(t, len(s.hook.messages()), 1)

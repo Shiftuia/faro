@@ -46,10 +46,10 @@ func TestHungWebhookNeverHoldsANewChatNotification(t *testing.T) {
 		}
 	}()
 
-	must(t, s.e.RaiseAlert(t.Context(), contract.AlertKindDiskLow, "first"))
+	must(t, s.e.RaiseAlert(t.Context(), contract.AlertKindNoRunnableAccount, "first"))
 	hung := s.hook.next(t, "the webhook's first alert")
 	first := s.chat.next(t, "the chat's first alert")
-	must(t, s.e.RaiseAlert(t.Context(), contract.AlertKindDiskLow, "second"))
+	must(t, s.e.RaiseAlert(t.Context(), contract.AlertKindNoRunnableAccount, "second"))
 	second := s.chat.next(t, "the chat's alert raised while the webhook hangs")
 	want(t, second.Kind, contract.NotificationTemplateAlert)
 	if second.ID == first.ID {
@@ -101,7 +101,7 @@ func TestQueuedRetryStaysWithItsSink(t *testing.T) {
 			f.cfg.Retry.TransientBackoffS = []int{60}
 			s := f.sinks(t)
 			map[contract.NotificationSink]*sinkFake{contract.NotificationSinkChat: s.chat, contract.NotificationSinkAgent: s.hook}[tc.failing].fail = unavailable
-			must(t, s.e.RaiseAlert(t.Context(), contract.AlertKindDiskLow, "run-root"))
+			must(t, s.e.RaiseAlert(t.Context(), contract.AlertKindNoRunnableAccount, "run-root"))
 			s.pass(t, 0)
 			want(t, len(s.chat.messages()), 1)
 			want(t, len(s.hook.messages()), 1)
@@ -149,7 +149,7 @@ func TestSlowFailedSendBacksOffFromItsAnswer(t *testing.T) {
 	s := f.sinksWith(newSinkFake(), nil)
 	s.chat.during = func(notify.Message) { s.advance(90 * time.Second) }
 	s.chat.fail = unavailable
-	must(t, s.e.RaiseAlert(t.Context(), contract.AlertKindDiskLow, "run-root"))
+	must(t, s.e.RaiseAlert(t.Context(), contract.AlertKindNoRunnableAccount, "run-root"))
 	s.pass(t, 0)
 	want(t, len(s.chat.messages()), 1)
 	s.chat.during = nil
@@ -166,11 +166,11 @@ func TestSlowSentAlertStartsItsIntervalWhenItEnds(t *testing.T) {
 	f.cfg.Notify.PerKindMinIntervalS = 600
 	s := f.sinksWith(newSinkFake(), nil)
 	s.chat.during = func(notify.Message) { s.advance(300 * time.Second) }
-	must(t, s.e.RaiseAlert(t.Context(), contract.AlertKindDiskLow, "first"))
+	must(t, s.e.RaiseAlert(t.Context(), contract.AlertKindNoRunnableAccount, "first"))
 	s.pass(t, 0)
 	want(t, len(s.chat.messages()), 1)
 	s.chat.during = nil
-	must(t, s.e.RaiseAlert(t.Context(), contract.AlertKindDiskLow, "second"))
+	must(t, s.e.RaiseAlert(t.Context(), contract.AlertKindNoRunnableAccount, "second"))
 	s.pass(t, 899*time.Second)
 	want(t, len(s.chat.messages()), 1)
 	s.pass(t, 900*time.Second)

@@ -13,7 +13,7 @@ Every side effect SHALL follow intent, probe, one event (durable intent first, a
 - **THEN** its intent (`broker_pending`, `start_job` with `job.json` and `exec.json`, `stop_job`, `stopping(capacity_lost)`, `intent.json`) is probed and one event follows
 
 #### Scenario: Notification across a kill (daemon: TestServeDeliversNotificationAcrossKill)
-- **WHEN** `faro serve` dies after claiming a gate's notification, before or during its send
+- **WHEN** `faro serve` dies after claiming a notification, before or during its send
 - **THEN** the restart sends it and records one `command.finished`
 - **AND** X-54 residual: a death after the send and before its record sends that message once more
 

@@ -110,6 +110,9 @@ func setupWithDeclaration(t *testing.T, now func() time.Time, migrate func(conte
 	must(t, migrate(t.Context(), f.db))
 	shipped.SeedVocabulary(t, f.db)
 	f.cfg.Server.RunRoot = contract.AbsPath(dir)
+	// Imported broker events and alerts notify the agent sink: the chat takes no per-event notification (task 15686).
+	f.cfg.Notify.Agent = &contract.ConfigNotifyAgent{Target: "agent", URL: "http://127.0.0.1:9/hooks/faro",
+		SecretFile: "/run/faro/webhook.secret"}
 	f.cfg.Server.WorkspaceRoot = contract.AbsPath(filepath.Join(dir, "ws"))
 	f.cfg.Server.TempRoot = contract.AbsPath(dir)
 	f.cfg.Hostres.SessionsFile = contract.AbsPath(filepath.Join(dir, "sessions.json"))

@@ -144,7 +144,7 @@ func TestAgentRunDeclinedIsFinal(t *testing.T) {
 // auth is the owner's to fix: it opens the failure gate and notifies as for any work type, and the client sees
 // blocked with the gate, not a final failure.
 func TestAgentRunAuthFailureStillOpensTheFailureGate(t *testing.T) {
-	f := newFixture(t)
+	f := newFixtureWith(t, "held", withAgentSink)
 	task := f.created(clientAToken, spec("auth"))
 	f.fail(f.claim(task), "auth", nil)
 	want(t, "task", f.state(task), "blocked/-")
@@ -266,7 +266,10 @@ func (f *fixture) openAlerts() []string {
 // client_failures alert for it, which notifies as any alert; a cancelled task neither counts nor resets; another
 // client's failure is its own streak; the client's next success clears the alert.
 func TestAClientsFailureStreakRaisesOneAlert(t *testing.T) {
-	f := newFixtureWith(t, "held", func(cfg *contract.Config) { cfg.Limits.ClientFailureAlertAfter = 3 })
+	f := newFixtureWith(t, "held", func(cfg *contract.Config) {
+		cfg.Limits.ClientFailureAlertAfter = 3
+		withAgentSink(cfg)
+	})
 	n := 0
 	failOne := func(token string) {
 		t.Helper()

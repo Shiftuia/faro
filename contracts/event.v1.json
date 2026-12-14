@@ -537,6 +537,25 @@
       "if": {
         "properties": {
           "kind": {
+            "const": "digest.composed"
+          }
+        },
+        "required": [
+          "kind"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/payload/digest_composed"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
             "const": "task.state_changed"
           }
         },
@@ -750,6 +769,7 @@
         "alert.raised",
         "alert.cleared",
         "broker.event_imported",
+        "digest.composed",
         "task.state_changed",
         "stage_run.created",
         "gate.opened",
@@ -1840,6 +1860,29 @@
           }
         }
       },
+      "digest_composed": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "day",
+          "text"
+        ],
+        "properties": {
+          "day": {
+            "type": "string",
+            "minLength": 10,
+            "maxLength": 10,
+            "description": "The local date, YYYY-MM-DD in the chat sink's configured timezone, whose digest this is: the writer accepts at most one per day."
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000,
+            "description": "The rendered digest the chat sink posts as written: computed from Faro's own state at its slot, so the same state renders the same text."
+          }
+        },
+        "description": "The writer's daily digest, appended once the chat sink's configured digest_at has passed in its timezone on a day that has none yet; its digest notification goes to the chat sink alone."
+      },
       "broker_event_imported": {
         "type": "object",
         "additionalProperties": false,
@@ -2303,6 +2346,7 @@
     "alert.raised": "input",
     "alert.cleared": "input",
     "broker.event_imported": "input",
+    "digest.composed": "input",
     "task.state_changed": "derived",
     "stage_run.created": "derived",
     "gate.opened": "derived",

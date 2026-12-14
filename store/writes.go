@@ -16,6 +16,7 @@ type (
 	InsertAlertParams            = sqlcgen.InsertAlertParams
 	InsertQuotaObservationParams = sqlcgen.InsertQuotaObservationParams
 	UpsertQuotaWindowParams      = sqlcgen.UpsertQuotaWindowParams
+	QuotaWindow                  = sqlcgen.QuotaWindow
 	SetBrokerPendingParams       = sqlcgen.SetBrokerPendingParams
 	ObservedBrokerRefsRow        = sqlcgen.ObservedBrokerRefsRow
 	SwapBrokerRefParams          = sqlcgen.SwapBrokerRefParams
@@ -357,4 +358,19 @@ func (q *Queries) InsertQuotaObservation(ctx context.Context, arg InsertQuotaObs
 // UpsertQuotaWindow makes an observation the window's state unless a newer one is.
 func (q *Queries) UpsertQuotaWindow(ctx context.Context, arg UpsertQuotaWindowParams) error {
 	return q.gen.UpsertQuotaWindow(ctx, arg)
+}
+
+// StrandedSince is when the stranded condition began, empty while it does not hold.
+func (q *Queries) StrandedSince(ctx context.Context) (string, error) {
+	return q.gen.StrandedSince(ctx)
+}
+
+// SetStrandedSince records the start of the stranded condition unless one is recorded.
+func (q *Queries) SetStrandedSince(ctx context.Context, since string) error {
+	return q.gen.SetStrandedSince(ctx, since)
+}
+
+// ClearStrandedSince forgets the start once the condition no longer holds.
+func (q *Queries) ClearStrandedSince(ctx context.Context) error {
+	return q.gen.ClearStrandedSince(ctx)
 }

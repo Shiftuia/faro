@@ -27,6 +27,9 @@ type Notifier interface {
 type NotifyWriter interface {
 	ClaimCommandAttempt(ctx context.Context, id string, seen int64, now string) (int64, error)
 	Submit(ctx context.Context, input contract.EventRecord) error
+	// WatchChatSignals records what only the chat sink takes, the day's digest and the
+	// no_runnable_account alert, before each pass reads its due rows.
+	WatchChatSignals(ctx context.Context) error
 }
 
 // notificationsActor names the process that renders and sends notifications,
@@ -157,6 +160,7 @@ func (s *Notifications) due(ctx context.Context, q *store.Queries) ([]queuedNoti
 // once at the start of this call, are handled.
 func (s *Notifications) Once(ctx context.Context) error {
 	q := store.New(s.db)
+	watchErr := s.w.WatchChatSignals(ctx)
 	queued, lastSent, err := s.due(ctx, q)
 	if err != nil {
 		return err
@@ -180,12 +184,7 @@ func (s *Notifications) Once(ctx context.Context) error {
 		}(i, kind, byKind[kind])
 	}
 	wg.Wait()
-	for _, err := range errs {
-		if err != nil {
-			return err
-		}
-	}
-	return nil
+	return errors.Join(append(errs, watchErr)...)
 }
 
 // cloneLastSent copies lastSent down to its own nested maps, so a copy given
@@ -289,6 +288,10 @@ func (s *Notifications) serveSink(ctx context.Context, kind contract.Notificatio
 // never another sink's.
 func (s *Notifications) onceForSink(ctx context.Context, kind contract.NotificationSink) error {
 	q := store.New(s.db)
+	var watchErr error
+	if kind == contract.NotificationSinkChat {
+		watchErr = s.w.WatchChatSignals(ctx)
+	}
 	queued, lastSent, err := s.due(ctx, q)
 	if err != nil {
 		return err
@@ -299,7 +302,7 @@ func (s *Notifications) onceForSink(ctx context.Context, kind contract.Notificat
 			rows = append(rows, row)
 		}
 	}
-	return s.runSink(ctx, q, kind, rows, lastSent)
+	return errors.Join(s.runSink(ctx, q, kind, rows, lastSent), watchErr)
 }
 
 // sendClaimed renders, sends and records the result of one claimed attempt,
@@ -316,9 +319,14 @@ func (s *Notifications) sendClaimed(
 ) (time.Time, bool, error) {
 	var ref string
 	var sendErr error
-	if notifier == nil {
+	retired, err := s.retired(ctx, q, payload)
+	if err != nil {
+		return time.Time{}, false, err
+	}
+	if notifier == nil || retired {
 		// No currently configured sink claims this row's sink (it left the
-		// config since the row was queued): closed like a refusal, never retried.
+		// config since the row was queued), or the sink no longer takes it:
+		// closed like a refusal, never retried.
 		sendErr = &notify.Failure{Code: contract.EventPayloadCommandFinishedErrorCodeRejected}
 	} else {
 		msg, err := s.render(ctx, q, payload, taskID)
@@ -360,6 +368,55 @@ func (s *Notifications) sendClaimed(
 		return time.Time{}, false, err
 	}
 	return answerTime, sendErr == nil, nil
+}
+
+// retired reports a chat row that must not go out: one the chat sink does not
+// take now (queued before it took only the digest and the alert of
+// no_runnable_account, as a pending or a recovered row after an upgrade), or a
+// digest of a day a newer digest has since replaced or the local day has left
+// behind. The agent sink's rows are never retired here: it still gets every
+// event it is configured for.
+func (s *Notifications) retired(ctx context.Context, q *store.Queries, payload contract.CommandPayloadSendNotification) (bool, error) {
+	if sinkOf(payload) != contract.NotificationSinkChat {
+		return false, nil
+	}
+	var kind contract.AlertKind
+	if payload.Template == contract.NotificationTemplateAlert {
+		alert, err := renderAlert(ctx, q, payload.AboutEventID)
+		if err != nil {
+			return false, err
+		}
+		kind = alert.Kind
+	}
+	for _, sink := range notify.Sinks(s.cfg.Notify) {
+		if sink.Kind == contract.NotificationSinkChat && !sink.Takes(payload.Template, kind) {
+			return true, nil
+		}
+	}
+	if payload.Template != contract.NotificationTemplateDigest {
+		return false, nil
+	}
+	composed, err := composedDigest(ctx, q, payload.AboutEventID)
+	if err != nil {
+		return false, err
+	}
+	newest, err := q.LastDigestDay(ctx)
+	if err != nil {
+		return false, fmt.Errorf("dispatch: last digest day: %w", err)
+	}
+	if composed.Day < newest {
+		return true, nil
+	}
+	// A digest still unsent after its local day ended is stale: today's own is composed at the slot.
+	chat := s.cfg.Notify.ChatSettings()
+	if chat == nil {
+		return false, nil
+	}
+	loc, err := time.LoadLocation(chat.Timezone)
+	if err != nil {
+		return false, fmt.Errorf("dispatch: chat timezone %q: %w", chat.Timezone, err)
+	}
+	return composed.Day < s.now().In(loc).Format(time.DateOnly), nil
 }
 
 // taskIDOf is the command's task_id, carried onto its command.finished so a
@@ -445,6 +502,13 @@ func (s *Notifications) render(
 			return notify.Message{}, err
 		}
 		msg.Title, msg.Body = notify.RenderHalt(halt)
+	case contract.NotificationTemplateDigest:
+		composed, err := composedDigest(ctx, q, payload.AboutEventID)
+		if err != nil {
+			return notify.Message{}, err
+		}
+		// The digest is its text alone: no title line above it.
+		msg.Body = composed.Text
 	case contract.NotificationTemplateTaskEnded:
 		if !taskID.Valid {
 			return notify.Message{}, fmt.Errorf("dispatch: task_ended notification without a task")
@@ -620,4 +684,16 @@ func renderHalt(ctx context.Context, q *store.Queries, eventID contract.UUID) (n
 		return notify.Halt{}, fmt.Errorf("dispatch: switch.set %s: %w", eventID, err)
 	}
 	return notify.Halt{On: set.Value != nil && *set.Value == 2, Actor: event.ActorID, Reason: string(set.Reason)}, nil
+}
+
+func composedDigest(ctx context.Context, q *store.Queries, eventID contract.UUID) (contract.EventPayloadDigestComposed, error) {
+	event, err := q.NotificationEvent(ctx, string(eventID))
+	if err != nil {
+		return contract.EventPayloadDigestComposed{}, fmt.Errorf("dispatch: notification event %s: %w", eventID, err)
+	}
+	var composed contract.EventPayloadDigestComposed
+	if err := json.Unmarshal([]byte(event.PayloadJson), &composed); err != nil {
+		return contract.EventPayloadDigestComposed{}, fmt.Errorf("dispatch: digest.composed %s: %w", eventID, err)
+	}
+	return composed, nil
 }

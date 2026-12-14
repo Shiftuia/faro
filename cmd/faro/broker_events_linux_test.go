@@ -214,12 +214,12 @@ func TestBrokerReconnectImportsSettledLease(t *testing.T) {
 
 func (f serveFixture) enablePilotBrokerNotifications(t *testing.T) {
 	t.Helper()
-	// Nothing listens at the webhook: the commands are what this test reads.
-	fixtureMust(t, os.WriteFile(f.path("unused-webhook"), []byte("http://127.0.0.1:9/unused\n"), 0600))
+	// Nothing listens at the webhook: the commands are what this test reads. Only the agent sink takes a
+	// broker event, the chat takes none.
+	fixtureMust(t, os.WriteFile(f.path("unused-secret"), []byte("secret\n"), 0600))
 	f.changePilotConfig(t, func(cfg map[string]any) {
 		notify := cfg["notify"].(map[string]any)
-		notify["target"] = "fixture"
-		notify["discord"] = map[string]any{"webhook_url_file": f.path("unused-webhook")}
+		notify["agent"] = map[string]any{"target": "fixture", "url": "http://127.0.0.1:9/unused", "secret_file": f.path("unused-secret")}
 	})
 }
 

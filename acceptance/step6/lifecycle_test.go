@@ -24,7 +24,8 @@ func TestIntakeThroughRunEnd(t *testing.T) {
 	} {
 		for _, outcome := range []string{"done", "blocked", "cancelled"} {
 			t.Run(mode.kind+"/"+outcome, func(t *testing.T) {
-				cfg := brokerConfig(t, example[contract.Config](t, "config.example"), mode.kind)
+				// The gate's notification goes to the agent sink alone: the chat takes no per-event notification.
+				cfg := withAgentSink(brokerConfig(t, example[contract.Config](t, "config.example"), mode.kind))
 				f := setupWithDeclarations(t, cfg, shipped.WorkTypes(t))
 				now := instant(epoch)
 				b := mode.open()
@@ -189,6 +190,7 @@ func checkGateNotification(t *testing.T, f *fixture, task, input contract.UUID, 
 		task, gate, input, opened, changed), 1)
 	want(t, scalar[int](t, f.peer, `SELECT count(*) FROM outbox WHERE id=? AND task_id=? AND caused_by_event=?
 		AND kind='send_notification' AND state='pending' AND json_extract(payload_json,'$.template')='gate_opened'
+		AND json_extract(payload_json,'$.sink')='agent'
 		AND json_extract(payload_json,'$.notification_id')=? AND json_extract(payload_json,'$.about_event_id')=?`,
 		command, task, input, notification, opened), 1)
 	want(t, scalar[int](t, f.peer, "SELECT count(*) FROM outbox WHERE caused_by_event=?", input), 1)

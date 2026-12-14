@@ -10,8 +10,10 @@ import (
 	"github.com/Shiftuia/faro/notify"
 )
 
-// chatAndAgent are the chat and agent sinks in the order notify.Sinks lists them.
-var chatAndAgent = []notify.Sink{{Kind: contract.NotificationSinkChat, Target: "faro-gates"}, {Kind: contract.NotificationSinkAgent, Target: "agent"}}
+// twoSinks are two sinks that take every template, in route order: the chat
+// takes no per-event notification (task 15686), so per-sink ids and order are
+// pinned on two agent-kind sinks.
+var twoSinks = []notify.Sink{{Kind: contract.NotificationSinkAgent, Target: "agent"}, {Kind: contract.NotificationSinkAgent, Target: "agent-2"}}
 
 // requireSink checks that a command names the sink it was built for, which
 // alone picks the Notifier that sends it and every retry of it.
@@ -91,14 +93,14 @@ func TestTaskEndNotifiesEachSinkThatTakesIt(t *testing.T) {
 	ended := derivedOf(t, out, contract.EventKindTaskStateChanged, "cancelled")
 
 	source := &ids{60000}
-	cmds := notifyRoutes(t, in, out.Derived, notify.Routes{Sinks: chatAndAgent, NotifyOnEnd: true}, source)
+	cmds := notifyRoutes(t, in, out.Derived, notify.Routes{Sinks: twoSinks, NotifyOnEnd: true}, source)
 	equal(t, "task_ended commands", len(cmds), 2)
 	for i, c := range cmds {
 		requireCommandEnvelope(t, c, in.Event)
 		p := sendPayload(t, c)
 		equal(t, "template", p.Template, contract.NotificationTemplate("task_ended"))
 		equal(t, "about", p.AboutEventID, ended)
-		requireSink(t, p, chatAndAgent[i])
+		requireSink(t, p, twoSinks[i])
 		equal(t, "first send", p.FailedSends, 0)
 		equal(t, "task", *c.TaskID, taskID)
 		equal(t, "command id", c.ID, id(60001+2*i))
@@ -106,7 +108,7 @@ func TestTaskEndNotifiesEachSinkThatTakesIt(t *testing.T) {
 	}
 
 	for name, r := range map[string]notify.Routes{
-		"off for the task": {Sinks: chatAndAgent},
+		"off for the task": {Sinks: twoSinks},
 		"no sink":          {NotifyOnEnd: true},
 		"no sink takes it": {Sinks: []notify.Sink{{Kind: contract.NotificationSinkAgent, Target: "agent", Templates: []contract.NotificationTemplate{"gate_opened"}}}, NotifyOnEnd: true},
 	} {
@@ -120,59 +122,95 @@ func TestTaskEndNotifiesEachSinkThatTakesIt(t *testing.T) {
 		{Kind: contract.NotificationSinkAgent, Target: "agent", Templates: []contract.NotificationTemplate{"task_ended"}},
 	}}, &ids{60000})
 	equal(t, "filtered sinks", len(only), 1)
-	requireSink(t, sendPayload(t, only[0]), chatAndAgent[1])
+	requireSink(t, sendPayload(t, only[0]), notify.Sink{Kind: contract.NotificationSinkAgent, Target: "agent"})
 
 	t.Run("done", func(t *testing.T) {
 		done := example[contract.EventRecord](t, "event.task-state-changed")
 		end := example[contract.EventRecord](t, "event.stage-run-ended-succeeded")
 		end.TaskID = done.TaskID
-		cmds := notify.For(end, []contract.EventRecord{done}, notify.Routes{Sinks: chatAndAgent, NotifyOnEnd: true}, (&ids{60000}).Next)
+		cmds := notify.For(end, []contract.EventRecord{done}, notify.Routes{Sinks: twoSinks, NotifyOnEnd: true}, (&ids{60000}).Next)
 		equal(t, "task_ended commands", len(cmds), 2)
 		for i, c := range cmds {
 			p := sendPayload(t, c)
 			equal(t, "template", p.Template, contract.NotificationTemplate("task_ended"))
 			equal(t, "about", p.AboutEventID, done.ID)
-			requireSink(t, p, chatAndAgent[i])
+			requireSink(t, p, twoSinks[i])
 		}
 	})
 
 	t.Run("blocked is no end", func(t *testing.T) {
 		in, out := failRunning(t)
 		opened := derivedOf(t, out, contract.EventKindGateOpened, "")
-		cmds := notifyRoutes(t, in, out.Derived, notify.Routes{Sinks: chatAndAgent, NotifyOnEnd: true}, &ids{60000})
+		cmds := notifyRoutes(t, in, out.Derived, notify.Routes{Sinks: twoSinks, NotifyOnEnd: true}, &ids{60000})
 		equal(t, "gate notifications", len(cmds), 2)
 		for i, c := range cmds {
 			p := sendPayload(t, c)
 			equal(t, "template", p.Template, contract.NotificationTemplateGateOpened)
 			equal(t, "about", p.AboutEventID, opened)
-			requireSink(t, p, chatAndAgent[i])
+			requireSink(t, p, twoSinks[i])
 		}
 	})
 }
 
 // notify.Sinks lists the chat sink, when notify.target is set, then the
 // agent sink with its template filter, each naming its kind; a config without
-// an agent sink keeps today's one sink, and an agent sink alone is a sink of
-// its own.
+// an agent sink keeps its one chat sink, and an agent sink alone is a sink of
+// its own. A gate the agent sink does not take reaches no sink: the chat takes
+// none (task 15686).
 func TestSinksFollowTheConfiguredTemplates(t *testing.T) {
 	cfg := snapshot(t).Config
 	cfg.Notify.Target = ptr("faro-gates")
-	chat := notify.Sink{Kind: contract.NotificationSinkChat, Target: "faro-gates"}
-	equal(t, "chat only", notify.Sinks(cfg.Notify), []notify.Sink{chat})
+	chatOnly := notify.Sinks(cfg.Notify)
+	equal(t, "chat only", len(chatOnly), 1)
+	equal(t, "chat kind", chatOnly[0].Kind, contract.NotificationSinkChat)
+	equal(t, "chat target", chatOnly[0].Target, "faro-gates")
 
 	cfg.Notify.Agent = &contract.ConfigNotifyAgent{Target: "agent", URL: "https://hooks.invalid/faro",
 		SecretFile: "/run/faro/webhook.secret", Templates: []contract.NotificationTemplate{"task_ended"}}
 	sinks := notify.Sinks(cfg.Notify)
-	equal(t, "both sinks", sinks, []notify.Sink{chat, {Kind: contract.NotificationSinkAgent, Target: "agent", Templates: []contract.NotificationTemplate{"task_ended"}}})
+	equal(t, "both sinks", len(sinks), 2)
+	equal(t, "chat first", sinks[0].Kind, contract.NotificationSinkChat)
+	equal(t, "agent second", sinks[1], notify.Sink{Kind: contract.NotificationSinkAgent, Target: "agent", Templates: []contract.NotificationTemplate{"task_ended"}})
 
 	in, out := failRunning(t)
 	cmds := notifyRoutes(t, in, out.Derived, notify.Routes{Sinks: sinks, NotifyOnEnd: true}, &ids{60000})
-	equal(t, "a gate the agent sink does not take", len(cmds), 1)
-	requireSink(t, sendPayload(t, cmds[0]), chat)
+	equal(t, "a gate the agent sink does not take", len(cmds), 0)
 
 	cfg.Notify.Target, cfg.Notify.Discord = nil, nil
 	cfg.Notify.Agent.Templates = nil
 	equal(t, "agent sink alone", notify.Sinks(cfg.Notify), []notify.Sink{{Kind: contract.NotificationSinkAgent, Target: "agent"}})
 	cfg.Notify.Agent = nil
 	equal(t, "no sink", len(notify.Sinks(cfg.Notify)), 0)
+}
+
+// Task 15686 AC-1. With the chat and an agent sink that takes every template
+// configured, a gate opening, a task's end, an imported broker event and a
+// halt each build their notification for the agent sink alone: the chat (the
+// Discord sink) takes no per-event notification.
+func TestTheChatTakesNoPerEventNotification(t *testing.T) {
+	cfg := snapshot(t).Config
+	cfg.Notify.Target = ptr("faro-gates")
+	cfg.Notify.Agent = &contract.ConfigNotifyAgent{Target: "agent", URL: "https://hooks.invalid/faro",
+		SecretFile: "/run/faro/webhook.secret"}
+	sinks := notify.Sinks(cfg.Notify)
+	agentOnly := func(name string, cmds []contract.CommandRecord, template contract.NotificationTemplate) {
+		t.Helper()
+		equal(t, name+" commands", len(cmds), 1)
+		p := sendPayload(t, cmds[0])
+		equal(t, name+" template", p.Template, template)
+		requireSink(t, p, sinks[1])
+	}
+
+	gateIn, gateOut := failRunning(t)
+	agentOnly("gate", notifyRoutes(t, gateIn, gateOut.Derived, notify.Routes{Sinks: sinks, NotifyOnEnd: true}, &ids{60000}),
+		contract.NotificationTemplateGateOpened)
+	endIn, endOut, _ := cancelBlocked(t)
+	agentOnly("task end", notifyRoutes(t, endIn, endOut.Derived, notify.Routes{Sinks: sinks, NotifyOnEnd: true}, &ids{60000}),
+		contract.NotificationTemplateTaskEnded)
+	imported := example[contract.EventRecord](t, "event.broker-event-imported")
+	agentOnly("broker event", notify.For(imported, nil, notify.Routes{Sinks: sinks}, (&ids{60000}).Next),
+		contract.NotificationTemplateBrokerEvent)
+	halt := switchSet(600, at(600), "pause", ptr(2), nil)
+	agentOnly("halt", notifyRoutes(t, halt, nil, notify.Routes{Sinks: sinks, HaltStarted: true}, &ids{60000}),
+		contract.NotificationTemplateHalt)
 }

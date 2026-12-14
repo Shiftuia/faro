@@ -250,7 +250,7 @@ func TestMigrationLoadsAndMatchesTheContract(t *testing.T) {
 	refTables := []string{"ref_alert_kinds", "ref_clis", "ref_efforts", "ref_event_kinds", "ref_failure_classes",
 		"ref_outcome_codes", "ref_stage_kinds", "result_routing_keys", "result_schemas"}
 	want := slices.Sorted(slices.Values(append([]string{"alerts", "broker_cursor", "events", "gates", "invocations",
-		"outbox", "quota_observations", "quota_windows", "stage_runs", "switches", "task_labels", "tasks", "work_types"}, refTables...)))
+		"outbox", "quota_observations", "quota_windows", "stage_runs", "stranded_since", "switches", "task_labels", "tasks", "work_types"}, refTables...)))
 	if !slices.Equal(tables, want) {
 		t.Errorf("tables = %v, want %v", tables, want)
 	}

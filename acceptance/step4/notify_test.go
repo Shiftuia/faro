@@ -12,10 +12,12 @@ import (
 	"github.com/Shiftuia/faro/notify"
 )
 
-// Present the appended input and its actual derived events as contract records.
+// Present the appended input and its actual derived events as contract records,
+// routed to one sink named the configured target that takes every template:
+// the agent sink, since the chat takes no per-event notification (task 15686).
 func notifications(t *testing.T, in task.Input, derived []task.Derived, cfg contract.Config, source *ids) []contract.CommandRecord {
 	t.Helper()
-	return notifyRoutes(t, in, derived, notify.Routes{Sinks: notify.Sinks(cfg.Notify)}, source)
+	return notifyRoutes(t, in, derived, routesTo(target(cfg)), source)
 }
 
 // notifyRoutes runs notify.For over the input and its derived events, as the
@@ -46,12 +48,13 @@ func target(cfg contract.Config) string {
 	return *cfg.Notify.Target
 }
 
-// routesTo is one chat sink named target, or no sink when target is "".
+// routesTo is one agent sink named target taking every template, or no sink
+// when target is "".
 func routesTo(target string) notify.Routes {
 	if target == "" {
 		return notify.Routes{}
 	}
-	return notify.Routes{Sinks: []notify.Sink{{Kind: contract.NotificationSinkChat, Target: target}}}
+	return notify.Routes{Sinks: []notify.Sink{{Kind: contract.NotificationSinkAgent, Target: target}}}
 }
 
 func requireNotification(t *testing.T, cmds []contract.CommandRecord, in contract.EventRecord, template contract.NotificationTemplate, about contract.UUID, target string) contract.CommandPayloadSendNotification {
@@ -81,8 +84,8 @@ func requireNotification(t *testing.T, cmds []contract.CommandRecord, in contrac
 	equal(t, "notification template", n.Template, template)
 	equal(t, "event to render", n.AboutEventID, about)
 	equal(t, "notification target", n.Target, target)
-	if n.Sink == nil || *n.Sink != contract.NotificationSinkChat {
-		t.Errorf("a chat notification names sink %v", n.Sink)
+	if n.Sink == nil || *n.Sink != contract.NotificationSinkAgent {
+		t.Errorf("an agent notification names sink %v", n.Sink)
 	}
 	return n
 }

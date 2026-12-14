@@ -2,9 +2,11 @@ package epoch2_test
 
 import (
 	"database/sql"
+	"io/fs"
 	"maps"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"github.com/Shiftuia/faro/db"
 	"github.com/Shiftuia/faro/store"
@@ -187,4 +189,37 @@ func TestPendingMigrationNeedsABackupDirectory(t *testing.T) {
 	must(t, store.MigrateUp(t.Context(), w))
 	must(t, w.Close())
 	equal(t, stateOf(t, fresh).application, int64(faroApplicationID))
+}
+
+// releasedMigrations are the shipped migration files of release v0.53.0, in order: host databases carry their
+// fingerprint, so the build's set must start with exactly these names and bytes.
+var releasedMigrations = []string{"0001_init.sql", "0002_stage_output.sql", "0003_notify_on_end.sql",
+	"0004_backlog.sql", "0005_halt_and_subject_switches.sql", "0006_failure_detail.sql", "0007_quota.sql",
+	"0008_release_failed.sql", "0009_pass_indexes.sql"}
+
+// INV-23: a database a released build migrated is upgraded by this build after one copy, never refused: a
+// migration added since sorts after every released one, so the released fingerprint stays a prefix.
+func TestDatabaseOfTheReleasedMigrationsUpgradesToTheBuild(t *testing.T) {
+	released := fstest.MapFS{}
+	for _, name := range releasedMigrations {
+		raw, err := fs.ReadFile(db.Migrations(), name)
+		if err != nil {
+			t.Fatalf("released migration %s is not shipped: %v", name, err)
+		}
+		released[name] = &fstest.MapFile{Data: raw, Mode: 0o444}
+	}
+	path, backups := dataDir(t)
+	must(t, migrate(t, path, released, backups))
+	before := stateOf(t, path)
+
+	if err := migrate(t, path, db.Migrations(), backups); err != nil {
+		t.Fatalf("the build refused a database of the released migrations: %v", err)
+	}
+	after := stateOf(t, path)
+	if !strings.Contains(after.schema, "table stranded_since ") || after.version == before.version {
+		t.Fatalf("the build's new migrations did not run: version %d -> %d", before.version, after.version)
+	}
+	fresh, _ := dataDir(t)
+	must(t, migrate(t, fresh, db.Migrations(), backups))
+	equal(t, stateOf(t, fresh), after)
 }

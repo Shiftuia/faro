@@ -21,13 +21,23 @@ import (
 const webhookToken = "daemon-fixture-webhook-token"
 
 // hook is a local stand-in for the chat webhook the Notifier adapter posts to.
+// The daemon runs on the wall clock, so its daily digest may fall due during a
+// test: a digest post is answered and kept apart, never counted, held or
+// handed to next.
 type hook struct {
 	server  *httptest.Server
 	mu      sync.Mutex
 	posts   []string
+	digests []string
 	status  int
 	hold    chan struct{}
 	arrived chan string
+}
+
+// isDigest reports whether a chat post is the daily digest (task 15686): its
+// first line opens with "faro за 24ч:" or is "faro: тихо".
+func isDigest(content string) bool {
+	return strings.HasPrefix(content, "faro за 24ч:") || content == "faro: тихо" || strings.HasPrefix(content, "faro: тихо\n")
 }
 
 func newHook(t *testing.T) *hook {
@@ -38,6 +48,14 @@ func newHook(t *testing.T) *hook {
 		raw, _ := io.ReadAll(r.Body)
 		_ = json.Unmarshal(raw, &body)
 		h.mu.Lock()
+		if isDigest(body.Content) {
+			h.digests = append(h.digests, body.Content)
+			status := h.status
+			h.mu.Unlock()
+			w.WriteHeader(status)
+			_, _ = io.WriteString(w, `{"id":"digest-`+strconv.Itoa(len(h.digests))+`"}`)
+			return
+		}
 		h.posts = append(h.posts, body.Content)
 		n, status, hold := len(h.posts), h.status, h.hold
 		h.hold = nil
@@ -101,109 +119,82 @@ func (f *fixture) notifyTo(t *testing.T, h *hook, backoff ...int) {
 	f.writeConfig(t)
 }
 
-const (
-	gateRun          = "0193a1b2-0000-7000-8000-000000000a01"
-	gateRunCreated   = "0193a1b2-0000-7000-8000-000000000a02"
-	gateID           = "0193a1b2-0000-7000-8000-000000000a03"
-	gateOpened       = "0193a1b2-0000-7000-8000-000000000a04"
-	gateCommand      = "0193a1b2-0000-7000-8000-000000000a05"
-	gateNotification = "0193a1b2-0000-7000-8000-000000000a06"
-)
+// seededSubject is the subject of the seeded alert: not the one the
+// daemon's own no_runnable_account watch raises and clears, so the daemon
+// leaves it open and posts it only as the seeded row.
+const seededSubject = "seeded-outage"
 
-// seedGateNotification stores a failure gate of a real task as the writer
-// opens one, with the send_notification queued in the same transaction.
-func seedGateNotification(t *testing.T, db *sql.DB, cfg contract.Config, pin, state string) contract.GateRecord {
+// seedChatAlert raises no_runnable_account through the writer before the
+// daemon starts, so its send_notification for the chat (Discord's one alert
+// since task 15686) is queued in the same transaction, and leaves that
+// command in state (dispatched: claimed once by a daemon that died). It
+// returns the command's id.
+func seedChatAlert(t *testing.T, db *sql.DB, cfg contract.Config, pin, state string) string {
 	t.Helper()
-	task := seedTask(t, db, cfg, pin)
-	g := example[contract.GateRecord](t, "gate.failure")
-	g.ID, g.TaskID, g.StageRunID, g.Context.StageRunID = gateID, task, ptr(contract.UUID(gateRun)), ptr(contract.UUID(gateRun))
-	created := contract.EventPayloadStageRunCreated{Stage: "execute", Kind: "execute", Attempt: 1}
-	execSQL(t, db, `INSERT INTO events(id,ts,kind,task_id,stage_run_id,actor_kind,actor_id,causation_kind,causation_id,payload_json)
-		VALUES(?,?,'stage_run.created',?,?,'system','engine','event',?,?)`, gateRunCreated, fixtureTime, task, gateRun, appliedEvent, string(jsonBytes(t, created)))
-	execSQL(t, db, `INSERT INTO stage_runs(id,task_id,stage,kind,attempt,created_seq,state,created_at,ended_at,failure_class,
-		role,resolved_cli,resolved_model,resolved_effort,route_source,account_id)
-		VALUES(?,?,'execute','execute',1,(SELECT seq FROM events WHERE id=?),'failed',?,?,?,'research','subscription','pinned-model','high','routing_table','primary-account')`,
-		gateRun, task, gateRunCreated, fixtureTime, fixtureTime, string(*g.Context.FailureClass))
-	actors := []string{"reviewer"}
-	opened := map[string]any{"gate_id": g.ID, "kind": g.Kind, "options": g.Options, "context": g.Context, "allowed_actors": actors,
-		"deadline": nil, "default_option": g.DefaultOption, "question": g.Question}
-	execSQL(t, db, `INSERT INTO events(id,ts,kind,task_id,stage_run_id,actor_kind,actor_id,causation_kind,causation_id,payload_json)
-		VALUES(?,?,'gate.opened',?,?,'system','engine','event',?,?)`, gateOpened, fixtureTime, task, gateRun, gateRunCreated, string(jsonBytes(t, opened)))
-	execSQL(t, db, `INSERT INTO gates(id,task_id,stage_run_id,kind,state,question,options_json,default_option,deadline,allowed_actors_json,context_json,opened_event_id,opened_at)
-		VALUES(?,?,?,'failure','open',?,?,?,NULL,?,?,?,?)`, g.ID, task, gateRun, g.Question, string(jsonBytes(t, g.Options)), g.DefaultOption,
-		string(jsonBytes(t, actors)), string(jsonBytes(t, g.Context)), gateOpened, fixtureTime)
-	execSQL(t, db, "UPDATE tasks SET state='blocked', current_stage='execute' WHERE id=?", task)
-	payload := map[string]any{"notification_id": gateNotification, "target": "faro-gates", "template": "gate_opened", "about_event_id": gateOpened}
-	attempts := 0
+	must(t, fixtureEngine(db, cfg, pin).RaiseAlert(t.Context(), contract.AlertKindNoRunnableAccount, seededSubject))
+	var command string
+	must(t, db.QueryRowContext(t.Context(), `SELECT id FROM outbox WHERE kind='send_notification'
+		AND json_extract(payload_json,'$.template')='alert'`).Scan(&command))
 	if state == "dispatched" {
-		attempts = 1
+		execSQL(t, db, "UPDATE outbox SET state='dispatched', attempts=1, dispatched_at=? WHERE id=?", fixtureTime, command)
 	}
-	execSQL(t, db, `INSERT INTO outbox(id,kind,task_id,caused_by_event,payload_json,state,attempts,created_at,dispatched_at)
-		VALUES(?,'send_notification',?,?,?,?,?,?,CASE WHEN ?='dispatched' THEN ? END)`,
-		gateCommand, task, gateOpened, string(jsonBytes(t, payload)), state, attempts, fixtureTime, state, fixtureTime)
-	return g
+	return command
 }
 
-func ptr[T any](v T) *T { return &v }
-
-// requireGateMessage checks that a posted message lets the owner answer the gate.
-func requireGateMessage(t *testing.T, content string, g contract.GateRecord) {
+// requireAlertMessage checks that a posted message names the alert's kind,
+// subject and severity.
+func requireAlertMessage(t *testing.T, content string) {
 	t.Helper()
-	parts := []string{example[contract.TaskSpec](t, "task-spec.research").Title, "execute", g.Question,
-		string(*g.Context.FailureClass), string(g.Context.Source), "default: " + string(g.DefaultOption)}
-	for _, option := range g.Options {
-		parts = append(parts, "faro gate answer "+string(g.ID)+" "+string(option.ID))
-	}
-	for _, part := range parts {
+	for _, part := range []string{"no_runnable_account", seededSubject, "alert"} {
 		if !strings.Contains(content, part) {
-			t.Errorf("gate message lacks %q:\n%s", part, content)
+			t.Errorf("alert message lacks %q:\n%s", part, content)
 		}
 	}
 }
 
-// awaitCommand waits for the gate's command to reach a state.
-func (p *child) awaitCommand(t *testing.T, peer *sql.DB, state string) {
+// awaitCommand waits for a notification command to reach a state.
+func (p *child) awaitCommand(t *testing.T, peer *sql.DB, command, state string) {
 	t.Helper()
-	p.await(t, "the gate notification "+state, func(ctx context.Context) bool {
+	p.await(t, "the alert notification "+state, func(ctx context.Context) bool {
 		var got string
-		err := peer.QueryRowContext(ctx, "SELECT state FROM outbox WHERE id=?", gateCommand).Scan(&got)
+		err := peer.QueryRowContext(ctx, "SELECT state FROM outbox WHERE id=?", command).Scan(&got)
 		return err == nil && got == state
 	})
 }
 
-// finishedAttempts lists the recorded attempts of the gate's command.
-func finishedAttempts(t *testing.T, peer *sql.DB) string {
+// finishedAttempts lists the recorded attempts of a notification command.
+func finishedAttempts(t *testing.T, peer *sql.DB, command string) string {
 	t.Helper()
 	var got string
 	must(t, peer.QueryRowContext(t.Context(), `SELECT coalesce(group_concat(causation_attempt||':'||json_extract(payload_json,'$.ok')||':'||
 		coalesce(json_extract(payload_json,'$.result.message_ref'),'-')),'') FROM events
-		WHERE kind='command.finished' AND causation_id=?`, gateCommand).Scan(&got))
+		WHERE kind='command.finished' AND causation_id=?`, command).Scan(&got))
 	return got
 }
 
-// A gate opened before the daemon started reaches the webhook once, with what
-// the owner needs to answer it, and its send is recorded.
-func TestServeSendsGateNotificationOnce(t *testing.T) {
+// An alert raised before the daemon started reaches the chat webhook once,
+// naming what stopped, and its send is recorded.
+func TestServeSendsChatAlertOnce(t *testing.T) {
 	f := newFixture(t)
 	h := newHook(t)
 	f.notifyTo(t, h)
 	db, cfg := f.seedDB(t)
-	g := seedGateNotification(t, db, cfg, f.pin, "pending")
+	command := seedChatAlert(t, db, cfg, f.pin, "pending")
 	p := start(t, faroBinary, f)
-	requireGateMessage(t, h.next(t), g)
+	requireAlertMessage(t, h.next(t))
 	peer := f.openDB(t, "ro")
-	p.awaitCommand(t, peer, "done")
+	p.awaitCommand(t, peer, command, "done")
 	// Host 2026-12-03: a successful send has no error code, and health answered 500.
 	health := readDocument(t, "health", f.cliOK(t, nil, nil, "health")).(*contract.Health)
 	if health.Notifications.LastError != nil {
 		t.Errorf("health last_error after a successful send = %+v", health.Notifications.LastError)
 	}
 	p.terminate(t)
-	want(t, "recorded sends", finishedAttempts(t, peer), "1:1:1001")
+	want(t, "recorded sends", finishedAttempts(t, peer, command), "1:1:1001")
 	want(t, "posts", h.count(), 1)
 }
 
-// A daemon killed after claiming the gate's notification, before or during
+// A daemon killed after claiming the alert's notification, before or during
 // its send, leaves it to the next daemon, which sends and records it.
 func TestServeDeliversNotificationAcrossKill(t *testing.T) {
 	t.Run("claimed before the send", func(t *testing.T) {
@@ -211,13 +202,13 @@ func TestServeDeliversNotificationAcrossKill(t *testing.T) {
 		h := newHook(t)
 		f.notifyTo(t, h)
 		db, cfg := f.seedDB(t)
-		g := seedGateNotification(t, db, cfg, f.pin, "dispatched")
+		command := seedChatAlert(t, db, cfg, f.pin, "dispatched")
 		p := start(t, faroBinary, f)
-		requireGateMessage(t, h.next(t), g)
+		requireAlertMessage(t, h.next(t))
 		peer := f.openDB(t, "ro")
-		p.awaitCommand(t, peer, "done")
+		p.awaitCommand(t, peer, command, "done")
 		p.terminate(t)
-		want(t, "recorded sends", finishedAttempts(t, peer), "2:1:1001")
+		want(t, "recorded sends", finishedAttempts(t, peer, command), "2:1:1001")
 		want(t, "posts", h.count(), 1)
 	})
 	t.Run("killed during the send", func(t *testing.T) {
@@ -225,7 +216,7 @@ func TestServeDeliversNotificationAcrossKill(t *testing.T) {
 		h := newHook(t)
 		f.notifyTo(t, h)
 		db, cfg := f.seedDB(t)
-		g := seedGateNotification(t, db, cfg, f.pin, "pending")
+		command := seedChatAlert(t, db, cfg, f.pin, "pending")
 		release := make(chan struct{})
 		h.holdNext(release)
 		p := start(t, faroBinary, f)
@@ -234,15 +225,15 @@ func TestServeDeliversNotificationAcrossKill(t *testing.T) {
 		_ = p.exit(t, exitDeadline)
 		close(release)
 		peer := f.openDB(t, "ro")
-		want(t, "unrecorded send", finishedAttempts(t, peer), "")
+		want(t, "unrecorded send", finishedAttempts(t, peer, command), "")
 		again := start(t, faroBinary, f)
 		second := h.next(t)
-		requireGateMessage(t, second, g)
+		requireAlertMessage(t, second)
 		want(t, "the same message", second, first)
-		again.awaitCommand(t, peer, "done")
+		again.awaitCommand(t, peer, command, "done")
 		again.terminate(t)
 		// X-54: the killed send is not recorded, so it goes out once more.
-		want(t, "recorded sends", finishedAttempts(t, peer), "2:1:1002")
+		want(t, "recorded sends", finishedAttempts(t, peer, command), "2:1:1002")
 		want(t, "posts", h.count(), 2)
 	})
 }
@@ -256,7 +247,7 @@ func TestServeReportsFailingNotifications(t *testing.T) {
 	h.answer(http.StatusServiceUnavailable)
 	f.notifyTo(t, h, 1)
 	db, cfg := f.seedDB(t)
-	seedGateNotification(t, db, cfg, f.pin, "pending")
+	seedChatAlert(t, db, cfg, f.pin, "pending")
 	p := start(t, faroBinary, f)
 	peer := f.openDB(t, "ro")
 	alerted := func(open bool) func(context.Context) bool {

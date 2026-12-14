@@ -141,6 +141,13 @@ func agentRunConfig(t *testing.T, dir string) contract.Config {
 
 func newFixture(t *testing.T) *fixture { return newFixtureWith(t, "held", func(*contract.Config) {}) }
 
+// withAgentSink adds the agent sink, which takes every template: the chat takes no per-event notification
+// (task 15686), so a notification is counted on the agent sink.
+func withAgentSink(cfg *contract.Config) {
+	cfg.Notify.Agent = &contract.ConfigNotifyAgent{Target: "agent", URL: "http://127.0.0.1:9/hooks/faro",
+		SecretFile: "/run/faro/webhook.secret"}
+}
+
 // newFixtureWith builds the fixture on a fake broker answering status, after edit changes the config.
 func newFixtureWith(t *testing.T, status string, edit func(*contract.Config)) *fixture {
 	t.Helper()

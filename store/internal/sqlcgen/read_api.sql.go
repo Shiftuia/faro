@@ -259,6 +259,240 @@ func (q *Queries) DeclarationsForShas(ctx context.Context, shas string) ([]Decla
 	return items, nil
 }
 
+const digestClaims = `-- name: DigestClaims :many
+SELECT CAST(e.task_id AS TEXT) AS task_id, CAST(max(e.ts) AS TEXT) AS claimed_at
+FROM events e JOIN tasks t ON t.id = e.task_id
+WHERE t.state = 'running' AND e.kind = 'task.state_changed' AND json_extract(e.payload_json, '$.to') = 'running'
+GROUP BY e.task_id
+`
+
+type DigestClaimsRow struct {
+	TaskID    string
+	ClaimedAt string
+}
+
+// When each running task last entered running: a claim from the queue, also
+// after a gate answer put it back there. A stage whose runs began before that
+// was left in between, so the digest never counts the time spent queued or
+// at a gate as time in the stage.
+func (q *Queries) DigestClaims(ctx context.Context) ([]DigestClaimsRow, error) {
+	rows, err := q.db.QueryContext(ctx, digestClaims)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []DigestClaimsRow{}
+	for rows.Next() {
+		var i DigestClaimsRow
+		if err := rows.Scan(&i.TaskID, &i.ClaimedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const digestEnds = `-- name: DigestEnds :many
+SELECT t.state AS state, t.outcome_code AS outcome_code, t.current_stage AS current_stage
+FROM tasks t WHERE t.closed_at > CAST(?1 AS TEXT) AND t.closed_at <= CAST(?2 AS TEXT)
+  AND NOT EXISTS (SELECT 1 FROM task_labels p WHERE p.task_id = t.id AND p.label GLOB 'faro:probe:*')
+`
+
+type DigestEndsParams struct {
+	After string
+	Until string
+}
+
+type DigestEndsRow struct {
+	State        string
+	OutcomeCode  sql.NullString
+	CurrentStage sql.NullString
+}
+
+// The tasks that closed after the first bound and up to the second (never a
+// quota probe, which no one lists), with the
+// stage each ended at: the digest counts them by outcome. closed_at is
+// canonical, so the bounds compare as text.
+func (q *Queries) DigestEnds(ctx context.Context, arg DigestEndsParams) ([]DigestEndsRow, error) {
+	rows, err := q.db.QueryContext(ctx, digestEnds, arg.After, arg.Until)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []DigestEndsRow{}
+	for rows.Next() {
+		var i DigestEndsRow
+		if err := rows.Scan(&i.State, &i.OutcomeCode, &i.CurrentStage); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const digestInvocationCosts = `-- name: DigestInvocationCosts :many
+SELECT i.cost_usd AS cost_usd FROM invocations i JOIN stage_runs sr ON sr.id = i.stage_run_id
+WHERE i.cost_usd IS NOT NULL AND i.ended_at > CAST(?1 AS TEXT) AND i.ended_at <= CAST(?2 AS TEXT)
+  AND NOT EXISTS (SELECT 1 FROM task_labels p WHERE p.task_id = sr.task_id AND p.label GLOB 'faro:probe:*')
+`
+
+type DigestInvocationCostsParams struct {
+	After string
+	Until string
+}
+
+// Every cost an invocation reported that ended after the first bound and up to
+// the second, summed in Go for the digest's day.
+func (q *Queries) DigestInvocationCosts(ctx context.Context, arg DigestInvocationCostsParams) ([]sql.NullString, error) {
+	rows, err := q.db.QueryContext(ctx, digestInvocationCosts, arg.After, arg.Until)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []sql.NullString{}
+	for rows.Next() {
+		var cost_usd sql.NullString
+		if err := rows.Scan(&cost_usd); err != nil {
+			return nil, err
+		}
+		items = append(items, cost_usd)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const digestOpenGates = `-- name: DigestOpenGates :many
+SELECT g.task_id AS task_id, CAST(min(g.opened_at) AS TEXT) AS opened_at
+FROM gates g WHERE g.state = 'open' GROUP BY g.task_id
+`
+
+type DigestOpenGatesRow struct {
+	TaskID   string
+	OpenedAt string
+}
+
+// When each task's oldest open gate opened.
+func (q *Queries) DigestOpenGates(ctx context.Context) ([]DigestOpenGatesRow, error) {
+	rows, err := q.db.QueryContext(ctx, digestOpenGates)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []DigestOpenGatesRow{}
+	for rows.Next() {
+		var i DigestOpenGatesRow
+		if err := rows.Scan(&i.TaskID, &i.OpenedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const digestOpenTasks = `-- name: DigestOpenTasks :many
+SELECT t.id AS id, t.seq AS seq, t.state AS state, t.current_stage AS current_stage, t.enqueued_at AS enqueued_at
+FROM tasks t WHERE t.state IN ('queued', 'running', 'blocked')
+  AND NOT EXISTS (SELECT 1 FROM task_labels p WHERE p.task_id = t.id AND p.label GLOB 'faro:probe:*') ORDER BY t.seq
+`
+
+type DigestOpenTasksRow struct {
+	ID           string
+	Seq          int64
+	State        string
+	CurrentStage sql.NullString
+	EnqueuedAt   string
+}
+
+// The tasks the digest can call stuck: queued, running or blocked, in seq order.
+func (q *Queries) DigestOpenTasks(ctx context.Context) ([]DigestOpenTasksRow, error) {
+	rows, err := q.db.QueryContext(ctx, digestOpenTasks)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []DigestOpenTasksRow{}
+	for rows.Next() {
+		var i DigestOpenTasksRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Seq,
+			&i.State,
+			&i.CurrentStage,
+			&i.EnqueuedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const digestStageRuns = `-- name: DigestStageRuns :many
+SELECT sr.task_id AS task_id, sr.stage AS stage, sr.created_at AS created_at
+FROM stage_runs sr JOIN tasks t ON t.id = sr.task_id
+WHERE t.state IN ('running', 'blocked') ORDER BY sr.task_id, sr.created_seq
+`
+
+type DigestStageRunsRow struct {
+	TaskID    string
+	Stage     string
+	CreatedAt string
+}
+
+// The stage runs of every running or blocked task in the order they were
+// created, so Go finds when each task entered its current stage.
+func (q *Queries) DigestStageRuns(ctx context.Context) ([]DigestStageRunsRow, error) {
+	rows, err := q.db.QueryContext(ctx, digestStageRuns)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []DigestStageRunsRow{}
+	for rows.Next() {
+		var i DigestStageRunsRow
+		if err := rows.Scan(&i.TaskID, &i.Stage, &i.CreatedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const eventsSince = `-- name: EventsSince :many
 SELECT seq, id, ts, kind, task_id, stage_run_id, actor_kind, actor_id, causation_id, causation_kind, causation_attempt, idempotency_key, payload_json FROM events
 WHERE seq > ?1 AND (task_id = ?2 OR ?2 IS NULL)
@@ -788,6 +1022,19 @@ func (q *Queries) LabelsForTasks(ctx context.Context, taskIds string) ([]TaskLab
 		return nil, err
 	}
 	return items, nil
+}
+
+const lastDigestDay = `-- name: LastDigestDay :one
+SELECT CAST(coalesce(max(json_extract(e.payload_json, '$.day')), '') AS TEXT) AS day
+FROM events e WHERE e.kind = 'digest.composed'
+`
+
+// The local day of the newest digest, empty when none was composed.
+func (q *Queries) LastDigestDay(ctx context.Context) (string, error) {
+	row := q.db.QueryRowContext(ctx, lastDigestDay)
+	var day string
+	err := row.Scan(&day)
+	return day, err
 }
 
 const lastMaintenance = `-- name: LastMaintenance :many

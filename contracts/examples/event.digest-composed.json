@@ -1,0 +1,22 @@
+{
+  "schema": "faro/event.v1",
+  "valid": true,
+  "instance": {
+    "schema": "faro.event.v1",
+    "id": "0193a1b2-c3d4-7e5f-8a9b-0000000000d1",
+    "seq": 120,
+    "ts": "2026-12-13T07:00:00.000000000Z",
+    "kind": "digest.composed",
+    "task_id": null,
+    "stage_run_id": null,
+    "actor": {"kind": "system", "id": "engine"},
+    "causation_kind": null,
+    "causation_id": null,
+    "causation_attempt": null,
+    "idempotency_key": null,
+    "payload": {
+      "day": "2026-12-13",
+      "text": "faro за 24ч: влито 7 · отменено 3 · не дожало 2 (review 1, check 1) · $86"
+    }
+  }
+}

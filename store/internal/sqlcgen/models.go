@@ -243,6 +243,11 @@ type StageRun struct {
 	ReleaseFailed         sql.NullString
 }
 
+type StrandedSince struct {
+	ID    int64
+	Since string
+}
+
 type Switch struct {
 	ID           string
 	Kind         string

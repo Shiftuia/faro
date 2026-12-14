@@ -304,6 +304,7 @@ const AlertKindDiskLow AlertKind = "disk_low"
 const AlertKindEngineLag AlertKind = "engine_lag"
 const AlertKindLivenessQueryFailed AlertKind = "liveness_query_failed"
 const AlertKindMaintenanceFailed AlertKind = "maintenance_failed"
+const AlertKindNoRunnableAccount AlertKind = "no_runnable_account"
 const AlertKindNodeUnhealthy AlertKind = "node_unhealthy"
 const AlertKindNotificationFailed AlertKind = "notification_failed"
 const AlertKindOutboxStuck AlertKind = "outbox_stuck"
@@ -997,6 +998,8 @@ type ConfigNotify struct {
 	Agent *ConfigNotifyAgent `json:"agent,omitzero"`
 
 	// Settings of the Notifier adapter that posts to a chat webhook; selects it.
+	// The chat takes no per-event notification: only the daily digest and the start
+	// and clear of no_runnable_account.
 	Discord *ConfigNotifyDiscord `json:"discord"`
 
 	// A notification of a template other than gate_opened waits this long after the
@@ -1029,7 +1032,24 @@ type ConfigNotifyAgent struct {
 }
 
 // Settings of the Notifier adapter that posts to a chat webhook; selects it.
+// The chat takes no per-event notification: only the daily digest and the start
+// and clear of no_runnable_account.
 type ConfigNotifyDiscord struct {
+	// HH:MM, 00:00 to 23:59, local to timezone: the daily digest's slot; a digest
+	// missed while Faro was down goes out once at its next start the same day.
+	DigestAt string `json:"digest_at,omitzero"`
+
+	// Minutes work may wait with no runnable account before no_runnable_account is
+	// raised.
+	NoAccountAfterMin int `json:"no_account_after_min,omitzero"`
+
+	// A task whose current stage, open gate or queued state has lasted longer than
+	// this many hours is listed as stuck in the digest.
+	StuckAfterH int `json:"stuck_after_h,omitzero"`
+
+	// An IANA time zone name: the digest's slot and day are counted in it.
+	Timezone string `json:"timezone,omitzero"`
+
 	// A secret: one absolute http or https URL, read at startup, never logged or
 	// recorded.
 	WebhookURLFile AbsPath `json:"webhook_url_file"`
@@ -1713,6 +1733,7 @@ const EventKindAlertRaised EventKind = "alert.raised"
 const EventKindBrokerEventImported EventKind = "broker.event_imported"
 const EventKindCommandFinished EventKind = "command.finished"
 const EventKindConfigApplied EventKind = "config.applied"
+const EventKindDigestComposed EventKind = "digest.composed"
 const EventKindEventRejected EventKind = "event.rejected"
 const EventKindGateAnswered EventKind = "gate.answered"
 const EventKindGateClosed EventKind = "gate.closed"
@@ -1828,6 +1849,19 @@ type EventPayloadConfigApplied struct {
 
 	// The declarations loaded (their bodies go to work_types rows).
 	WorkTypes []WorkTypeRef `json:"work_types"`
+}
+
+// The writer's daily digest, appended once the chat sink's configured digest_at
+// has passed in its timezone on a day that has none yet; its digest
+// notification goes to the chat sink alone.
+type EventPayloadDigestComposed struct {
+	// The local date, YYYY-MM-DD in the chat sink's configured timezone, whose digest
+	// this is: the writer accepts at most one per day.
+	Day string `json:"day"`
+
+	// The rendered digest the chat sink posts as written: computed from Faro's own
+	// state at its slot, so the same state renders the same text.
+	Text string `json:"text"`
 }
 
 // An input that Apply refused; nothing else changed (fail closed).
@@ -3595,6 +3629,7 @@ type NotificationTemplate string
 
 const NotificationTemplateAlert NotificationTemplate = "alert"
 const NotificationTemplateBrokerEvent NotificationTemplate = "broker_event"
+const NotificationTemplateDigest NotificationTemplate = "digest"
 const NotificationTemplateGateOpened NotificationTemplate = "gate_opened"
 const NotificationTemplateHalt NotificationTemplate = "halt"
 const NotificationTemplateSwitchExpired NotificationTemplate = "switch_expired"

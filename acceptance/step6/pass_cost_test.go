@@ -110,7 +110,8 @@ func requireFlat(t *testing.T, pass string, empty, long int) {
 }
 
 // An idle notification pass, and one that holds a due alert under the rate
-// limit, as every pass does until the interval has passed, read about as many
+// limit, as every pass does until the interval has passed (no_runnable_account,
+// since task 15686 the one alert the chat sink takes), read about as many
 // pages over a long history of sent notifications and ended jobs as over none:
 // the rate limit's last sends and the due rows are found without reading every
 // command ever sent.
@@ -119,7 +120,7 @@ func TestNotificationPassCostDoesNotGrowWithHistory(t *testing.T) {
 	f.cfg.Notify.PerKindMinIntervalS = 600
 	s := f.notifier(t)
 	raise := func(subject string) {
-		must(t, s.e.RaiseAlert(t.Context(), contract.AlertKindDiskLow, subject))
+		must(t, s.e.RaiseAlert(t.Context(), contract.AlertKindNoRunnableAccount, subject))
 	}
 	s.pass(t, 0)
 	idleEmpty := pagesRead(t, f.db, func() { s.pass(t, time.Second) })
@@ -154,12 +155,12 @@ func TestRestartedNotifierKeepsTheRateLimitOverALongHistory(t *testing.T) {
 	f.cfg.Notify.PerKindMinIntervalS = 600
 	f.seedHistory(t)
 	before := f.notifier(t)
-	must(t, before.e.RaiseAlert(t.Context(), contract.AlertKindDiskLow, "first"))
+	must(t, before.e.RaiseAlert(t.Context(), contract.AlertKindNoRunnableAccount, "first"))
 	before.pass(t, 0)
 	want(t, len(before.out.sent), 1)
 
 	after := f.notifier(t)
-	must(t, after.e.RaiseAlert(t.Context(), contract.AlertKindDiskLow, "second"))
+	must(t, after.e.RaiseAlert(t.Context(), contract.AlertKindNoRunnableAccount, "second"))
 	after.pass(t, 599*time.Second)
 	want(t, len(after.out.sent), 0)
 	after.pass(t, 600*time.Second)

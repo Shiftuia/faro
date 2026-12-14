@@ -16,6 +16,7 @@ sql:
       - "db/migrations/0007_quota.sql"
       - "db/migrations/0008_release_failed.sql"
       - "db/migrations/0009_pass_indexes.sql"
+      - "db/migrations/0010_stranded_since.sql"
     gen:
       go:
         package: "sqlcgen"
