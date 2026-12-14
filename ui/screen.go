@@ -8,7 +8,7 @@ import (
 	"github.com/Shiftuia/faro/contract"
 )
 
-// screenReads are the eight reads the screen and its fragment make, equal
+// screenReads are the nine reads the screen and its fragment make, equal
 // over 0 and over 40 tasks and never a task's own read.
 type screenReads struct {
 	queue            contract.Queue
@@ -17,6 +17,7 @@ type screenReads struct {
 	running, blocked contract.TaskList
 	done, cancelled  contract.TaskList
 	backlog          contract.TaskList
+	nodes            contract.Nodes
 	queueFail        *readFailure
 	healthFail       *readFailure
 	quotaFail        *readFailure
@@ -25,6 +26,7 @@ type screenReads struct {
 	doneFail         *readFailure
 	cancelledFail    *readFailure
 	backlogFail      *readFailure
+	nodesFail        *readFailure
 }
 
 // screen renders /ui/, the owner's screen.
@@ -55,9 +57,9 @@ func isAuthFailure(status int) bool {
 	return status == http.StatusUnauthorized || status == http.StatusForbidden
 }
 
-// fetchScreen makes the screen's eight reads. The queue read gates the page:
+// fetchScreen makes the screen's nine reads. The queue read gates the page:
 // a caller the queue read refuses is refused outright, with none of the
-// other seven reads made.
+// other eight reads made.
 func (s *server) fetchScreen(ctx context.Context, auth []string) (screenReads, int) {
 	var out screenReads
 	out.queue, out.queueFail = fetch[contract.Queue](ctx, s.reads, auth, "/v1/queue", schemaQueue)
@@ -71,6 +73,7 @@ func (s *server) fetchScreen(ctx context.Context, auth []string) (screenReads, i
 	out.done, out.doneFail = fetch[contract.TaskList](ctx, s.reads, auth, "/v1/tasks?state=done&limit=20", schemaTaskList)
 	out.cancelled, out.cancelledFail = fetch[contract.TaskList](ctx, s.reads, auth, "/v1/tasks?state=cancelled&limit=20", schemaTaskList)
 	out.backlog, out.backlogFail = fetch[contract.TaskList](ctx, s.reads, auth, "/v1/tasks?state=backlog&limit=100", schemaTaskList)
+	out.nodes, out.nodesFail = fetch[contract.Nodes](ctx, s.reads, auth, "/v1/nodes", schemaNodes)
 	return out, 0
 }
 
@@ -96,6 +99,7 @@ func buildScreen(reads screenReads, now time.Time) screenView {
 	claimed = claimRows(claimed, queueView.Rows)
 	return screenView{
 		Health:  buildHealth(reads, now),
+		Nodes:   buildNodes(reads, now),
 		Counts:  buildCounts(reads, now),
 		Now:     nowView,
 		Queue:   queueView,

@@ -161,6 +161,11 @@ td.title { overflow: hidden; text-overflow: ellipsis; }
 #accounts .bar { width: 6rem; height: 0.55rem; }
 #accounts .account-off, #accounts .account-nodata { color: var(--wait); }
 #accounts .account-limit .state, #accounts .account-signed-out .state { color: var(--bad); font-weight: 600; }
+/* One node per line, like an account; an unhealthy node's status is red. */
+#nodes .nodeline { display: flex; flex-wrap: wrap; gap: 0.2rem 0.75rem; align-items: center; margin: 0; font-size: 12px; }
+#nodes .node-name { font-weight: 600; }
+#nodes .node-seen, #nodes .node-load, #nodes .node-avail, #nodes .node-disk { color: var(--wait); }
+#nodes .nodeline-unhealthy .node-status { color: var(--bad); font-weight: 600; }
 #counts { gap: 0.6rem; }
 #counts span { font-weight: 600; }
 

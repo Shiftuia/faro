@@ -36,6 +36,24 @@ type healthView struct {
 	Accounts   []accountView
 }
 
+// nodesView is the Nodes panel; it is drawn only while Present.
+type nodesView struct {
+	Present bool
+	Error   string
+	Rows    []nodeRow
+}
+
+// nodeRow is one node as the panel shows it. Probe facts are empty until a probe reached the node.
+type nodeRow struct {
+	ID, Status, Reason string
+	Healthy            bool
+	CPU, Mem           string
+	// Checks are the task seqs of the checks running there, each a link to its task page.
+	Checks                       []string
+	Load, MemAvailable, DiskFree string
+	LastSeen, LastSeenTitle      string
+}
+
 // countsView is the counter strip; an empty field means its read failed, so
 // the template shows no digit rather than a false zero.
 type countsView struct {
@@ -115,6 +133,7 @@ type recentView struct {
 // the one live region.
 type screenView struct {
 	Health  healthView
+	Nodes   nodesView
 	Counts  countsView
 	Now     nowView
 	Queue   queueView

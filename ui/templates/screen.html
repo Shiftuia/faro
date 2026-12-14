@@ -18,6 +18,7 @@
 {{end}}
 
 {{define "live"}}<main id="live" data-src="live" data-refresh="on"><header id="health">{{template "health" .Health}}</header>
+{{template "nodespanel" .Nodes}}
 <section id="counts">{{template "counts" .Counts}}</section>
 <section id="now">{{template "now" .Now}}</section>
 <section id="queue">{{template "queue" .Queue}}</section>
@@ -147,3 +148,15 @@
 <td data-v="{{.FinishedAt}}" title="{{.Finished.Title}}">{{.Finished.Text}}</td>
 </tr>{{end}}</tbody>
 </table>{{end}}{{end}}
+
+{{define "nodespanel"}}{{if .Present}}<section id="nodes">{{if .Error}}<p class="error">{{.Error}}</p>{{else}}{{range .Rows}}<p class="nodeline{{if not .Healthy}} nodeline-unhealthy{{end}}">
+<span class="node-name">{{.ID}}</span>
+<span class="node-status">{{.Status}}{{if .Reason}}: {{.Reason}}{{end}}</span>
+<span class="node-cpu">cpu {{.CPU}}</span>
+<span class="node-mem">mem {{.Mem}}</span>
+{{if .Checks}}<span class="node-checks">checks{{range .Checks}} <a href="tasks/{{.}}">#{{.}}</a>{{end}}</span>{{end}}
+{{if .Load}}<span class="node-load">load {{.Load}}</span>{{end}}
+{{if .MemAvailable}}<span class="node-avail">available {{.MemAvailable}}</span>{{end}}
+{{if .DiskFree}}<span class="node-disk">disk free {{.DiskFree}}</span>{{end}}
+{{if .LastSeen}}<span class="node-seen" title="{{.LastSeenTitle}}">seen {{.LastSeen}}</span>{{end}}
+</p>{{end}}{{end}}</section>{{end}}{{end}}

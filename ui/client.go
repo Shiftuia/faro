@@ -14,6 +14,7 @@ import (
 const (
 	schemaHealth     = "faro/api-read.v1#/$defs/health"
 	schemaQueue      = "faro/api-read.v1#/$defs/queue"
+	schemaNodes      = "faro/api-read.v1#/$defs/nodes"
 	schemaQuota      = "faro/api-read.v1#/$defs/quota"
 	schemaTaskList   = "faro/api-read.v1#/$defs/task_list"
 	schemaTaskDetail = "faro/api-read.v1#/$defs/task_detail"
