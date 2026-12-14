@@ -31,7 +31,7 @@ func buildNow(reads screenReads, now time.Time) nowView {
 
 func nowItemOf(t contract.TaskSummary, runs []contract.QueueStageRunsElem, now time.Time) nowItem {
 	item := nowItem{
-		TaskID: string(t.ID), Title: t.Title, WorkType: string(t.WorkType), Gated: t.OpenGate != nil,
+		TaskID: string(t.ID), Seq: int(t.Seq), Title: t.Title, WorkType: string(t.WorkType), Gated: t.OpenGate != nil,
 		Circles: pipelineCircles(t.Pipeline, t.OpenGate, gateKindOf(t.OpenGate), terminal(t.State)),
 		Cost:    taskCost(t.Usage), CostValue: costValue(&t.Usage), PipelineDone: pipelineDoneFraction(t.Pipeline),
 		Unavailable: unavailableReason(t.PipelineUnavailable),

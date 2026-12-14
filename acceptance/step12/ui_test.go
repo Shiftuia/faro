@@ -441,7 +441,9 @@ func TestUITaskPageReadErrors(t *testing.T) {
 }
 
 // TestUITaskTitlesAreLinkText pins AC-14: every task link on the screen reads
-// as the task's title, so the owner tells tasks apart without their ids.
+// as the task's title, so the owner tells tasks apart without their ids; the
+// leading '#' cell's link reads #<seq> instead (task 24645), beside one
+// reading the title.
 func TestUITaskTitlesAreLinkText(t *testing.T) {
 	f := gatesFixture(t)
 	f.task(t, f.db, 10, "queued", "", "p2", nil, f.decl.Ref)
@@ -457,12 +459,13 @@ func TestUITaskTitlesAreLinkText(t *testing.T) {
 		markup := byID(t, body, block)
 		for _, n := range tasks {
 			texts := anchorTexts(markup, taskLink(n))
-			if len(texts) == 0 {
-				t.Errorf("block %s has no link to task %d:\n%s", block, n, markup)
+			if !slices.Contains(texts, title(n)) {
+				t.Errorf("block %s has no link to task %d reading its title:\n%s", block, n, markup)
 			}
+			seq := "#" + strconv.Itoa(scalar[int](t, f.db, "SELECT seq FROM tasks WHERE id=?", id(n)))
 			for _, text := range texts {
-				if text != title(n) {
-					t.Errorf("block %s links task %d as %q, want its title %q", block, n, text, title(n))
+				if text != title(n) && text != seq {
+					t.Errorf("block %s links task %d as %q, want its title %q or %s", block, n, text, title(n), seq)
 				}
 			}
 		}

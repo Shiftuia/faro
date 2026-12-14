@@ -306,7 +306,7 @@ func TestUIQueueShowsPositionAndFirstWait(t *testing.T) {
 		for pos, n := range []int{11, 10, 12} {
 			row := rowWith(t, queue, taskLink(n))
 			cells := named(row, "td")
-			want(t, visible(cells[0]), strconv.Itoa(pos+1))
+			want(t, visible(cells[tableOf(t, queue, "queue-table").column(t, "pos")]), strconv.Itoa(pos+1))
 			shows(t, visible(row), "p"+strconv.Itoa(map[int]int{11: 1, 10: 2, 12: 3}[n]), "S", "hostres", "paused")
 			shows(t, strings.Join(titles(row), "\n"), "paused")
 		}

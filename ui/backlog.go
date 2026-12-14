@@ -24,7 +24,7 @@ func buildBacklog(reads screenReads, now time.Time) backlogView {
 	for _, t := range items {
 		held, title := asOf(now, t.CreatedAt)
 		v.Rows = append(v.Rows, backlogRow{
-			TaskID: string(t.ID), Title: t.Title, Class: string(t.PriorityClass) + " · " + string(t.Tier), Repo: repoOf(t.PrimaryRepo),
+			TaskID: string(t.ID), Seq: int(t.Seq), Title: t.Title, Class: string(t.PriorityClass) + " · " + string(t.Tier), Repo: repoOf(t.PrimaryRepo),
 			Age: queueCell{Text: held, Title: title, Value: string(t.CreatedAt)},
 		})
 	}

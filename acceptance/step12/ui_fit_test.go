@@ -19,8 +19,9 @@ const (
 	// tableWidthPx is a section's table there: a section's 0.6rem padding and
 	// 1px border each side.
 	tableWidthPx = bodyWidthPx - 2*0.6*16 - 2
-	// titleMinPx is the least the title column keeps beside the fixed ones.
-	titleMinPx = 120
+	// titleMinPx is the least the title column keeps beside the fixed ones:
+	// about 40% under the 167 px Now's title had there before the '#' column.
+	titleMinPx = 80
 )
 
 // seqOf is task n's stored seq, the number its branch and note are named by.
@@ -107,15 +108,16 @@ var tableColumns = []struct {
 	keys        []string
 }{
 	{"/ui/", "now-table", nowKeys},
-	{"/ui/", "queue-table", []string{"pos", "task", "class", "repo", "waiting", "why"}},
-	{"/ui/", "recent-table", []string{"task", "pipeline", "outcome", "ref", "duration", "cost", "finished"}},
+	{"/ui/", "queue-table", queueKeys},
+	{"/ui/", "backlog-table", backlogKeys},
+	{"/ui/", "recent-table", recentKeys},
 	{"/ui/tasks/" + id(71), "history-table", []string{"stage", "attempt", "verdict", "started", "duration", "cost"}},
 	{"/ui/work-types", "work-types-table", []string{"name", "pipeline", "version", "status", "open", "total"}},
 }
 
 // fitFixture holds a row in every table, the task tables' with a title far
-// wider than its column: a queued, a running and a delivered task, and task
-// 71's history.
+// wider than its column: a queued, a running, a held and a delivered task,
+// and task 71's history.
 func fitFixture(t *testing.T) *fixture {
 	t.Helper()
 	f := pipelineFixture(t)
@@ -126,8 +128,9 @@ func fitFixture(t *testing.T) *fixture {
 		stage{id: "deliver", kind: "deliver", attempt: 1, state: "succeeded"})
 	f.closeAt(t, 30, "done", "delivered",
 		noteRefOf(t, f, 30, "inbox", "2026-12-06-analysis-subscription-and-account-limits", string(commitSHA())), plus(10*time.Minute))
+	f.seedTask(t, 40, "research", "backlog")
 	f.deliveredTask(t)
-	for _, n := range []int{10, 20, 30, 71} {
+	for _, n := range []int{10, 20, 30, 40, 71} {
 		write(t, f.db, "UPDATE tasks SET title=? WHERE id=?", longTitle, id(n))
 	}
 	return f
@@ -162,15 +165,17 @@ var taskTables = []struct {
 }{
 	{"now", "now-table", []string{"task"}},
 	{"queue", "queue-table", []string{"task", "why"}},
+	{"backlog", "backlog-table", []string{"task"}},
 	{"recent", "recent-table", []string{"task"}},
 }
 
 // TestUITablesFitTheScreen pins AC-1's layout at a 1280 px viewport inside
 // HQ: nothing is wider than the page, so the page never scrolls sideways;
-// Now, Queue and Recent lay out with fixed column widths, every column but
-// the title (and Queue's why) given one, together leaving the title its
-// room; the title cell is one line ending in an ellipsis, the link reading
-// the full title, the full title also in a title attribute.
+// Now, Queue, Backlog and Recent lay out with fixed column widths, every
+// column but the title (and Queue's why) given one, together leaving the
+// title its room; the title cell is one line ending in an ellipsis, the link
+// reading the full title, the full title also in the cell's title attribute
+// (task 24645's AC-2 brought Backlog under the same rule).
 func TestUITablesFitTheScreen(t *testing.T) {
 	h := fitFixture(t).screen(at(plus(time.Hour)))
 	rules := cssRules(get(t, h, "/ui/static/faro.css", token).Body.String())
@@ -200,8 +205,8 @@ func TestUITablesFitTheScreen(t *testing.T) {
 				t.Fatalf("%s row %d's title cell holds %d links, want 1: %s", c.table, r, len(links), cells[col])
 			}
 			want(t, visible(links[0]), longTitle)
-			if !slices.Contains(titles(cells[col]), longTitle) {
-				t.Errorf("%s row %d's title cell carries no title attribute with the full title: %q", c.table, r, titles(cells[col]))
+			if startOf(t, cells[col]).attrs["title"] != longTitle {
+				t.Errorf("%s row %d's title cell carries no title attribute with the full title: %q", c.table, r, startOf(t, cells[col]).attrs["title"])
 			}
 			link := element{tag: startOf(t, links[0]), nth: 1, siblings: 1, enclosing: around}
 			if !truncates(rules, cell) && !truncates(rules, link) {
@@ -243,11 +248,14 @@ func fixedColumnsLeaveTitleRoom(t *testing.T, rules []cssRule, table, tableID st
 
 // columnWidth is the width the last rule matching e gives it, or its
 // min-width when larger; 0 when none gives one in a unit this test can size.
-func columnWidth(rules []cssRule, e element) float64 {
+func columnWidth(rules []cssRule, e element) float64 { return columnWidthAt(rules, e, tableWidthPx) }
+
+// columnWidthAt is columnWidth in a table tablePx wide.
+func columnWidthAt(rules []cssRule, e element, tablePx float64) float64 {
 	px := 0.0
 	for _, prop := range []string{"width", "min-width"} {
 		if v := applied(rules, e, prop); len(v) > 0 {
-			if w, ok := lengthPx(v[len(v)-1]); ok {
+			if w, ok := lengthAt(v[len(v)-1], tablePx); ok {
 				px = max(px, w)
 			}
 		}

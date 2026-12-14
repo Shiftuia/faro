@@ -198,10 +198,13 @@ func identAt(s string, i int) string {
 // lengthPx is a CSS length in pixels at a 1280 px viewport: rem at 16 px,
 // em at the body's 13 px, ch at 7 px, a percentage of a section's table;
 // ok is false for anything else (auto, calc()).
-func lengthPx(value string) (float64, bool) {
+func lengthPx(value string) (float64, bool) { return lengthAt(value, tableWidthPx) }
+
+// lengthAt is lengthPx with a percentage of a table width px wide.
+func lengthAt(value string, px float64) (float64, bool) {
 	if strings.HasSuffix(value, "%") {
 		n, err := strconv.ParseFloat(strings.TrimSuffix(value, "%"), 64)
-		return n * tableWidthPx / 100, err == nil
+		return n * px / 100, err == nil
 	}
 	return absolutePx(value)
 }

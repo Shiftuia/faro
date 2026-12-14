@@ -63,6 +63,7 @@ type countsView struct {
 // nowItem is one Now lane: a running or blocked task.
 type nowItem struct {
 	TaskID, Title, WorkType string
+	Seq                     int
 	Gated                   bool
 	Phrase                  string
 	PhraseTitle             string
@@ -87,7 +88,7 @@ type queueCell struct{ Text, Title, Value string }
 
 type queueRow struct {
 	TaskID, Title string
-	Position      int
+	Seq, Position int
 	Class, Repo   string
 	Waiting, Why  queueCell
 }
@@ -99,6 +100,7 @@ type queueView struct {
 
 type backlogRow struct {
 	TaskID, Title, Class, Repo string
+	Seq                        int
 	Age                        queueCell
 }
 
@@ -111,6 +113,7 @@ type backlogView struct {
 
 type recentRow struct {
 	TaskID, Title      string
+	Seq                int
 	Circles            []circleView
 	Unavailable        string
 	PipelineDone       string

@@ -330,8 +330,8 @@ func TestUISortableTablesDeclareKeysAndValues(t *testing.T) {
 		rows         int
 	}{
 		{"now", "now-table", nowKeys, 2},
-		{"queue", "queue-table", []string{"pos", "task", "class", "repo", "waiting", "why"}, 2},
-		{"recent", "recent-table", []string{"task", "pipeline", "outcome", "ref", "duration", "cost", "finished"}, 2},
+		{"queue", "queue-table", queueKeys, 2},
+		{"recent", "recent-table", recentKeys, 2},
 	} {
 		shows(t, byID(t, body, c.block), `id="`+c.table+`"`)
 		s := tableOf(t, body, c.table)

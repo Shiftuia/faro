@@ -51,7 +51,7 @@ func closedItems(done, cancelled []contract.TaskSummary, exclude map[string]bool
 
 func recentRowOf(t contract.TaskSummary, now time.Time) recentRow {
 	row := recentRow{
-		TaskID: string(t.ID), Title: t.Title, RefShort: dash,
+		TaskID: string(t.ID), Seq: int(t.Seq), Title: t.Title, RefShort: dash,
 		Circles: pipelineCircles(t.Pipeline, nil, "", true), PipelineDone: pipelineDoneFraction(t.Pipeline),
 		Cost: taskCost(t.Usage), FinishedAt: absolutePtr(t.ClosedAt), Unavailable: unavailableReason(t.PipelineUnavailable),
 	}

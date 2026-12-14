@@ -60,6 +60,7 @@
 {{else if not .Items}}<p>Nothing running and nothing waiting on you.</p>
 {{else}}<table id="now-table">
 <thead><tr>
+<th data-key="seq" data-type="num" tabindex="0" aria-sort="none">#</th>
 <th data-key="task" data-type="text" tabindex="0" aria-sort="none">task</th>
 <th data-key="type" data-type="text" tabindex="0" aria-sort="none">type</th>
 <th data-key="phase" data-type="text" tabindex="0" aria-sort="none">phase</th>
@@ -69,6 +70,7 @@
 <th data-key="cost" data-type="num" tabindex="0" aria-sort="none">cost</th>
 </tr></thead>
 <tbody>{{range .Items}}<tr{{if .Gated}} class="gated"{{end}}>
+<td class="seq" data-v="{{.Seq}}"><a href="tasks/{{.TaskID}}">#{{.Seq}}</a></td>
 <td class="title" title="{{.Title}}"><a href="tasks/{{.TaskID}}" title="{{.Title}}">{{.Title}}</a></td>
 <td>{{.WorkType}}</td>
 <td class="phase"><span class="phrase" title="{{.PhraseTitle}}">{{.Phrase}}</span>{{if .Context}} <span class="context">{{.Context}}</span>{{end}}</td>
@@ -90,6 +92,7 @@
 {{else if not .Rows}}<p>Queue is empty.</p>
 {{else}}<table id="queue-table">
 <thead><tr>
+<th data-key="seq" data-type="num" tabindex="0" aria-sort="none">#</th>
 <th data-key="pos" data-type="num" tabindex="0" aria-sort="none">pos</th>
 <th data-key="task" data-type="text" tabindex="0" aria-sort="none">task</th>
 <th data-key="class" data-type="text" tabindex="0" aria-sort="none">class</th>
@@ -98,6 +101,7 @@
 <th data-key="why" data-type="text" tabindex="0" aria-sort="none">why</th>
 </tr></thead>
 <tbody>{{range .Rows}}<tr>
+<td class="seq" data-v="{{.Seq}}"><a href="tasks/{{.TaskID}}">#{{.Seq}}</a></td>
 <td data-v="{{.Position}}">{{.Position}}</td>
 <td class="title" title="{{.Title}}"><a href="tasks/{{.TaskID}}" title="{{.Title}}">{{.Title}}</a></td>
 <td>{{.Class}}</td>
@@ -112,13 +116,15 @@
 {{else if not .Rows}}<p>The backlog is empty.</p>
 {{else}}<table id="backlog-table">
 <thead><tr>
+<th data-key="seq" data-type="num" tabindex="0" aria-sort="none">#</th>
 <th data-key="task" data-type="text" tabindex="0" aria-sort="none">task</th>
 <th data-key="class" data-type="text" tabindex="0" aria-sort="none">class</th>
 <th data-key="repo" data-type="text" tabindex="0" aria-sort="none">repo</th>
 <th data-key="age" data-type="text" tabindex="0" aria-sort="none">held</th>
 </tr></thead>
 <tbody>{{range .Rows}}<tr>
-<td><a href="tasks/{{.TaskID}}" title="{{.TaskID}}">{{.Title}}</a></td>
+<td class="seq" data-v="{{.Seq}}"><a href="tasks/{{.TaskID}}">#{{.Seq}}</a></td>
+<td class="title" title="{{.Title}}"><a href="tasks/{{.TaskID}}" title="{{.Title}}">{{.Title}}</a></td>
 <td>{{.Class}}</td>
 <td>{{.Repo}}</td>
 <td data-v="{{.Age.Value}}" title="{{.Age.Title}}">{{.Age.Text}}</td>
@@ -130,6 +136,7 @@
 {{else if not .Rows}}<p>No finished tasks yet.</p>
 {{else}}<table id="recent-table">
 <thead><tr>
+<th data-key="seq" data-type="num" tabindex="0" aria-sort="none">#</th>
 <th data-key="task" data-type="text" tabindex="0" aria-sort="none">task</th>
 <th data-key="pipeline" data-type="num" tabindex="0" aria-sort="none">pipeline</th>
 <th data-key="outcome" data-type="text" tabindex="0" aria-sort="none">outcome</th>
@@ -139,6 +146,7 @@
 <th data-key="finished" data-type="text" tabindex="0" aria-sort="none">finished</th>
 </tr></thead>
 <tbody>{{range .Rows}}<tr>
+<td class="seq" data-v="{{.Seq}}"><a href="tasks/{{.TaskID}}">#{{.Seq}}</a></td>
 <td class="title" title="{{.Title}}"><a href="tasks/{{.TaskID}}" title="{{.Title}}">{{.Title}}</a></td>
 <td data-v="{{.PipelineDone}}">{{if .Unavailable}}{{template "unavailable" .Unavailable}}{{else}}{{template "nodes" .Circles}}{{end}}</td>
 <td>{{.Outcome}}</td>

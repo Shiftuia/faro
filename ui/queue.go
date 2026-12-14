@@ -26,7 +26,7 @@ func buildQueue(reads screenReads, now time.Time, exclude map[string]bool) queue
 func queueRowOf(row contract.QueueTasksElem, now time.Time) queueRow {
 	t := row.Task
 	out := queueRow{
-		TaskID: string(t.ID), Title: t.Title, Position: row.Position,
+		TaskID: string(t.ID), Seq: int(t.Seq), Title: t.Title, Position: row.Position,
 		Class: string(t.PriorityClass) + " · " + string(t.Tier), Repo: repoOf(t.PrimaryRepo),
 	}
 	waitingText, waitingTitle := asOf(now, t.CreatedAt)

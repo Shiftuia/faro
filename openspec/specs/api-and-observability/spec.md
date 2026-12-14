@@ -175,12 +175,16 @@ The `/ui/` pages SHALL be HTML built only from strictly decoded in-process `/v1`
 - **THEN** a status dot, "paused" only while paused, the broker only when not ok, alerts as kind and subject; "as of" never in the future; `$` with two decimals from one producer of a nullable decimal; the spend count "—" and an account's row showing no spend
 
 ### Requirement: Owner screen
-The `/ui/` screen SHALL show a header, counts by state, Now (running and blocked tasks, gated first, each with its stage circles, one status phrase, route and cost), Queue (queued tasks in scheduling order, how long each waited, first wait) and Recent (closed tasks newest closed first, at most 20), each block headed and each task in one block only, from a fixed set of list reads and never a per-task read; an unknown cost SHALL read "—".
+The `/ui/` screen SHALL show a header, counts by state, Now (running and blocked tasks, gated first, each with its stage circles, one status phrase, route and cost), Queue (queued tasks in scheduling order, how long each waited, first wait) and Recent (closed tasks newest closed first, at most 20), each block headed and each task in one block only, from a fixed set of list reads and never a per-task read; an unknown cost SHALL read "—". Task tables SHALL lead with a `#<seq>` link.
 
 #### Scenario: Blocks (step12: TestUINowShowsRunningRetryingStartingAndGated, TestUIQueueShowsPositionAndFirstWait, TestUIRecentShowsOutcomeRefDurationCost, TestUITaskShownInOneBlockOnly, TestUICountsByState)
 - **WHEN** tasks run, retry, start, wait on a gate, queue, end and are cancelled; a check or delivery runs; one task is answered by two reads
 - **THEN** each shows in its block with its phrase, first wait and every wait in the title; a lane keeps the task's total cost unless an agent run is active; Recent newest closed first with the ref split at `@`; the task only in its first block of Now, Queue, Recent; counts match, agent runs counting only execute runs that are not waiting, as the scheduler does
 - **AND** residual: Recent and the failed count see only the 20 latest-submitted done and the 20 latest-submitted cancelled tasks, so a long-open task that closes after 20 later ones, or a 21st failure in a day, is missing until a closed-order read exists
+
+#### Scenario: Task number and title (step12: TestUITaskTablesLeadWithTheSeq, TestUITaskTitleColumnIsAboutFortyPercentNarrower, TestUITablesFitTheScreen)
+- **WHEN** the screen lists tasks at a 1280 px viewport in HQ and at the 1600 px HQ iframe
+- **THEN** Now, Queue, Backlog and Recent lead with `#<seq>`, linked and sorted as a number, wide enough for five digits; the title column is about 40% narrower (45% to 75% of its former width), ends in an ellipsis and its cell carries the full title
 
 #### Scenario: Constant reads (step12: TestUIScreenReadCountIsConstant, TestUINullCostIsDashNotZero)
 - **WHEN** the screen renders over 0 and over 40 tasks; a task or run's cost is null
