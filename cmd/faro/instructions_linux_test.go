@@ -36,7 +36,7 @@ func TestInstructionsForPreparesAtTheJobsOwnCommit(t *testing.T) {
 		"research": {WorkTypes: []contract.Key{"research"}},
 		"reviewer": {WorkTypes: []contract.Key{"research"}},
 	}
-	instructions := instructionsFor(cfg, skills)
+	instructions := instructionsFor(func() contract.Config { return cfg }, skills)
 	jobAt := func(name, commit string) contract.Job {
 		job := agentJobFixture(t, filepath.Join(dir, name))
 		job.Spec.Agent.AgentSkillsCommit = contract.GitSHA(commit)

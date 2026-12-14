@@ -21,6 +21,7 @@ own images.
    refusal on stderr.
 4. **Restart.** `faro_state_dir` (0700) is the only directory Ansible creates; faro creates `data`,
    `run`, `workspace` and `tmp` under it at startup, and `backups` the first time it writes one.
+   When only `faro.toml` changed, `systemctl reload faro` (unit `ExecReload=/bin/kill -HUP $MAINPID`) replaces it.
 
 ## Codex accounts
 

@@ -15,6 +15,7 @@ import (
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/contracts"
 	"github.com/santhosh-tekuri/jsonschema/v6"
+	"github.com/santhosh-tekuri/jsonschema/v6/kind"
 )
 
 var decimalType = reflect.TypeFor[contract.Decimal]()
@@ -778,6 +779,28 @@ func selectFirstLeaf(ve *jsonschema.ValidationError) (ptr, kw string) {
 		return formatInstanceLocation(ve.InstanceLocation), validationErrorKeyword(ve)
 	}
 	return ptr, kw
+}
+
+// UnknownKeys names the keys a document's additionalProperties check refused, in the order the
+// validator found them, for a caller whose own document it is (the terse error never echoes input,
+// which a remote client wrote): the daemon's configuration file, whose owner reads the refusal.
+func UnknownKeys(err error) []string {
+	var ve *jsonschema.ValidationError
+	if !errors.As(err, &ve) {
+		return nil
+	}
+	var keys []string
+	var walk func(n *jsonschema.ValidationError)
+	walk = func(n *jsonschema.ValidationError) {
+		if extra, ok := n.ErrorKind.(*kind.AdditionalProperties); ok {
+			keys = append(keys, extra.Properties...)
+		}
+		for _, c := range n.Causes {
+			walk(c)
+		}
+	}
+	walk(ve)
+	return keys
 }
 
 func wrapValidationError(err error) error {

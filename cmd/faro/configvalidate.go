@@ -33,7 +33,15 @@ type validated struct {
 // no lock and creates no directory, database, broker connection or listener; a missing image is
 // probed only when cfg configures a broker, as serve does.
 func validateServe(ctx context.Context, path string, data []byte) (validated, error) {
-	cfg, types, err := config.LoadDataWithTypes(path, data)
+	return validateServeAs(ctx, path, data, nil)
+}
+
+// validateServeAs is validateServe where merge, when not nil, replaces the decoded file before
+// anything is checked against it, the loader's own checks included: a reload passes the merge of
+// the running configuration and the file's live parts, so what is validated is what the daemon
+// will run.
+func validateServeAs(ctx context.Context, path string, data []byte, merge func(contract.Config) (contract.Config, error)) (validated, error) {
+	cfg, types, err := config.LoadDataWithTypesAs(path, data, merge)
 	if err != nil {
 		return validated{}, &codedError{codeSchemaInvalid, err}
 	}

@@ -103,7 +103,7 @@ func (w *writer) appendCommands(
 	if err != nil {
 		return err
 	}
-	routes := notify.Routes{Sinks: notify.Sinks(w.e.cfg.Notify), NotifyOnEnd: notifyOnEnd, HaltStarted: halt.started, HaltEnded: halt.ended}
+	routes := notify.Routes{Sinks: notify.Sinks(w.cfg.Notify), NotifyOnEnd: notifyOnEnd, HaltStarted: halt.started, HaltEnded: halt.ended}
 	for _, c := range notify.For(in, derived, routes, ids.Next) {
 		if err := w.insertCommand(ctx, c, c.Payload); err != nil {
 			return err
@@ -256,7 +256,7 @@ func (w *writer) applyOps(
 	if err != nil {
 		return outcome{}, err
 	}
-	out, err := ops.Apply(state, task.Input{Event: ev, Payload: payload}, matched, w.e.cfg, ids)
+	out, err := ops.Apply(state, task.Input{Event: ev, Payload: payload}, matched, w.cfg, ids)
 	if err != nil {
 		return outcome{}, err
 	}
@@ -295,7 +295,7 @@ func (w *writer) applyOps(
 // taskEnv is the context the task aggregate applies in, with the switches in effect now.
 func (w *writer) taskEnv(ctx context.Context, agg aggregate) (task.Env, error) {
 	env := task.Env{
-		Graph: agg.graph, Config: w.e.cfg, AgentSkillsCommit: w.e.agentSkillsCommit,
+		Graph: agg.graph, Config: w.cfg, AgentSkillsCommit: w.skillsCommit,
 		OffAccounts: map[string]bool{}, OffCLIs: map[string]bool{}, SignedOut: map[string]bool{},
 	}
 	if rec := agg.state.Task; rec != nil && rec.Record.Spec.ResultSchema != nil {

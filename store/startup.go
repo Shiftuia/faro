@@ -58,7 +58,7 @@ func (idx startupIndex) roleConflict(role, workType string) string {
 // configured roles (compatible with its work type) and repos, that every queued
 // task's pinned execute role is still configured, and that every
 // non-terminal execute run has a configured, compatible effective role and, when
-// admitted or route-pinned, an enabled account. Delivery
+// route-pinned and still waiting, an enabled account. Delivery
 // runs have neither a role nor a route.
 func CheckStartup(ctx context.Context, tx *sql.Tx, cfg contract.Config) error {
 	if tx == nil {
@@ -67,14 +67,27 @@ func CheckStartup(ctx context.Context, tx *sql.Tx, cfg contract.Config) error {
 	if err := checkSchema(ctx, tx); err != nil {
 		return err
 	}
-	idx := buildStartupIndex(cfg)
+	return checkIntegrity(ctx, tx, buildStartupIndex(cfg))
+}
+
+// CheckIntegrity verifies that the work already in the database can run under cfg: CheckStartup's
+// role, repo and account rules without the schema check, which a daemon swapping to cfg has passed.
+// A run past admission (starting, running, stopping) keeps an account cfg dropped, as it keeps its
+// job, on a reload and on a restart alike; its end takes the retry ladder, which never pins a gone
+// account. The scheduler ends the daemon on a task whose role is gone, so a reload that would
+// cause it is refused.
+func CheckIntegrity(ctx context.Context, db DBTX, cfg contract.Config) error {
+	return checkIntegrity(ctx, db, buildStartupIndex(cfg))
+}
+
+func checkIntegrity(ctx context.Context, db DBTX, idx startupIndex) error {
 	var conflicts []string
-	taskConflicts, err := checkActiveTasks(ctx, tx, idx)
+	taskConflicts, err := checkActiveTasks(ctx, db, idx)
 	if err != nil {
 		return err
 	}
 	conflicts = append(conflicts, taskConflicts...)
-	runConflicts, err := checkActiveRuns(ctx, tx, idx)
+	runConflicts, err := checkActiveRuns(ctx, db, idx)
 	if err != nil {
 		return err
 	}
@@ -85,7 +98,7 @@ func CheckStartup(ctx context.Context, tx *sql.Tx, cfg contract.Config) error {
 	return nil
 }
 
-func checkActiveTasks(ctx context.Context, tx *sql.Tx, idx startupIndex) ([]string, error) {
+func checkActiveTasks(ctx context.Context, tx DBTX, idx startupIndex) ([]string, error) {
 	rows, err := tx.QueryContext(ctx, `
 		SELECT t.id, t.state, t.role, t.spec_json, w.name, w.declaration_json
 		FROM tasks t
@@ -207,7 +220,7 @@ type activeRunRow struct {
 	resumedFrom sql.NullString
 }
 
-func checkActiveRuns(ctx context.Context, tx *sql.Tx, idx startupIndex) ([]string, error) {
+func checkActiveRuns(ctx context.Context, tx DBTX, idx startupIndex) ([]string, error) {
 	rows, err := tx.QueryContext(ctx, `
 		SELECT s.id, s.task_id, s.stage, s.kind, s.state, s.attempt, s.role, w.name,
 			s.account_id, s.retry_after, s.resumed_from
@@ -258,9 +271,10 @@ func checkActiveRuns(ctx context.Context, tx *sql.Tx, idx startupIndex) ([]strin
 	return conflicts, nil
 }
 
-func checkOneRunPin(ctx context.Context, tx *sql.Tx, idx startupIndex, r activeRunRow) (string, error) {
+func checkOneRunPin(ctx context.Context, tx DBTX, idx startupIndex, r activeRunRow) (string, error) {
 	if r.accountID.Valid && r.accountID.String != "" {
-		if !idx.enabledAccounts[r.accountID.String] {
+		// Past admission the run keeps its job on an account the configuration dropped (CheckIntegrity).
+		if r.state == string(contract.StageRunStateWaiting) && !idx.enabledAccounts[r.accountID.String] {
 			return fmt.Sprintf("task %s stage_run %s pinned account %q is missing or disabled", r.taskID, r.id, r.accountID.String), nil
 		}
 		return "", nil
@@ -287,7 +301,7 @@ func checkOneRunPin(ctx context.Context, tx *sql.Tx, idx startupIndex, r activeR
 	return "", nil
 }
 
-func checkPredecessorAccount(ctx context.Context, tx *sql.Tx, idx startupIndex, r activeRunRow, query string, args ...any) (string, error) {
+func checkPredecessorAccount(ctx context.Context, tx DBTX, idx startupIndex, r activeRunRow, query string, args ...any) (string, error) {
 	var predAccount sql.NullString
 	err := tx.QueryRowContext(ctx, query, args...).Scan(&predAccount)
 	if errors.Is(err, sql.ErrNoRows) {

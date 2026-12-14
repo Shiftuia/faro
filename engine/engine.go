@@ -32,11 +32,13 @@ const capacityQuietWindow = 15 * time.Minute
 // the owning pure aggregate and persists state, derived events and outbox rows
 // inside one BEGIN IMMEDIATE transaction.
 type Engine struct {
-	db                *sql.DB
-	cfg               contract.Config
-	agentSkillsCommit contract.GitSHA
-	now               func() time.Time
-	afterRead         func()
+	db *sql.DB
+	// applied is the one holder of the applied configuration and the agent-skills commit its roles
+	// were validated at: every transaction, read and handler takes its snapshot from here, and
+	// Reload alone replaces it (task 16739).
+	applied   atomic.Pointer[appliedConfig]
+	now       func() time.Time
+	afterRead func()
 	// probedCLIs are the CLIs whose accounts get a quota probe; see SetProbedCLIs.
 	probedCLIs []contract.CLI
 	// intakeGuard, when set, names why a task's repos cannot take work; see SetIntakeGuard.
@@ -76,18 +78,29 @@ type Engine struct {
 // it runs synchronously, inside the writer transaction, after the facts that
 // determine an outcome are read and before the outcome is applied.
 func New(db *sql.DB, cfg contract.Config, agentSkillsCommit contract.GitSHA, now func() time.Time, afterRead func()) *Engine {
-	return &Engine{
-		db:                db,
-		cfg:               cfg,
-		agentSkillsCommit: agentSkillsCommit,
-		now:               now,
-		afterRead:         afterRead,
-		broker:            broker.Local(cfg.Broker),
-		turn:              make(chan struct{}, 1),
-		wake:              make(chan struct{}, 1),
-		due:               make(chan struct{}, 1),
-		nodes:             node.NewBook(cfg, now()),
+	e := &Engine{
+		db:        db,
+		now:       now,
+		afterRead: afterRead,
+		broker:    broker.Local(cfg.Broker),
+		turn:      make(chan struct{}, 1),
+		wake:      make(chan struct{}, 1),
+		due:       make(chan struct{}, 1),
+		nodes:     node.NewBook(cfg, now()),
 	}
+	e.applied.Store(&appliedConfig{cfg: cfg, skillsCommit: agentSkillsCommit})
+	return e
+}
+
+// Config is the configuration new work is judged by now: the file as last applied, whether
+// at start or by Reload. A caller that needs one consistent view takes it once.
+func (e *Engine) Config() contract.Config { return e.applied.Load().cfg }
+
+// readEngine is an Engine that serves only a read over a fixed cfg.
+func readEngine(cfg contract.Config) *Engine {
+	e := &Engine{}
+	e.applied.Store(&appliedConfig{cfg: cfg})
+	return e
 }
 
 // NewWithBroker is New with the broker ReconcileCapacity asks for capacity,
@@ -110,7 +123,7 @@ func NewWithBroker(
 // requeue of interrupted dispatches, which keeps their attempts.
 func (e *Engine) Startup(ctx context.Context) error {
 	err := store.ReadTx(ctx, e.db, func(tx *sql.Tx) error {
-		return store.CheckStartup(ctx, tx, e.cfg)
+		return store.CheckStartup(ctx, tx, e.Config())
 	})
 	if err != nil {
 		return fmt.Errorf("engine: startup: %w", err)
@@ -347,13 +360,19 @@ func (e *Engine) drain(ctx context.Context) (time.Time, error) {
 
 // commit runs one writer transaction and wakes Run once it is durable.
 func (e *Engine) commit(ctx context.Context, apply func(*writer) error) error {
+	return e.commitThen(ctx, apply, nil)
+}
+
+// commitThen is commit that runs then once the transaction is durable, before the writer turn is
+// given up, so no other writer sees the new rows beside the old in-memory state.
+func (e *Engine) commitThen(ctx context.Context, apply func(*writer) error, then func()) error {
 	releasable := false
-	err := e.writeTx(ctx, func(db store.DBTX) error {
+	err := e.writeTxThen(ctx, func(db store.DBTX) error {
 		w := e.writer(db)
 		err := apply(w)
 		releasable = w.releasable
 		return err
-	})
+	}, then)
 	if err != nil {
 		return err
 	}
@@ -375,13 +394,24 @@ func signal(ch chan<- struct{}) {
 // writeTx takes the engine's writer turn, then runs one store.WriteTx. Every
 // engine write goes through it.
 func (e *Engine) writeTx(ctx context.Context, write func(store.DBTX) error) error {
+	return e.writeTxThen(ctx, write, nil)
+}
+
+// writeTxThen is writeTx that runs then, when not nil, after a successful commit while the turn is still held.
+func (e *Engine) writeTxThen(ctx context.Context, write func(store.DBTX) error, then func()) error {
 	select {
 	case e.turn <- struct{}{}:
 	case <-ctx.Done():
 		return ctx.Err()
 	}
 	defer func() { <-e.turn }()
-	return store.WriteTx(ctx, e.db, write)
+	if err := store.WriteTx(ctx, e.db, write); err != nil {
+		return err
+	}
+	if then != nil {
+		then()
+	}
+	return nil
 }
 
 func (e *Engine) observe() {

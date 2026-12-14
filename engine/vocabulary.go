@@ -98,8 +98,8 @@ func (w *writer) diffVocabulary(ctx context.Context, types []WorkTypeBody) (voca
 		return v, err
 	}
 
-	clis := make([]string, 0, len(w.e.cfg.Routing.Accounts))
-	for _, a := range w.e.cfg.Routing.Accounts {
+	clis := make([]string, 0, len(w.cfg.Routing.Accounts))
+	for _, a := range w.cfg.Routing.Accounts {
 		if !validVocabularyKey(string(a.CLI)) {
 			return v, fmt.Errorf("engine: account %s names an invalid CLI key %q", a.ID, a.CLI)
 		}

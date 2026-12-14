@@ -231,7 +231,7 @@ func Queue(
 		Tasks: []contract.QueueTasksElem{}, StageRuns: []contract.QueueStageRunsElem{},
 	}
 	err := store.ReadTx(ctx, db, func(tx *sql.Tx) error {
-		w := (&Engine{cfg: cfg}).writer(tx)
+		w := readEngine(cfg).writer(tx)
 		w.live = live
 		snapshot, err := w.snapshot(ctx, now)
 		if err != nil {
@@ -286,7 +286,7 @@ func (w *writer) queuedTasks(ctx context.Context, now contract.Timestamp, waits 
 	ordered := make([]queuedRow, 0, len(rows))
 	for _, r := range rows {
 		class, err := queue.EffectivePriority(contract.PriorityClass(r.PriorityClass), contract.Timestamp(r.EnqueuedAt),
-			now, w.e.cfg.Limits.AgingS)
+			now, w.cfg.Limits.AgingS)
 		if err != nil {
 			return nil, err
 		}
@@ -384,8 +384,8 @@ func (w *writer) queueAccounts(ctx context.Context, now contract.Timestamp, snap
 		return nil, err
 	}
 	holders := accountHolders(snapshot)
-	out := make([]contract.QueueAccount, 0, len(w.e.cfg.Routing.Accounts))
-	for _, a := range w.e.cfg.Routing.Accounts {
+	out := make([]contract.QueueAccount, 0, len(w.cfg.Routing.Accounts))
+	for _, a := range w.cfg.Routing.Accounts {
 		u24, err := usage24h[a.ID].orZero()
 		if err != nil {
 			return nil, err
@@ -594,7 +594,7 @@ func Health(
 	}
 	out.Engine.LagMs = host.EngineLagMs
 	err = store.ReadTx(ctx, db, func(tx *sql.Tx) error {
-		w := (&Engine{cfg: cfg}).writer(tx)
+		w := readEngine(cfg).writer(tx)
 		version, matches, err := store.SchemaVersion(ctx, tx)
 		if err != nil {
 			return err
@@ -733,7 +733,7 @@ func (w *writer) effectiveSwitches(ctx context.Context) (contract.HealthSwitches
 	if err != nil {
 		return contract.HealthSwitches{}, err
 	}
-	out := contract.HealthSwitches{AgentSlots: w.e.cfg.Limits.AgentSlots}
+	out := contract.HealthSwitches{AgentSlots: w.cfg.Limits.AgentSlots}
 	for _, s := range rows {
 		if s.SupersededAt != nil || s.Value == nil {
 			continue

@@ -59,6 +59,9 @@ type ReadDeps struct {
 	// capacity free for a check now. Without Nodes every configured node is not probed.
 	Nodes    func() node.Book
 	HostBusy func() bool
+	// Config answers the configuration in force at each request, so a reload reaches the
+	// handlers; nil means the fixed configuration the handler was built with.
+	Config func() contract.Config
 }
 
 // NewReadHandler serves the thirteen read routes with default dependencies: the wall
@@ -72,7 +75,11 @@ func NewReadHandler(db *sql.DB, cfg contract.Config) http.Handler {
 // on /v1/health, which probes use without a credential. Waits and aging are
 // evaluated at the time of the request.
 func NewReadHandlerWith(db *sql.DB, cfg contract.Config, deps ReadDeps) http.Handler {
-	r := reader{db: db, cfg: cfg, deps: deps}
+	current := deps.Config
+	if current == nil {
+		current = func() contract.Config { return cfg }
+	}
+	r := reader{db: db, cfg: current, deps: deps}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/tasks", r.authorized(r.listTasks))
 	mux.HandleFunc("GET /v1/tasks/{id}", r.authorized(r.taskDetail))
@@ -92,7 +99,7 @@ func NewReadHandlerWith(db *sql.DB, cfg contract.Config, deps ReadDeps) http.Han
 
 type reader struct {
 	db   *sql.DB
-	cfg  contract.Config
+	cfg  func() contract.Config
 	deps ReadDeps
 }
 
@@ -121,7 +128,7 @@ func (r reader) live() engine.Live {
 // authorized wraps a read in the bearer check and the read permission.
 func (r reader) authorized(handle http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
-		client, ok := caller(req, r.cfg.Clients)
+		client, ok := caller(req, r.cfg().Clients)
 		if !ok {
 			fail(w, req, &engine.Refusal{Code: contract.ErrorCodeUnauthenticated, Detail: "a known bearer token is required"})
 			return
@@ -143,7 +150,7 @@ func (r reader) taskDetail(w http.ResponseWriter, req *http.Request) {
 	}
 	var detail contract.TaskDetail
 	if found {
-		detail, found, err = engine.TaskDetailWith(req.Context(), r.db, r.cfg, r.timestamp(), id, r.live())
+		detail, found, err = engine.TaskDetailWith(req.Context(), r.db, r.cfg(), r.timestamp(), id, r.live())
 	}
 	if err != nil {
 		fail(w, req, err)
@@ -164,7 +171,7 @@ func (r reader) taskResult(w http.ResponseWriter, req *http.Request) {
 	}
 	var result contract.TaskResult
 	if found {
-		result, found, err = engine.TaskResultWith(req.Context(), r.db, r.cfg, r.timestamp(), id, r.live())
+		result, found, err = engine.TaskResultWith(req.Context(), r.db, r.cfg(), r.timestamp(), id, r.live())
 	}
 	if err != nil {
 		fail(w, req, err)
@@ -178,7 +185,7 @@ func (r reader) taskResult(w http.ResponseWriter, req *http.Request) {
 }
 
 func (r reader) stageRun(w http.ResponseWriter, req *http.Request) {
-	run, found, err := engine.StageRunRead(req.Context(), r.db, r.cfg, contract.UUID(req.PathValue("id")))
+	run, found, err := engine.StageRunRead(req.Context(), r.db, r.cfg(), contract.UUID(req.PathValue("id")))
 	if err != nil {
 		fail(w, req, err)
 		return
@@ -210,7 +217,7 @@ func (r reader) queue(w http.ResponseWriter, req *http.Request) {
 		fail(w, req, invalid(err))
 		return
 	}
-	doc, err := engine.Queue(req.Context(), r.db, r.cfg, r.timestamp(), r.live())
+	doc, err := engine.Queue(req.Context(), r.db, r.cfg(), r.timestamp(), r.live())
 	if err != nil {
 		fail(w, req, err)
 		return
@@ -223,7 +230,7 @@ func (r reader) switches(w http.ResponseWriter, req *http.Request) {
 		fail(w, req, invalid(err))
 		return
 	}
-	doc, err := engine.Switches(req.Context(), r.db, r.cfg, r.timestamp())
+	doc, err := engine.Switches(req.Context(), r.db, r.cfg(), r.timestamp())
 	if err != nil {
 		fail(w, req, err)
 		return
@@ -236,11 +243,11 @@ func (r reader) nodes(w http.ResponseWriter, req *http.Request) {
 		fail(w, req, invalid(err))
 		return
 	}
-	book := node.NewBook(r.cfg, r.now())
+	book := node.NewBook(r.cfg(), r.now())
 	if r.deps.Nodes != nil {
 		book = r.deps.Nodes()
 	}
-	doc, err := engine.Nodes(req.Context(), r.db, r.cfg, book, r.now())
+	doc, err := engine.Nodes(req.Context(), r.db, r.cfg(), book, r.now())
 	if err != nil {
 		fail(w, req, err)
 		return
@@ -253,7 +260,7 @@ func (r reader) quota(w http.ResponseWriter, req *http.Request) {
 		fail(w, req, invalid(err))
 		return
 	}
-	doc, err := engine.Quota(req.Context(), r.db, r.cfg, r.timestamp())
+	doc, err := engine.Quota(req.Context(), r.db, r.cfg(), r.timestamp())
 	if err != nil {
 		fail(w, req, err)
 		return
@@ -266,7 +273,7 @@ func (r reader) workTypes(w http.ResponseWriter, req *http.Request) {
 		fail(w, req, invalid(err))
 		return
 	}
-	doc, err := engine.WorkTypes(req.Context(), r.db, r.cfg)
+	doc, err := engine.WorkTypes(req.Context(), r.db, r.cfg())
 	if err != nil {
 		fail(w, req, err)
 		return
@@ -451,7 +458,7 @@ func (r reader) health(w http.ResponseWriter, req *http.Request) {
 		fail(w, req, err)
 		return
 	}
-	doc, err := engine.Health(req.Context(), r.db, r.cfg, r.timestamp(), engine.HostFacts(facts))
+	doc, err := engine.Health(req.Context(), r.db, r.cfg(), r.timestamp(), engine.HostFacts(facts))
 	if err != nil {
 		fail(w, req, err)
 		return

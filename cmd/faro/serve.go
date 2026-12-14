@@ -92,6 +92,7 @@ func serve(ctx context.Context) error {
 	}
 	defer owned.release()
 
+	reload := newReloader(path, cfg)
 	cfg, err = config.ResolveRoots(cfg)
 	if err != nil {
 		return err
@@ -105,7 +106,7 @@ func serve(ctx context.Context) error {
 
 	deps := worker.Dependencies{
 		Systemd: systemdPort, AgentRuntime: agentRuntime, Process: worker.HostProcess{}, Runners: runners,
-		Instructions: instructionsFor(cfg, string(cfg.AgentSkills.Path)),
+		Instructions: instructionsFor(reload.config(cfg), string(cfg.AgentSkills.Path)),
 		Now:          time.Now, Revision: revision(),
 	}
 	deps.Executable = executable
@@ -125,7 +126,7 @@ func serve(ctx context.Context) error {
 	started := time.Now()
 	open := func(ctx context.Context, writer *engine.Engine) (daemon.Loop, error) {
 		handler := routes(
-			api.NewReadHandlerWith(reader, cfg, api.ReadDeps{Host: hostFacts(cfg, started), Nodes: writer.NodeBook, HostBusy: writer.HostBusy}),
+			api.NewReadHandlerWith(reader, cfg, api.ReadDeps{Host: hostFacts(cfg, started), Nodes: writer.NodeBook, HostBusy: writer.HostBusy, Config: writer.Config}),
 			api.NewWriteHandler(writer, cfg),
 		)
 		servers, err := listeners(cfg, handler)
@@ -134,7 +135,7 @@ func serve(ctx context.Context) error {
 		}
 		return func(ctx context.Context) error { return serveBound(ctx, servers) }, nil
 	}
-	opens := []daemon.Serving{open, notifyServing(db, cfg, sinks, deps.Now)}
+	opens := []daemon.Serving{reload.serving(), open, notifyServing(db, cfg, sinks, deps.Now)}
 	if len(cfg.Nodes) > 0 {
 		opens = append(opens, nodeServing())
 	}
@@ -421,7 +422,7 @@ func hostFacts(cfg contract.Config, started time.Time) func(context.Context) (ap
 
 func ptr[T any](v T) *T { return &v }
 
-// instructionsFor is the worker's Instructions over cfg's role manifests and
+// instructionsFor is the worker's Instructions over the role manifests of the configuration in force and
 // agent-skills repository. Each job resolves its role and its selected skills
 // at its own job.Spec.Agent.AgentSkillsCommit, never this daemon's own startup
 // ref, which may have moved since the job was created: a pending job a
@@ -434,10 +435,10 @@ func ptr[T any](v T) *T { return &v }
 // selected skill trees into the run's own per-run CLI config directory,
 // `<run dir>/cli/skills`, never the checkout (ADR 0029), before the baseline
 // snapshot.
-func instructionsFor(cfg contract.Config, repo string) worker.Instructions {
+func instructionsFor(current func() contract.Config, repo string) worker.Instructions {
 	return func(ctx context.Context, job contract.Job) (string, error) {
 		agent := job.Spec.Agent
-		role, commit, err := roles.LoadRole(ctx, cfg, string(agent.AgentSkillsCommit), string(agent.Role), string(agent.WorkType.Name))
+		role, commit, err := roles.LoadRole(ctx, current(), string(agent.AgentSkillsCommit), string(agent.Role), string(agent.WorkType.Name))
 		if err != nil {
 			return "", err
 		}

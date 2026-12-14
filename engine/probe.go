@@ -36,7 +36,7 @@ func (e *Engine) SetProbedCLIs(clis []contract.CLI) { e.probedCLIs = slices.Clon
 // hours have passed since the newest of its newest observed window, its last probe's submission and the first
 // config.applied. A refused or failed submission is logged and left to the next window, the one probe it costs.
 func (e *Engine) ProbeAccounts(ctx context.Context) error {
-	if e.cfg.Quota.ProbeAfterH < 1 || len(e.probedCLIs) == 0 {
+	if e.Config().Quota.ProbeAfterH < 1 || len(e.probedCLIs) == 0 {
 		return nil
 	}
 	due, err := e.dueProbes(ctx)
@@ -73,8 +73,8 @@ func (e *Engine) dueProbes(ctx context.Context) ([]contract.Key, error) {
 		if err != nil {
 			return fmt.Errorf("engine: first config.applied: %w", err)
 		}
-		cutoff := e.now().UTC().Add(-time.Duration(e.cfg.Quota.ProbeAfterH) * time.Hour)
-		for _, a := range e.cfg.Routing.Accounts {
+		cutoff := e.now().UTC().Add(-time.Duration(w.cfg.Quota.ProbeAfterH) * time.Hour)
+		for _, a := range w.cfg.Routing.Accounts {
 			if !a.Enabled || !slices.Contains(e.probedCLIs, a.CLI) || off[a.ID] || offCLIs[a.CLI] {
 				continue
 			}
@@ -159,7 +159,7 @@ func (e *Engine) submitProbe(ctx context.Context, account contract.Key) error {
 		Labels:         []contract.TaskLabel{label},
 		NotifyOnEnd:    &notify,
 	}
-	if _, ok := task.ProbeRoute(e.cfg, spec, workType, stage); !ok {
+	if _, ok := task.ProbeRoute(e.Config(), spec, workType, stage); !ok {
 		slog.DebugContext(ctx, "quota_probe_unroutable", "account_id", account)
 		return nil
 	}

@@ -37,7 +37,7 @@ func TaskDetailWith(
 	var detail contract.TaskDetail
 	found := false
 	err := store.ReadTx(ctx, db, func(tx *sql.Tx) error {
-		w := (&Engine{cfg: cfg}).writer(tx)
+		w := readEngine(cfg).writer(tx)
 		w.live = live
 		agg, err := w.loadTaskForRead(ctx, string(taskID))
 		if err != nil || agg.state.Task == nil {
@@ -59,7 +59,7 @@ func StageRunRead(ctx context.Context, db *sql.DB, cfg contract.Config, runID co
 	var found contract.StageRunRecord
 	ok := false
 	err := store.ReadTx(ctx, db, func(tx *sql.Tx) error {
-		w := (&Engine{cfg: cfg}).writer(tx)
+		w := readEngine(cfg).writer(tx)
 		row, err := w.q.GetStageRun(ctx, string(runID))
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
@@ -181,7 +181,7 @@ func (w *writer) taskDetail(ctx context.Context, agg aggregate, now contract.Tim
 
 	if record.State == contract.TaskStateQueued {
 		record.EffectivePriorityClass, err = queue.EffectivePriority(record.EffectivePriorityClass,
-			contract.Timestamp(agg.enqueuedAt), now, w.e.cfg.Limits.AgingS)
+			contract.Timestamp(agg.enqueuedAt), now, w.cfg.Limits.AgingS)
 		if err != nil {
 			return out, err
 		}

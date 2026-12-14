@@ -50,7 +50,7 @@ func (e *Engine) CreateTaskWithInputs(
 ) (contract.IntakeResponse, error) {
 	var placed string
 	reply, err := e.createTask(ctx, actor, spec, submit, func(id contract.UUID) error {
-		placed = TaskInputsDir(string(e.cfg.Server.RunRoot), id)
+		placed = TaskInputsDir(string(e.Config().Server.RunRoot), id)
 		return os.Rename(staged, placed)
 	})
 	if err != nil && placed != "" {
@@ -329,7 +329,7 @@ func (w *writer) checkSpec(
 		return invalid("exactly one repo must be primary")
 	}
 	for _, repo := range spec.Repos {
-		if !slices.ContainsFunc(w.e.cfg.Repos, func(r contract.ConfigReposElem) bool { return r.ID == repo.RepoID }) {
+		if !slices.ContainsFunc(w.cfg.Repos, func(r contract.ConfigReposElem) bool { return r.ID == repo.RepoID }) {
 			return refuse(contract.ErrorCodeUnknownRepo, "unknown repo "+string(repo.RepoID))
 		}
 		if repo.BaseBranch != nil && (repo.Kind != contract.RepoKindPrimary || !declHasRwMainStage(decl.decl)) {
@@ -347,7 +347,7 @@ func (w *writer) checkSpec(
 		return refuse(contract.ErrorCodeOptionNotAllowed, "no agent stage of this work type declares web")
 	}
 	if spec.Role != nil {
-		bridge, ok := w.e.cfg.Roles[string(*spec.Role)]
+		bridge, ok := w.cfg.Roles[string(*spec.Role)]
 		if !ok {
 			return refuse(contract.ErrorCodeUnknownRole, "unknown role "+string(*spec.Role))
 		}

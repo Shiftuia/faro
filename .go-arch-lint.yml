@@ -9,6 +9,8 @@ exclude:
 vendors:
   jsonschema:
     in: github.com/santhosh-tekuri/jsonschema/v6
+  jsonschemaKind:
+    in: github.com/santhosh-tekuri/jsonschema/v6/kind
   hostresContract:
     in: github.com/Shiftuia/hostres/contractv1
   toml:
@@ -131,6 +133,7 @@ deps:
       - contracts
     canUse:
       - jsonschema
+      - jsonschemaKind
   resultschema:
     mayDependOn:
       - contract

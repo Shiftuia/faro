@@ -12,7 +12,8 @@ import (
 func nodeEngine(now *time.Time) *Engine {
 	cfg := contract.Config{Nodes: []contract.NodeRow{{ID: "mini", Ssh: "mini-lan", CPUTokens: 8, MemMiB: 18432}}}
 	cfg.Limits.NodeMinFreeDiskMiB = 20480
-	e := &Engine{cfg: cfg, now: func() time.Time { return *now }, wake: make(chan struct{}, 1)}
+	e := readEngine(cfg)
+	e.now, e.wake = func() time.Time { return *now }, make(chan struct{}, 1)
 	e.nodes = node.NewBook(cfg, *now)
 	return e
 }

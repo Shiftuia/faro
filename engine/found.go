@@ -49,7 +49,7 @@ func (w *writer) applyEndFiling(ctx context.Context, r runReport, ended contract
 }
 
 func (w *writer) repoConfigured(id contract.Key) bool {
-	return slices.ContainsFunc(w.e.cfg.Repos, func(r contract.ConfigReposElem) bool { return r.ID == id })
+	return slices.ContainsFunc(w.cfg.Repos, func(r contract.ConfigReposElem) bool { return r.ID == id })
 }
 
 // fileFound records one found item as a backlog task of the parent's pinned work type, caused by the run's end. The

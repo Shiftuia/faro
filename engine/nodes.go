@@ -62,8 +62,9 @@ func (e *Engine) ProbeNodes(ctx context.Context) error {
 		facts node.Facts
 		err   error
 	}
-	answers := make([]answer, len(e.cfg.Nodes))
-	for i, n := range e.cfg.Nodes {
+	nodes := e.Config().Nodes
+	answers := make([]answer, len(nodes))
+	for i, n := range nodes {
 		answers[i].facts, answers[i].err = prober.Probe(ctx, n)
 		if err := ctx.Err(); err != nil {
 			return err
@@ -72,7 +73,7 @@ func (e *Engine) ProbeNodes(ctx context.Context) error {
 	at := e.now()
 	e.nodeMu.Lock()
 	before := e.nodes.Placeable(at)
-	for i, n := range e.cfg.Nodes {
+	for i, n := range nodes {
 		e.nodes = e.nodes.Probed(n.ID, at, answers[i].facts, answers[i].err)
 	}
 	book := e.nodes
@@ -88,7 +89,7 @@ func (e *Engine) ProbeNodes(ctx context.Context) error {
 func (e *Engine) syncNodeAlerts(ctx context.Context, book node.Book, at time.Time) error {
 	overdue, placeable := book.Overdue(at), book.Placeable(at)
 	var errs []error
-	for _, n := range e.cfg.Nodes {
+	for _, n := range e.Config().Nodes {
 		switch {
 		case slices.Contains(overdue, n.ID):
 			errs = append(errs, e.RaiseAlert(ctx, contract.AlertKindNodeUnhealthy, string(n.ID)))
@@ -159,7 +160,7 @@ func (e *Engine) hostBusyEnds() time.Time {
 // placementFacts is what the queue's check placement reads at now: the nodes that take a check and whether the host
 // is busy. Without nodes it reads nothing.
 func (w *writer) placementFacts(now time.Time) (placeable []contract.Key, hostBusy bool) {
-	if len(w.e.cfg.Nodes) == 0 {
+	if len(w.cfg.Nodes) == 0 {
 		return nil, false
 	}
 	if w.live.Nodes != nil {
@@ -176,7 +177,7 @@ func (w *writer) placementFacts(now time.Time) (placeable []contract.Key, hostBu
 // placeCheck gives a check run the facts its placement reads: what it needs and, once it is admitted, where it
 // runs. Without nodes configured nothing is placed, and nothing is read.
 func (w *writer) placeCheck(ctx context.Context, agg aggregate, run *queue.Run, id contract.UUID) error {
-	if run.Kind != contract.StageKindCheck || len(w.e.cfg.Nodes) == 0 {
+	if run.Kind != contract.StageKindCheck || len(w.cfg.Nodes) == 0 {
 		return nil
 	}
 	if run.State == contract.ActiveStageRunStateWaiting {
@@ -184,7 +185,7 @@ func (w *writer) placeCheck(ctx context.Context, agg aggregate, run *queue.Run, 
 		if !ok {
 			return errors.New("stage not in graph")
 		}
-		row, ok := w.e.cfg.Capacity[string(stage.Capacity)]
+		row, ok := w.cfg.Capacity[string(stage.Capacity)]
 		if !ok {
 			return errors.New("unknown capacity key " + string(stage.Capacity))
 		}
@@ -219,7 +220,7 @@ func (w *writer) heldCheck(ctx context.Context, id contract.UUID) (node.Check, e
 func Nodes(ctx context.Context, db *sql.DB, cfg contract.Config, book node.Book, at time.Time) (contract.Nodes, error) {
 	out := contract.Nodes{Schema: "faro.api.v1.nodes", ComputedAt: contract.Timestamp(at.UTC().Format(canonicalUTCLayout))}
 	err := store.ReadTx(ctx, db, func(tx *sql.Tx) error {
-		w := (&Engine{cfg: cfg}).writer(tx)
+		w := readEngine(cfg).writer(tx)
 		if len(cfg.Nodes) == 0 {
 			out.Nodes = []contract.NodeStatus{}
 			return nil

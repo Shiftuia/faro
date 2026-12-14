@@ -11,6 +11,7 @@ import (
 	"slices"
 
 	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/core/queue"
 	"github.com/Shiftuia/faro/resultschema"
 	"github.com/Shiftuia/faro/store"
 )
@@ -29,22 +30,66 @@ type WorkTypeBody struct {
 // declarations, nothing is written, so a restart does not grow the log. The same
 // name and version under a changed declaration fails closed.
 func (e *Engine) ApplyConfig(ctx context.Context, revision contract.GitSHA, types []WorkTypeBody) error {
-	raw, err := json.Marshal(e.cfg)
+	_, err := e.applyConfig(ctx, *e.applied.Load(), revision, types, false)
+	return err
+}
+
+// appliedConfig is the configuration in force with the agent-skills commit its roles were
+// validated at, so a reader never pairs one with the other's predecessor.
+type appliedConfig struct {
+	cfg          contract.Config
+	skillsCommit contract.GitSHA
+}
+
+// Reload records next as the configuration in force, with the declarations it names, and makes
+// it, with the agent-skills commit its roles were validated at, the one every later input, read
+// and handler uses; an input already applying keeps what it started with. The scheduler must be
+// able to evaluate the work already in the database under next and every active task and run must
+// still have its role and, before admission, its account (store.CheckIntegrity): otherwise nothing changes and the error says why, since
+// the scheduler's own failure on it would end the daemon. When the record fails nothing changes
+// and the old configuration stays. It returns the sha256 of the configuration now in force.
+func (e *Engine) Reload(
+	ctx context.Context, next contract.Config, skillsCommit, revision contract.GitSHA, types []WorkTypeBody,
+) (contract.SHA256, error) {
+	return e.applyConfig(ctx, appliedConfig{cfg: next, skillsCommit: skillsCommit}, revision, types, true)
+}
+
+func (e *Engine) applyConfig(
+	ctx context.Context, next appliedConfig, revision contract.GitSHA, types []WorkTypeBody, fitsWork bool,
+) (contract.SHA256, error) {
+	cfg := next.cfg
+	raw, err := json.Marshal(cfg)
 	if err != nil {
-		return fmt.Errorf("engine: encode config: %w", err)
+		return "", fmt.Errorf("engine: encode config: %w", err)
 	}
-	sum := sha256.Sum256(raw)
+	digest := sha256.Sum256(raw)
+	sum := contract.SHA256(hex.EncodeToString(digest[:]))
 	payload := contract.EventPayloadConfigApplied{
-		Config:            e.cfg,
-		ConfigSHA256:      contract.SHA256(hex.EncodeToString(sum[:])),
+		Config:            cfg,
+		ConfigSHA256:      sum,
 		FaroRevision:      revision,
-		AgentSkillsCommit: e.agentSkillsCommit,
+		AgentSkillsCommit: next.skillsCommit,
 		WorkTypes:         make([]contract.WorkTypeRef, 0, len(types)),
 	}
 	for _, t := range types {
 		payload.WorkTypes = append(payload.WorkTypes, t.Ref)
 	}
-	return e.commit(ctx, func(w *writer) error {
+	err = e.commitThen(ctx, func(w *writer) error {
+		w.cfg, w.skillsCommit = cfg, next.skillsCommit
+		if fitsWork {
+			snapshot, err := w.snapshot(ctx, w.e.timestamp())
+			if err != nil {
+				return err
+			}
+			// A cache trim only defers the waiting runs the evaluation would refuse; the check must not.
+			snapshot.CacheTrimActive = false
+			if _, _, err := queue.Evaluate(snapshot); err != nil {
+				return fmt.Errorf("engine: config does not fit the work in flight: %w", err)
+			}
+			if err := store.CheckIntegrity(ctx, w.db, cfg); err != nil {
+				return fmt.Errorf("engine: config does not fit the work in flight: %w", err)
+			}
+		}
 		same, err := w.sameConfigApplied(ctx, payload)
 		if err != nil {
 			return err
@@ -77,7 +122,8 @@ func (e *Engine) ApplyConfig(ctx context.Context, revision contract.GitSHA, type
 			}
 		}
 		return nil
-	})
+	}, func() { e.applied.Store(&next) })
+	return sum, err
 }
 
 // sameConfigApplied reports whether the newest config.applied records what next

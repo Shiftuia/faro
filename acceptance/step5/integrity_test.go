@@ -64,17 +64,21 @@ func TestStartupReferencesInReadTx(t *testing.T) {
 			task(t, tx, 30, "queued", &gone, primary)
 			task(t, tx, 31, "blocked", &research, primary, extra)
 			task(t, tx, 32, "running", &research, primary)
-			run(t, tx, 40, 32, "starting", "retired", nil)
+			run(t, tx, 40, 32, "starting", "retired", nil) // past admission keeps a dropped account
 			task(t, tx, 33, "running", &research, primary)
 			run(t, tx, 41, 33, "stopping", "removed-account", nil)
+			task(t, tx, 34, "running", &research, primary)
+			run(t, tx, 42, 34, "waiting", "retired", nil) // a waiting run pinned to a dropped account
+			task(t, tx, 35, "running", &research, primary)
+			run(t, tx, 43, 35, "waiting", "removed-account", nil)
 		})
 		return store.CheckStartup(t.Context(), snapshot, cfg)
 	}))
 	err := store.ReadTx(t.Context(), reader, func(tx *sql.Tx) error {
 		return store.CheckStartup(t.Context(), tx, cfg)
 	})
-	requireConflicts(t, err, 30, 31, 32, 40, 33, 41)
-	for _, n := range []int{10, 11, 12, 13, 14, 20, 21, 22} {
+	requireConflicts(t, err, 30, 31, 34, 42, 35, 43)
+	for _, n := range []int{10, 11, 12, 13, 14, 20, 21, 22, 32, 33, 40, 41} {
 		if strings.Contains(err.Error(), id(n)) {
 			t.Errorf("startup error %q includes unrelated %s", err, id(n))
 		}

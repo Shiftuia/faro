@@ -20,13 +20,13 @@ func (w *writer) watchClientFailures(ctx context.Context, before aggregate, afte
 		return nil
 	}
 	source, rec := after.Task.Record.Source, after.Task.Record
-	if rec.Outcome == nil || w.e.cfg.Limits.ClientFailureAlertAfter < 1 {
+	if rec.Outcome == nil || w.cfg.Limits.ClientFailureAlertAfter < 1 {
 		return nil
 	}
 	if rec.Outcome.Code != graph.FailedOutcome {
 		return w.clearAlert(ctx, contract.AlertKindClientFailures, source.ID)
 	}
-	n := w.e.cfg.Limits.ClientFailureAlertAfter
+	n := w.cfg.Limits.ClientFailureAlertAfter
 	outcomes, err := w.q.ClientResultOutcomes(ctx, store.ClientResultOutcomesParams{
 		SourceKind: string(source.Kind), SourceID: source.ID, MaxRows: int64(n),
 	})

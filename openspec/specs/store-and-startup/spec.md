@@ -100,11 +100,11 @@ Config with an unknown key, a type error, a duplicate identity, an invalid path,
 - **THEN** load succeeds; startup refuses it
 
 ### Requirement: Startup integrity checks
-Startup SHALL refuse, naming every conflict: another schema; a non-terminal task with an unconfigured role or repo or no `repos`; a queued task whose pinned declaration cannot resolve its role; an active execute run with a bad role or, unless waiting, no account; a route-pinned run on a missing or disabled account; a corrupt backoff retry.
+Startup SHALL refuse, naming every conflict: another schema; a non-terminal task with an unconfigured role or repo or no `repos`; a queued task whose pinned declaration cannot resolve its role; an active execute run with a bad role or, unless waiting, no account; a waiting run pinned to a missing or disabled account; a corrupt backoff retry. A run past admission SHALL keep an account the configuration dropped.
 
 #### Scenario: Integrity (step5: TestStartupReferencesInReadTx, TestStartupRetryPins)
 - **WHEN** each conflict is present at startup
-- **THEN** startup refuses before requeue or serving, naming all; delivery runs and unpinned retries are exempt from account rules
+- **THEN** startup refuses before requeue or serving, naming all; delivery runs, unpinned retries and runs past admission on a dropped account are exempt from account rules
 
 ### Requirement: Internal inputs
 `Submit` SHALL take `stage_run.started`, `stage_run.unit_quiesced`, `stage_run.ended` and `command.finished`, checking strings for UTF-8 before the first marshal (a bad result body ends the run `invalid_output`, other bad text is `schema_invalid`); an unknown input kind, or a report naming a failure class, result schema or routing key no reference row holds, SHALL append only `event.rejected`.
@@ -193,3 +193,19 @@ Each entry of an `[images.<key>]` row's `caches` SHALL name a variable once per 
 #### Scenario: Malformed caches (deploy: TestValidateRefusesAMalformedImageCache, TestValidateRefusesTheRetiredCacheEnv)
 - **WHEN** an env is no name, given twice, `OMP_NUM_THREADS` or the row's `private_env`; a dir is given twice, nested, `..`, `.` or holds `:` or `,`; a row writes `cache_env`, alone or beside `caches`
 - **THEN** validate exits 1 naming the value with an empty state dir; the `cache_env` refusal names `cache_env` and `caches`, and serve refuses with it
+
+### Requirement: Config reload on SIGHUP
+On SIGHUP `faro serve` SHALL apply only routing and roles to later inputs, after serve's validation of them beside the running restart-only sections, recording one `config.applied`; an invalid result SHALL change nothing, and any other changed section SHALL stay as it was and be named.
+
+#### Scenario: Reload (daemon: TestReloadAddsARoutableAccountWithoutDisturbingARunningRun, TestReloadRemovedAccountTakesNoNewWorkButKeepsItsRun)
+- **WHEN** an account is added to the file and faro receives SIGHUP while a run holds the only account; then an account is removed that a run holds
+- **THEN** the added account is listed and a waiting run is no longer held `account_busy`; the removed account takes no new work; each run keeps its account and state; the log names `config_reloaded` with the recorded sha256
+
+#### Scenario: Rejected and restart-only (daemon: TestReloadRejectsAnInvalidFileWholeAndKeepsServing, TestReloadAppliesOnlyRoutingAndRolesAndReportsTheRestForRestart, TestReloadValidatesTheMergedConfigSoARestartOnlyEditCannotFailIt)
+- **WHEN** a file with an unknown key or a role invalid at the pin is reloaded; then a file adds an account and changes images, notify, limits, timeouts, retry, gates, clients, the broker or the agent-skills path
+- **THEN** `config_reload_failed` carries the error and nothing is recorded or applied; one `config_reload_needs_restart` names each other changed field, which no validation reads from the file; the account is applied and `config.applied` holds the running values
+- **AND** a reload the work in flight cannot run under (a waiting run pinned to a removed account, a task or run whose role is removed or no longer allows its work type) is refused whole with the old configuration kept
+
+#### Scenario: Failure on a removed account (step12: TestRunOnARemovedAccountFailsWithoutStoppingTheDaemonOrARestart, TestRestartWhileARunHoldsARemovedAccountStarts)
+- **WHEN** a run past admission holds an account a reload removed or disabled, then fails
+- **THEN** a restart meanwhile starts with the run on its account; at its end a session loss retries unpinned and a transient or limit end with no other route opens the failure gate; scheduling and a restart go on

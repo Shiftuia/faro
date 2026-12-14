@@ -681,30 +681,26 @@ const (
 	defaultMinFreeMiB      = 2048
 )
 
-// validateAndDefaultHarvest requires [harvest] and [git].author for every active declaration
-// with a stage holding permission rw, naming the stage and what is missing, and fills cfg.Harvest's
-// zero or absent fields with their defaults.
-func validateAndDefaultHarvest(cfg contract.Config, decls []worktype.Declaration) (contract.Config, error) {
-	if err := requireHarvestSettings(cfg, decls); err != nil {
-		return cfg, err
+// defaultHarvest fills cfg.Harvest's zero or absent fields with their defaults.
+func defaultHarvest(cfg contract.Config) contract.Config {
+	if cfg.Harvest == nil {
+		return cfg
 	}
-	if cfg.Harvest != nil {
-		h := *cfg.Harvest
-		if h.MaxChangedFiles == 0 {
-			h.MaxChangedFiles = defaultMaxChangedFiles
-		}
-		if h.MaxChangedBytes == 0 {
-			h.MaxChangedBytes = defaultMaxChangedBytes
-		}
-		if h.MaxFileBytes == 0 {
-			h.MaxFileBytes = defaultMaxFileBytes
-		}
-		if h.MinFreeMiB == 0 {
-			h.MinFreeMiB = defaultMinFreeMiB
-		}
-		cfg.Harvest = &h
+	h := *cfg.Harvest
+	if h.MaxChangedFiles == 0 {
+		h.MaxChangedFiles = defaultMaxChangedFiles
 	}
-	return cfg, nil
+	if h.MaxChangedBytes == 0 {
+		h.MaxChangedBytes = defaultMaxChangedBytes
+	}
+	if h.MaxFileBytes == 0 {
+		h.MaxFileBytes = defaultMaxFileBytes
+	}
+	if h.MinFreeMiB == 0 {
+		h.MinFreeMiB = defaultMinFreeMiB
+	}
+	cfg.Harvest = &h
+	return cfg
 }
 
 // requireHarvestSettings refuses config without [harvest] or [git].author for an active

@@ -102,6 +102,10 @@ func testEnv(t *testing.T, autoDefault bool) Env {
 				"light": {CPUTokens: 1, MemMiB: 512},
 			},
 			Images: contract.ConfigImages{"agent": {Ref: "localhost/faro-agent@sha256:" + strings.Repeat("c", 64)}},
+			// A pinned retry needs its run's account to be configured and enabled (driverRoute's).
+			Routing: contract.ConfigRouting{Accounts: []contract.Account{
+				{ID: "primary-account", CLI: contract.CLISubscription, MaxConcurrent: 1, Enabled: true},
+			}},
 			Roles: contract.ConfigRoles{
 				"dev": {
 					PermissionCeiling: []contract.Permission{contract.PermissionRo},

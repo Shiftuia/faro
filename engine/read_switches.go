@@ -22,7 +22,7 @@ func Switches(ctx context.Context, db *sql.DB, cfg contract.Config, now contract
 	out := contract.SwitchList{Schema: "faro.api.v1.switch_list", ComputedAt: now}
 	err := store.ReadTx(ctx, db, func(tx *sql.Tx) error {
 		var err error
-		out.Switches, err = (&Engine{cfg: cfg}).writer(tx).switchEntries(ctx)
+		out.Switches, err = readEngine(cfg).writer(tx).switchEntries(ctx)
 		return err
 	})
 	if err != nil {

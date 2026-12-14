@@ -50,6 +50,14 @@ func LoadWithTypes(path string) (contract.Config, []WorkType, error) {
 // snapshot of the file can serve every decision about it. The path only names the
 // file in diagnostics.
 func LoadDataWithTypes(path string, data []byte) (contract.Config, []WorkType, error) {
+	return LoadDataWithTypesAs(path, data, nil)
+}
+
+// LoadDataWithTypesAs is LoadDataWithTypes where merge, when not nil, replaces the decoded file
+// (its pure defaults filled) before any check that reads the configuration or the disk runs, so
+// every check, the work-types directory included, sees the configuration that will be run and an
+// edit merge drops can neither fail nor shape the load. A merge error is returned as it is.
+func LoadDataWithTypesAs(path string, data []byte, merge func(contract.Config) (contract.Config, error)) (contract.Config, []WorkType, error) {
 	if len(data) > decode.DefaultMaxMessageBytes {
 		return contract.Config{}, nil, fmt.Errorf("config: %s exceeds %d bytes", path, decode.DefaultMaxMessageBytes)
 	}
@@ -74,13 +82,21 @@ func LoadDataWithTypes(path string, data []byte) (contract.Config, []WorkType, e
 	}
 	v, err := decode.Decode("faro/config.v1", jsonBytes)
 	if err != nil {
+		if unknown := decode.UnknownKeys(err); len(unknown) > 0 {
+			return contract.Config{}, nil, fmt.Errorf("config: schema %s: %w (unknown keys: %s)", path, err, strings.Join(unknown, ", "))
+		}
 		return contract.Config{}, nil, fmt.Errorf("config: schema %s: %w", path, err)
 	}
 	cfg, err := unwrapConfig(v)
 	if err != nil {
 		return contract.Config{}, nil, err
 	}
-	cfg = fillServerPathDefaults(cfg)
+	cfg = defaultHarvest(fillServerPathDefaults(cfg))
+	if merge != nil {
+		if cfg, err = merge(cfg); err != nil {
+			return contract.Config{}, nil, err
+		}
+	}
 	if err := validateSemantics(cfg); err != nil {
 		return contract.Config{}, nil, err
 	}
@@ -97,8 +113,7 @@ func LoadDataWithTypes(path string, data []byte) (contract.Config, []WorkType, e
 	if err := validateOutcomeRules(decls); err != nil {
 		return contract.Config{}, nil, err
 	}
-	cfg, err = validateAndDefaultHarvest(cfg, decls)
-	if err != nil {
+	if err := requireHarvestSettings(cfg, decls); err != nil {
 		return contract.Config{}, nil, err
 	}
 	types := make([]WorkType, 0, len(decls))

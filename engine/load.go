@@ -29,7 +29,14 @@ const (
 // writer is the view of one writer transaction.
 type writer struct {
 	e *Engine
-	q *store.Queries
+	// cfg is the configuration as of this transaction's start, so one input never sees a
+	// reload halfway.
+	cfg contract.Config
+	// skillsCommit is the agent-skills commit the roles of cfg were validated at.
+	skillsCommit contract.GitSHA
+	q            *store.Queries
+	// db is the transaction q is bound to, for a check that reads it directly.
+	db store.DBTX
 	// releasable marks that the transaction may have freed capacity: a run ended,
 	// or a unit was recorded quiet.
 	releasable bool
@@ -40,7 +47,10 @@ type writer struct {
 	declCache map[string]declaration
 }
 
-func (e *Engine) writer(db store.DBTX) *writer { return &writer{e: e, q: store.New(db)} }
+func (e *Engine) writer(db store.DBTX) *writer {
+	a := e.applied.Load()
+	return &writer{e: e, cfg: a.cfg, skillsCommit: a.skillsCommit, q: store.New(db), db: db}
+}
 
 // declaration is a pinned work type with its stage graph.
 type declaration struct {
@@ -537,7 +547,7 @@ func (w *writer) switches(ctx context.Context, since string) ([]ops.Switch, erro
 // snapshot reads the whole scheduler input at now.
 func (w *writer) snapshot(ctx context.Context, now contract.Timestamp) (queue.Snapshot, error) {
 	snap := queue.Snapshot{
-		Now: now, Config: w.e.cfg, Runs: map[contract.UUID]queue.Run{},
+		Now: now, Config: w.cfg, Runs: map[contract.UUID]queue.Run{},
 		CacheTrimActive: w.e.cacheTrim.Load(),
 	}
 	var err error
@@ -548,7 +558,7 @@ func (w *writer) snapshot(ctx context.Context, now contract.Timestamp) (queue.Sn
 	if err != nil {
 		return queue.Snapshot{}, err
 	}
-	for _, a := range w.e.cfg.Routing.Accounts {
+	for _, a := range w.cfg.Routing.Accounts {
 		if _, out := signedOut[a.ID]; out {
 			snap.SignedOut = append(snap.SignedOut, a.ID)
 		}
@@ -600,7 +610,7 @@ func (w *writer) snapshot(ctx context.Context, now contract.Timestamp) (queue.Sn
 			}
 			loaded[row.TaskID] = agg
 		}
-		run, err := queueRun(w.e.cfg, agg, row)
+		run, err := queueRun(w.cfg, agg, row)
 		if err != nil {
 			return queue.Snapshot{}, fmt.Errorf("engine: stage run %s: %w", row.ID, err)
 		}

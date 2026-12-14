@@ -127,7 +127,7 @@ func Quota(ctx context.Context, db *sql.DB, cfg contract.Config, now contract.Ti
 	}
 	out := contract.Quota{Schema: "faro.api.v1.quota", ComputedAt: now, Accounts: []contract.QuotaAccount{}}
 	err = store.ReadTx(ctx, db, func(tx *sql.Tx) error {
-		w := (&Engine{cfg: cfg}).writer(tx)
+		w := readEngine(cfg).writer(tx)
 		signedOut, err := w.signedOutAccounts(ctx)
 		if err != nil {
 			return err
@@ -228,7 +228,7 @@ func (e *Engine) SignIn(
 		return slices.Contains(ids, string(p.AlertID)), err
 	}
 	return e.keyed(ctx, ev, contract.ErrorCodeNotFound, same, func(w *writer, ev contract.EventRecord) (func() (outcome, error), error) {
-		if !slices.ContainsFunc(w.e.cfg.Routing.Accounts, func(a contract.Account) bool { return a.ID == account }) {
+		if !slices.ContainsFunc(w.cfg.Routing.Accounts, func(a contract.Account) bool { return a.ID == account }) {
 			return nil, refuse(contract.ErrorCodeNotFound, "no such account")
 		}
 		state, open, err := w.alerts(ctx, contract.AlertKindAccountSignedOut, string(account))

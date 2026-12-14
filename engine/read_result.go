@@ -30,7 +30,7 @@ func TaskResultWith(
 	var out contract.TaskResult
 	found := false
 	err := store.ReadTx(ctx, db, func(tx *sql.Tx) error {
-		w := (&Engine{cfg: cfg}).writer(tx)
+		w := readEngine(cfg).writer(tx)
 		w.live = live
 		agg, err := w.loadTaskForRead(ctx, string(taskID))
 		if err != nil || agg.state.Task == nil {

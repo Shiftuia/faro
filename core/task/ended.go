@@ -969,14 +969,25 @@ func applyRetryLadder(
 		return gateOut()
 	}
 
+	// A retry that waits or resumes is pinned to the account the run held; a reload may have removed or
+	// disabled it, and admission cannot route a pin to an account that is gone (a scheduler error that ends
+	// the daemon and refuses its restart). A fresh retry needs no account, so only a pin gates.
+	pinGone := cur.Kind == contract.StageKindExecute && cur.Route != nil && !accountEnabled(env.Config, *cur.Route)
+
 	switch class {
 	case contract.FailureClassLimit:
 		// No reset is a failover: the caller only leaves it so when another route remains.
 		if resetsAt == nil {
 			return retry(nil, nil), nil
 		}
+		if pinGone {
+			return gateOut()
+		}
 		return retry(copyPtr(resetsAt), ptr(cur.ID)), nil
 	case contract.FailureClassTransient:
+		if pinGone {
+			return gateOut()
+		}
 		n := countLeadingClass(streak, contract.FailureClassTransient)
 		if n > len(env.Config.Retry.TransientBackoffS) {
 			return gateOut()
@@ -995,7 +1006,7 @@ func applyRetryLadder(
 		if !doRetry {
 			return gateOut()
 		}
-		if resume {
+		if resume && !pinGone {
 			return retry(nil, ptr(cur.ID)), nil
 		}
 		return retry(nil, nil), nil
@@ -1012,6 +1023,14 @@ func applyRetryLadder(
 	default:
 		return Output{}, errors.New("task: unknown failure class " + string(class))
 	}
+}
+
+// accountEnabled reports whether cfg configures route's account as enabled and of route's CLI, the
+// pair admission requires of a pin.
+func accountEnabled(cfg contract.Config, route contract.Route) bool {
+	return slices.ContainsFunc(cfg.Routing.Accounts, func(a contract.Account) bool {
+		return a.ID == route.AccountID && a.Enabled && a.CLI == route.CLI
+	})
 }
 
 // maxFailureDetail is the longest previous_failure_detail, in characters (job.v1).
