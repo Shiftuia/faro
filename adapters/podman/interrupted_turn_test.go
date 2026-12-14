@@ -56,3 +56,37 @@ func TestACancelledTurnIsCleanOnlyOnceItsContainerRemovalIsConfirmed(t *testing.
 		})
 	}
 }
+
+// A cancelled turn is an interruption even when it came to a terminal result first: its container's removal must
+// still be confirmed, and a refused one is returned alone, never swallowed behind the result (INV-3).
+func TestACancelledTurnWithATerminalResultStillSurfacesARefusedContainerRemoval(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		podman  string
+		refused bool
+	}{
+		{"removal confirmed", "/bin/true", false},
+		{"removal refused", "/bin/false", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			job := contract.Job{StageRunID: "0193a1b2-c3d4-7e5f-8a9b-0000000000c4"}
+			r := New(Settings{Executable: tc.podman, Environ: []string{}})
+			r.containers[job.StageRunID] = &container{name: runName(job.StageRunID)}
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+			want := terminalResult()
+
+			got, err := r.runTurn(ctx, runName(job.StageRunID), job, turnEndedByAWatchdog{got: want}, nil)
+			var exitErr *exec.ExitError
+			if tc.refused && (!errors.As(err, &exitErr) || errors.Is(err, context.Canceled)) {
+				t.Errorf("turn error %v, want the refused removal alone", err)
+			}
+			if !tc.refused && (err != nil || got.Result != want.Result) {
+				t.Errorf("turn = (%+v, %v), want its own terminal result", got, err)
+			}
+			if _, err := r.ensure(t.Context(), job, nil); !errors.Is(err, worker.ErrRefused) {
+				t.Errorf("a later turn reaches the interrupted run's container: %v, want %v", err, worker.ErrRefused)
+			}
+		})
+	}
+}
