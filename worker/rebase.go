@@ -28,10 +28,12 @@ func outRefOf(run contract.UUID) string {
 
 // mergeChange is the tree of the three-way merge that puts the change from from to commit on onto, written into the
 // clone's object store with no index or ref touched, and the paths it conflicts at: those hold conflict markers in
-// the tree (git exit 1). Only a failure of git itself is an error.
+// the tree (git exit 1). Only a failure of git itself is an error. Merge attributes come from onto's tree, because
+// a bare clone has no work tree to read .gitattributes from; only git's built-in drivers (union, binary, text)
+// apply, a custom one needs git config this clone never has.
 func (w *Worker) mergeChange(ctx context.Context, clone string, onto, from, commit contract.GitSHA) (string, []string, error) {
 	raw, err := gitx.Run(ctx, gitx.Options{Timeout: w.deps.GitTimeout}, clone,
-		"merge-tree", "--write-tree", "--name-only", "-z", "--no-messages", "--merge-base="+string(from), string(onto), string(commit))
+		"--attr-source="+string(onto), "merge-tree", "--write-tree", "--name-only", "-z", "--no-messages", "--merge-base="+string(from), string(onto), string(commit))
 	if err != nil {
 		var exit *exec.ExitError
 		if !errors.As(err, &exit) || exit.ExitCode() != 1 {

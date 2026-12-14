@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -182,14 +181,13 @@ func (run *integration) attempt(ctx context.Context, n int) (result contract.Int
 		result, err := run.finishLanded(ctx, result, landed)
 		return result, false, atStep("landed commit", err)
 	}
-	// --write-tree builds the merged tree in the clone's object store; exit 1 is a conflict and lists its paths.
-	raw, mergeErr := gitx.Run(ctx, gitx.Options{Timeout: w.deps.GitTimeout}, run.clone, "merge-tree", "--write-tree",
-		"--name-only", "-z", "--no-messages", "--merge-base="+string(*co.DiffBase), string(head), string(co.Commit))
-	fields := strings.Split(strings.TrimSuffix(string(raw), "\x00"), "\x00")
-	var exit *exec.ExitError
+	// A conflict lists its paths; the clean merge's tree is built in the clone's object store.
+	tree, conflicted, mergeErr := w.mergeChange(ctx, run.clone, head, *co.DiffBase, co.Commit)
 	switch {
-	case errors.As(mergeErr, &exit) && exit.ExitCode() == 1:
-		result.Status, result.Paths = contract.IntegrateStatusConflict, conflictedPaths(fields[1:])
+	case mergeErr != nil:
+		return result, false, atStep("merge", mergeErr)
+	case len(conflicted) > 0:
+		result.Status, result.Paths = contract.IntegrateStatusConflict, conflictedPaths(conflicted)
 		if run.protectedConflict(result.Paths) {
 			result.Status = contract.IntegrateStatusConflictProtected
 		}
@@ -197,10 +195,8 @@ func (run *integration) attempt(ctx context.Context, n int) (result contract.Int
 		// so its out ref (kept until the task closes) holds the commit.
 		_, err := runGit(ctx, w.deps.GitTimeout, run.clone, "update-ref", outRefOf(run.job.StageRunID), string(head))
 		return result, false, atStep("conflict ref", err)
-	case mergeErr != nil:
-		return result, false, atStep("merge", mergeErr)
 	}
-	merged, err := run.squash(ctx, fields[0], head)
+	merged, err := run.squash(ctx, tree, head)
 	if err != nil {
 		return result, false, atStep("squash", err)
 	}
