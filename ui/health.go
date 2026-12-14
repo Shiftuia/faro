@@ -66,7 +66,8 @@ func brokerText(b contract.HealthBroker) string {
 
 // accountViewOf is the account's row: the switch and spend from the queue read, its windows from
 // the quota read. The bar is the highest share among the windows that have not reset; an account
-// with none reads "no data" with the age of what it last reported, never a fake 0 %.
+// with none reads "working" with the age of its last successful turn when no later observation contradicts it (a
+// success reports no usage), else "no data" with the age of what it last reported, never a fake 0 %.
 func accountViewOf(a contract.QueueAccount, reads screenReads, now time.Time) accountView {
 	v := accountView{ID: string(a.AccountID), CLI: string(a.CLI)}
 	if a.Usage24H.CostUSD != nil {
@@ -82,20 +83,21 @@ func accountViewOf(a contract.QueueAccount, reads screenReads, now time.Time) ac
 	var signedOut bool
 	var best *contract.QuotaWindow
 	var blocked *time.Time
-	var seen bool
-	var newestAge int
+	var newest *time.Time
+	var lastSuccess *time.Time
 	for _, q := range reads.quota.Accounts {
 		if q.AccountID != a.AccountID {
 			continue
 		}
 		signedOut = q.State == contract.QuotaAccountStateSignedOut
+		lastSuccess = parseTime(q.LastSuccessAt)
 		for _, pool := range q.Pools {
 			if at := parseTime(pool.BlockedUntil); at != nil && at.After(now) && (blocked == nil || at.After(*blocked)) {
 				blocked = at
 			}
 			for i, w := range pool.Windows {
-				if !seen || w.AgeS < newestAge {
-					seen, newestAge = true, w.AgeS
+				if at := parseTime(&w.ObservedAt); at != nil && (newest == nil || at.After(*newest)) {
+					newest = at
 				}
 				if reset := parseTime(w.ResetsAt); w.UsedPct != nil && (reset == nil || reset.After(now)) &&
 					(best == nil || usedShare(w) > usedShare(*best)) {
@@ -120,10 +122,12 @@ func accountViewOf(a contract.QueueAccount, reads screenReads, now time.Time) ac
 		v.Class, v.State = "off", "off"
 	case blocked != nil:
 		v.Class, v.State, v.Reset = "limit", "limit reached until "+blocked.Local().Format("15:04"), ""
+	case best == nil && lastSuccess != nil && (newest == nil || lastSuccess.After(*newest)):
+		v.Class, v.State, v.Age = "working", "working", relative(now, *lastSuccess)
 	case best == nil:
 		v.Class, v.State = "nodata", "no data"
-		if seen {
-			v.Age = relative(now, now.Add(-time.Duration(newestAge)*time.Second))
+		if newest != nil {
+			v.Age = relative(now, *newest)
 		}
 	}
 	return v

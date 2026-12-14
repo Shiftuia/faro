@@ -27,3 +27,5 @@ host: `agy --print= --input-format stream-json --output-format stream-json --jso
 `stream-input-error` follow the result events agy 1.5.25 gave on the host (task 3433); the latter's input was a line
 without `event`. The fake (`testdata/fake-agy`) replays them, names its own conversation per process and resumes only
 one it has a mark of under its HOME; `testdata/fake-podman` runs an exec'd command with only the exec's variables.
+
+Task 23752 (`limit_reset_test.go`): `quota-exhausted` now carries agy's own exhaustion text, "You have exhausted your quota on this model." (read from the agy 1.5.25 binary's strings), which states no reset and records none. `capacity-exhausted` carries the model service's text, "You have exhausted your capacity on this model. Your quota will reset after 3h12m5s." (the phrase agy's own quota pattern matches; not recorded from a real turn, so the first real limit re-records it with the command above): that span from the turn's end is the failure's and the pool window's `resets_at`.

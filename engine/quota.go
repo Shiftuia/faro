@@ -119,6 +119,22 @@ func (w *writer) signedOutAccounts(ctx context.Context) (map[contract.Key]contra
 	return out, nil
 }
 
+// lastSuccesses maps each configured account that has one to the end of its newest run that ended succeeded. One
+// indexed lookup per account keeps the read flat however long the run history grows.
+func (w *writer) lastSuccesses(ctx context.Context) (map[string]string, error) {
+	out := make(map[string]string, len(w.cfg.Routing.Accounts))
+	for _, a := range w.cfg.Routing.Accounts {
+		ended, err := w.q.AccountLastSuccess(ctx, string(a.ID))
+		if err != nil {
+			return nil, fmt.Errorf("engine: quota last success of %s: %w", a.ID, err)
+		}
+		if ended != "" {
+			out[string(a.ID)] = ended
+		}
+	}
+	return out, nil
+}
+
 // Quota reads every configured account's pools and windows as of now.
 func Quota(ctx context.Context, db *sql.DB, cfg contract.Config, now contract.Timestamp) (contract.Quota, error) {
 	at, err := time.Parse(time.RFC3339Nano, string(now))
@@ -136,16 +152,25 @@ func Quota(ctx context.Context, db *sql.DB, cfg contract.Config, now contract.Ti
 		if err != nil {
 			return fmt.Errorf("engine: quota windows: %w", err)
 		}
+		lastSuccess, err := w.lastSuccesses(ctx)
+		if err != nil {
+			return err
+		}
 		for _, a := range cfg.Routing.Accounts {
 			acc := contract.QuotaAccount{AccountID: a.ID, CLI: a.CLI, State: contract.QuotaAccountStateOk, Pools: []contract.QuotaPool{}}
 			if since, ok := signedOut[a.ID]; ok {
 				acc.State, acc.SignedOutSince = contract.QuotaAccountStateSignedOut, &since
 			}
+			success := lastSuccess[string(a.ID)]
+			if success != "" {
+				ts := contract.Timestamp(success)
+				acc.LastSuccessAt = &ts
+			}
 			for _, row := range rows {
 				if row.AccountID != string(a.ID) {
 					continue
 				}
-				win, err := quotaWindow(row.WindowName, row.Status, row.UsedPct, row.ResetsAt, row.ObservedAt, row.StageRunID, at)
+				win, err := quotaWindow(row.WindowName, row.Status, row.UsedPct, row.ResetsAt, row.ObservedAt, row.StageRunID, success, at)
 				if err != nil {
 					return err
 				}
@@ -154,7 +179,7 @@ func Quota(ctx context.Context, db *sql.DB, cfg contract.Config, now contract.Ti
 				}
 				pool := &acc.Pools[len(acc.Pools)-1]
 				pool.Windows = append(pool.Windows, win)
-				if blocks(win, at) && (pool.BlockedUntil == nil || later(*win.ResetsAt, *pool.BlockedUntil)) {
+				if blocks(win) && (pool.BlockedUntil == nil || later(*win.ResetsAt, *pool.BlockedUntil)) {
 					pool.BlockedUntil = win.ResetsAt
 				}
 			}
@@ -169,7 +194,7 @@ func Quota(ctx context.Context, db *sql.DB, cfg contract.Config, now contract.Ti
 }
 
 func quotaWindow(
-	name string, status sql.NullString, used sql.NullFloat64, resets sql.NullString, observed, run string, now time.Time,
+	name string, status sql.NullString, used sql.NullFloat64, resets sql.NullString, observed, run, lastSuccess string, now time.Time,
 ) (contract.QuotaWindow, error) {
 	seen, err := time.Parse(time.RFC3339Nano, observed)
 	if err != nil {
@@ -185,7 +210,7 @@ func quotaWindow(
 		win.UsedPct = &pct
 	}
 	switch {
-	case win.Status == nil || resetPassed(win.ResetsAt, now):
+	case win.Status == nil || resetPassed(win.ResetsAt, now) || superseded(win, lastSuccess):
 		win.Freshness = contract.QuotaWindowFreshnessUnknown
 	case win.AgeS <= freshForS:
 		win.Freshness = contract.QuotaWindowFreshnessFresh
@@ -204,9 +229,18 @@ func resetPassed(resets *contract.Timestamp, now time.Time) bool {
 	return err == nil && !at.After(now)
 }
 
-// blocks reports a rejected window that has not reset yet.
-func blocks(win contract.QuotaWindow, now time.Time) bool {
-	return win.Status != nil && *win.Status == contract.LimitWindowStatusRejected && win.ResetsAt != nil && !resetPassed(win.ResetsAt, now)
+// superseded reports a rejection observed before the account's last successful turn: the account has worked since,
+// so the rejection no longer holds. Timestamps are canonical and sort as text; an equal time keeps the rejection, as
+// a successful run may itself report one.
+func superseded(win contract.QuotaWindow, lastSuccess string) bool {
+	return win.Status != nil && *win.Status == contract.LimitWindowStatusRejected && string(win.ObservedAt) < lastSuccess
+}
+
+// blocks reports a rejected window with a stated reset that still holds: freshness is unknown once the reset has
+// passed or a later success superseded the rejection, so this is the one owner of that reading.
+func blocks(win contract.QuotaWindow) bool {
+	return win.Status != nil && *win.Status == contract.LimitWindowStatusRejected && win.ResetsAt != nil &&
+		win.Freshness != contract.QuotaWindowFreshnessUnknown
 }
 
 // later compares two canonical timestamps, which sort as text.

@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/contract/decode"
@@ -38,13 +39,14 @@ func (r *reading) outcome(
 	fired worker.Watchdog,
 	exit int,
 	interrupted bool,
+	at time.Time,
 ) (*contract.EventPayloadStageRunEndedResult, *contract.EventPayloadStageRunEndedFailure) {
 	event, ok := r.terminalEvent()
 	if ok {
 		if event.completed {
 			return r.candidate(output), nil
 		}
-		if failed := classify(event.message); failed != nil {
+		if failed := classify(event.message, at); failed != nil {
 			return nil, sign(failed, exit, withCode(failed, string(failed.Class), status(failed))...)
 		}
 	}
@@ -100,15 +102,16 @@ func (r *reading) candidate(output contract.OutputContract) *contract.EventPaylo
 
 // classify types a failed turn's message: a usage or rate limit is the limit failure routing moves
 // on from (HTTP 429), an expired or refused login the auth failure (HTTP 401 where it says so).
-// An input over the CLI's length is a protocol error naming its code. Nil for any other message. No reset time is read from the prose: the protocol states none.
-func classify(message string) *contract.EventPayloadStageRunEndedFailure {
+// An input over the CLI's length is a protocol error naming its code. Nil for any other message. A limit's reset is
+// read from the prose where the message states one, as at is the turn's end; the protocol carries it nowhere else.
+func classify(message string, at time.Time) *contract.EventPayloadStageRunEndedFailure {
 	lower := strings.ToLower(message)
 	switch {
 	case strings.Contains(lower, inputTooLargeCode):
 		return &contract.EventPayloadStageRunEndedFailure{Class: contract.FailureClassProtocolError, ErrorCode: refused()}
 	case containsAny(lower, limitMarkers):
 		got := 429
-		return &contract.EventPayloadStageRunEndedFailure{Class: contract.FailureClassLimit, HTTPStatus: &got}
+		return &contract.EventPayloadStageRunEndedFailure{Class: contract.FailureClassLimit, HTTPStatus: &got, ResetsAt: statedReset(message, at)}
 	case containsAny(lower, authMarkers):
 		failed := &contract.EventPayloadStageRunEndedFailure{Class: contract.FailureClassAuth}
 		if strings.Contains(lower, "401") {
@@ -148,4 +151,41 @@ func sign(
 	failed.Signature, failed.ExitCode = contract.SHA256(hex.EncodeToString(sum[:])), &exited
 	failed.ValidatorErrors = []contract.EventPayloadStageRunEndedFailureValidatorErrorsElem{}
 	return failed
+}
+
+// resetPhrase precedes the reset time in Codex's usage-limit message. Codex prints it in its own process's local
+// zone with no zone named: "3:05 PM" when the reset falls on the CLI's own day, else "Dec 15th, 2026 3:05 PM"
+// (Codex 0.172.0's formats). shortcut: a clock time is read in this process's zone, which is the CLI's only when
+// both share one; upgrade when the CLI states an instant.
+const resetPhrase = "try again at "
+
+// statedReset is the reset instant the message states, nil when it states none ("try again later.") or a form
+// this reader does not know.
+func statedReset(message string, at time.Time) *contract.Timestamp {
+	_, rest, found := strings.Cut(message, resetPhrase)
+	if !found {
+		return nil
+	}
+	fields := strings.Fields(strings.TrimRight(strings.TrimSpace(rest), "."))
+	var reset time.Time
+	var err error
+	switch len(fields) {
+	case 2:
+		var clock time.Time
+		if clock, err = time.ParseInLocation("3:04 PM", strings.Join(fields, " "), time.Local); err == nil {
+			day := at.In(time.Local)
+			reset = time.Date(day.Year(), day.Month(), day.Day(), clock.Hour(), clock.Minute(), 0, 0, time.Local)
+		}
+	case 5:
+		// The day carries an ordinal suffix ("15th,") that the layout does not.
+		fields[1] = strings.TrimRight(fields[1], "stndrh,") + ","
+		reset, err = time.ParseInLocation("Jan 2, 2006 3:04 PM", strings.Join(fields, " "), time.Local)
+	default:
+		return nil
+	}
+	if err != nil {
+		return nil
+	}
+	stamp := contract.Timestamp(reset.UTC().Format(time.RFC3339))
+	return &stamp
 }

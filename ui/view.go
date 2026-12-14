@@ -12,7 +12,7 @@ package ui
 type circleView struct{ State, Title, Label string }
 
 // accountView is one row of the accounts block. State is the one word-phrase that overrides the
-// reading ("off", "signed out", "limit reached until 15:04", "no data"), empty while the row
+// reading ("off", "signed out", "limit reached until 15:04", "working", "no data"), empty while the row
 // shows its bar; Class styles the row by it. Spend is empty while the 24 h cost is unknown.
 type accountView struct {
 	ID, CLI, Class, State string

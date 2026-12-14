@@ -193,7 +193,7 @@ A turn of the agy CLI SHALL be one print-mode invocation (`--print=`, stream-jso
 
 #### Scenario: Typed failures and pools (agy: TestAgyRecordedFailuresAreTyped, TestAgyLimitNamesItsPool, TestAgyBrokenRunsAreNoSuccess; agycli: TestStatusCodeIsAWholeNumber)
 - **WHEN** recorded streams end in a rate limit, an exhausted quota, a sign-in failure, a locked keyring or a broken stream
-- **THEN** the limit ones are `limit` and name the pool of the route's model (Gemini, or Claude and GPT), the sign-in ones `auth`, a broken stream is no success; a status code counts only as a whole number
+- **THEN** the limit ones are `limit` and name the pool of the route's model (Gemini, or Claude and GPT), the sign-in ones `auth`, a broken stream is no success; a status code counts only as a whole number; a limit message that states a reset (Codex: a local clock time or date after "try again at"; agy: a span after "reset after") records it as `resets_at`, one that states none records none
 - **AND** the stream states an error as text alone, so one list of fixed phrases is the only text read (ADR 0034)
 
 #### Scenario: Routing (deploy: TestValidateAdmitsAnAgyAccountByItsHome, TestValidateRefusesAnAgyAccountWithoutItsHome, TestNoShippedWorkTypeRoutesToAgy)

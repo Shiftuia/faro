@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/worker"
@@ -152,7 +153,7 @@ func (t *turn) Run(ctx context.Context, cmd *exec.Cmd) (worker.InvocationResult,
 	out.TerminalEvent = len(read.results) > 0
 	out.Usage = read.accounting()
 	pool := poolOf(t.model)
-	out.Result, out.Failure = read.outcome(t.output, t.stageRunID, pool, out.Watchdog, out.ExitCode, ctx.Err() != nil)
+	out.Result, out.Failure = read.outcome(t.output, t.stageRunID, pool, out.Watchdog, out.ExitCode, ctx.Err() != nil, time.Now())
 	if out.Failure != nil && out.Failure.Class == contract.FailureClassLimit && pool != "" {
 		rejected := contract.LimitWindowStatusRejected
 		// The pool is the meter; agy names no window inside it, and the failure's reset is the pool's.

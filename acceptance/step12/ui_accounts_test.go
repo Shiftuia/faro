@@ -50,10 +50,11 @@ func notKeyRune(r rune) bool {
 	return !isKey
 }
 
-// observe stores windows as account's current quota, observed at observedAt by run n's end.
+// observe stores windows as account's current quota, observed at observedAt by run n's end. That run ended
+// failed, so the account has no successful turn (task 23752): these rows read only what the windows say.
 func observe(t *testing.T, f *fixture, account string, n int, observedAt string, windows []object) {
 	t.Helper()
-	f.finished(t, n/10, "execute", "succeeded", "", 5, observedAt)
+	f.finished(t, n/10, "execute", "failed", "transient", 5, observedAt)
 	write(t, f.db, "UPDATE stage_runs SET account_id=? WHERE id=?", account, id(n))
 	for _, w := range windows {
 		write(t, f.db, `INSERT INTO quota_windows(account_id,pool,window_name,status,used_pct,resets_at,observed_at,stage_run_id)

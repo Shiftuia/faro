@@ -2,6 +2,7 @@ package engine
 
 import (
 	"database/sql"
+	"strings"
 	"testing"
 	"time"
 
@@ -27,19 +28,60 @@ func TestExhaustedSinceLastsUntilTheReset(t *testing.T) {
 		rejectedWindow("a", "seven_day", "2026-12-13T01:10:00.000000000Z", "2026-12-14T03:00:00.000000000Z"),
 	}
 	at := func(s string) time.Time { return mustTime(t, s) }
-	since, ok, err := exhaustedSince(rows, "a", at("2026-12-13T02:00:00Z"))
+	since, ok, err := exhaustedSince(rows, nil, "a", at("2026-12-13T02:00:00Z"))
 	if err != nil || !ok || !since.Equal(at(observed)) {
 		t.Errorf("before the reset: since %v ok %v err %v, want %s", since, ok, err, observed)
 	}
-	since, ok, _ = exhaustedSince(rows, "a", at("2026-12-13T03:00:00Z"))
+	since, ok, _ = exhaustedSince(rows, nil, "a", at("2026-12-13T03:00:00Z"))
 	if !ok || !since.Equal(at("2026-12-13T01:10:00Z")) {
 		t.Errorf("only the weekly window left: since %v ok %v", since, ok)
 	}
-	if _, ok, _ := exhaustedSince(rows, "b", at("2026-12-13T02:00:00Z")); ok {
+	if _, ok, _ := exhaustedSince(rows, nil, "b", at("2026-12-13T02:00:00Z")); ok {
 		t.Errorf("an account with no window is exhausted")
 	}
-	if _, ok, _ := exhaustedSince(rows[:1], "a", at("2026-12-13T03:00:00Z")); ok {
+	if _, ok, _ := exhaustedSince(rows[:1], nil, "a", at("2026-12-13T03:00:00Z")); ok {
 		t.Errorf("the account is exhausted at its reset")
+	}
+}
+
+// A rejection observed before the account's last successful turn no longer exhausts it; one observed after does.
+func TestExhaustedSinceIgnoresARejectionASuccessSupersedes(t *testing.T) {
+	rows := []store.QuotaWindow{rejectedWindow("a", "five_hour", "2026-12-13T01:00:00.000000000Z", "2026-12-13T03:00:00.000000000Z")}
+	now := mustTime(t, "2026-12-13T02:00:00Z")
+	for _, c := range []struct {
+		name, success string
+		exhausted     bool
+	}{
+		{"no success", "", true},
+		{"success before the rejection", "2026-12-13T00:30:00.000000000Z", true},
+		{"success after the rejection", "2026-12-13T01:30:00.000000000Z", false},
+	} {
+		_, ok, err := exhaustedSince(rows, map[string]string{"a": c.success}, "a", now)
+		if err != nil || ok != c.exhausted {
+			t.Errorf("%s: exhausted %v err %v, want %v", c.name, ok, err, c.exhausted)
+		}
+	}
+}
+
+// The last-success lookup is one seek of its partial index, so a notification pass costs the same over any history.
+func TestLastSuccessLookupUsesItsIndex(t *testing.T) {
+	db := historyDB(t, storedDeclaration(t, func(_, _ map[string]any) {}))
+	rows, err := db.QueryContext(t.Context(), `EXPLAIN QUERY PLAN SELECT CAST(COALESCE(max(s.ended_at), '') AS TEXT) FROM stage_runs s WHERE s.state = 'succeeded' AND s.account_id = 'a'`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = rows.Close() }()
+	var plan string
+	for rows.Next() {
+		var id, parent, unused int
+		var detail string
+		if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
+			t.Fatal(err)
+		}
+		plan += detail + "\n"
+	}
+	if !strings.Contains(plan, "stage_runs_last_success") || strings.Contains(plan, "SCAN") {
+		t.Errorf("plan %q does not seek stage_runs_last_success", plan)
 	}
 }
 

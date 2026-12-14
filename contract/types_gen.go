@@ -4075,6 +4075,11 @@ type QuotaAccount struct {
 	// CLI corresponds to the JSON schema field "cli".
 	CLI CLI `json:"cli"`
 
+	// The ended_at of the newest run on this account that ended succeeded, whatever
+	// order the runs ended in: its last turn the CLI completed. null when none has.
+	// A success reports no usage, so no window or share is derived from it.
+	LastSuccessAt *Timestamp `json:"last_success_at"`
+
 	// The pools any observation of this account named, by name; empty for an account
 	// never observed.
 	Pools []QuotaPool `json:"pools"`
@@ -4098,9 +4103,9 @@ const QuotaAccountStateSignedOut QuotaAccountState = "signed_out"
 type QuotaName string
 
 type QuotaPool struct {
-
 	// The latest resets_at among the pool's windows whose current status is
-	// rejected and whose resets_at is after computed_at; null when there is none.
+	// rejected, whose resets_at is after computed_at and that were observed no
+	// earlier than the account's last_success_at; null when there is none.
 	BlockedUntil *Timestamp `json:"blocked_until"`
 
 	// Pool corresponds to the JSON schema field "pool".
@@ -4115,8 +4120,10 @@ type QuotaWindow struct {
 	// Whole seconds from observed_at to computed_at; 0 when observed_at is later.
 	AgeS int `json:"age_s"`
 
-	// unknown when status is null or resets_at is at or before computed_at (the
-	// window has reset since); else fresh while age_s <= 3600, stale after.
+	// unknown when status is null, when resets_at is at or before computed_at (the
+	// window has reset since), or when status is rejected and the account's
+	// last_success_at is after observed_at (the account has completed a turn since,
+	// so the rejection no longer holds); else fresh while age_s <= 3600, stale after.
 	Freshness QuotaWindowFreshness `json:"freshness"`
 
 	// The ended_at of the run that reported this state: the newest observation of the

@@ -73,6 +73,19 @@ func (q *Queries) AccountInvocationUsage(ctx context.Context, arg AccountInvocat
 	return items, nil
 }
 
+const accountLastSuccess = `-- name: AccountLastSuccess :one
+SELECT CAST(COALESCE(max(s.ended_at), '') AS TEXT) AS ended_at FROM stage_runs s WHERE s.state = 'succeeded' AND s.account_id = ?1
+`
+
+// When the account's newest run that ended succeeded ended, whatever order the ends arrived in; NULL when none did.
+// One seek of stage_runs_last_success, flat however long the history is.
+func (q *Queries) AccountLastSuccess(ctx context.Context, accountID sql.NullString) (string, error) {
+	row := q.db.QueryRowContext(ctx, accountLastSuccess, accountID)
+	var ended_at string
+	err := row.Scan(&ended_at)
+	return ended_at, err
+}
+
 const accountLatestWindows = `-- name: AccountLatestWindows :many
 SELECT s.account_id AS account_id, s.id AS id, s.ended_at AS ended_at, s.limit_windows_json AS limit_windows_json
 FROM stage_runs s

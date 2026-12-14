@@ -305,6 +305,11 @@ SELECT q.account_id AS account_id, q.pool AS pool, q.window_name AS window_name,
        q.resets_at AS resets_at, q.observed_at AS observed_at, q.stage_run_id AS stage_run_id
 FROM quota_windows q ORDER BY q.account_id, q.pool, q.window_name;
 
+-- name: AccountLastSuccess :one
+-- When the account's newest run that ended succeeded ended, whatever order the ends arrived in; NULL when none did.
+-- One seek of stage_runs_last_success, flat however long the history is.
+SELECT CAST(COALESCE(max(s.ended_at), '') AS TEXT) AS ended_at FROM stage_runs s WHERE s.state = 'succeeded' AND s.account_id = sqlc.arg(account_id);
+
 -- name: AlertIDsBySubject :many
 -- Every alert of one condition, open or cleared: a repeated write is the same request when its alert is among them.
 SELECT a.id AS id FROM alerts a WHERE a.kind = sqlc.arg(kind) AND a.subject = sqlc.arg(subject);

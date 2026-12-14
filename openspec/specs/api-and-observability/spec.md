@@ -331,14 +331,14 @@ The screen and its live fragment SHALL show backlog tasks in a collapsed `detail
 - **THEN** `201`, the files are stored, and intake allocated less than the bytes it received
 
 ### Requirement: Quota read
-`GET /v1/quota` (read) SHALL list every configured account in config order with its cli, its state (`signed_out` while its `account_signed_out` alert is open, since that alert's raise) and its pools by name, each with its windows by name, a window being its newest observation; any query parameter SHALL be `422 schema_invalid`.
+`GET /v1/quota` (read) SHALL list every configured account in config order with its cli, its state (`signed_out` while its `account_signed_out` alert is open, since that alert's raise), `last_success_at` (the end of its newest run that ended succeeded, null when none; a success reports no usage, so it adds no window) and its pools by name, each with its windows by name, a window being its newest observation; any query parameter SHALL be `422 schema_invalid`.
 
 #### Scenario: Quota by pool (step12: TestQuotaFoldsEndedRunWindowsByPool, TestQuotaReadRefusesQueryParameters, TestReadAuthAndSchemas)
 - **WHEN** a run reports windows of two pools; the quota is read with a query parameter; without a read bearer
 - **THEN** config order, an account never observed without pools, each window under its pool with its share, reset, end and run; `422`; 401 or 403
 
 ### Requirement: Quota freshness
-Each quota window SHALL carry `age_s` from its observation to the read clock and `freshness`: `unknown` for a null status or a reset at or before the read clock, else `fresh` up to 3600 s, else `stale`; each pool SHALL carry `blocked_until`, the latest reset after the read clock among its rejected windows, else null.
+Each quota window SHALL carry `age_s` from its observation to the read clock and `freshness`: `unknown` for a null status, a reset at or before the read clock, or a rejection observed before the account's `last_success_at`, else `fresh` up to 3600 s, else `stale`; each pool SHALL carry `blocked_until`, the latest reset after the read clock among its rejected windows observed no earlier than the account's `last_success_at`, else null.
 
 #### Scenario: Age and reset (step12: TestQuotaAgeFreshnessAndBlockedUntil)
 - **WHEN** the quota is read before the end, before and after a window's reset, at 3600 s and 3601 s, and at the last reset
@@ -356,7 +356,7 @@ The screen SHALL show the accounts in one block of their own: one row per config
 
 #### Scenario: Account rows (step12: TestUIAccountsAreOneRowEach, TestUIAccountRowStates, TestUIAccountRowIsOneLineAndOnlyALimitIsRed)
 - **WHEN** accounts are fresh, stale, off, at a limit, past a reset, never observed and signed out
-- **THEN** one row each in config order; a stale reading carries its age; no data carries the age of the last observation, when there is one; the 24 h spend shows only when known; a row never wraps and only a reached limit and a signed-out login are red; the status line names no account
+- **THEN** one row each in config order; an account that completed a turn after its last rejection reads `working`; a stale reading carries its age; no data carries the age of the last observation, when there is one; the 24 h spend shows only when known; a row never wraps and only a reached limit and a signed-out login are red; the status line names no account
 
 ### Requirement: Resume is an intake write
 `POST /v1/tasks/{id}/resume` (permission `submit`) SHALL create the task through intake's path: `201 intake_response`, or `200` with the first task for the same key and request. A refusal SHALL store nothing and consume no key.

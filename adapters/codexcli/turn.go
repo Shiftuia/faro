@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"time"
 
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/worker"
@@ -167,7 +168,7 @@ func (t *turn) Run(ctx context.Context, cmd *exec.Cmd) (worker.InvocationResult,
 		fallback := contract.InvocationSessionFallbackSessionMissing
 		out.SessionFallback = &fallback
 	}
-	out.Result, out.Failure = read.outcome(t.output, t.stageRunID, out.Watchdog, out.ExitCode, ctx.Err() != nil)
+	out.Result, out.Failure = read.outcome(t.output, t.stageRunID, out.Watchdog, out.ExitCode, ctx.Err() != nil, time.Now())
 	// The handle resumes a thread only once the CLI has shown that it runs it.
 	if read.confirmed && !read.foreign {
 		thread := read.thread

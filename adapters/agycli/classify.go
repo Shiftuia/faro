@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/contract/decode"
@@ -59,13 +60,14 @@ func (r *reading) outcome(
 	fired worker.Watchdog,
 	exit int,
 	interrupted bool,
+	at time.Time,
 ) (*contract.EventPayloadStageRunEndedResult, *contract.EventPayloadStageRunEndedFailure) {
 	event, ok := r.terminalEvent()
 	if ok && event.status == statusSuccess && r.confirmed {
 		return r.candidate(output, event), nil
 	}
 	if ok && event.status != statusSuccess {
-		if failed := classify(event.err); failed != nil {
+		if failed := classify(event.err, at); failed != nil {
 			failed.ErrorCode = reason(event.err)
 			return nil, sign(failed, exit, string(failed.Class), status(failed), pool)
 		}
@@ -117,8 +119,9 @@ func (r *reading) candidate(output contract.OutputContract, event resultEvent) *
 
 // classify types a failed turn's error text: a quota or rate limit is the limit failure routing
 // moves on from (HTTP 429), a missing or locked sign-in the auth failure (HTTP 401). Nil for any
-// other text. No reset time is read from the prose: the protocol states none as data.
-func classify(message string) *contract.EventPayloadStageRunEndedFailure {
+// other text. A limit's reset is read from the prose where the text states how long until it, counted from at, the
+// turn's end; the protocol carries it nowhere else.
+func classify(message string, at time.Time) *contract.EventPayloadStageRunEndedFailure {
 	lower := strings.ToLower(message)
 	var got int
 	var class contract.FailureClass
@@ -130,7 +133,34 @@ func classify(message string) *contract.EventPayloadStageRunEndedFailure {
 	default:
 		return nil
 	}
-	return &contract.EventPayloadStageRunEndedFailure{Class: class, HTTPStatus: &got}
+	failed := &contract.EventPayloadStageRunEndedFailure{Class: class, HTTPStatus: &got}
+	if class == contract.FailureClassLimit {
+		failed.ResetsAt = statedReset(message, at)
+	}
+	return failed
+}
+
+// resetPhrase precedes the span until the quota resets in the model service's exhaustion text ("Your quota will
+// reset after 3h12m5s."). shortcut: agy's own "exhausted your quota" text states none; upgrade when the CLI emits
+// a typed reset.
+const resetPhrase = "reset after "
+
+// statedReset is the instant the text's span ends when counted from at, nil when it states none.
+func statedReset(message string, at time.Time) *contract.Timestamp {
+	_, rest, found := strings.Cut(message, resetPhrase)
+	if !found {
+		return nil
+	}
+	fields := strings.Fields(rest)
+	if len(fields) == 0 {
+		return nil
+	}
+	span, err := time.ParseDuration(strings.TrimRight(fields[0], "."))
+	if err != nil || span <= 0 {
+		return nil
+	}
+	stamp := contract.Timestamp(at.Add(span).UTC().Format(time.RFC3339))
+	return &stamp
 }
 
 func containsAny(s string, markers []string) bool {

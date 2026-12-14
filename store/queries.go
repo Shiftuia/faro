@@ -444,6 +444,11 @@ func (q *Queries) AccountLatestWindows(ctx context.Context) ([]sqlcgen.AccountLa
 	return q.gen.AccountLatestWindows(ctx)
 }
 
+// AccountLastSuccess returns when the account's newest run that ended succeeded ended; empty when none did.
+func (q *Queries) AccountLastSuccess(ctx context.Context, account string) (string, error) {
+	return q.gen.AccountLastSuccess(ctx, sql.NullString{String: account, Valid: true})
+}
+
 // AlertIDsBySubject returns the ids of every alert, open or cleared, of one kind and subject.
 func (q *Queries) AlertIDsBySubject(ctx context.Context, kind, subject string) ([]string, error) {
 	return q.gen.AlertIDsBySubject(ctx, sqlcgen.AlertIDsBySubjectParams{Kind: kind, Subject: subject})

@@ -230,6 +230,10 @@ func (w *writer) digestAccounts(ctx context.Context, at time.Time) ([]notify.Acc
 	if err != nil {
 		return nil, fmt.Errorf("engine: digest quota windows: %w", err)
 	}
+	lastSuccess, err := w.lastSuccesses(ctx)
+	if err != nil {
+		return nil, err
+	}
 	var out []notify.AccountUsage
 	for _, a := range w.cfg.Routing.Accounts {
 		usage := notify.AccountUsage{ID: string(a.ID), State: "ok", Pct: -1}
@@ -240,12 +244,12 @@ func (w *writer) digestAccounts(ctx context.Context, at time.Time) ([]notify.Acc
 				continue
 			}
 			seen = true
-			win, err := quotaWindow(row.WindowName, row.Status, row.UsedPct, row.ResetsAt, row.ObservedAt, row.StageRunID, at)
+			win, err := quotaWindow(row.WindowName, row.Status, row.UsedPct, row.ResetsAt, row.ObservedAt, row.StageRunID, lastSuccess[row.AccountID], at)
 			if err != nil {
 				return nil, err
 			}
 			switch {
-			case blocks(win, at):
+			case blocks(win):
 				usage.State = "limit"
 			case resetPassed(win.ResetsAt, at) || !row.UsedPct.Valid:
 			case int(math.Round(row.UsedPct.Float64)) > usage.Pct:
@@ -335,10 +339,9 @@ func (w *writer) strandedSince(ctx context.Context, snap queue.Snapshot, waits q
 	if err != nil {
 		return time.Time{}, false, err
 	}
-	rows, err := w.q.QuotaWindows(ctx)
-	if err != nil {
-		return time.Time{}, false, fmt.Errorf("engine: no_runnable_account quota windows: %w", err)
-	}
+	// Read only when a run waits in a limit's backoff: a tick with nothing waiting reads neither table.
+	var rows []store.QuotaWindow
+	var lastSuccess map[string]string
 	var since time.Time
 	for id, run := range snap.Runs {
 		if run.State != contract.ActiveStageRunStateWaiting || run.Kind != contract.StageKindExecute {
@@ -366,7 +369,15 @@ func (w *writer) strandedSince(ctx context.Context, snap queue.Snapshot, waits q
 			}
 		}
 		if !blocked && run.Route != nil && slices.ContainsFunc(waits[id], func(wait contract.Wait) bool { return wait.Kind == contract.WaitKindRetryBackoff }) {
-			seen, exhausted, err := exhaustedSince(rows, run.Route.AccountID, now)
+			if lastSuccess == nil {
+				if rows, err = w.q.QuotaWindows(ctx); err != nil {
+					return time.Time{}, false, fmt.Errorf("engine: no_runnable_account quota windows: %w", err)
+				}
+				if lastSuccess, err = w.lastSuccesses(ctx); err != nil {
+					return time.Time{}, false, err
+				}
+			}
+			seen, exhausted, err := exhaustedSince(rows, lastSuccess, run.Route.AccountID, now)
 			if err != nil {
 				return time.Time{}, false, err
 			}
@@ -404,18 +415,18 @@ func offSince(snap queue.Snapshot, account contract.Key) time.Time {
 }
 
 // exhaustedSince reports the account inside a rejected window that has not
-// reset, and when the oldest such window was observed.
-func exhaustedSince(rows []store.QuotaWindow, account contract.Key, now time.Time) (time.Time, bool, error) {
+// reset and was not observed before the account's last success, and when the oldest such window was observed.
+func exhaustedSince(rows []store.QuotaWindow, lastSuccess map[string]string, account contract.Key, now time.Time) (time.Time, bool, error) {
 	var since time.Time
 	for _, row := range rows {
 		if row.AccountID != string(account) {
 			continue
 		}
-		win, err := quotaWindow(row.WindowName, row.Status, row.UsedPct, row.ResetsAt, row.ObservedAt, row.StageRunID, now)
+		win, err := quotaWindow(row.WindowName, row.Status, row.UsedPct, row.ResetsAt, row.ObservedAt, row.StageRunID, lastSuccess[row.AccountID], now)
 		if err != nil {
 			return time.Time{}, false, err
 		}
-		if !blocks(win, now) {
+		if !blocks(win) {
 			continue
 		}
 		at, err := time.Parse(time.RFC3339Nano, row.ObservedAt)

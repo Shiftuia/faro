@@ -10,6 +10,7 @@
         "cli": "subscription",
         "state": "ok",
         "signed_out_since": null,
+        "last_success_at": "2026-11-26T10:10:00Z",
         "pools": [
           {
             "pool": "default",
@@ -27,12 +28,13 @@
         "cli": "agy",
         "state": "signed_out",
         "signed_out_since": "2026-11-26T09:00:00Z",
+        "last_success_at": "2026-11-26T08:30:00Z",
         "pools": [
           {
             "pool": "gemini",
             "blocked_until": null,
             "windows": [
-              {"window": "limit", "status": "rejected", "used_pct": null, "resets_at": null, "observed_at": "2026-11-26T08:00:00Z", "age_s": 8400, "freshness": "stale", "stage_run_id": "0193a1b2-c3d4-7e5f-8a9b-000000000004"}
+              {"window": "limit", "status": "rejected", "used_pct": null, "resets_at": null, "observed_at": "2026-11-26T08:00:00Z", "age_s": 8400, "freshness": "unknown", "stage_run_id": "0193a1b2-c3d4-7e5f-8a9b-000000000004"}
             ]
           }
         ]
@@ -42,6 +44,7 @@
         "cli": "subscription",
         "state": "ok",
         "signed_out_since": null,
+        "last_success_at": null,
         "pools": []
       }
     ]
