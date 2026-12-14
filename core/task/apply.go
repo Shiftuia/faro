@@ -1551,8 +1551,8 @@ func cancelTask(s *State, in Input, cause contract.StateCause, gateID *contract.
 	})
 }
 
-// noOutcome reports a run that ended stopped by a halt (INV-14) or by a declined try-now request: no outcome of
-// its own, so it is transparent to what the next run of the stage inherits (the owner's gate answer, the previous
+// noOutcome reports a run that ended stopped by a halt (INV-14) or by a not_placed stop (no longer produced; the
+// runs of earlier versions keep it): no outcome of its own, so it is transparent to what the next run of the stage inherits (the owner's gate answer, the previous
 // failure) and to a failure streak.
 func noOutcome(rec contract.StageRunRecord) bool {
 	return rec.State == contract.StageRunStateStopped && rec.StopCause != nil &&

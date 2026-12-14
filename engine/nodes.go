@@ -18,20 +18,14 @@ import (
 const (
 	// nodeProbeEvery is the maintenance tick that probes every node.
 	nodeProbeEvery = time.Minute
-	// hostBusyFor is how long a declined request for host capacity keeps the host out of placement. Nothing
-	// tells faro that a lease freed, so it asks again after this (shortcut: a fixed pause; upgrade to the
-	// broker's own release signal when its port offers one).
-	hostBusyFor = time.Minute
 )
 
 // Live is what a read takes from the running daemon beyond the database; every part is optional.
 type Live struct {
 	// Sample offers the adapter's live wait of a run.
 	Sample WaitSampler
-	// Nodes answers the node health owner's book, and HostBusy whether the host has no capacity free for a
-	// check now: both feed the waits of check runs that wait for capacity.
-	Nodes    func() node.Book
-	HostBusy func() bool
+	// Nodes answers the node health owner's book.
+	Nodes func() node.Book
 }
 
 // SetNodeProber wires the port a probe goes through; the composition root names the adapter.
@@ -130,48 +124,16 @@ func (e *Engine) noteStartFailure(run capacityRun, ended contract.EventPayloadSt
 	e.nodes = e.nodes.StartFailed(*run.Job.Placement, e.now())
 }
 
-// hostBusyAt reports whether a declined request still keeps the host out of placement at now.
-func (e *Engine) hostBusyAt(now time.Time) bool {
-	e.nodeMu.Lock()
-	defer e.nodeMu.Unlock()
-	return now.Before(e.hostBusyUntil)
-}
-
-// HostBusy reports whether a declined request still keeps the host out of check placement now.
-func (e *Engine) HostBusy() bool { return e.hostBusyAt(e.now()) }
-
-// noteHostDeclined records the broker's decline of a check's request for host capacity.
-func (e *Engine) noteHostDeclined() {
-	e.nodeMu.Lock()
-	defer e.nodeMu.Unlock()
-	e.hostBusyUntil = e.now().Add(hostBusyFor)
-}
-
-// hostBusyEnds is when the host stops being busy, zero when it is not.
-func (e *Engine) hostBusyEnds() time.Time {
-	e.nodeMu.Lock()
-	defer e.nodeMu.Unlock()
-	if e.hostBusyUntil.After(e.now()) {
-		return e.hostBusyUntil
-	}
-	return time.Time{}
-}
-
-// placementFacts is what the queue's check placement reads at now: the nodes that take a check and whether the host
-// is busy. Without nodes it reads nothing.
-func (w *writer) placementFacts(now time.Time) (placeable []contract.Key, hostBusy bool) {
+// placementFacts is what the queue's check placement reads at now: the nodes that take a check. Without nodes it
+// reads nothing.
+func (w *writer) placementFacts(now time.Time) []contract.Key {
 	if len(w.cfg.Nodes) == 0 {
-		return nil, false
+		return nil
 	}
 	if w.live.Nodes != nil {
-		placeable = w.live.Nodes().Placeable(now)
-	} else {
-		placeable = w.e.NodeBook().Placeable(now)
+		return w.live.Nodes().Placeable(now)
 	}
-	if w.live.HostBusy != nil {
-		return placeable, w.live.HostBusy()
-	}
-	return placeable, w.e.hostBusyAt(now)
+	return w.e.NodeBook().Placeable(now)
 }
 
 // placeCheck gives a check run the facts its placement reads: what it needs and, once it is admitted, where it

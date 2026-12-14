@@ -1,68 +1,85 @@
 package step6_test
 
-// Task 24524: a check that finds the host busy waits for capacity; a declined try-now is "not placed", never
-// capacity_lost. Driven through the writer on the shipped dev.repo with a fake broker that stands in for hostres on a
-// host the test keeps busy or frees:
-//   - AC-1: when no node can take a check (none configured, none placeable, or none whose totals fit its whole
-//     need), its start job carries no placement, so its host request waits in the broker without bound (job.v1:
-//     absent placement), and the check is granted when the host frees;
-//   - AC-2/AC-3: when a node could take it but is full and the host declines the grant-now request (placement host),
-//     the run ends stopped(not_placed), with no failure and no gate, and a fresh run of the check waits for placement
-//     and is placed on whichever frees first: the node, or the host once its busy window has passed.
-// Neither path records capacity_lost.
+// Task 28726: a check waiting for capacity holds ONE queued host request, ordered FIFO by the broker with every other
+// waiter, never a fresh stage run per try-now poll. Driven through the writer on the shipped dev.repo with a fake
+// broker that stands in for hostres's one queue on a host the test keeps busy or frees one lease at a time:
+//   - AC-1: when no node fits a check now (none configured, none placeable, none large enough, or every fitting node
+//     full), its start job carries no placement, so its host request waits in the broker without bound (job.v1:
+//     absent placement; the adapter's request is TestLeaseRequestFollowsTheJobsPlacement's). The check stays one
+//     stage run, starting with its capacity waiting, however many passes run; nothing is stopped, re-requested or
+//     re-created, and its attempt stays 1.
+//   - AC-2: the queued host request wins: a node that frees while the check waits on the host does not take it; the
+//     check runs on the host once the broker grants its request (the simpler of the two the brief allows).
+//   - AC-3: the task's read (GET /v1/tasks/{id}) shows that one check run as its only check attempt.
+//   - AC-4: two checks queued between an earlier and a later agent request are granted in request order: neither
+//     check is overtaken by the later request.
+// No path records capacity_lost, not_placed or a gate.
 
 import (
 	"context"
-	"database/sql"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/Shiftuia/faro/acceptance/internal/brokertest"
 	"github.com/Shiftuia/faro/acceptance/internal/shipped"
+	"github.com/Shiftuia/faro/api"
 	"github.com/Shiftuia/faro/broker"
 	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/contract/decode"
 	"github.com/Shiftuia/faro/core/node"
 	"github.com/Shiftuia/faro/engine"
 )
 
-// busyHost is the fake broker standing in for hostres: every request is held at once, except a check's request for
-// its whole need on the host while the host is busy. That one is declined at once when it asks to be granted now
-// (its job's placement is host: hostres's timed_out, end_reason wait_timeout, waited 0) and waits otherwise.
-type busyHost struct {
+// fifoHost is the fake broker standing in for hostres's one queue: while the host is busy every new request waits,
+// in arrival order; each lease the host frees is granted to the oldest waiting request. A request is never declined.
+// The embedded Fake refuses a run's request that changes on replay, so a run can hold only one request.
+type fifoHost struct {
 	*brokertest.Fake
-	peer *sql.DB
 	busy bool
+	// arrived is every run's request in the order it reached the broker; queue the runs still waiting, oldest first.
+	arrived, queue []contract.UUID
 }
 
-func (h *busyHost) Request(ctx context.Context, req broker.Request) (broker.Observation, error) {
+func (h *fifoHost) Request(ctx context.Context, req broker.Request) (broker.Observation, error) {
 	_, seen := h.Requests[req.RunID]
 	obs, err := h.Fake.Request(ctx, req)
-	if err != nil || seen || !h.busy || req.Capacity.Key != "check" || req.Capacity.Host != nil {
+	if err != nil || seen {
 		return obs, err
 	}
-	var placement string
-	if err := h.peer.QueryRowContext(ctx, `SELECT COALESCE(json_extract(payload_json,'$.job.placement'),'')
-		FROM outbox WHERE id=?`, req.RequestID).Scan(&placement); err != nil {
-		return broker.Observation{}, err
+	h.arrived = append(h.arrived, req.RunID)
+	if !h.busy {
+		return obs, nil
 	}
 	view := h.Views[req.RunID]
 	view.Status = "waiting"
-	if placement == string(node.Host) {
-		reason, waited := contract.BrokerReasonTimeout, 0
-		view.Status, view.Reason, view.Settled, view.WaitedMs = "lost", &reason, true, &waited
-	}
 	h.Views[req.RunID] = view
+	h.queue = append(h.queue, req.RunID)
 	return view, nil
 }
 
-// free makes the host's capacity free: every waiting request is granted.
-func (h *busyHost) free() {
-	h.busy = false
-	for run, view := range h.Views {
-		if view.Status == "waiting" {
-			h.Transition(run, "held", "")
-		}
+// grantNext frees one lease on the host: the oldest waiting request is granted. It returns that request's run.
+func (h *fifoHost) grantNext(t *testing.T) contract.UUID {
+	t.Helper()
+	if len(h.queue) == 0 {
+		t.Fatal("no request waits on the host")
 	}
+	head := h.queue[0]
+	h.queue = h.queue[1:]
+	h.Transition(head, "held", "")
+	return head
+}
+
+// free makes the host's capacity free: every waiting request is granted, oldest first.
+func (h *fifoHost) free(t *testing.T) {
+	t.Helper()
+	for len(h.queue) > 0 {
+		h.grantNext(t)
+	}
+	h.busy = false
 }
 
 // okProber answers every node's probe healthy.
@@ -77,7 +94,7 @@ type hostRig struct {
 	t   *testing.T
 	f   *fixture
 	e   *engine.Engine
-	b   *busyHost
+	b   *fifoHost
 	now time.Time
 }
 
@@ -86,6 +103,10 @@ func newHostRig(t *testing.T, nodes ...contract.NodeRow) *hostRig {
 	cfg := foundConfig(t)
 	cfg.Capacity["check"] = contract.CapacityRow{CPUTokens: 6, MemMiB: 7168}
 	cfg.Nodes = nodes
+	// A second account lets two agent runs be admitted at once, so only the host's capacity orders them.
+	second := cfg.Routing.Accounts[0]
+	second.ID, second.TokenFile = "second-account", second.TokenFile+".second"
+	cfg.Routing.Accounts = append(slices.Clone(cfg.Routing.Accounts), second)
 	if len(nodes) > 0 {
 		cfg.Capacity["remote-check"] = contract.CapacityRow{CPUTokens: 1, MemMiB: 512}
 		cfg.Limits.NodeMinFreeDiskMiB = 20480
@@ -99,7 +120,7 @@ func newHostRig(t *testing.T, nodes ...contract.NodeRow) *hostRig {
 		write(t, f.db, `INSERT INTO ref_outcome_codes (value, origin, added_seq) VALUES (?, 'declaration', 1)
 			ON CONFLICT DO NOTHING`, code)
 	}
-	r := &hostRig{t: t, f: f, now: instant(epoch), b: &busyHost{Fake: brokertest.NewFake("held"), peer: f.peer}}
+	r := &hostRig{t: t, f: f, now: instant(epoch), b: &fifoHost{Fake: brokertest.NewFake("held")}}
 	r.e = f.brokerEngine(func() time.Time { return r.now }, r.b)
 	if len(nodes) > 0 {
 		r.e.SetNodeProber(okProber{})
@@ -107,11 +128,18 @@ func newHostRig(t *testing.T, nodes ...contract.NodeRow) *hostRig {
 	return r
 }
 
-// submit creates a dev.repo task through the write API.
+// submit creates a dev.repo task on the hostres repo through the write API.
 func (r *hostRig) submit(key string) contract.UUID {
+	r.t.Helper()
+	return r.submitOn(key, "hostres")
+}
+
+// submitOn creates a dev.repo task on repo through the write API.
+func (r *hostRig) submitOn(key, repo string) contract.UUID {
 	r.t.Helper()
 	spec := intake(r.t, key)
 	spec["work_type"] = "dev.repo"
+	spec["repos"] = []object{{"repo_id": repo, "kind": "primary"}}
 	return contract.UUID(request(r.t, r.f.handler(r.e), "/v1/tasks", token, spec, 201, "")["task_id"].(string))
 }
 
@@ -123,9 +151,9 @@ func (r *hostRig) tick() {
 	must(r.t, r.e.ReconcileCapacity(r.t.Context()))
 }
 
-// start schedules, claims the pending start job of task's run at stage and runs a capacity pass; a run with a session
-// reports its start.
-func (r *hostRig) start(task contract.UUID, stage string) pendingRun {
+// claim schedules, claims the pending start job of task's run at stage and runs a capacity pass, so the run's request
+// reaches the broker; it reports nothing from the run.
+func (r *hostRig) claim(task contract.UUID, stage string) pendingRun {
 	t := r.t
 	t.Helper()
 	r.now = r.now.Add(time.Minute)
@@ -137,6 +165,14 @@ func (r *hostRig) start(task contract.UUID, stage string) pendingRun {
 	_, err := r.e.ClaimCommandAttempt(t.Context(), string(p.cmd), 0, string(stamp(p.start)))
 	must(t, err)
 	must(t, r.e.ReconcileCapacity(t.Context()))
+	return p
+}
+
+// start claims task's run at stage; a run with a session reports its start.
+func (r *hostRig) start(task contract.UUID, stage string) pendingRun {
+	t := r.t
+	t.Helper()
+	p := r.claim(task, stage)
 	if p.session.Valid {
 		started := startedReport(t, r.f, task, p.run, p.cmd)
 		started.Ts, started.Payload["session_id"] = stamp(p.start), p.session.String
@@ -157,13 +193,19 @@ func (r *hostRig) end(task contract.UUID, p pendingRun, result object) {
 	must(r.t, r.e.Submit(r.t.Context(), d.ended(p, result)))
 }
 
-// toCheck runs task's write_tests and implement to success and starts its first check run.
-func (r *hostRig) toCheck(task contract.UUID, commit string) pendingRun {
+// implemented runs task's write_tests and implement to success; its check run is then derived.
+func (r *hostRig) implemented(task contract.UUID, commit string) {
 	r.t.Helper()
 	tests := r.start(task, "write_tests")
 	r.end(task, tests, testsDone()(tests.run))
 	impl := r.start(task, "implement")
 	r.end(task, impl, implementV9("done", commit)(impl.run))
+}
+
+// toCheck runs task's write_tests and implement to success and starts its first check run.
+func (r *hostRig) toCheck(task contract.UUID, commit string) pendingRun {
+	r.t.Helper()
+	r.implemented(task, commit)
 	return r.start(task, "check")
 }
 
@@ -187,12 +229,25 @@ func (r *hostRig) checkRuns(task contract.UUID) int {
 	return scalar[int](r.t, r.f.peer, "SELECT count(*) FROM stage_runs WHERE task_id=? AND stage='check'", task)
 }
 
-// noLossNoGate requires that none of task's runs failed or stopped for capacity_lost and that it opened no gate.
+// noLossNoGate requires that none of task's runs failed or stopped for capacity_lost or not_placed and that it opened
+// no gate.
 func (r *hostRig) noLossNoGate(task contract.UUID) {
 	r.t.Helper()
 	want(r.t, scalar[int](r.t, r.f.peer, `SELECT count(*) FROM stage_runs WHERE task_id=?
-		AND (failure_class='capacity_lost' OR stop_cause='capacity_lost')`, task), 0)
+		AND (failure_class='capacity_lost' OR stop_cause IN ('capacity_lost','not_placed'))`, task), 0)
 	want(r.t, scalar[int](r.t, r.f.peer, "SELECT count(*) FROM gates WHERE task_id=?", task), 0)
+}
+
+// queuedOnHost requires check p of task to be one starting run, unplaced, whose one request waits in the broker: no
+// stop, no release, no other check run.
+func (r *hostRig) queuedOnHost(task contract.UUID, p pendingRun) {
+	r.t.Helper()
+	want(r.t, r.placement(p.run), "")
+	want(r.t, r.runOf(p.run), "starting/-/-")
+	want(r.t, capacity(r.t, r.f, p.run), "waiting")
+	want(r.t, r.checkRuns(task), 1)
+	want(r.t, scalar[int](r.t, r.f.peer, "SELECT count(*) FROM outbox WHERE stage_run_id=? AND kind='stop_job'", p.run), 0)
+	want(r.t, r.b.Releases[p.run], 0)
 }
 
 // passed ends task's check p passed on commit and requires the task to have moved on to its review.
@@ -205,111 +260,198 @@ func (r *hostRig) passed(task contract.UUID, p pendingRun, commit string) {
 	want(r.t, scalar[int](r.t, r.f.peer, "SELECT count(*) FROM stage_runs WHERE task_id=? AND stage='review'", task), 1)
 }
 
-// AC-1, AC-3: with no node that can take the check, a busy host makes its request wait in the broker, never decline:
-// the start job carries no placement, the run stays starting with its capacity waiting however long the host stays
-// busy, and once the host frees the check is granted and runs to its verdict on its one run.
-func TestACheckNoNodeCanTakeWaitsForTheBusyHostUntilItFrees(t *testing.T) {
+// checkAttempts reads task through GET /v1/tasks/{id} and returns the attempts of its check rows in stage_runs and in
+// the timeline.
+func (r *hostRig) checkAttempts(task contract.UUID) (stageRuns, timeline []int) {
+	t := r.t
+	t.Helper()
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/v1/tasks/"+string(task), nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	w := httptest.NewRecorder()
+	api.NewReadHandler(r.f.peer, r.f.cfg).ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET task %s returned %d: %s", task, w.Code, w.Body)
+	}
+	_, err := decode.Decode("faro/api-read.v1#/$defs/task_detail", w.Body.Bytes())
+	must(t, err)
+	var body struct {
+		StageRuns []struct {
+			Stage   string `json:"stage"`
+			Attempt int    `json:"attempt"`
+		} `json:"stage_runs"`
+		Timeline []struct {
+			Stage   string `json:"stage"`
+			Attempt int    `json:"attempt"`
+		} `json:"timeline"`
+	}
+	must(t, json.Unmarshal(w.Body.Bytes(), &body))
+	for _, s := range body.StageRuns {
+		if s.Stage == "check" {
+			stageRuns = append(stageRuns, s.Attempt)
+		}
+	}
+	for _, s := range body.Timeline {
+		if s.Stage == "check" {
+			timeline = append(timeline, s.Attempt)
+		}
+	}
+	return stageRuns, timeline
+}
+
+// oneCheckAttempt requires task's read to show exactly one check attempt, attempt 1.
+func (r *hostRig) oneCheckAttempt(task contract.UUID) {
+	r.t.Helper()
+	runs, timeline := r.checkAttempts(task)
+	if !slices.Equal(runs, []int{1}) || !slices.Equal(timeline, []int{1}) {
+		r.t.Fatalf("task read shows check attempts %v in stage_runs and %v in the timeline, want [1] in both", runs, timeline)
+	}
+}
+
+// fullNodeRig is a rig with one 8-token node held by another task's 6-token check, placed there while the host was
+// free; it returns the holder task, its check and its commit.
+func fullNodeRig(t *testing.T) (*hostRig, contract.UUID, pendingRun, string) {
+	t.Helper()
+	r := newHostRig(t, contract.NodeRow{ID: "mini", Ssh: "mini-lan", CPUTokens: 8, MemMiB: 18432})
+	must(t, r.e.ProbeNodes(t.Context()))
+	holder := r.submit("node-holder")
+	commit := commitOf("impl-holder")
+	onNode := r.toCheck(holder, commit)
+	want(t, r.placement(onNode.run), "mini")
+	want(t, capacity(t, r.f, onNode.run), "held")
+	return r, holder, onNode, commit
+}
+
+// AC-1, AC-3: with no node that can take the check now, a busy host makes its one request wait in the broker: the
+// start job carries no placement, the run stays starting with its capacity waiting however long the host stays busy,
+// and once the host frees the check is granted and runs to its verdict on its one run, attempt 1.
+func TestACheckNoNodeFitsWaitsInTheHostQueueOnOneRun(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
 		nodes []contract.NodeRow
 		probe bool
+		full  bool
 	}{
 		{name: "no node configured"},
 		{name: "the only node never answered a probe", nodes: []contract.NodeRow{{ID: "mini", Ssh: "mini-lan", CPUTokens: 8, MemMiB: 18432}}},
 		{name: "the only node is too small for the check", nodes: []contract.NodeRow{{ID: "mini", Ssh: "mini-lan", CPUTokens: 4, MemMiB: 18432}},
 			probe: true},
+		{name: "the only node is full", full: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			r := newHostRig(t, tc.nodes...)
+			var r *hostRig
+			if tc.full {
+				r, _, _, _ = fullNodeRig(t)
+			} else {
+				r = newHostRig(t, tc.nodes...)
+			}
 			if tc.probe {
 				must(t, r.e.ProbeNodes(t.Context()))
 			}
+			task := r.submit("busy-host-check")
+			commit := commitOf("impl-busy-host")
+			r.implemented(task, commit)
 			r.b.busy = true
-			task := r.submit("busy-host-no-node")
-			commit := commitOf("impl-no-node")
-			check := r.toCheck(task, commit)
-			want(t, r.placement(check.run), "")
-			want(t, capacity(t, r.f, check.run), "waiting")
+			check := r.start(task, "check")
+			r.queuedOnHost(task, check)
 
 			for range 10 {
 				r.tick()
 			}
-			want(t, r.runOf(check.run), "starting/-/-")
-			want(t, capacity(t, r.f, check.run), "waiting")
-			want(t, r.checkRuns(task), 1)
-			want(t, scalar[int](t, r.f.peer, "SELECT count(*) FROM outbox WHERE stage_run_id=? AND kind='stop_job'", check.run), 0)
+			r.queuedOnHost(task, check)
+			want(t, len(r.b.queue), 1)
+			r.oneCheckAttempt(task)
 
-			r.b.free()
+			r.b.free(t)
 			must(t, r.e.ReconcileCapacity(t.Context()))
 			want(t, capacity(t, r.f, check.run), "held")
 			r.passed(task, check, commit)
 			want(t, r.checkRuns(task), 1)
+			r.oneCheckAttempt(task)
 			r.noLossNoGate(task)
 		})
 	}
 }
 
-// AC-2, AC-3: one node, full with another task's check, and a busy host. The second check is placed on the host, which
-// declines its grant-now request: the run ends stopped(not_placed) once its stop is quiet, with no failure class, no
-// gate and no previous_failure on the fresh run, which waits while the node is full and the host busy, and is then
-// placed on whichever frees first.
-func TestADeclinedHostCheckIsPlacedOnWhicheverFreesFirst(t *testing.T) {
-	for _, first := range []string{"the node", "the host"} {
-		t.Run(first+" frees first", func(t *testing.T) {
-			r := newHostRig(t, contract.NodeRow{ID: "mini", Ssh: "mini-lan", CPUTokens: 8, MemMiB: 18432})
-			must(t, r.e.ProbeNodes(t.Context()))
-			r.b.busy = true
+// AC-2: the queued host request wins. A node that frees while the check waits on the host does not take it: the
+// check keeps its one run and its one request, and runs on the host once the broker grants it.
+func TestANodeThatFreesLeavesACheckQueuedOnTheHostThere(t *testing.T) {
+	r, holder, onNode, holderCommit := fullNodeRig(t)
+	task := r.submit("queued-on-host")
+	commit := commitOf("impl-queued")
+	r.implemented(task, commit)
+	r.b.busy = true
+	check := r.start(task, "check")
+	r.queuedOnHost(task, check)
 
-			holder := r.submit("node-holder")
-			holderCommit := commitOf("impl-holder")
-			onNode := r.toCheck(holder, holderCommit)
-			want(t, r.placement(onNode.run), "mini")
-			want(t, capacity(t, r.f, onNode.run), "held")
+	r.passed(holder, onNode, holderCommit)
+	for range 5 {
+		r.tick()
+	}
+	r.queuedOnHost(task, check)
 
-			task := r.submit("declined-on-host")
-			commit := commitOf("impl-declined")
-			declined := r.toCheck(task, commit)
-			want(t, r.placement(declined.run), string(node.Host))
-			want(t, r.runOf(declined.run), "stopping/-/not_placed")
+	want(t, r.b.grantNext(t), check.run)
+	must(t, r.e.ReconcileCapacity(t.Context()))
+	want(t, capacity(t, r.f, check.run), "held")
+	r.passed(task, check, commit)
+	want(t, r.checkRuns(task), 1)
+	r.oneCheckAttempt(task)
+	r.noLossNoGate(task)
+	r.noLossNoGate(holder)
+}
 
-			stop := claimStop(t, r.f, r.e, declined.run, stamp(r.now))
-			reportQuiesced(t, r.f, r.e, task, declined.run, stop, stamp(r.now))
-			must(t, r.e.ReconcileCapacity(t.Context()))
-			end := endedReport(t, task, declined.run, stop, "", "done")
-			end.Ts = stamp(r.now)
-			end.Payload = object{"state": "stopped", "result": nil, "failure": nil, "running_s": 0,
-				"invocations": []object{}, "transcript": nil}
-			must(t, r.e.Submit(t.Context(), end))
-			want(t, r.runOf(declined.run), "stopped/-/not_placed")
-			want(t, r.checkRuns(task), 2)
-			fresh := scalar[contract.UUID](t, r.f.peer, "SELECT id FROM stage_runs WHERE task_id=? AND stage='check' AND id<>?",
-				task, declined.run)
-			want(t, scalar[sql.NullString](t, r.f.peer, `SELECT json_extract(payload_json,'$.inputs.previous_failure') FROM events
-				WHERE kind='stage_run.created' AND stage_run_id=?`, fresh).Valid, false)
+// AC-4: an earlier agent request, two checks that find the node full and a later agent request all wait on a busy
+// host; as the host frees one lease at a time they are granted in the order they asked, so neither check is overtaken
+// by the later request, and each run asked once.
+func TestChecksQueuedOnABusyHostKeepTheirFIFOPlaceAmongAgentRequests(t *testing.T) {
+	r, _, _, _ := fullNodeRig(t)
+	first, second := r.submit("fifo-check-1"), r.submit("fifo-check-2")
+	firstCommit, secondCommit := commitOf("impl-fifo-1"), commitOf("impl-fifo-2")
+	r.implemented(first, firstCommit)
+	r.implemented(second, secondCommit)
+	// The agent runs are on different repos, so neither waits for the other's repo lease.
+	earlier, later := r.submitOn("fifo-agent-earlier", "second-brain"), r.submit("fifo-agent-later")
+	r.b.busy = true
 
-			// The node is full and the host just declined: the fresh run waits, holding nothing.
-			must(t, r.e.Schedule(t.Context()))
-			want(t, r.runOf(fresh), "waiting/-/-")
-			want(t, scalar[int](t, r.f.peer, "SELECT count(*) FROM outbox WHERE stage_run_id=? AND kind='start_job'", fresh), 0)
+	agentBefore := r.claim(earlier, "write_tests")
+	check1 := r.start(first, "check")
+	check2 := r.start(second, "check")
+	agentAfter := r.claim(later, "write_tests")
+	order := []contract.UUID{agentBefore.run, check1.run, check2.run, agentAfter.run}
+	for _, run := range order {
+		want(t, capacity(t, r.f, run), "waiting")
+	}
+	want(t, r.placement(check1.run), "")
+	want(t, r.placement(check2.run), "")
 
-			var where string
-			if first == "the node" {
-				r.passed(holder, onNode, holderCommit)
-				where = "mini"
-			} else {
-				r.b.free()
-				r.now = r.now.Add(2 * time.Minute)
-				want(t, r.runOf(onNode.run), "starting/-/-")
-				where = string(node.Host)
-			}
-			placed := r.start(task, "check")
-			want(t, placed.run, fresh)
-			want(t, r.placement(fresh), where)
-			want(t, capacity(t, r.f, fresh), "held")
-			r.passed(task, placed, commit)
-			want(t, r.checkRuns(task), 2)
-			r.noLossNoGate(task)
-			r.noLossNoGate(holder)
-		})
+	for range 10 {
+		r.tick()
+	}
+	r.queuedOnHost(first, check1)
+	r.queuedOnHost(second, check2)
+	if !slices.Equal(r.b.queue, order) {
+		t.Fatalf("host queue %v, want the requests in the order they asked %v", r.b.queue, order)
+	}
+	queued := slices.Clone(r.b.arrived[len(r.b.arrived)-len(order):])
+	if !slices.Equal(queued, order) {
+		t.Fatalf("requests reached the broker as %v, want each run once in the order they asked %v", queued, order)
+	}
+
+	for i, run := range order {
+		want(t, r.b.grantNext(t), run)
+		must(t, r.e.ReconcileCapacity(t.Context()))
+		want(t, capacity(t, r.f, run), "held")
+		for _, still := range order[i+1:] {
+			want(t, capacity(t, r.f, still), "waiting")
+		}
+	}
+	if extra := r.b.arrived[len(r.b.arrived)-len(order):]; !slices.Equal(extra, order) {
+		t.Fatalf("requests reached the broker after the grants: %v, want none beyond %v", extra, order)
+	}
+	r.passed(first, check1, firstCommit)
+	r.passed(second, check2, secondCommit)
+	for _, task := range []contract.UUID{first, second} {
+		want(t, r.checkRuns(task), 1)
+		r.oneCheckAttempt(task)
+		r.noLossNoGate(task)
 	}
 }

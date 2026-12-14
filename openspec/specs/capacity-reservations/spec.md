@@ -64,19 +64,15 @@ In `starting` or `running`, an observation `lost` for any reason but `released` 
 - **THEN** one stop, `ended(failed: capacity_lost)` only after unit inactivity, then attempt 2; one terminal event; settled, no stop
 
 ### Requirement: A check asks for what its placement takes
-A check placed on the host SHALL ask its broker for its whole need granted now or declined (`wait_timeout_s` 0), one placed on a node for the `remote-check` row alone, and one with no placement (no node could take it) for its whole need waiting without bound; a declined request ends the unstarted run `stopped(not_placed)`, no outcome of the check (no failure, retry count or gate), and keeps the host out of placement for a minute.
+A check placed on a node SHALL ask its broker for the `remote-check` row alone and any other check for its whole need, every check request waiting without bound (no `wait_timeout_s`): the broker orders it FIFO with every other waiter, and the check stays one starting run whose one request waits until it is granted. A starting check's reservation lost on a wait timeout is a loss like any other.
 
-#### Scenario: Request by placement (step7: TestLeaseRequestFollowsTheJobsPlacement; step3: TestACheckPlacedOnANodeCarriesItsNodeAndTheHostShare; core/task: TestADeclinedHostRequestIsNoOutcomeOfTheCheck)
-- **WHEN** a check is placed on the host, on a node; the broker declines the host request
-- **THEN** the whole need with no wait; the host share, waiting; a fresh waiting check run that is placed again
+#### Scenario: Request by placement (step7: TestLeaseRequestFollowsTheJobsPlacement; step3: TestACheckPlacedOnANodeCarriesItsNodeAndTheHostShare, TestAStartingChecksTimedOutReservationIsACapacityLoss)
+- **WHEN** a check is placed on a node, on the host or nowhere; a starting check's reservation times out
+- **THEN** the host share, waiting; the whole need, waiting without bound; `stopping(capacity_lost)`
 
-#### Scenario: A declined request is not placed (step3: TestADeclinedHostCheckEndsNotPlacedAndWaitsForPlacementAgain, TestADeclinedHostCheckConsumesNoRetry, TestOnlyADeclinedGrantNowRequestIsNotPlaced)
-- **WHEN** the broker declines a starting check's host request; a granted reservation is lost; a running check times out
-- **THEN** `stopped(not_placed)` and a fresh waiting check run, with no failure, retry or gate; `failed(capacity_lost)` through the ladder
-
-#### Scenario: A busy host with no node to take the check (step6: TestACheckNoNodeCanTakeWaitsForTheBusyHostUntilItFrees, TestADeclinedHostCheckIsPlacedOnWhicheverFreesFirst)
-- **WHEN** the host is busy and no node is configured, probed or large enough; or a node is full and the host busy
-- **THEN** the check waits in the broker and is granted when the host frees; or it is declined once, ends `not_placed` and the fresh run goes to the node or the host, whichever frees first; neither records `capacity_lost` or opens a gate
+#### Scenario: A busy host queues checks FIFO (step6: TestACheckNoNodeFitsWaitsInTheHostQueueOnOneRun, TestANodeThatFreesLeavesACheckQueuedOnTheHostThere, TestChecksQueuedOnABusyHostKeepTheirFIFOPlaceAmongAgentRequests)
+- **WHEN** the host is busy and no node is configured, probed, large enough or free; a node frees while the check waits on the host; two checks queue between an earlier and a later agent request
+- **THEN** one check run, attempt 1, whose one request is granted when the host frees; it stays queued on the host; grants follow request order; no `capacity_lost`, `not_placed` or gate
 
 ### Requirement: Broker unavailable (FR-41)
 While the broker is unavailable no new run SHALL start: an unanswered request keeps its run's state with a `broker_unavailable` wait and a `broker_unreachable` alert after `alert_after_s`, running units continue, and Faro SHALL never fall back to another broker or mode.

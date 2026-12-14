@@ -56,10 +56,8 @@ type ReadDeps struct {
 	Host func(context.Context) (HostFacts, error)
 	// BrokerSample answers a run's live adapter wait; nil means there is none.
 	BrokerSample func(context.Context, contract.UUID) (BrokerSample, bool)
-	// Nodes answers the one current health of the configured nodes, and HostBusy whether the host has no
-	// capacity free for a check now. Without Nodes every configured node is not probed.
-	Nodes    func() node.Book
-	HostBusy func() bool
+	// Nodes answers the one current health of the configured nodes. Without Nodes every configured node is not probed.
+	Nodes func() node.Book
 	// Config answers the configuration in force at each request, so a reload reaches the
 	// handlers; nil means the fixed configuration the handler was built with.
 	Config func() contract.Config
@@ -116,7 +114,7 @@ func (r reader) timestamp() contract.Timestamp {
 }
 
 func (r reader) live() engine.Live {
-	live := engine.Live{Nodes: r.deps.Nodes, HostBusy: r.deps.HostBusy}
+	live := engine.Live{Nodes: r.deps.Nodes}
 	if r.deps.BrokerSample != nil {
 		live.Sample = func(ctx context.Context, run contract.UUID) (engine.BrokerSample, bool) {
 			sample, ok := r.deps.BrokerSample(ctx, run)

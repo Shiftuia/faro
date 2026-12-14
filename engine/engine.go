@@ -64,12 +64,10 @@ type Engine struct {
 	// holding turn makes, so it is its own atomic rather than a plain field turn alone would
 	// guard.
 	cacheTrim atomic.Bool
-	// nodeMu guards the node health owner's book, its prober and the host-busy mark: the one place
-	// check placement's live facts live.
-	nodeMu        sync.Mutex
-	nodes         node.Book
-	nodeProber    node.Prober
-	hostBusyUntil time.Time
+	// nodeMu guards the node health owner's book and its prober: the one place check placement's live facts live.
+	nodeMu     sync.Mutex
+	nodes      node.Book
+	nodeProber node.Prober
 }
 
 // New binds an engine to a migrated database, the applied configuration and its
@@ -177,9 +175,6 @@ func (e *Engine) Run(ctx context.Context) error {
 		}
 		if err != nil {
 			return err
-		}
-		if ends := e.hostBusyEnds(); !ends.IsZero() && (next.IsZero() || ends.Before(next)) {
-			next = ends
 		}
 		var due <-chan time.Time
 		var timer *time.Timer

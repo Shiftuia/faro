@@ -630,7 +630,7 @@ func (w *writer) snapshot(ctx context.Context, now contract.Timestamp) (queue.Sn
 	if err != nil {
 		return queue.Snapshot{}, fmt.Errorf("engine: snapshot time: %w", err)
 	}
-	snap.PlaceableNodes, snap.HostBusy = w.placementFacts(at)
+	snap.PlaceableNodes = w.placementFacts(at)
 	gates, err := w.q.OpenGateDeadlines(ctx)
 	if err != nil {
 		return queue.Snapshot{}, fmt.Errorf("engine: gate deadlines: %w", err)

@@ -6,31 +6,27 @@ import (
 	"github.com/Shiftuia/faro/contract"
 )
 
-// Every case here has a placeable node whose totals fit the need, so the host is tried now; a check no node could take
-// is admitted without placement, pinned through Evaluate (acceptance/step4).
-func TestPlaceTakesTheFirstFittingNodeThenTheHostNowElseNothing(t *testing.T) {
+// A check no node fits now is placed nowhere: it waits for the host in the broker, never in faro.
+func TestPlaceTakesTheFirstFittingNodeElseNowhere(t *testing.T) {
 	nodes := []NodeLoad{
 		{ID: "full", CPUTokens: 8, MemMiB: 18432, UsedCPU: 6, UsedMem: 4096, Placeable: true},
 		{ID: "down", CPUTokens: 8, MemMiB: 18432},
 		{ID: "mini", CPUTokens: 8, MemMiB: 18432, UsedCPU: 2, UsedMem: 4096, Placeable: true},
 	}
 	for _, tc := range []struct {
-		name     string
-		need     Need
-		nodes    []NodeLoad
-		hostBusy bool
-		where    contract.Key
-		ok       bool
+		name  string
+		need  Need
+		nodes []NodeLoad
+		where contract.Key
 	}{
-		{"skips a full and an unplaceable node", Need{4, 4096}, nodes, true, "mini", true},
-		{"the first that fits, not the emptiest", Need{2, 4096}, nodes, true, "full", true},
-		{"memory alone can refuse a node", Need{4, 16384}, nodes, true, "host", false},
-		{"the host while it is free", Need{7, 4096}, nodes, false, "host", true},
-		{"nowhere when the host is busy too", Need{7, 4096}, nodes, true, "host", false},
+		{"skips a full and an unplaceable node", Need{4, 4096}, nodes, "mini"},
+		{"the first that fits, not the emptiest", Need{2, 4096}, nodes, "full"},
+		{"memory alone can refuse a node", Need{4, 16384}, nodes, ""},
+		{"no node holds the whole need", Need{16, 4096}, nodes, ""},
+		{"no node at all", Need{1, 1}, nil, ""},
 	} {
-		where, ok := Place(tc.need, tc.nodes, tc.hostBusy)
-		if where != tc.where || ok != tc.ok {
-			t.Errorf("%s: placed %q ok=%v, want %q ok=%v", tc.name, where, ok, tc.where, tc.ok)
+		if where := Place(tc.need, tc.nodes); where != tc.where {
+			t.Errorf("%s: placed %q, want %q", tc.name, where, tc.where)
 		}
 	}
 }

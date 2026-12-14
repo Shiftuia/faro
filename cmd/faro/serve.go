@@ -126,7 +126,7 @@ func serve(ctx context.Context) error {
 	started := time.Now()
 	open := func(ctx context.Context, writer *engine.Engine) (daemon.Loop, error) {
 		handler := routes(
-			api.NewReadHandlerWith(reader, cfg, api.ReadDeps{Host: hostFacts(cfg, started, reload.health(cfg)), Nodes: writer.NodeBook, HostBusy: writer.HostBusy, Config: writer.Config}),
+			api.NewReadHandlerWith(reader, cfg, api.ReadDeps{Host: hostFacts(cfg, started, reload.health(cfg)), Nodes: writer.NodeBook, Config: writer.Config}),
 			api.NewWriteHandler(writer, cfg),
 		)
 		servers, err := listeners(cfg, handler)

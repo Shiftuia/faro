@@ -34,15 +34,11 @@ The router SHALL treat an account switched off by `account_off`, or by `cli_off`
 - **THEN** the next available route; `account_off` naming them; `account_busy`; `account_off` naming the account; the running run untouched
 
 ### Requirement: Check placement
-Every pass SHALL place each waiting check run from its snapshot alone: on the first placeable node, in config order, whose unused `cpu_tokens` and `mem_mib` fit its whole need, else on the host unless a request for host capacity was just declined, else the run SHALL wait `check_capacity` naming the check runs holding node or host capacity; a check no placeable node could ever hold (none configured, healthy or large enough) SHALL be admitted at once with no placement.
+Every pass SHALL place each waiting check run from its snapshot alone: on the first placeable node, in config order, whose unused `cpu_tokens` and `mem_mib` fit its whole need, else it SHALL be admitted at once with no placement, its request queued for the host in the broker; a check never waits in faro for capacity.
 
-#### Scenario: Node, host or wait (step4: TestCheckPlacementPrefersAFittingNodeThenTheHostNowThenWaits, TestTwoFourTokenChecksShareAnEightTokenNode, TestASixTokenCheckLeavesTwoTokensOnTheNode, TestAnUnplaceableNodeIsSkippedUntilItIsPlaceableAgain, TestZeroNodesLeaveCheckAdmissionUnchanged)
-- **WHEN** nodes fit, fill, go unhealthy and return; the host is busy; no node is configured
-- **THEN** the first fitting node, else the host, else `check_capacity` with its holders; nothing placed and no wait without nodes
-
-#### Scenario: A check no node could take (step4: TestCheckPlacementPrefersAFittingNodeThenTheHostNowThenWaits, TestAnUnplaceableNodeIsSkippedUntilItIsPlaceableAgain; step6: TestACheckNoNodeCanTakeWaitsForTheBusyHostUntilItFrees)
-- **WHEN** the host is busy and every node is unplaceable or too small for the need
-- **THEN** the check is admitted with no placement and waits for the host in the broker
+#### Scenario: Node or the host's queue (step4: TestCheckPlacementPrefersAFittingNodeElseQueuesOnTheHost, TestChecksBeyondAFullNodeAreAllQueuedOnTheHost, TestASixTokenCheckLeavesTwoTokensOnTheNode, TestAnUnplaceableNodeIsSkippedUntilItIsPlaceableAgain, TestZeroNodesLeaveCheckAdmissionUnchanged, TestAHaltStillHoldsACheckBackFirst)
+- **WHEN** nodes fit, fill, go unhealthy and return, or are too small; no node is configured; a halt is on
+- **THEN** the first fitting node, else no placement and no wait; nothing placed without nodes; the halt holds the check first
 
 ### Requirement: Repo lease (FR-25)
 At most one run per repo SHALL hold its repo lease, taken by a run of any kind whose stage declares a `repo_lease` (the task's primary repo, or a configured one) and fenced by the admitting envelope `seq`; an admit SHALL carry that lease exactly when declared and a route exactly when the stage has an agent, and a result for a non-holder or older attempt SHALL be rejected.

@@ -52,32 +52,3 @@ func TestOnlyACheckThatFailedToStartOnItsNodeMarksTheNode(t *testing.T) {
 		}
 	}
 }
-
-// A declined host request keeps the host out of placement for hostBusyFor, and only that request does.
-func TestADeclinedHostRequestKeepsTheHostBusyForAMinute(t *testing.T) {
-	now := time.Date(2026, 12, 13, 9, 0, 0, 0, time.UTC)
-	host := node.Host
-	timedOut := contract.BrokerReasonTimeout
-	declined := contract.BrokerObservation{Status: contract.BrokerStatusLost, Reason: &timedOut}
-	job := func(kind contract.StageKind, placement *contract.Key) broker.Run {
-		return broker.Run{Job: &contract.Job{Kind: kind, Placement: placement}}
-	}
-	if declinedHost(job(contract.StageKindCheck, nil), declined) || declinedHost(job(contract.StageKindIntegrate, &host), declined) ||
-		declinedHost(job(contract.StageKindCheck, &host), contract.BrokerObservation{Status: contract.BrokerStatusHeld}) {
-		t.Fatal("a request that is no declined host check counted as one")
-	}
-	if !declinedHost(job(contract.StageKindCheck, &host), declined) {
-		t.Fatal("a declined host check was not recognised")
-	}
-	e := nodeEngine(&now)
-	if e.hostBusyAt(now) {
-		t.Fatal("the host is busy before any decline")
-	}
-	e.noteHostDeclined()
-	if !e.hostBusyAt(now.Add(hostBusyFor-time.Second)) || e.hostBusyAt(now.Add(hostBusyFor)) {
-		t.Fatal("the host is not busy for exactly hostBusyFor after a decline")
-	}
-	if got := e.hostBusyEnds(); !got.Equal(now.Add(hostBusyFor)) {
-		t.Fatalf("hostBusyEnds %v, want %v", got, now.Add(hostBusyFor))
-	}
-}
