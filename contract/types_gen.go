@@ -5614,6 +5614,9 @@ type WorkTypeEntry struct {
 	// revision of the same name is not counted.
 	Tasks WorkTypeEntryTasks `json:"tasks"`
 
+	// The declaration's terminal_outcomes unchanged, in its order.
+	TerminalOutcomes []OutcomeCode `json:"terminal_outcomes"`
+
 	// Version corresponds to the JSON schema field "version".
 	Version int `json:"version"`
 }
@@ -5626,6 +5629,14 @@ type WorkTypeEntryByTier map[string]Key
 
 // One stage of a loaded declaration as a run of it would be routed.
 type WorkTypeEntryStage struct {
+	// The stage's declared capacity key with its [capacity.<key>] row in the read's
+	// config: the whole need the broker reserves for one run of the stage.
+	Capacity WorkTypeEntryStageCapacity `json:"capacity"`
+
+	// A deliver stage's declared target, the Deliverer that runs it; null for every
+	// other kind.
+	DeliverTarget *Key `json:"deliver_target"`
+
 	// The gate kinds an edge leaving this stage can open, by its to.gate or its
 	// exhausted.gate, each once, sorted by name; empty when none.
 	GateKinds []GateKind `json:"gate_kinds"`
@@ -5636,20 +5647,37 @@ type WorkTypeEntryStage struct {
 	// Kind corresponds to the JSON schema field "kind".
 	Kind StageKind `json:"kind"`
 
-	// The first candidate's model routing would choose for a run of this execute
-	// stage at tier *, by the read's config: the role's default_model when its
-	// [roles] row has one, else the most specific routing table row whose tier is *
-	// matching the work type and stage. Null for a check or deliver stage, and when
-	// routing does not resolve: the role has no [roles] row, or no row or two
-	// equally specific rows match.
-	Model *Key `json:"model"`
-
 	// An execute stage's declared permissions, in its order; empty for a check or
 	// deliver stage.
 	Permissions []Permission `json:"permissions"`
 
 	// An execute stage's declared role; null for a check or deliver stage.
 	Role *Key `json:"role"`
+
+	// The routes the router tries for a run of this execute stage at tier *, by the
+	// read's config and in the router's order: each candidate (the role's
+	// default_model when its [roles] row has one, else the most specific routing
+	// table row whose tier is * matching the work type and stage, in the row's order)
+	// once per enabled account of the candidate's cli, in config order, with the
+	// source the router sets. A candidate with no enabled account of its cli is not
+	// listed. Switches, sign-ins and limits are not applied: the queue and quota
+	// reads own them. Empty for a check, deliver or integrate stage and when routing
+	// does not resolve: the role has no [roles] row, or no row or two equally
+	// specific rows match.
+	Routes []Route `json:"routes"`
+}
+
+// The stage's declared capacity key with its [capacity.<key>] row in the read's
+// config: the whole need the broker reserves for one run of the stage.
+type WorkTypeEntryStageCapacity struct {
+	// CPUTokens corresponds to the JSON schema field "cpu_tokens".
+	CPUTokens int `json:"cpu_tokens"`
+
+	// Key corresponds to the JSON schema field "key".
+	Key Key `json:"key"`
+
+	// MemMiB corresponds to the JSON schema field "mem_mib".
+	MemMiB int `json:"mem_mib"`
 }
 
 type WorkTypeEntryStatus string

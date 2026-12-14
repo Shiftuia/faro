@@ -12,27 +12,24 @@
 <main id="live" data-refresh="off">
 <h1>Pipelines</h1>
 <section id="work-types">{{if .Error}}<p class="error">{{.Error}}</p>
-{{else}}<div class="scroll"><table id="work-types-table">
-<thead><tr>
-<th data-key="name" data-type="text" tabindex="0" aria-sort="none">name</th>
-<th data-key="pipeline" data-type="text" tabindex="0" aria-sort="none">pipeline</th>
-<th data-key="version" data-type="num" tabindex="0" aria-sort="none">version</th>
-<th data-key="status" data-type="text" tabindex="0" aria-sort="none">status</th>
-<th data-key="open" data-type="num" tabindex="0" aria-sort="none">open</th>
-<th data-key="total" data-type="num" tabindex="0" aria-sort="none">total</th>
-</tr></thead>
-<tbody>{{range .Rows}}<tr>
-<td data-v="{{.Name}}"><details><summary>{{.Name}}</summary>
-<p class="hint">{{.Summary}}</p>
-{{range .Stages}}<div class="stage-detail">{{.ID}} &middot; {{.Kind}} &middot; role {{.Role}} &middot; {{.Permissions}} &middot; model {{.Model}} &middot; gates {{.Gates}}</div>
-{{end}}</details></td>
-<td data-v="{{.Pipeline}}"><div class="lane">{{template "steps" .Circles}}</div>{{if .Loops}}<div class="loops">{{range .Loops}}<span class="loop">{{.}}</span> {{end}}</div>{{end}}</td>
-<td data-v="{{.Version}}">v{{.Version}}</td>
-<td data-v="{{.Status}}">{{.Status}}</td>
-<td data-v="{{.Open}}">{{.Open}}</td>
-<td data-v="{{.Total}}">{{.Total}}</td>
-</tr>{{end}}</tbody>
-</table></div>{{end}}</section>
+{{else}}{{range .Rows}}<div class="pipeline">
+<div class="pipeline-head"><b>{{.Name}}</b> <span>v{{.Version}}</span> <span>{{.Open}} open</span> <span>{{.Total}} total</span>{{if .Preview}} <span class="preview">preview</span>{{end}}</div>
+<div class="pipeline-summary">{{.Summary}}</div>
+<details><summary>details</summary>
+<p>{{.Summary}}</p>
+{{if .Gates}}<p>gates: {{.Gates}}</p>
+{{end}}<p>outcomes: {{.Outcomes}}</p>
+</details>
+<div class="strip">{{range .Stages}}<div class="stage"><b>{{.ID}}</b>
+{{if .Role}}<div class="role">{{.Role}}</div>
+{{end}}{{range .Routes}}<div class="route{{if .Fallback}} fallback{{end}}{{if .Reason}} unavailable{{end}}"{{if .Reason}} title="{{.Reason}}"{{end}}>{{.Model}} <span class="account">{{.Account}}</span></div>
+{{end}}{{if .Runs}}<div class="runs">{{.Runs}}</div>
+{{end}}{{if .CPU}}<div class="cpu">{{.CPU}}</div>
+{{end}}{{if .Permissions}}<div class="perm">{{.Permissions}}</div>
+{{end}}</div>{{end}}</div>
+{{if .Loops}}<div class="loops">loops: {{range .Loops}}<span class="loop">{{.}}</span> {{end}}</div>
+{{end}}</div>
+{{end}}{{end}}</section>
 </main>
 </body>
 </html>

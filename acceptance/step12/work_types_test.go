@@ -6,6 +6,7 @@ import (
 	"maps"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/Shiftuia/faro/acceptance/internal/shipped"
@@ -17,18 +18,22 @@ const schemaWorkTypes = "faro/api-read.v1#/$defs/work_type_list"
 
 // routedConfig gives cfg a [roles] row for every role the shipped
 // declarations name, test-author with a default model, and a routing table
-// whose tier-* rows route dev.repo's review and every implement stage, tie
-// on dev.repo-lite's implement, and whose tier-S row and dev.repo
-// write_tests row a tier-* read must not choose.
+// whose tier-* rows route dev.repo's review over three clis and every
+// implement stage, tie on dev.repo-lite's implement, and whose tier-S row and
+// dev.repo write_tests row a tier-* read must not choose. Its accounts are
+// primary-account (subscription), agy-1, codex-a, a disabled codex-disabled
+// and codex-b, in that order; its capacity rows add agent-build and check to
+// the example's agent and light.
 func routedConfig(t *testing.T, cfg contract.Config) contract.Config {
 	t.Helper()
 	var doc object
 	must(t, json.Unmarshal([]byte(encoded(t, cfg)), &doc))
-	candidate := func(model string) object { return object{"cli": "subscription", "model": model, "effort": "high"} }
-	row := func(workType, stage, tier string, models ...string) object {
-		var cs []any
-		for _, m := range models {
-			cs = append(cs, candidate(m))
+	on := func(cli, model string) object { return object{"cli": cli, "model": model, "effort": "high"} }
+	candidate := func(model string) object { return on("subscription", model) }
+	row := func(workType, stage, tier string, candidates ...object) object {
+		cs := []any{}
+		for _, c := range candidates {
+			cs = append(cs, c)
 		}
 		return object{"work_type": workType, "stage": stage, "tier": tier, "candidates": cs}
 	}
@@ -42,14 +47,28 @@ func routedConfig(t *testing.T, cfg contract.Config) contract.Config {
 		"dev":         role("rw", nil, "dev.repo", "dev.repo-lite"),
 		"reviewer":    role("ro", nil, "dev.repo"),
 	}
-	doc["routing"].(object)["table"] = []any{
-		row("*", "*", "*", "primary-model"),
-		row("dev.repo", "review", "*", "review-model", "fallback-model"),
-		row("*", "implement", "*", "implement-model"),
-		row("dev.repo-lite", "*", "*", "lite-model"),
-		row("dev.repo", "implement", "S", "small-model"),
-		row("dev.repo", "write_tests", "*", "table-tests-model"),
+	routing := doc["routing"].(object)
+	routing["table"] = []any{
+		row("*", "*", "*", candidate("primary-model")),
+		row("dev.repo", "review", "*", on("agy", "review-model"), on("codex", "fallback-model"), candidate("last-model")),
+		row("*", "implement", "*", candidate("implement-model")),
+		row("dev.repo-lite", "*", "*", candidate("lite-model")),
+		row("dev.repo", "implement", "S", candidate("small-model")),
+		row("dev.repo", "write_tests", "*", candidate("table-tests-model")),
 	}
+	primary := list(t, routing["accounts"])[0].(object)
+	account := func(id, cli string, enabled bool) object {
+		a := object{}
+		maps.Copy(a, primary)
+		a["id"], a["cli"], a["enabled"] = id, cli, enabled
+		a["token_file"] = "/home/fixture/.config/faro/" + id + "/auth.json"
+		return a
+	}
+	routing["accounts"] = []any{primary, account("agy-1", "agy", true), account("codex-a", "codex", true),
+		account("codex-disabled", "codex", false), account("codex-b", "codex", true)}
+	capacity := doc["capacity"].(object)
+	capacity["agent-build"] = object{"cpu_tokens": 2, "mem_mib": 6144}
+	capacity["check"] = object{"cpu_tokens": 6, "mem_mib": 8192}
 	var out contract.Config
 	must(t, json.Unmarshal([]byte(encoded(t, doc)), &out))
 	return out
@@ -99,30 +118,60 @@ func workTypeItems(t *testing.T, doc object) (map[string]object, []string) {
 	return byName, order
 }
 
-// stageOf is one expected stage of the read; role and model "" mean null.
-func stageOf(stageID, kind, role, model string, permissions []string, gateKinds ...string) object {
-	o := object{"id": stageID, "kind": kind, "role": nil, "model": nil, "permissions": []string{}, "gate_kinds": []string{}}
-	if role != "" {
-		o["role"] = role
+// stageOf is one expected stage of the read with no role, no route, no
+// permission, no deliver target and no gate kind, on the capacity row of key;
+// role, routes, permissions, target and gates fill those in.
+func stageOf(stageID, kind, key string) object {
+	return object{"id": stageID, "kind": kind, "role": nil, "routes": []object{}, "permissions": []string{},
+		"capacity": capacityRows[key], "deliver_target": nil, "gate_kinds": []string{}}
+}
+
+// capacityRows are routedConfig's capacity rows as the read shows them, by key.
+var capacityRows = map[string]object{
+	"agent":       {"key": "agent", "cpu_tokens": 1, "mem_mib": 3072},
+	"light":       {"key": "light", "cpu_tokens": 1, "mem_mib": 512},
+	"agent-build": {"key": "agent-build", "cpu_tokens": 2, "mem_mib": 6144},
+	"check":       {"key": "check", "cpu_tokens": 6, "mem_mib": 8192},
+}
+
+// withRole gives an expected stage its role and permissions.
+func withRole(stage object, roleID string, permissions ...string) object {
+	stage["role"], stage["permissions"] = roleID, permissions
+	return stage
+}
+
+// withRoutes gives an expected stage its routes, each "cli model account" at effort
+// high from source.
+func withRoutes(stage object, source string, each ...string) object {
+	var out []object
+	for _, r := range each {
+		f := strings.Fields(r)
+		out = append(out, object{"cli": f[0], "model": f[1], "effort": "high", "account_id": f[2], "source": source})
 	}
-	if model != "" {
-		o["model"] = model
-	}
-	if permissions != nil {
-		o["permissions"] = permissions
-	}
-	if gateKinds != nil {
-		o["gate_kinds"] = gateKinds
-	}
-	return o
+	stage["routes"] = out
+	return stage
+}
+
+// withGates gives an expected stage the gate kinds its edges open.
+func withGates(stage object, kinds ...string) object {
+	stage["gate_kinds"] = kinds
+	return stage
+}
+
+// withTarget gives an expected deliver stage its declared target.
+func withTarget(stage object, deliverTarget string) object {
+	stage["deliver_target"] = deliverTarget
+	return stage
 }
 
 // TestWorkTypeReadListsEveryLoadedDeclaration pins AC-1: GET /v1/work-types
 // answers every declaration of the latest config.applied, sorted by name,
 // each with its name, version, pin, status, summary, notify_on_end and
 // entry; its stages in graph order, never the order the declaration lists
-// them, each with kind, role, permissions, the tier-* routed model and the
-// gate kinds its edges open; its edges as declared, bounds included.
+// them, each with kind, role, permissions, the tier-* routes in the router's
+// order (every candidate once per enabled account of its cli), its capacity
+// row, a deliver stage's target and the gate kinds its edges open; its edges
+// as declared, bounds included; its terminal outcomes as declared.
 func TestWorkTypeReadListsEveryLoadedDeclaration(t *testing.T) {
 	f := workTypesFixture(t, 0, nil)
 	doc := read(t, f.reads(at(minute)), "/v1/work-types", schemaWorkTypes)
@@ -142,39 +191,48 @@ func TestWorkTypeReadListsEveryLoadedDeclaration(t *testing.T) {
 		want(t, it["entry"], any(string(d.Decl.Entry)))
 		// The declaration's edges unchanged and in its order, bounds included.
 		want(t, canon(t, []byte(encoded(t, it["edges"]))), canon(t, []byte(encoded(t, d.Decl.Edges))))
+		// Its terminal outcomes unchanged and in its order.
+		want(t, encoded(t, it["terminal_outcomes"]), encoded(t, d.Decl.TerminalOutcomes))
 	}
 
-	rw, ro := []string{"rw"}, []string{"ro"}
 	for _, c := range []struct {
 		name   string
 		stages []object
 	}{
 		{"agent.run", []object{
 			// Its edges end the task and open no gate.
-			stageOf("execute", "execute", "agent-run", "primary-model", ro),
+			withRoutes(withRole(stageOf("execute", "execute", "agent"), "agent-run", "ro"), "routing_table",
+				"subscription primary-model primary-account"),
 		}},
 		{"dev.repo", []object{
 			// The role's default model wins over a matching table row.
-			stageOf("write_tests", "execute", "test-author", "tests-model", rw, "decision"),
+			withGates(withRoutes(withRole(stageOf("write_tests", "execute", "agent-build"), "test-author", "rw"), "role_default",
+				"subscription tests-model primary-account"), "decision"),
 			// The tier-S row is not a tier-* route.
 			// The test return's bound opens a failure gate.
-			stageOf("implement", "execute", "dev", "implement-model", rw, "decision", "failure"),
-			stageOf("check", "check", "", "", nil, "failure"),
-			// The first candidate of the most specific row.
-			stageOf("review", "execute", "reviewer", "review-model", ro, "decision", "failure"),
-			stageOf("deliver", "deliver", "", "", nil, "failure"),
+			withGates(withRoutes(withRole(stageOf("implement", "execute", "agent-build"), "dev", "rw"), "routing_table",
+				"subscription implement-model primary-account"), "decision", "failure"),
+			withGates(stageOf("check", "check", "check"), "failure"),
+			// Every candidate of the most specific row in its order, each once per
+			// enabled account of its cli in config order: the disabled codex
+			// account is never tried.
+			withGates(withRoutes(withRole(stageOf("review", "execute", "agent"), "reviewer", "ro"), "routing_table",
+				"agy review-model agy-1", "codex fallback-model codex-a", "codex fallback-model codex-b",
+				"subscription last-model primary-account"), "decision", "failure"),
+			withGates(withTarget(stageOf("deliver", "deliver", "light"), "local-branch"), "failure"),
 			// A second conflict or red check after the merge opens a failure gate.
-			stageOf("integrate", "integrate", "", "", nil, "failure"),
+			withGates(stageOf("integrate", "integrate", "check"), "failure"),
 		}},
 		{"dev.repo-lite", []object{
-			// Two equally specific rows match: routing does not resolve.
-			stageOf("implement", "execute", "dev", "", rw, "decision"),
-			stageOf("check", "check", "", "", nil, "failure"),
-			stageOf("deliver", "deliver", "", "", nil, "failure"),
+			// Two equally specific rows match: routing does not resolve, no route.
+			withGates(withRole(stageOf("implement", "execute", "agent-build"), "dev", "rw"), "decision"),
+			withGates(stageOf("check", "check", "check"), "failure"),
+			withGates(withTarget(stageOf("deliver", "deliver", "light"), "local-branch"), "failure"),
 		}},
 		{"research", []object{
-			stageOf("execute", "execute", "research", "primary-model", ro, "decision"),
-			stageOf("deliver", "deliver", "", "", nil, "failure"),
+			withGates(withRoutes(withRole(stageOf("execute", "execute", "agent"), "research", "ro"), "routing_table",
+				"subscription primary-model primary-account"), "decision"),
+			withGates(withTarget(stageOf("deliver", "deliver", "light"), "vault"), "failure"),
 		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {

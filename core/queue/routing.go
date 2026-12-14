@@ -27,14 +27,23 @@ func resolveExecuteCandidates(cfg contract.Config, t Task) ([]contract.Candidate
 	return candidates, source, nil
 }
 
-// FirstCandidate is the candidate routing would try first for t, the one resolveExecuteCandidates
-// lists first; it reports false when routing does not resolve t.
-func FirstCandidate(cfg contract.Config, t Task) (contract.Candidate, bool) {
-	candidates, _, err := resolveExecuteCandidates(cfg, t)
-	if err != nil || len(candidates) == 0 {
-		return contract.Candidate{}, false
+// ConfiguredRoutes lists the routes routing would try for t in its order, before any switch, sign-in,
+// limit or load: each candidate once per enabled account of its cli, in config order. It is empty
+// when routing does not resolve t. resolveExecuteRoute walks the same candidates and accounts.
+func ConfiguredRoutes(cfg contract.Config, t Task) []contract.Route {
+	routes := []contract.Route{}
+	candidates, source, err := resolveExecuteCandidates(cfg, t)
+	if err != nil {
+		return routes
 	}
-	return candidates[0], true
+	for _, cand := range candidates {
+		for _, acct := range cfg.Routing.Accounts {
+			if acct.Enabled && acct.CLI == cand.CLI {
+				routes = append(routes, contract.Route{CLI: cand.CLI, Model: cand.Model, Effort: cand.Effort, AccountID: acct.ID, Source: source})
+			}
+		}
+	}
+	return routes
 }
 
 // routeResolution is what routing makes of a waiting execute run: a free route, or why there is none.

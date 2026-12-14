@@ -198,7 +198,7 @@ The `/ui/` screen SHALL show a header, counts by state, Now (running and blocked
 - **THEN** the header holds title, work type, repos, state in words, created, updated and closed (the date when not today, a relative hint), cost, running time and the delivery; circles in graph order, a stage run more than once marked `<stage> ×<n>`, with the legend; the gate's kind, question and deadline, the default option marked recommended; the last 60 lines of the log in a bounded scrolling `<pre>`; per run the routing key, `retried`, `failed`, `cancelled`, `running` or `waiting` with a failure's class beside it; no answer line without an open gate, no `<pre>` without a failed check, exactly one `/v1/tasks/{id}` read per page or fragment, a device-width viewport
 
 ### Requirement: Stage circles
-Each pipeline node SHALL be shown as one circle whose state is the first match of: the task's open decision or failure gate on its stage, a starting, running or stopping run, a waiting run, succeeded, failed, stopped or unrun on a closed task, else pending; its title SHALL name the stage and an attempt above 1, Now SHALL label each circle with its stage, and every page with circles SHALL carry a legend naming each state in words, except the Pipelines page, whose circles are all pending.
+Each pipeline node SHALL be shown as one circle whose state is the first match of: the task's open decision or failure gate on its stage, a starting, running or stopping run, a waiting run, succeeded, failed, stopped or unrun on a closed task, else pending; its title SHALL name the stage and an attempt above 1, Now SHALL label each circle with its stage, and every page with circles SHALL carry a legend naming each state in words.
 
 #### Scenario: Node states (step12: TestUINodeStatePerCondition)
 - **WHEN** nodes under each condition in Now and Recent
@@ -213,33 +213,37 @@ Except the Pipelines page, each page's live content SHALL be one `<main id="live
 - **AND** residual: the script's own behaviour is verified on the host, not by a test: a sort cycles ascending, descending, server order, empty values last; a header sorts by click, Enter or Space; storage that refuses never stops a refresh; a refused or redirected refresh shows "signed out"
 
 ### Requirement: Work-type read
-`GET /v1/work-types` SHALL list every declaration of the latest `config.applied` sorted by name, each with its version, sha, status as declared, gaps, summary, `notify_on_end`, entry, stages in graph order, edges with their bounds and the tasks pinned to it, in a number of store statements that grows with neither declarations nor tasks, under the read permission.
+`GET /v1/work-types` SHALL list every declaration of the latest `config.applied` sorted by name, each with its version, sha, status as declared, gaps, summary, `notify_on_end`, entry, stages in graph order, edges with their bounds, terminal outcomes and the tasks pinned to it, in a number of store statements that grows with neither declarations nor tasks, under the read permission.
 
 #### Scenario: Declarations (step12: TestWorkTypeReadListsEveryLoadedDeclaration, TestWorkTypeReadStatusAsDeclared, TestWorkTypeReadNeedsTheReadPermission)
 - **WHEN** the shipped work types are applied, one a preview with gaps, one without a status; a caller lacks the read permission
-- **THEN** one item per declaration valid against `api-read.v1`, each stage with its kind, role, permissions, the model routing picks first for tier `*` (null when routing resolves none or the stage has no agent) and the gate kinds its edges open; a missing status reads active; 401 or 403
+- **THEN** one item per declaration valid against `api-read.v1`, each stage with its kind, role, permissions, capacity row, a deliver stage's target, the routes the router tries for tier `*` in its order, each candidate once per enabled account of its cli (none when routing resolves none or the stage has no agent; switches and limits not applied), and the gate kinds its edges open; a missing status reads active; 401 or 403
 
 #### Scenario: Pinned counts and constant reads (step12: TestWorkTypeReadCountsPinnedTasks, TestWorkTypeReadQueryCountIsConstant)
 - **WHEN** tasks in each state pin a declaration or another revision of its name; 12 more declarations are applied
 - **THEN** open counts queued, running and blocked tasks and total every task pinned to that sha, another revision counting for neither and listed by no read; the same number of store statements
 
 ### Requirement: Pipelines page
-`/ui/work-types` SHALL show, from the one work-type read, one row per work type sorted by name in one column layout: name with its expandable per-stage details, the stages as neutral pending circles in graph order named under them with each bounded edge as a loop mark and its bound, version, status and the open and total pinned counts; the screen's header and the task page's work type SHALL link to it.
+`/ui/work-types` SHALL show, at desktop width from the work-type, queue and quota reads, one block per work type, active ones first, each group by name: a head line with name, version, preview and the open and total pinned counts, a one-line summary, a closed `<details>` with the whole summary, gate kinds and terminal outcomes, a strip of stage boxes in graph order and one line of loops `from → to ≤max`; the screen's header and the task page's work type SHALL link to it.
 
-#### Scenario: Rows (step12: TestUIWorkTypesOneAlignedRowPerType, TestUIWorkTypesShowsAPreviewAsSuch, TestUIWorkTypesExpandPerStageDetails)
-- **WHEN** work types with equal stages and a preview are shown
-- **THEN** rows sorted by name, equal pipelines equal, `↺ check→implement ×2` per bounded edge, the preview marked as such, and per stage its role, permission, model and gate kinds in a `<details>` without script
+#### Scenario: Blocks (step12: TestUIWorkTypesShowsOnePipelinePerLoadedTypeActiveFirst, TestUIWorkTypesSummaryIsOneLineAndTheRestIsBehindClosedDetails, TestUIWorkTypesLoopsAreOneLineUnderTheStrip, TestUIWorkTypesIsADesktopStripWithoutNewScript)
+- **WHEN** active types, a preview and an older revision only tasks pin are shown
+- **THEN** active blocks by name then the preview, no older revision; the summary one line ending in an ellipsis; the rest in a closed `<details>`; the loops one line under the strip; the strip one row; no script but `static/faro.js`
 
-#### Scenario: Links, reads and errors (step12: TestUIWorkTypesIsLinkedFromTheScreenAndTheTaskPage, TestUIWorkTypesReadsOnceAndFitsAPhone, TestUIWorkTypesReadErrors)
-- **WHEN** the screen and a task page are read; the page renders over 3 and 15 types; its read fails or the caller may not read
-- **THEN** each links to it; exactly one `/v1/work-types` read; a device-width viewport and the table in a `.scroll` box; the error in place of the table; 401 or 403 with no work type
+#### Scenario: Stage boxes (step12: TestUIWorkTypesStripShowsEveryStageWithWhatRunsIt, TestUIWorkTypesGreysAnAccountTheRouterCannotUse)
+- **WHEN** agent stages over several clis and accounts, one unresolved, and agent-less stages are shown; accounts are switched off, signed out and at a limit
+- **THEN** each box its stage in bold; an agent stage its role, permission and the read's routes in order, each with its account, later ones marked fallback, an unusable account's greyed with the reason in its title; an agent-less stage `repo check`, `merge` or its deliver target and `<n> cpu`; no "—"
+
+#### Scenario: Links, reads and errors (step12: TestUIWorkTypesIsLinkedFromTheScreenAndTheTaskPage, TestUIWorkTypesReadsAreConstant, TestUIWorkTypesReadErrors)
+- **WHEN** the screen and a task page are read; the page renders over 4 and 16 types; its read fails or the caller may not read
+- **THEN** each links to it; exactly the `/v1/work-types`, `/v1/queue` and `/v1/quota` reads; the error in place of the blocks; 401 or 403 with no work type
 
 ### Requirement: Pipelines page without refresh
 The Pipelines page's `<main id="live">` SHALL set `data-refresh="off"` and carry no `data-src` or `<noscript>` refresh, as declarations change only at a restart and a refresh would fold open details; `static/faro.js` SHALL then keep only its table sorting.
 
-#### Scenario: Opt-out (step12: TestUIWorkTypesReadsOnceAndFitsAPhone)
+#### Scenario: Opt-out (step12: TestUIWorkTypesReadsAreConstant)
 - **WHEN** the page is read
-- **THEN** exactly the one work-type read is made and no fragment route is served for it
+- **THEN** only its own three reads are made and no fragment route is served for it
 - **AND** residual: the attribute and the script's skipping of a refresh are verified on the host, not by a test
 
 ### Requirement: Work-type CLI line

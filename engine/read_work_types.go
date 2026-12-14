@@ -18,7 +18,7 @@ import (
 const anyTier contract.Tier = "*"
 
 // WorkTypes reads the declarations of the latest config.applied, sorted by name, with their
-// routed models and pinned task counts, in three statements however many there are.
+// routes and pinned task counts, in three statements however many there are.
 func WorkTypes(ctx context.Context, db *sql.DB, cfg contract.Config) (contract.WorkTypeList, error) {
 	out := contract.WorkTypeList{Schema: "faro.api.v1.work_type_list", Items: []contract.WorkTypeEntry{}}
 	err := store.ReadTx(ctx, db, func(tx *sql.Tx) error {
@@ -80,20 +80,25 @@ func workTypeEntry(cfg contract.Config, ref contract.WorkTypeRef, decl contract.
 	return contract.WorkTypeEntry{
 		Name: decl.Name, Version: ref.Version, SHA256: ref.SHA256, Status: status, Gaps: gaps,
 		Summary: decl.Summary, NotifyOnEnd: decl.NotifyOnEnd, Entry: decl.Entry, Stages: stages,
-		Edges: decl.Edges, Tasks: tasks,
+		Edges: decl.Edges, TerminalOutcomes: decl.TerminalOutcomes, Tasks: tasks,
 	}
 }
 
 func workTypeEntryStage(cfg contract.Config, decl contract.WorkType, s contract.WorkTypeStage) contract.WorkTypeEntryStage {
-	out := contract.WorkTypeEntryStage{ID: s.ID, Kind: s.Kind, Permissions: []contract.Permission{}, GateKinds: []contract.GateKind{}}
+	row := cfg.Capacity[string(s.Capacity)]
+	out := contract.WorkTypeEntryStage{
+		ID: s.ID, Kind: s.Kind, Permissions: []contract.Permission{}, GateKinds: []contract.GateKind{}, Routes: []contract.Route{},
+		Capacity: contract.WorkTypeEntryStageCapacity{Key: s.Capacity, CPUTokens: row.CPUTokens, MemMiB: row.MemMiB},
+	}
+	if s.Deliver != nil {
+		out.DeliverTarget = &s.Deliver.Target
+	}
 	if s.Agent != nil {
 		role := s.Agent.Role
 		out.Role = &role
 		out.Permissions = slices.Clone(s.Agent.Permissions)
 		task := queue.Task{WorkType: decl.Name, Stage: s.ID, Role: role, Tier: anyTier}
-		if c, ok := queue.FirstCandidate(cfg, task); ok {
-			out.Model = &c.Model
-		}
+		out.Routes = queue.ConfiguredRoutes(cfg, task)
 	}
 	for _, e := range decl.Edges {
 		if e.From != s.ID {

@@ -113,7 +113,7 @@ pre { margin: 0; max-height: 18rem; overflow: auto; font-size: 11px; background:
    title is about 40% narrower than when it took all the slack: the columns
    beside it grow with the table (percentages) so a wide viewport does not
    hand the title back the room. The '#' column leads every task table. */
-#now-table, #queue-table, #backlog-table, #recent-table, #work-types-table, #history-table { table-layout: fixed; }
+#now-table, #queue-table, #backlog-table, #recent-table, #history-table { table-layout: fixed; }
 td.title { overflow: hidden; text-overflow: ellipsis; }
 th[data-key=seq] { width: 3.5rem; }
 #now-table td { vertical-align: top; }
@@ -246,23 +246,30 @@ th[data-key=seq] { width: 3.5rem; }
   td.title { white-space: nowrap; }
 }
 
-/* Pipelines page: one column layout for every row, so similar pipelines line up. */
-#work-types-table td { vertical-align: top; }
-#work-types-table .lane { display: flex; flex-wrap: wrap; row-gap: 0.3rem; }
-#work-types-table .loops { margin-top: 0.2rem; }
-#work-types-table .loop { font-size: 11px; color: var(--wait); margin-right: 0.6rem; }
-#work-types-table details p { margin: 0.2rem 0; white-space: normal; max-width: 24rem; }
-.stage-detail { font-size: 11px; color: var(--wait); padding: 0.1rem 0; }
+/* Pipelines page, desktop only: one block per pipeline, its stages one row of boxes. */
+#work-types .pipeline { padding: 0.5rem 0; border-bottom: 1px solid var(--line); }
+#work-types .pipeline:last-child { border-bottom: 0; }
+#work-types .pipeline-head { display: flex; gap: 0.8rem; align-items: baseline; color: var(--wait); }
+#work-types .pipeline-head b { font-size: 1rem; color: var(--ink); }
+#work-types .preview { color: var(--warn); font-weight: 600; }
+#work-types .pipeline-summary { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin: 0.15rem 0 0.4rem; }
+#work-types details { font-size: 12px; color: var(--wait); margin-bottom: 0.4rem; }
+#work-types details p { margin: 0.2rem 0; }
+#work-types .strip { display: flex; flex-wrap: nowrap; gap: 1.2rem; overflow-x: auto; padding-bottom: 0.2rem; }
+#work-types .stage { position: relative; flex: 0 0 auto; min-width: 7.5rem; padding: 0.35rem 0.5rem; background: var(--paper); border: 1px solid var(--line); border-radius: 4px; }
+#work-types .stage + .stage::before { content: "→"; position: absolute; left: -1.05rem; top: 0.35rem; color: var(--wait); }
+#work-types .stage .role, #work-types .stage .runs { color: var(--wait); }
+#work-types .perm, #work-types .cpu, #work-types .account { font-size: 11px; color: var(--wait); }
+#work-types .route.fallback::before { content: "↳ "; color: var(--wait); }
+#work-types .route.unavailable { color: var(--wait); opacity: 0.55; font-style: italic; }
+#work-types .loops { margin-top: 0.35rem; font-size: 11px; color: var(--wait); }
+#work-types .loop { margin-right: 0.6rem; }
 
 .unavailable { color: var(--muted, #6b6b6b); font-style: italic; }
 
 /* Pipelines and a task's history fit the page the same way: fixed short
    columns, the flexible one (a pipeline's lane, a verdict's detail) wraps. */
-#work-types-table td, #history-table td { white-space: normal; overflow-wrap: anywhere; }
-#work-types-table th[data-key=name] { width: 11rem; }
-#work-types-table th[data-key=version] { width: 4rem; }
-#work-types-table th[data-key=status] { width: 5rem; }
-#work-types-table th[data-key=open], #work-types-table th[data-key=total] { width: 3.5rem; }
+#history-table td { white-space: normal; overflow-wrap: anywhere; }
 #history-table th[data-key=stage] { width: 8rem; }
 #history-table th[data-key=attempt] { width: 4.5rem; }
 #history-table th[data-key=started] { width: 13rem; }
