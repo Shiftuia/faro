@@ -19,9 +19,11 @@ import (
 // removed) from failing a read that never looks at it; the members it does read still must hold
 // their types and the stage kind enum.
 type declProjection struct {
-	Name   contract.Key `json:"name"`
-	Entry  contract.Key `json:"entry"`
-	Stages []struct {
+	Name  contract.Key `json:"name"`
+	Entry contract.Key `json:"entry"`
+	// EntryByTier is read so a queued task's stage is the one its tier enters at.
+	EntryByTier contract.WorkTypeEntryByTier `json:"entry_by_tier"`
+	Stages      []struct {
 		ID   contract.Key       `json:"id"`
 		Kind contract.StageKind `json:"kind"`
 	} `json:"stages"`
@@ -56,7 +58,7 @@ func projectDeclaration(raw []byte) (contract.WorkType, error) {
 	case len(p.Stages) == 0:
 		return contract.WorkType{}, errors.New("/stages: required, at least one stage")
 	}
-	out := contract.WorkType{Name: p.Name, Entry: p.Entry}
+	out := contract.WorkType{Name: p.Name, Entry: p.Entry, EntryByTier: p.EntryByTier}
 	for i, s := range p.Stages {
 		switch s.Kind {
 		case contract.StageKindExecute, contract.StageKindDeliver, contract.StageKindCheck, contract.StageKindIntegrate:

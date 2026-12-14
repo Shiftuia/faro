@@ -11,9 +11,9 @@ import (
 	"github.com/Shiftuia/faro/contract"
 )
 
-// reviewResult is the stage_result a review run's stored body becomes in a later job's inputs.
-func reviewResult(run contract.UUID, key contract.StageOutcome, body map[string]any) contract.StageResult {
-	return contract.StageResult{Stage: "review", StageRunID: run, Schema: reviewSchema, RoutingKey: key,
+// reviewResult is the stage_result a review run of d's declaration stores as body, in a later job's inputs.
+func reviewResult(d *devWorld, run contract.UUID, key contract.StageOutcome, body map[string]any) contract.StageResult {
+	return contract.StageResult{Stage: "review", StageRunID: run, Schema: reviewSchemaOf(d), RoutingKey: key,
 		Body: contract.StageResultBody(body)}
 }
 
@@ -57,7 +57,7 @@ func TestALaterReviewRoundReadsThePreviousFindingsAndTheDeltaSinceTheCommitItRea
 	_, first := v9ToReview(t, d)
 	wantFirstRound(t, "round 1 review", d.admit(first))
 	roundOne := reviewBody("changes", finding("src/cap.go", 12, "blocking", "The cap is never applied to the note."))
-	d.finish(first, reviewSchema, "changes", roundOne, nil)
+	d.finish(first, reviewSchemaOf(d), "changes", roundOne, nil)
 
 	fix := d.next(first, "implement")
 	wantFirstRound(t, "implement after round 1", d.admit(fix))
@@ -74,10 +74,10 @@ func TestALaterReviewRoundReadsThePreviousFindingsAndTheDeltaSinceTheCommitItRea
 
 	second := d.next(check, "review")
 	job := d.admit(second)
-	wantLaterRound(t, "round 2 review", job, sha("4"), again, sha("2"), reviewResult(first, "changes", roundOne))
+	wantLaterRound(t, "round 2 review", job, sha("4"), again, sha("2"), reviewResult(d, first, "changes", roundOne))
 	stageResultFrom(t, job, again, "implement", contract.StageOutcomeDone)
 	roundTwo := reviewBody("changes", finding("src/cap.go", 14, "blocking", "The cap is applied after the write."))
-	d.finish(second, reviewSchema, "changes", roundTwo, nil)
+	d.finish(second, reviewSchemaOf(d), "changes", roundTwo, nil)
 
 	fix = d.next(second, "implement")
 	wantFirstRound(t, "implement after round 2", d.admit(fix))
@@ -86,5 +86,5 @@ func TestALaterReviewRoundReadsThePreviousFindingsAndTheDeltaSinceTheCommitItRea
 	d.admit(check)
 	d.finish(check, checkSchema, contract.StageOutcomePassed, checkBody("passed", sha("5")), nil)
 	wantLaterRound(t, "round 3 review", d.admit(d.next(check, "review")), sha("5"), fix, sha("4"),
-		reviewResult(second, "changes", roundTwo))
+		reviewResult(d, second, "changes", roundTwo))
 }

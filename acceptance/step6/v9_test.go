@@ -21,8 +21,8 @@ const (
 	flakyEvidence = "--- FAIL: TestLeaseReclaim (229.01s) under host load; go test -count=5 ./acceptance/step4/ passes 5 of 5."
 )
 
-// implementV9 is a faro/result.implement.v6 result (the shipped v12's) of key: done recording commit, or recheck
-// naming flaky with no output.
+// implementV9 is a faro/result.implement.v6 result (the shipped v11's, v12's and v13's) of key: done recording commit,
+// or recheck naming flaky with no output.
 func implementV9(key, commit string) func(contract.UUID) object {
 	return func(run contract.UUID) object {
 		members := object{"test_wrong": nil, "rerun": nil, "recheck": nil, "found": list()}
@@ -55,14 +55,14 @@ func landed(commit string) func(contract.UUID) object {
 	}
 }
 
-// newV9Flow is a devFlow on the shipped dev.repo, which must be v12 (v9's rules), with its terminal outcomes registered as a
-// database that applied it holds them.
+// newV9Flow is a devFlow on the shipped dev.repo, which must be v13 (v9's rules, the protected handoff, an S task
+// skipping design), with its terminal outcomes registered as a database that applied it holds them.
 func newV9Flow(t *testing.T) *devFlow {
 	t.Helper()
 	d := newDevFlow(t, shipped.AllWorkTypes(t), "dev.repo")
 	if v := scalar[int](t, d.f.peer, `SELECT w.version FROM tasks t JOIN work_types w ON w.sha256=t.work_type_sha256
-		WHERE t.id=?`, d.task); v != 12 {
-		t.Fatalf("the task pins dev.repo v%d, want the shipped v12 (v9's rules, a conflict bounded twice, implement on result.implement.v6, the protected handoff)", v)
+		WHERE t.id=?`, d.task); v != 13 {
+		t.Fatalf("the task pins dev.repo v%d, want the shipped v13 (v9's rules, a conflict bounded twice, implement on result.implement.v6, the protected handoff, review on result.review.v3)", v)
 	}
 	for _, code := range []string{"checked", "landed", "failed", "review_exhausted", "check_exhausted", "test_return_exhausted",
 		"conflict_exhausted", "integrate_failed"} {
@@ -86,7 +86,7 @@ func TestATaskThatLandsAfterARecheckFilesItsFlakyTest(t *testing.T) {
 		t.Fatalf("recheck run %s, want succeeded", got)
 	}
 	d.finish("check", checkDone(t, "passed", impl))
-	d.finish("review", reviewDone("approve", nil))
+	d.finish("review", reviewDoneAs("faro/result.review.v3", "approve", nil))
 	d.finish("deliver", delivered(impl))
 	if got := d.filed(); len(got) != 0 {
 		t.Fatalf("filed %+v before the landing, want nothing yet", got)

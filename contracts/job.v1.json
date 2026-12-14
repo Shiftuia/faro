@@ -1277,6 +1277,15 @@
               ],
               "description": "The stage's input: the stored result of the newest succeeded run of a stage its input_from lists; null when none has one, and the run starts from its repos' pins."
             },
+            "context": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/stage_result"
+              },
+              "minItems": 1,
+              "maxItems": 8,
+              "description": "Filled by core on a job of an execute stage whose declaration lists context_from: the stored result of the newest succeeded run of each listed stage that has one, copied verbatim, in context_from order; absent when none has one. The prompt carries it with the other stage inputs."
+            },
             "no_tests": {
               "$ref": "#/$defs/no_tests",
               "description": "Filled by core only for a declaration with a test_return edge, on every job of a stage other than the test author's while the author's newest succeeded run ended no_tests; absent on every other job."

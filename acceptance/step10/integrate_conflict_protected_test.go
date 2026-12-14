@@ -26,15 +26,15 @@ const (
 	resolvedEnum = "{\n  \"status\": [\"open\", \"closed\", \"paused\", \"archived\"]\n}\n"
 )
 
-// handoffLandingDeclaration is the shipped dev.repo, which must be v12, without its review stage, active and named
-// devProbe: a passed check delivers and no stage reads review; its terminal outcomes are the ends its edges and their exhausted targets reach,
+// handoffLandingDeclaration is dev.repo v12 as released (the protected handoff; the shipped v13 puts design first),
+// without its review stage, active and named devProbe: a passed check delivers and no stage reads review; its terminal outcomes are the ends its edges and their exhausted targets reach,
 // and failed when it ends on a failure class.
 func handoffLandingDeclaration(t *testing.T) []byte {
 	t.Helper()
 	var d map[string]any
-	must(t, json.Unmarshal(shipped.WorkType(t, "dev.repo"), &d))
+	must(t, json.Unmarshal(shipped.Released(t, "dev.repo", 12), &d))
 	if v, _ := d["version"].(float64); v != 12 {
-		t.Fatalf("the shipped dev.repo is v%v, want v12 (the protected handoff)", d["version"])
+		t.Fatalf("the released dev.repo is v%v, want v12 (the protected handoff)", d["version"])
 	}
 	d["name"], d["status"] = devProbe, "active"
 	delete(d, "gaps")

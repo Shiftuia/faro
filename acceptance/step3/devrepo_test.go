@@ -25,10 +25,9 @@ const (
 	testsSchema = contract.OutputContract("faro/result.tests.v3")
 	implSchema  = contract.OutputContract("faro/result.implement.v4")
 	checkSchema = contract.OutputContract("faro/result.check.v1")
-	// reviewSchema and the three above carry found items since dev.repo v5 and dev.repo-lite v8; implSchema adds
-	// rerun since dev.repo v6 (dev.repo v5's result.implement.v2 is frozen in testdata) and test_wrong's list of tests
-	// since dev.repo v7.
-	reviewSchema = contract.OutputContract("faro/result.review.v2")
+	// The three above carry found items since dev.repo v5 and dev.repo-lite v8, as review's schema does
+	// (reviewSchemaOf); implSchema adds rerun since dev.repo v6 (dev.repo v5's result.implement.v2 is frozen in
+	// testdata) and test_wrong's list of tests since dev.repo v7.
 	// The schemas of earlier bundles, frozen in testdata: devV1Schema is dev.repo v1's and dev.repo-lite's up to v7,
 	// testsV1Schema the test author's up to dev.repo v3 (before no_tests), and implV1Schema
 	// and reviewV1Schema implement's and review's up to v4.
@@ -48,7 +47,7 @@ type devWorld struct {
 // testdata of one no shipped declaration names any more (every schema of an earlier bundle) or the released copy
 // shipped keeps of it, or one of extra (by
 // schemas/<file>), and the rows a development type needs: the writable config, both build capacities and the
-// test-author and reviewer roles.
+// test-author, reviewer and architect roles.
 func devTypeEnv(t *testing.T, name string, raw []byte, extra map[string][]byte) (task.Env, contract.WorkTypeRef) {
 	t.Helper()
 	var decl struct {
@@ -98,7 +97,7 @@ func devTypeEnv(t *testing.T, name string, raw []byte, extra map[string][]byte) 
 	for _, key := range []string{"agent-build", "check"} {
 		env.Config.Capacity[key] = contract.CapacityRow{CPUTokens: 1, MemMiB: 4096}
 	}
-	for _, role := range []string{"test-author", "reviewer"} {
+	for _, role := range []string{"test-author", "reviewer", "architect"} {
 		env.Config.Roles[role] = env.Config.Roles["research"]
 	}
 	return env, decls[0].Ref
@@ -477,7 +476,7 @@ func TestDevRepoWalksTestsImplementCheckReviewDeliver(t *testing.T) {
 	_, impl, _, review := devToReview(t, d)
 	d.admit(review)
 	changes := reviewBody("changes", finding("core/task/apply.go", 42, "blocking", "The bound is never read."))
-	d.finish(review, reviewSchema, "changes", changes, nil)
+	d.finish(review, reviewSchemaOf(d), "changes", changes, nil)
 
 	second := d.next(review, "implement")
 	job := d.admit(second)
@@ -490,7 +489,7 @@ func TestDevRepoWalksTestsImplementCheckReviewDeliver(t *testing.T) {
 	d.finish(check, checkSchema, contract.StageOutcomePassed, checkBody("passed", sha("3")), nil)
 	again := d.next(check, "review")
 	wantCheckout(t, d.admit(again), sha("3"), second)
-	d.finish(again, reviewSchema, "approve", reviewBody("approve"), nil)
+	d.finish(again, reviewSchemaOf(d), "approve", reviewBody("approve"), nil)
 
 	deliver := d.next(again, "deliver")
 	dj := d.admit(deliver)
@@ -522,7 +521,7 @@ func TestReviewChangesAreBoundedAndBlockedAsks(t *testing.T) {
 		_, impl, _, review := devToReview(t, d)
 		for round, digit := range []string{"3", "4"} {
 			d.admit(review)
-			d.finish(review, reviewSchema, "changes", reviewBody("changes", finding("a.go", round+1, "blocking", "Wrong.")), nil)
+			d.finish(review, reviewSchemaOf(d), "changes", reviewBody("changes", finding("a.go", round+1, "blocking", "Wrong.")), nil)
 			next := d.next(review, "implement")
 			d.admit(next)
 			d.finish(next, implSchema, contract.StageOutcomeDone, implBody("done"), output(next, sha("2"), sha(digit)))
@@ -533,7 +532,7 @@ func TestReviewChangesAreBoundedAndBlockedAsks(t *testing.T) {
 			review = d.next(check, "review")
 		}
 		d.admit(review)
-		d.finish(review, reviewSchema, "changes", reviewBody("changes", finding("a.go", 3, "blocking", "Still wrong.")), nil)
+		d.finish(review, reviewSchemaOf(d), "changes", reviewBody("changes", finding("a.go", 3, "blocking", "Still wrong.")), nil)
 		edgeBoundGate(t, d.world, review, "review", "changes", "2")
 
 		fresh := d.retryGate("review")
@@ -545,7 +544,7 @@ func TestReviewChangesAreBoundedAndBlockedAsks(t *testing.T) {
 		d := newDevWorldV8(t)
 		_, impl, _, review := devToReview(t, d)
 		d.admit(review)
-		d.finish(review, reviewSchema, contract.StageOutcomeBlocked, reviewBody("blocked"), nil)
+		d.finish(review, reviewSchemaOf(d), contract.StageOutcomeBlocked, reviewBody("blocked"), nil)
 		g := d.openGate()
 		if g == nil || g.Kind != contract.GateKindDecision || g.Question != "Which repo is meant?" ||
 			g.Context.Source != contract.ContextSourceAgentBlocked {

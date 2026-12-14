@@ -59,6 +59,12 @@ func foundConfig(t *testing.T) contract.Config {
 // keeps.
 func newDevFlow(t *testing.T, files map[string][]byte, workType string) *devFlow {
 	t.Helper()
+	return newDevFlowSpec(t, files, workType, func(object) {})
+}
+
+// newDevFlowSpec is newDevFlow with edit applied to the task spec before it is submitted.
+func newDevFlowSpec(t *testing.T, files map[string][]byte, workType string, edit func(spec object)) *devFlow {
+	t.Helper()
 	f := setupWithDeclarations(t, foundConfig(t), files)
 	shipped.SeedAllResultSchemas(t, f.db)
 	// A released declaration's schema no shipped one names any more (result.implement.v4) is registered as well.
@@ -67,6 +73,7 @@ func newDevFlow(t *testing.T, files map[string][]byte, workType string) *devFlow
 	d.e = f.brokerEngine(func() time.Time { return d.now }, brokertest.NewFake("held"))
 	spec := intake(t, "found-parent")
 	spec["work_type"] = workType
+	edit(spec)
 	d.task = contract.UUID(request(t, f.handler(d.e), "/v1/tasks", token, spec, 201, "")["task_id"].(string))
 	d.seq = scalar[int64](t, f.peer, "SELECT seq FROM tasks WHERE id=?", d.task)
 	return d
@@ -201,12 +208,17 @@ func finding(path string, line int, severity, message string) object {
 	return object{"path": path, "line": line, "severity": severity, "message": message}
 }
 
-// reviewDone is a faro/result.review.v2 result of status with findings and items.
+// reviewDone is a faro/result.review.v2 result (dev.repo v5 to v11) of status with findings and items.
 func reviewDone(status string, findings []object, items ...object) func(contract.UUID) object {
+	return reviewDoneAs("faro/result.review.v2", status, findings, items...)
+}
+
+// reviewDoneAs is reviewDone on the review schema schema: faro/result.review.v3 from dev.repo v12.
+func reviewDoneAs(schema, status string, findings []object, items ...object) func(contract.UUID) object {
 	return func(contract.UUID) object {
 		body := object{"status": status, "summary": "Reviewed against every criterion.", "findings": list(findings...),
 			"question": nil, "found": list(items...)}
-		return object{"schema": "faro/result.review.v2", "routing_key": status, "body": body, "tree_sha": nil}
+		return object{"schema": schema, "routing_key": status, "body": body, "tree_sha": nil}
 	}
 }
 

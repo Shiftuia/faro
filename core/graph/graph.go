@@ -33,6 +33,7 @@ type Result struct {
 // Graph is a validated, immutable stage graph for one work-type declaration.
 type Graph struct {
 	entry               contract.Key
+	entryByTier         contract.WorkTypeEntryByTier
 	decisionAutoDefault bool
 	repos               map[contract.RepoCount]bool
 	stages              map[contract.Key]contract.WorkTypeStage
@@ -100,7 +101,13 @@ func New(decl contract.WorkType, results []Result) (*Graph, error) {
 	if _, ok := stages[decl.Entry]; !ok {
 		return nil, errors.New("graph: entry stage does not exist")
 	}
+	if err := checkEntryByTier(decl.EntryByTier, stages); err != nil {
+		return nil, err
+	}
 	if err := checkInputFrom(decl.Stages, stages); err != nil {
+		return nil, err
+	}
+	if err := checkContextFrom(decl.Stages, stages); err != nil {
 		return nil, err
 	}
 	if err := checkRepoLeases(decl.Stages, repos); err != nil {
@@ -137,7 +144,7 @@ func New(decl contract.WorkType, results []Result) (*Graph, error) {
 	if err := checkCompleteness(decl.Stages, edges, producible); err != nil {
 		return nil, err
 	}
-	if err := checkReachable(decl.Entry, stages, nexts); err != nil {
+	if err := checkReachable(entryRoots(decl), stages, nexts); err != nil {
 		return nil, err
 	}
 	if err := checkTerminalOutcomes(decl.TerminalOutcomes, decl.EndsOnFailure, ends); err != nil {
@@ -154,6 +161,7 @@ func New(decl contract.WorkType, results []Result) (*Graph, error) {
 	}
 	return &Graph{
 		entry:               decl.Entry,
+		entryByTier:         maps.Clone(decl.EntryByTier),
 		decisionAutoDefault: decl.DecisionAutoDefault,
 		repos:               repos,
 		stages:              stages,
@@ -165,7 +173,7 @@ func New(decl contract.WorkType, results []Result) (*Graph, error) {
 	}, nil
 }
 
-// Order returns decl's stages in pipeline order: breadth-first from its entry, following each stage's
+// Order returns decl's stages in pipeline order: breadth-first from its entry stages (entryRoots), following each stage's
 // edges in declaration order and visiting each stage once, then a stage some deeper stage reaches by a
 // forward edge follows that stage, so a shortcut edge (implement.rerun to integrate) never puts a stage
 // before the ones its normal path runs first; a stage no edge reaches follows in declaration order. It
@@ -185,7 +193,11 @@ func Order(decl contract.WorkType) []contract.Key {
 		stage contract.Key
 		depth int
 	}
-	queue := []visit{{decl.Entry, 0}}
+	roots := entryRoots(decl)
+	queue := make([]visit, len(roots))
+	for i, r := range roots {
+		queue[i] = visit{r, 0}
+	}
 	for len(queue) > 0 {
 		cur := queue[0]
 		queue = queue[1:]
@@ -199,7 +211,7 @@ func Order(decl contract.WorkType) []contract.Key {
 			queue = append(queue, visit{n, cur.depth + 1})
 		}
 	}
-	forward := forwardEdges(decl.Entry, nexts)
+	forward := forwardEdges(roots, nexts)
 	// Edges leading back are left out, so the rounds end; a stage count bounds them anyway.
 	for round := 0; round < len(decl.Stages); round++ {
 		moved := false
@@ -225,9 +237,9 @@ func Order(decl contract.WorkType) []contract.Key {
 
 type stageEdge struct{ from, to contract.Key }
 
-// forwardEdges are the edges of nexts a depth-first walk from entry meets without returning to a stage still
-// on its path: the loops back to an earlier stage are the edges it leaves out.
-func forwardEdges(entry contract.Key, nexts map[contract.Key][]contract.Key) []stageEdge {
+// forwardEdges are the edges of nexts a depth-first walk from roots, in order, meets without returning to a stage
+// still on its path: the loops back to an earlier stage are the edges it leaves out.
+func forwardEdges(roots []contract.Key, nexts map[contract.Key][]contract.Key) []stageEdge {
 	var out []stageEdge
 	done := map[contract.Key]bool{}
 	onPath := map[contract.Key]bool{}
@@ -245,7 +257,11 @@ func forwardEdges(entry contract.Key, nexts map[contract.Key][]contract.Key) []s
 		}
 		onPath[from] = false
 	}
-	walk(entry)
+	for _, r := range roots {
+		if !done[r] {
+			walk(r)
+		}
+	}
 	return out
 }
 
@@ -266,8 +282,76 @@ func (g *Graph) TestReturn() *TestReturn {
 	return &c
 }
 
-// Entry returns the graph's entry stage id.
+// Entry returns the graph's entry stage id, the one a task enters at when its tier has no entry_by_tier row.
 func (g *Graph) Entry() contract.Key { return g.entry }
+
+// EntryFor returns the stage a task of tier enters at: its entry_by_tier row, else the entry.
+func (g *Graph) EntryFor(tier contract.Tier) contract.Key {
+	return EntryOf(contract.WorkType{Entry: g.entry, EntryByTier: g.entryByTier}, tier)
+}
+
+// EntryOf is EntryFor on a declaration alone, for a read that never builds a Graph (a queue snapshot).
+func EntryOf(decl contract.WorkType, tier contract.Tier) contract.Key {
+	if stage, ok := decl.EntryByTier[string(tier)]; ok {
+		return stage
+	}
+	return decl.Entry
+}
+
+// entryRoots are the stages a task can enter at, tier entries first (in tier order) and the entry last, so a walk
+// from them reads a design-first pipeline in the order a task of that tier runs it.
+func entryRoots(decl contract.WorkType) []contract.Key {
+	var roots []contract.Key
+	for _, tier := range slices.Sorted(maps.Keys(decl.EntryByTier)) {
+		if stage := decl.EntryByTier[tier]; !slices.Contains(roots, stage) {
+			roots = append(roots, stage)
+		}
+	}
+	if !slices.Contains(roots, decl.Entry) {
+		roots = append(roots, decl.Entry)
+	}
+	return roots
+}
+
+// checkEntryByTier checks entry_by_tier: each key is a task tier and each stage exists.
+func checkEntryByTier(declared contract.WorkTypeEntryByTier, stages map[contract.Key]contract.WorkTypeStage) error {
+	for tier, stage := range declared {
+		switch contract.Tier(tier) {
+		case contract.TierS, contract.TierM, contract.TierL:
+		default:
+			return errors.New("graph: entry_by_tier names unknown tier " + tier)
+		}
+		if _, ok := stages[stage]; !ok {
+			return errors.New("graph: entry_by_tier " + tier + " names unknown stage " + string(stage))
+		}
+	}
+	return nil
+}
+
+// checkContextFrom checks context_from: it sits on an execute stage only and lists execute stages of the
+// declaration, each once, the stage itself included.
+func checkContextFrom(list []contract.WorkTypeStage, stages map[contract.Key]contract.WorkTypeStage) error {
+	for _, s := range list {
+		if len(s.ContextFrom) > 0 && s.Kind != contract.StageKindExecute {
+			return errors.New("graph: stage " + string(s.ID) + " context_from sits on a non-execute stage")
+		}
+		seen := make(map[contract.Key]bool, len(s.ContextFrom))
+		for _, from := range s.ContextFrom {
+			if seen[from] {
+				return errors.New("graph: stage " + string(s.ID) + " context_from lists " + string(from) + " twice")
+			}
+			seen[from] = true
+			target, ok := stages[from]
+			if !ok {
+				return errors.New("graph: stage " + string(s.ID) + " context_from names unknown stage " + string(from))
+			}
+			if target.Kind != contract.StageKindExecute {
+				return errors.New("graph: stage " + string(s.ID) + " context_from names non-execute stage " + string(from))
+			}
+		}
+	}
+	return nil
+}
 
 // DecisionAutoDefault reports whether decision gates may apply a cancel default at deadline.
 func (g *Graph) DecisionAutoDefault() bool { return g.decisionAutoDefault }
@@ -915,9 +999,9 @@ func checkCompleteness(stages []contract.WorkTypeStage, edges map[edgeKey]contra
 	return nil
 }
 
-func checkReachable(entry contract.Key, stages map[contract.Key]contract.WorkTypeStage, nexts map[contract.Key][]contract.Key) error {
+func checkReachable(roots []contract.Key, stages map[contract.Key]contract.WorkTypeStage, nexts map[contract.Key][]contract.Key) error {
 	seen := make(map[contract.Key]bool, len(stages))
-	stack := []contract.Key{entry}
+	stack := slices.Clone(roots)
 	for len(stack) > 0 {
 		cur := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
@@ -927,8 +1011,10 @@ func checkReachable(entry contract.Key, stages map[contract.Key]contract.WorkTyp
 		seen[cur] = true
 		stack = append(stack, nexts[cur]...)
 	}
-	if len(seen) != len(stages) {
-		return errors.New("graph: declaration has unreachable stage")
+	for _, id := range slices.Sorted(maps.Keys(stages)) {
+		if !seen[id] {
+			return errors.New("graph: stage " + string(id) + " is reachable from no entry")
+		}
 	}
 	return nil
 }
@@ -1159,6 +1245,9 @@ func cloneStage(s contract.WorkTypeStage) contract.WorkTypeStage {
 	out := s
 	if s.InputFrom != nil {
 		out.InputFrom = slices.Clone(s.InputFrom)
+	}
+	if s.ContextFrom != nil {
+		out.ContextFrom = slices.Clone(s.ContextFrom)
 	}
 	if s.RepoLease != nil {
 		rl := *s.RepoLease

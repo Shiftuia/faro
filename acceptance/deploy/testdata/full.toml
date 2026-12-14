@@ -122,6 +122,11 @@ permission_ceiling = ["ro"]
 work_types = ["dev.repo"]
 default_model = {cli = "subscription", model = "opus", effort = "high"}
 
+[roles.architect]
+permission_ceiling = ["ro"]
+work_types = ["dev.repo"]
+default_model = {cli = "subscription", model = "opus", effort = "high"}
+
 [roles.agent-run]
 permission_ceiling = ["ro"]
 work_types = ["agent.run"]

@@ -162,6 +162,12 @@ type AgentSpec struct {
 }
 
 type AgentSpecInputs struct {
+	// Filled by core on a job of an execute stage whose declaration lists
+	// context_from: the stored result of the newest succeeded run of each listed
+	// stage that has one, copied verbatim, in context_from order; absent when none
+	// has one. The prompt carries it with the other stage inputs.
+	Context []StageResult `json:"context,omitzero"`
+
 	ExtendBudgetS *int `json:"extend_budget_s"`
 
 	GateAnswer *AgentSpecInputsGateAnswer `json:"gate_answer"`
@@ -5528,6 +5534,12 @@ type WorkType struct {
 	// Entry corresponds to the JSON schema field "entry".
 	Entry Key `json:"entry"`
 
+	// The entry by the task spec's tier: a task whose tier is listed enters at the
+	// stage named instead of entry; a tier not listed enters at entry. A rule of the
+	// declaration a task is pinned to, so a task keeps the entry of the version it
+	// was submitted on.
+	EntryByTier WorkTypeEntryByTier `json:"entry_by_tier,omitzero"`
+
 	// Named capabilities a preview still lacks, in the author's order; empty exactly
 	// when status is active.
 	Gaps []Key `json:"gaps,omitzero"`
@@ -5605,6 +5617,12 @@ type WorkTypeEntry struct {
 	// Version corresponds to the JSON schema field "version".
 	Version int `json:"version"`
 }
+
+// The entry by the task spec's tier: a task whose tier is listed enters at the
+// stage named instead of entry; a tier not listed enters at entry. A rule of the
+// declaration a task is pinned to, so a task keeps the entry of the version it was
+// submitted on.
+type WorkTypeEntryByTier map[string]Key
 
 // One stage of a loaded declaration as a run of it would be routed.
 type WorkTypeEntryStage struct {
@@ -5708,6 +5726,13 @@ type WorkTypeStage struct {
 
 	// The sub-object of kind check; omitted means null.
 	Check *StageCheck `json:"check,omitzero"`
+
+	// Execute stages only: execute stages, this one included, whose newest succeeded
+	// run's stored result (before the job's own run) every job of this stage carries
+	// as inputs.context, in this order, beside the one stage_result input_from picks;
+	// a listed stage with no such run is left out. A note one stage writes for every
+	// later stage (a design) travels this way.
+	ContextFrom []Key `json:"context_from,omitzero"`
 
 	// The sub-object of kind deliver.
 	Deliver *StageDeliver `json:"deliver"`

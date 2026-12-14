@@ -35,6 +35,8 @@ func shippedRules() map[string]map[string]map[string]any {
 	empty := map[string]any{}
 	return map[string]map[string]map[string]any{
 		"dev.repo": {
+			// The read-only design (v12) needs its note on done; a blocked design asks its question.
+			"design": {"done": map[string]any{"required_members": []any{"design_md"}}, "blocked": empty},
 			"write_tests": {
 				"done": map[string]any{"tree_policy": "changed",
 					"tree_policy_after": []any{after("implement", "protected_edit", "any")}},
@@ -55,7 +57,7 @@ func shippedRules() map[string]map[string]map[string]any {
 				"recheck": map[string]any{"tree_policy": "unchanged", "required_members": []any{"recheck"},
 					"only_after": after("check", "failed")},
 			},
-			"review": {"approve": empty, "changes": empty, "blocked": empty},
+			"review": {"approve": empty, "changes": empty, "redesign": empty, "blocked": empty},
 		},
 		"dev.repo-lite": {
 			"implement": {"done": map[string]any{"tree_policy": "changed"}, "blocked": map[string]any{"tree_policy": "any"}},

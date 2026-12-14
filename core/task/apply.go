@@ -170,7 +170,7 @@ func applyClaimed(s State, in Input, p contract.EventPayloadTaskClaimed, env Env
 	if s.Task.Record.State != contract.TaskStateQueued {
 		return reject(s, in, ids, contract.RejectReasonInvalidTransition, "task is not queued"), nil
 	}
-	expectedStage := env.Graph.Entry()
+	expectedStage := env.Graph.EntryFor(s.Task.Record.Spec.Tier)
 	if s.Task.Record.CurrentStage != nil {
 		expectedStage = *s.Task.Record.CurrentStage
 	}
@@ -955,6 +955,7 @@ func buildExecuteJob(
 		}
 		dev.Rebase = rebaseOf(inputs, repos[0].Checkout, from)
 	}
+	inputs.Context = contextOf(s.Runs[:rIdx], stageDef.ContextFrom)
 	result, ok := env.Graph.Result(stageDef.ID)
 	if !ok {
 		return nil, "", contract.JobSpec{}, nil, errors.New("task: stage " + string(stageDef.ID) + " has no result schema")
@@ -1394,6 +1395,18 @@ func buildAgentInputs(s State, rIdx int, inputFrom []contract.Key, reviewed, dis
 	return inputs
 }
 
+// contextOf is the inputs.context of a job whose stage lists from in context_from: the stored result of the newest
+// succeeded run of each listed stage that has one, among the runs before the job's own, in the listed order.
+func contextOf(runs []Run, from []contract.Key) []contract.StageResult {
+	var out []contract.StageResult
+	for _, stage := range from {
+		if src := latestSucceededAmong(runs, []contract.Key{stage}); src != nil {
+			out = append(out, *stageResultOf(src))
+		}
+	}
+	return out
+}
+
 // stageResultOf is the stage_result input a run's stored result becomes.
 func stageResultOf(src *contract.StageRunRecord) *contract.StageResult {
 	return &contract.StageResult{
@@ -1587,7 +1600,7 @@ func gateResumeStage(s State, g contract.GateRecord, env Env) contract.Key {
 	if s.Task.Record.CurrentStage != nil {
 		return *s.Task.Record.CurrentStage
 	}
-	return env.Graph.Entry()
+	return env.Graph.EntryFor(s.Task.Record.Spec.Tier)
 }
 
 // edgeResumeStage is the target of the bounded edge that opened g: the gate run's own stage on its

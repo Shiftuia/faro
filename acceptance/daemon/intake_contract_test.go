@@ -71,7 +71,7 @@ func commitOnRemoteMain(t *testing.T, repo document, files map[string]string) {
 }
 
 // bindDevRepo gives the fixture what the shipped dev.repo needs to be submitted: dev.repo-lite's binding, the
-// test-author and reviewer roles at a new agent-skills pin, the dev.repo and dev.repo-lite declarations with their result schemas,
+// test-author, reviewer and architect roles at a new agent-skills pin, the dev.repo and dev.repo-lite declarations with their result schemas,
 // and the "build" toolchain image a repo contract names.
 func (f *fixture) bindDevRepo(t *testing.T) {
 	t.Helper()
@@ -83,7 +83,7 @@ func (f *fixture) bindDevRepo(t *testing.T) {
 	shipped.WriteWorkTypes(t, filepath.Join(f.dir, "types"), shipped.SchemasOf(t, "dev.repo-lite"))
 	f.bindDevRepoLite(t)
 	skills := filepath.Join(f.dir, "skills")
-	for _, id := range []string{"test-author", "reviewer"} {
+	for _, id := range []string{"test-author", "reviewer", "architect"} {
 		role := filepath.Join(skills, "roles", id)
 		must(t, os.MkdirAll(role, 0o700))
 		put(t, filepath.Join(role, "role.yaml"),
@@ -97,6 +97,7 @@ func (f *fixture) bindDevRepo(t *testing.T) {
 	roles["dev"].(document)["work_types"] = []any{"dev.repo-lite", "dev.repo"}
 	roles["test-author"] = document{"permission_ceiling": []any{"ro", "rw"}, "work_types": []any{"dev.repo"}}
 	roles["reviewer"] = document{"permission_ceiling": []any{"ro"}, "work_types": []any{"dev.repo"}}
+	roles["architect"] = document{"permission_ceiling": []any{"ro"}, "work_types": []any{"dev.repo"}}
 	f.cfg["images"].(document)["build"] = document{"ref": "localhost/faro-build@sha256:" + strings.Repeat("d", 64)}
 }
 

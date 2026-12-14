@@ -16,7 +16,7 @@ import (
 )
 
 const (
-	reviewSchemaFile = "schemas/result.review.v2.json"
+	reviewSchemaFile = "schemas/result.review.v3.json"
 )
 
 // shippedDoc is the shipped declaration name as a generic JSON document, a fresh copy on every call.
@@ -343,12 +343,14 @@ func TestWritesProtectedPathsOnlyWhereItsOutputIsProtected(t *testing.T) {
 // as protected_edit, and an integrate conflict on a protected path ends conflict_protected, each on a protected_return
 // edge to write_tests (which now reads integrate too) bounded twice, then a failure gate; write_tests may answer the
 // handed diff with an unchanged done, refusing it. implement and write_tests keep their result schemas: protected_edit
-// is faro's own outcome, never one of the agent's statuses. INV-3
+// is faro's own outcome, never one of the agent's statuses. Version 13 (task 17744) designs an M or L task first:
+// entry_by_tier enters it at design, whose note every later agent stage reads through context_from, and review moves to
+// faro/result.review.v3, whose redesign returns to design once (design_test.go). INV-3
 func TestDevRepoShipsActive(t *testing.T) {
 	decls, err := worktype.Load(shipped.AllWorkTypes(t))
 	must(t, err)
 	dev := named(t, decls, "dev.repo")
-	equal(t, "version", dev.Ref.Version, 12)
+	equal(t, "version", dev.Ref.Version, 13)
 	equal(t, "status", dev.Decl.Status, contract.WorkTypeStatusActive)
 	equal(t, "gaps", len(dev.Decl.Gaps), 0)
 	equal(t, "notify_on_end", dev.Decl.NotifyOnEnd, true)
@@ -414,15 +416,15 @@ func TestDevRepoShipsActive(t *testing.T) {
 	r := review.Agent
 	if r.Role != "reviewer" || r.RoleOverride || !slices.Equal(r.Permissions, []contract.Permission{contract.PermissionRo}) ||
 		r.Workspace.One == nil || *r.Workspace.One != contract.WorkspaceKindRoMain || r.Workspace.Zero != nil || r.Workspace.Many != nil ||
-		r.Image != "agent" || review.Capacity != "agent" || r.ResultSchema != "faro/result.review.v2" ||
+		r.Image != "agent" || review.Capacity != "agent" || r.ResultSchema != "faro/result.review.v3" ||
 		!slices.Equal(review.InputFrom, []contract.Key{"implement"}) || len(r.ProtectOutputsOf) != 0 {
 		t.Fatalf("review %+v agent %+v, want a read-only reviewer over implement's output", review, *r)
 	}
 	result, ok := dev.Graph.Result("review")
 	keys := slices.Clone(result.RoutingKeys)
 	slices.Sort(keys)
-	if !ok || !slices.Equal(keys, []contract.StageOutcome{"approve", "blocked", "changes"}) || !result.Question {
-		t.Fatalf("review result %+v, want statuses approve, changes and blocked with the envelope question", result)
+	if !ok || !slices.Equal(keys, []contract.StageOutcome{"approve", "blocked", "changes", "redesign"}) || !result.Question {
+		t.Fatalf("review result %+v, want statuses approve, changes, redesign and blocked with the envelope question", result)
 	}
 	var schema struct {
 		Properties struct {

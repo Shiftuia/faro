@@ -138,6 +138,18 @@
     "entry": {
       "$ref": "common.v1.json#/$defs/stage_id"
     },
+    "entry_by_tier": {
+      "type": "object",
+      "propertyNames": {
+        "$ref": "common.v1.json#/$defs/tier"
+      },
+      "additionalProperties": {
+        "$ref": "common.v1.json#/$defs/stage_id"
+      },
+      "maxProperties": 3,
+      "default": {},
+      "description": "The entry by the task spec's tier: a task whose tier is listed enters at the stage named instead of entry; a tier not listed enters at entry. A rule of the declaration a task is pinned to, so a task keeps the entry of the version it was submitted on."
+    },
     "edges": {
       "type": "array",
       "items": {
@@ -203,6 +215,16 @@
           },
           "uniqueItems": true,
           "description": "Ordered stage ids: the stage's input is the newest recorded output of a listed stage, else the run's pin."
+        },
+        "context_from": {
+          "type": "array",
+          "items": {
+            "$ref": "common.v1.json#/$defs/stage_id"
+          },
+          "maxItems": 8,
+          "uniqueItems": true,
+          "default": [],
+          "description": "Execute stages only: execute stages, this one included, whose newest succeeded run's stored result (before the job's own run) every job of this stage carries as inputs.context, in this order, beside the one stage_result input_from picks; a listed stage with no such run is left out. A note one stage writes for every later stage (a design) travels this way."
         },
         "agent": {
           "anyOf": [
@@ -665,7 +687,7 @@
     "integrate": "integrate"
   },
   "x-faro-loader-rules": [
-    "stage ids are unique; entry and every edge target stage exist; every stage is reachable from entry",
+    "stage ids are unique; entry, every entry_by_tier stage and every edge target stage exist; every stage is reachable from entry or an entry_by_tier stage",
     "exactly one of to.stage, to.gate, to.end is non-null",
     "a stage sets the sub-object its kind owns (x-faro-stage-objects) and leaves every other null",
     "edge `on` is producible by the from-stage (an execute stage's result schema status enum; a deliver stage's delivered or rejected; a check stage's passed or failed; an integrate stage's landed, skipped, conflict or failed; besides, an execute stage's protected_edit when one of its outcome rules declares protected_edit return, and an integrate stage's conflict_protected when an edge declaring protected_return leaves it on conflict_protected); (from, on) is unique; every producible outcome has an edge",
@@ -685,6 +707,7 @@
     "an edge declares protected_return: true exactly when it leaves on protected_edit or conflict_protected; it leaves an agent stage whose workspace slot one is rw-main on protected_edit, or an integrate stage on conflict_protected; its to.stage, when set, declares writes_protected_paths, and its to.gate, when set, is decision",
     "protected_edit return sits only on the rules of a stage that an edge declaring protected_return leaves",
     "an agent stage's workspace slot is non-null exactly when intake.repos lists its count; an alias names a listed count; alias names are unique across declarations",
+    "context_from sits only on an execute stage and lists execute stages of the declaration, each once",
     "input_from lists existing execute, check or integrate stages, each once; a deliver, check or integrate stage lists at least one; a check stage lists only execute stages whose workspace slot one is rw-main, the stages that record an output commit; an integrate stage lists only check stages, and only an execute stage whose workspace slot one is rw-main lists an integrate stage",
     "an integrate stage declares a task_primary repo_lease, so at most one integrate run per repo is admitted at a time, and needs intake.repos to be exactly one",
     "repo_lease from task_primary has a null repo_id and needs intake.repos without zero; from config names a repo_id; a deliver stage has a repo_lease",

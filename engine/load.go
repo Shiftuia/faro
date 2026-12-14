@@ -582,7 +582,7 @@ func (w *writer) snapshot(ctx context.Context, now contract.Timestamp) (queue.Sn
 			continue
 		}
 		decl := decls[t.WorkTypeSha256]
-		stage := decl.Entry
+		stage := graph.EntryOf(decl, contract.Tier(t.Tier))
 		if t.CurrentStage.Valid {
 			stage = contract.Key(t.CurrentStage.String)
 		}

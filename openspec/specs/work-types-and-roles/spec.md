@@ -566,3 +566,35 @@ A `[roles.<id>]` bridge MAY declare `image`, the key of a configured `[images.<k
 #### Scenario: A role's image (agentrun: TestAgentRunInARoleWithAnImageLaunchesOnThatImage; step5: TestConfigRejectsARoleImageNamingNoImageRow)
 - **WHEN** a role declares `image = "video"` and an `agent.run` task names it; a role declares an image with no row, or `repo-toolchain`
 - **THEN** the start job's agent image is the video row's ref, read-only with no repo; roles without `image` stay on `agent`, and the same role on another work type keeps that type's image; the load fails naming the role
+
+### Requirement: A task enters at its tier's stage
+A declaration MAY map a task tier to an entry stage (`entry_by_tier`); a task SHALL be claimed at that stage, or at `entry` for an unlisted tier. The loader SHALL refuse a tier other than S, M or L and a stage the declaration lacks, and count a stage reachable from `entry` or any tier's entry.
+
+#### Scenario: Tier entry (declaration: TestEntryByTierIsAValidatedDeclarationRule, TestDevRepoV13EntersMAndLTasksAtDesignAndSTasksAtWriteTests; step3: TestDevRepoV11PinnedMTaskEntersAtWriteTests)
+- **WHEN** a tier names a stage the declaration lacks, an unknown tier, or a stage no entry reaches; a stage only a tier's entry reaches; an M task is pinned to v11
+- **THEN** the first three fail naming what is wrong, the fourth loads; v11 enters the M task at `write_tests`
+
+### Requirement: A stage carries earlier results as context
+An execute stage MAY list execute stages, itself included, in `context_from`; each of its jobs SHALL carry as `inputs.context` the stored result of the newest succeeded run before it of each listed stage that has one, in listed order, beside its `input_from` result. The loader SHALL refuse the key on another kind, a stage the declaration lacks, a non-execute stage or a stage listed twice.
+
+#### Scenario: Context rules (declaration: TestContextFromIsAValidatedDeclarationRule; step3: TestDevRepoReviewChangesDoNotRerunDesign)
+- **WHEN** a stage lists a missing, a check or a deliver stage, sits on a check stage, or lists one twice; another execute stage and itself are listed; review answers `changes`
+- **THEN** each refusal names the stage and `context_from`, the others load; the implement job keeps the first note
+
+### Requirement: dev.repo designs M and L tasks first
+From v13 an M or L `dev.repo` task SHALL start at `design`, a read-only `architect` run on `ro-main` writing `faro/result.design.v1`, whose `done` goes to `write_tests` with no gate and whose `blocked` opens a decision gate; an S task SHALL start at `write_tests`. `write_tests`, `implement` and `review` carry the note as context.
+
+#### Scenario: Design first (step3: TestDevRepoMAndLTasksDesignFirstAndHandTheNoteToTestsImplementAndReview, TestDevRepoSTaskSkipsDesignAndRunsAsBefore, TestDevRepoBlockedDesignOpensTheDecisionGate; step6: TestTheWriterRunsAnMDevRepoTasksDesignFirstAndHandsItsNoteOn, TestTheWriterRunsAnSDevRepoTaskFromWriteTests)
+- **WHEN** an M or L task and an S task run; a design ends `blocked`
+- **THEN** the M or L task designs first and its note reaches the tests, implement and review jobs; the S task never runs design; the blocked design opens a decision gate whose answer reruns it
+
+#### Scenario: Design result (results: TestDesignResultCarriesABoundedNoteOrAQuestion, TestReviewV3AddsRedesign)
+- **WHEN** a design ends `done` with a note of 12000 characters or more, or without one; `blocked` with a question; review answers `redesign`
+- **THEN** only a note of 1 to 12000 characters on `done` and the question on `blocked` fit; `redesign` is review v3's outcome
+
+### Requirement: A review may send the task back to design once
+`dev.repo` v13 `review` SHALL end `redesign` when a finding holds the design note itself wrong; the task SHALL return to `design`, which reads the findings and its own earlier note, at most once, and a second `redesign` SHALL open a `failure` gate. A `changes` round SHALL never rerun `design`.
+
+#### Scenario: Redesign bound (step3: TestDevRepoReviewRedesignReturnsToDesignOnceThenOpensAFailureGate)
+- **WHEN** a review answers `redesign` twice
+- **THEN** the first reruns design, whose new note reaches the next tests, implement and review; the second opens a failure gate on that review run with no new run

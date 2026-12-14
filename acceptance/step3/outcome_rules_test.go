@@ -116,7 +116,7 @@ func TestStartJobCarriesTheResolvedOutcomeRules(t *testing.T) {
 		reviewJob := d.admit(review)
 		wantRules(t, "review", reviewJob, map[string]rule{"approve": {allowed: true}, "changes": {allowed: true},
 			"blocked": {allowed: true}})
-		d.finish(review, reviewSchema, "changes", reviewBody("changes", finding("core/task/apply.go", 12, "blocking", "Rename it.")), nil)
+		d.finish(review, reviewSchemaOf(d), "changes", reviewBody("changes", finding("core/task/apply.go", 12, "blocking", "Rename it.")), nil)
 		wantRules(t, "implement after changes", d.admit(d.next(review, "implement")), implRules(contract.TreePolicyChanged, false))
 	})
 	t.Run("a red merged check", func(t *testing.T) {

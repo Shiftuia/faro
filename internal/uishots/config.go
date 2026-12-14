@@ -98,6 +98,11 @@ permission_ceiling = ["ro"]
 work_types = ["dev.repo"]
 default_model = {cli = "subscription", model = "opus", effort = "high"}
 
+[roles.architect]
+permission_ceiling = ["ro"]
+work_types = ["dev.repo"]
+default_model = {cli = "subscription", model = "opus", effort = "high"}
+
 [[routing.accounts]]
 id = "alpha"
 cli = "subscription"
@@ -163,7 +168,7 @@ func writeTree(ctx context.Context, dir, shipped string) error {
 		"state/alpha.token": "TOKEN=fixture-alpha\n",
 		"state/beta.token":  "TOKEN=fixture-beta\n",
 	}
-	for _, role := range []string{"test-author", "dev", "reviewer"} {
+	for _, role := range []string{"test-author", "dev", "reviewer", "architect"} {
 		files["skills/roles/"+role+"/role.yaml"] = fmt.Sprintf(roleManifest, role)
 		files["skills/roles/"+role+"/instructions.md"] = roleText
 	}
@@ -183,7 +188,7 @@ func writeTree(ctx context.Context, dir, shipped string) error {
 
 // copyDeclarations copies the shipped dev.repo declaration and the result schemas it names.
 func copyDeclarations(shipped, dest string) error {
-	for _, name := range []string{"dev.repo.json", "schemas/result.tests.v3.json", "schemas/result.implement.v6.json", "schemas/result.review.v2.json"} {
+	for _, name := range []string{"dev.repo.json", "schemas/result.tests.v3.json", "schemas/result.implement.v6.json", "schemas/result.design.v1.json", "schemas/result.review.v3.json"} {
 		raw, err := os.ReadFile(filepath.Join(shipped, name))
 		if err != nil {
 			return err

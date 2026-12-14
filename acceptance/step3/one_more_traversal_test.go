@@ -54,7 +54,7 @@ func reviewChangesThrice(t *testing.T, d *devWorld) (impl contract.UUID, commit 
 	commit = sha("2")
 	for round, digit := range []string{"3", "4"} {
 		d.admit(review)
-		d.finish(review, reviewSchema, "changes", reviewBody("changes", finding("a.go", round+1, "blocking", "Wrong.")), nil)
+		d.finish(review, reviewSchemaOf(d), "changes", reviewBody("changes", finding("a.go", round+1, "blocking", "Wrong.")), nil)
 		impl = d.next(review, "implement")
 		d.admit(impl)
 		commit = sha(digit)
@@ -65,7 +65,7 @@ func reviewChangesThrice(t *testing.T, d *devWorld) (impl contract.UUID, commit 
 		review = d.next(check, "review")
 	}
 	d.admit(review)
-	d.finish(review, reviewSchema, "changes", reviewBody("changes", finding("a.go", 3, "blocking", "Still wrong.")), nil)
+	d.finish(review, reviewSchemaOf(d), "changes", reviewBody("changes", finding("a.go", 3, "blocking", "Still wrong.")), nil)
 	edgeBoundGate(t, d.world, review, "review", "changes", "2")
 	return impl, commit, review
 }
@@ -123,7 +123,7 @@ func TestOneMoreTraversalQueuesTheExhaustedEdgesTarget(t *testing.T) {
 	d.finish(check, checkSchema, contract.StageOutcomePassed, checkBody("passed", next.Commit), nil)
 	again := d.next(check, "review")
 	wantCheckout(t, d.admit(again), next.Commit, extra)
-	r := d.finish(again, reviewSchema, "changes", reviewBody("changes", finding("a.go", 4, "blocking", "Wrong again.")), nil)
+	r := d.finish(again, reviewSchemaOf(d), "changes", reviewBody("changes", finding("a.go", 4, "blocking", "Wrong again.")), nil)
 	if created := derivedOf[contract.EventPayloadStageRunCreated](r.out); len(created) != 0 {
 		t.Fatalf("the review after one more traversal created %d runs, want none: the grant was one traversal", len(created))
 	}
@@ -210,7 +210,7 @@ func TestOneMoreTraversalIsOfferedOnlyOnAnEdgeBoundGate(t *testing.T) {
 		d := newDevWorldV8(t)
 		_, _, _, review := devToReview(t, d)
 		d.admit(review)
-		d.finish(review, reviewSchema, contract.StageOutcomeBlocked, reviewBody("blocked"), nil)
+		d.finish(review, reviewSchemaOf(d), contract.StageOutcomeBlocked, reviewBody("blocked"), nil)
 		g := d.openGate()
 		if g == nil || g.Kind != contract.GateKindDecision {
 			t.Fatalf("open gate %+v, want the review's decision gate", g)

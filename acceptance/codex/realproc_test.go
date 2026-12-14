@@ -31,7 +31,7 @@ func TestRealCodexTurnReturnsAReviewResult(t *testing.T) {
 		t.Skip("no codex on PATH")
 	}
 	const file = "result.review.v2.json"
-	schema, err := resultschema.Parse(file, shipped.AllSchemas(t)["schemas/"+file])
+	schema, err := resultschema.Parse(file, shipped.ResultSchemaFile(t, "schemas/"+file))
 	must(t, err)
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	must(t, err)

@@ -28,6 +28,17 @@ func implSchemaOf(d *devWorld) contract.OutputContract {
 	return s.Agent.ResultSchema
 }
 
+// reviewSchemaOf is the review schema d's declaration names: faro/result.review.v2 up to dev.repo v11,
+// faro/result.review.v3 (with redesign) from v13.
+func reviewSchemaOf(d *devWorld) contract.OutputContract {
+	d.t.Helper()
+	s, ok := d.env.Graph.Stage("review")
+	if !ok || s.Agent == nil {
+		d.t.Fatalf("%s v%d has no review agent stage", d.ref.Name, d.ref.Version)
+	}
+	return s.Agent.ResultSchema
+}
+
 // flakyTest is the test a recheck holds flaky.
 const flakyTest = "./acceptance/step4 TestLeaseReclaim"
 
@@ -48,13 +59,14 @@ func v9Body(status string) map[string]any {
 	return body
 }
 
-// newDevWorldV9 drives a task of the shipped dev.repo, which must be v12 (task 20166's protected handoff): v9's rules with an integrate conflict
-// bounded twice (v10, task 9767) and implement on faro/result.implement.v6 (task 9877).
+// newDevWorldV9 drives an S task (the step3 world's tier) of the shipped dev.repo, which must be v13: v9's rules with an
+// integrate conflict bounded twice (v10, task 9767), implement on faro/result.implement.v6 (task 9877), the protected
+// handoff (v12, task 20166) and review on faro/result.review.v3 (v13, task 17744), the design stage skipped at tier S.
 func newDevWorldV9(t *testing.T) *devWorld {
 	t.Helper()
 	d := newDevWorld(t, "dev.repo")
-	if d.ref.Version != 12 {
-		t.Fatalf("the shipped dev.repo is v%d, want v12", d.ref.Version)
+	if d.ref.Version != 13 {
+		t.Fatalf("the shipped dev.repo is v%d, want v13", d.ref.Version)
 	}
 	if got := implSchemaOf(d); got != implV6Schema {
 		t.Fatalf("the shipped dev.repo's implement writes %s, want %s", got, implV6Schema)
@@ -101,7 +113,7 @@ func v9ToIntegrate(t *testing.T, d *devWorld) (impl, integ contract.UUID) {
 func v9ApproveAndDeliver(t *testing.T, d *devWorld, review contract.UUID, commit contract.GitSHA) contract.UUID {
 	t.Helper()
 	d.admit(review)
-	d.finish(review, reviewSchema, "approve", reviewBody("approve"), nil)
+	d.finish(review, reviewSchemaOf(d), "approve", reviewBody("approve"), nil)
 	deliver := d.next(review, "deliver")
 	d.admit(deliver)
 	d.finish(deliver, contract.OutputContractFaroDeliveryV2, contract.StageOutcomeDelivered, localBranchBody(commit), nil)
@@ -186,7 +198,7 @@ func TestDevRepoV9ExhaustedReviewBoundEndsReviewExhausted(t *testing.T) {
 	var r result
 	for round, digit := range []string{"3", "4", ""} {
 		d.admit(review)
-		r = d.finish(review, reviewSchema, "changes", reviewBody("changes", finding("a.go", round+1, "blocking", "Wrong.")), nil)
+		r = d.finish(review, reviewSchemaOf(d), "changes", reviewBody("changes", finding("a.go", round+1, "blocking", "Wrong.")), nil)
 		if digit == "" {
 			break
 		}
@@ -359,7 +371,7 @@ func TestDevRepoV9RecheckOutsideAFailedCheckIsInvalidOutput(t *testing.T) {
 		{"after a review's changes", func(t *testing.T, d *devWorld) contract.UUID {
 			_, review := v9ToReview(t, d)
 			d.admit(review)
-			d.finish(review, reviewSchema, "changes", reviewBody("changes", finding("a.go", 1, "blocking", "Wrong.")), nil)
+			d.finish(review, reviewSchemaOf(d), "changes", reviewBody("changes", finding("a.go", 1, "blocking", "Wrong.")), nil)
 			return d.next(review, "implement")
 		}, v9Body("recheck"), false},
 		{"after a red check on the merged tree", func(t *testing.T, d *devWorld) contract.UUID {
@@ -414,7 +426,7 @@ func TestDevRepoV9ReviewReadsTheTestWeakeningOfTheChange(t *testing.T) {
 		want := []contract.RunTestWeakening{{StageRunID: impl, Items: deletedTest()}}
 		sameJSON(t, "review inputs test_weakening", d.admit(review).Spec.Agent.Inputs.TestWeakening, want)
 
-		d.finish(review, reviewSchema, "changes", reviewBody("changes",
+		d.finish(review, reviewSchemaOf(d), "changes", reviewBody("changes",
 			finding("pkg/a_test.go", 1, "blocking", "TestTwo is deleted with no reason in the summary.")), nil)
 		fixed := d.next(review, "implement")
 		stageResultFrom(t, d.admit(fixed), review, "review", "changes")

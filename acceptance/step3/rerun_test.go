@@ -160,7 +160,7 @@ func TestRerunOutsideARedMergedCheckIsInvalidOutput(t *testing.T) {
 			d.finish(check, checkSchema, contract.StageOutcomePassed, checkBody("passed", sha("3")), nil)
 			review := d.next(check, "review")
 			d.admit(review)
-			d.finish(review, reviewSchema, "changes",
+			d.finish(review, reviewSchemaOf(d), "changes",
 				reviewBody("changes", finding("core/task/apply.go", 12, "blocking", "Rename it.")), nil)
 			third := d.next(review, "implement")
 			d.admit(third)

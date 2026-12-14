@@ -82,7 +82,7 @@ func TestNoTestsRunsImplementAndShowsTheReasonsToTheReview(t *testing.T) {
 	wantNoTests(t, "review", job, tests)
 
 	// A reviewer that finds tests were needed returns the change with a blocking finding, as for any finding.
-	d.finish(review, reviewSchema, "changes",
+	d.finish(review, reviewSchemaOf(d), "changes",
 		reviewBody("changes", finding("core/task/apply.go", 12, "blocking", "This changes behaviour; it needs a test.")), nil)
 	again := d.next(review, "implement")
 	job = d.admit(again)
