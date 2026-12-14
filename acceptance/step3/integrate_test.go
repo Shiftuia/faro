@@ -19,7 +19,7 @@ import (
 	"github.com/Shiftuia/faro/contract"
 )
 
-const integrateSchema = contract.OutputContractFaroResultIntegrateV2
+const integrateSchema = contract.OutputContractFaroResultIntegrateV3
 
 // implSummary is the summary of the walk's implement results: the integrate job's commit message carries it, never
 // the tests' or the review's.
@@ -38,7 +38,7 @@ var conflictPaths = []any{"core/task/apply.go", "db/migrations/0006_integrate.sq
 
 const redTail = "--- FAIL: TestMergedTree (0.01s)\n    merged_test.go:12: migration 0006 is taken twice\nFAIL\n"
 
-// integrateBody is a faro/result.integrate.v2 body of status on main; commit is the landed or merged commit.
+// integrateBody is a faro/result.integrate.v3 body of status on main; commit is the landed or merged commit.
 func integrateBody(status string, main contract.GitSHA, commit contract.GitSHA) map[string]any {
 	body := map[string]any{"status": status, "main": string(main), "commit": nil, "attempts": 1,
 		"paths": []any{}, "archived": []any{}, "check": nil}
@@ -327,7 +327,7 @@ func TestARedCheckAfterTheMergeReturnsToImplementOnceThenOpensAGate(t *testing.T
 	edgeBoundGate(t, d.world, second, "integrate", "failed", "1")
 }
 
-// An integrate run whose result is not a fitting faro/result.integrate.v2 is unfit: failed(invalid_output), no result
+// An integrate run whose result is not a fitting faro/result.integrate.v3 is unfit: failed(invalid_output), no result
 // kept, a failure gate and nothing landed.
 func TestAnUnfitIntegrateResultFailsInvalidOutput(t *testing.T) {
 	for _, tc := range []struct {

@@ -58,6 +58,9 @@ func buildIntegrateJob(
 		Message:    integrateMessage(s, checkDef.InputFrom),
 		TaskBranch: deliveredBranch(s.Runs),
 	}}
+	if _, routed := env.Graph.Next(stageDef.ID, contract.StageOutcomeConflictProtected); routed {
+		spec.Integrate.ConflictProtected = ptr(true)
+	}
 	return repos, contract.WorkspaceKindRwMain, spec, dev, nil
 }
 

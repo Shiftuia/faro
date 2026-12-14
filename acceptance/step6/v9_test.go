@@ -21,7 +21,7 @@ const (
 	flakyEvidence = "--- FAIL: TestLeaseReclaim (229.01s) under host load; go test -count=5 ./acceptance/step4/ passes 5 of 5."
 )
 
-// implementV9 is a faro/result.implement.v6 result (the shipped v11's) of key: done recording commit, or recheck
+// implementV9 is a faro/result.implement.v6 result (the shipped v12's) of key: done recording commit, or recheck
 // naming flaky with no output.
 func implementV9(key, commit string) func(contract.UUID) object {
 	return func(run contract.UUID) object {
@@ -46,7 +46,7 @@ func delivered(commit string) func(contract.UUID) object {
 // landed is integrate's landing of the checked change on main.
 func landed(commit string) func(contract.UUID) object {
 	return func(contract.UUID) object {
-		return object{"schema": "faro/result.integrate.v2", "routing_key": "landed", "body": object{"status": "landed",
+		return object{"schema": "faro/result.integrate.v3", "routing_key": "landed", "body": object{"status": "landed",
 			"main": commitOf("main"), "commit": commit, "attempts": 1, "paths": []object{}, "archived": []object{},
 			"check": object{"image": "localhost/faro-toolchain@sha256:" + strings.Repeat("7", 64), "argv": []string{"make", "check"},
 				"exit_code": 0, "signal": nil, "timed_out": false, "output_bytes": 3, "truncated": false, "log_tail": "ok\n",
@@ -55,14 +55,14 @@ func landed(commit string) func(contract.UUID) object {
 	}
 }
 
-// newV9Flow is a devFlow on the shipped dev.repo, which must be v11 (v9's rules), with its terminal outcomes registered as a
+// newV9Flow is a devFlow on the shipped dev.repo, which must be v12 (v9's rules), with its terminal outcomes registered as a
 // database that applied it holds them.
 func newV9Flow(t *testing.T) *devFlow {
 	t.Helper()
 	d := newDevFlow(t, shipped.AllWorkTypes(t), "dev.repo")
 	if v := scalar[int](t, d.f.peer, `SELECT w.version FROM tasks t JOIN work_types w ON w.sha256=t.work_type_sha256
-		WHERE t.id=?`, d.task); v != 11 {
-		t.Fatalf("the task pins dev.repo v%d, want the shipped v11 (v9's rules, a conflict bounded twice, implement on result.implement.v6)", v)
+		WHERE t.id=?`, d.task); v != 12 {
+		t.Fatalf("the task pins dev.repo v%d, want the shipped v12 (v9's rules, a conflict bounded twice, implement on result.implement.v6, the protected handoff)", v)
 	}
 	for _, code := range []string{"checked", "landed", "failed", "review_exhausted", "check_exhausted", "test_return_exhausted",
 		"conflict_exhausted", "integrate_failed"} {

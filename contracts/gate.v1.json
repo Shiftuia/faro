@@ -76,13 +76,14 @@
       "additionalProperties": false,
       "required": ["source"],
       "properties": {
-        "source": {"enum": ["agent_blocked", "retry_ladder", "deliver", "check", "edge_bound"], "description": "edge_bound: a bounded edge's outcome passed its max_traversals and its exhausted target is this failure gate, on the run that produced the outcome."},
+        "source": {"enum": ["agent_blocked", "retry_ladder", "deliver", "check", "edge_bound", "protected_edit"], "description": "edge_bound: a bounded edge's outcome passed its max_traversals and its exhausted target is this failure gate, on the run that produced the outcome. protected_edit: a protected_return edge's outcome (protected_edit or conflict_protected) whose target is this decision gate, on the run that produced it; the question is faro's, built from protected_paths and, for protected_edit, as much of the result's diff as fits."},
         "failure_class": {"$ref": "common.v1.json#/$defs/failure_class"},
         "failure_signature": {"$ref": "common.v1.json#/$defs/sha256"},
         "stage_run_id": {"$ref": "common.v1.json#/$defs/uuid"},
         "delivery_rejection": {"$ref": "common.v1.json#/$defs/key", "description": "The rejection key a Deliverer declared and reported (delivery.v2 rejection); core keeps no list of them."},
         "log_tail": {"type": "string", "maxLength": 16384, "description": "source check: the failed check result's log_tail, as stored."},
-        "secret_findings": {"type": "array", "items": {"$ref": "common.v1.json#/$defs/secret_finding"}, "minItems": 1, "maxItems": 50, "description": "source retry_ladder, class secret_in_output: the first 50 findings of the failed run's end, in its order; absent when it names none."}
+        "secret_findings": {"type": "array", "items": {"$ref": "common.v1.json#/$defs/secret_finding"}, "minItems": 1, "maxItems": 50, "description": "source retry_ladder, class secret_in_output: the first 50 findings of the failed run's end, in its order; absent when it names none."},
+        "protected_paths": {"type": "array", "items": {"$ref": "common.v1.json#/$defs/rel_path"}, "minItems": 1, "maxItems": 1000, "uniqueItems": true, "description": "source protected_edit: the paths of the run's result as stored, a protected_edit's protected paths or a conflict_protected's conflicted paths."}
       },
       "description": "Typed facts that opened the gate; the question is display only."
     },
@@ -97,7 +98,8 @@
         "note": "the asking stage runs again with the answer as input"
       },
       "options": {
-        "cancel": {"effect": "cancel", "label": "Cancel"}
+        "cancel": {"effect": "cancel", "label": "Cancel"},
+        "owner_resolved": {"effect": "resume", "label": "Resolved by the owner: continue", "note": "offered only on a gate whose context source is protected_edit, which offers this and cancel alone, cancel its default; never on another decision gate: the owner made or refused the protected change outside the task, and the gate run's stage runs again with the answer as its input"}
       }
     },
     "failure": {

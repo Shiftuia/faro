@@ -36,7 +36,8 @@ func shippedRules() map[string]map[string]map[string]any {
 	return map[string]map[string]map[string]any{
 		"dev.repo": {
 			"write_tests": {
-				"done":    map[string]any{"tree_policy": "changed"},
+				"done": map[string]any{"tree_policy": "changed",
+					"tree_policy_after": []any{after("implement", "protected_edit", "any")}},
 				"blocked": map[string]any{"tree_policy": "any"},
 				"test_right": map[string]any{"tree_policy": "unchanged", "required_members": []any{"test_right"},
 					"only_after": after("implement", "test_wrong")},
@@ -44,7 +45,7 @@ func shippedRules() map[string]map[string]map[string]any {
 					"not_after": after("implement", "test_wrong")},
 			},
 			"implement": {
-				"done": map[string]any{"tree_policy": "changed",
+				"done": map[string]any{"tree_policy": "changed", "protected_edit": "return",
 					"tree_policy_after": []any{after("write_tests", "done", "empty_commit"),
 						after("write_tests", "test_right", "empty_commit")}},
 				"blocked":    map[string]any{"tree_policy": "any"},
@@ -106,8 +107,9 @@ func normalRule(rule contract.OutcomeRule) contract.OutcomeRule {
 // Every shipped declaration's execute stages declare today's outcome behaviour as rules, one for every outcome of the
 // stage's result schema: the test author's test_right and no_tests keep the tree and need their member, test_right
 // only answering a test_wrong and no_tests never; dev.repo v9's implementer's done changes the tree but for an empty
-// commit right after the test author's done or test_right, no test edit returns to the author (the implementer may
-// change the tests), rerun keeps the tree only after a red merged check and recheck only after a failed check;
+// commit right after the test author's done or test_right, rerun keeps the tree only after a red merged check and
+// recheck only after a failed check; since v12 (task 20166) implement's done hands its protected edits on as
+// protected_edit, and the test author's done may leave the tree unchanged right after one, refusing the edit;
 // agent.run's done needs its output and its declined its reason.
 func TestShippedDeclarationsDeclareTodaysOutcomeRules(t *testing.T) {
 	decls, err := worktype.Load(shipped.AllWorkTypes(t))
@@ -218,9 +220,9 @@ func TestTreePolicyOnlyOnRwMainStages(t *testing.T) {
 	}
 }
 
-// protected_edit = "return" sits only on the test return's source stage: on the test author, on the read-only review,
-// or on dev.repo-lite's implement (no test_return edge), it is refused, naming the stage and protected_edit.
-func TestProtectedReturnOnlyOnTheTestReturnSource(t *testing.T) {
+// protected_edit = "return" sits only on a stage a protected_return edge leaves: on the test author, on the read-only
+// review, or on dev.repo-lite's implement (no such edge), it is refused, naming the stage and protected_edit.
+func TestProtectedReturnOnlyWhereAProtectedReturnEdgeLeaves(t *testing.T) {
 	for _, tc := range []struct{ name, decl, stage, outcome string }{
 		{"the test author", "dev.repo", "write_tests", "done"},
 		{"the read-only review", "dev.repo", "review", "approve"},
@@ -238,7 +240,9 @@ func TestProtectedReturnOnlyOnTheTestReturnSource(t *testing.T) {
 }
 
 // A released declaration stored before its stages declared rules still loads, for the history of the tasks pinned
-// to it: dev.repo and research without any outcomes member. Config's own declarations must declare them (step5).
+// to it: dev.repo and research without any outcomes member. Such a declaration had no protected handoff either (its
+// edges need a return rule, task 20166), so dev.repo's go with its rules. Config's own declarations must declare them
+// (step5).
 func TestStoredDeclarationsWithoutOutcomeRulesStillLoad(t *testing.T) {
 	for _, name := range []string{"dev.repo", "research", "agent.run"} {
 		t.Run(name, func(t *testing.T) {
@@ -248,6 +252,13 @@ func TestStoredDeclarationsWithoutOutcomeRulesStillLoad(t *testing.T) {
 					delete(a, "outcomes")
 				}
 			}
+			var edges []any
+			for _, e := range d["edges"].([]any) {
+				if handoff, _ := e.(map[string]any)["protected_return"].(bool); !handoff {
+					edges = append(edges, e)
+				}
+			}
+			d["edges"] = edges
 			decls, err := loadNamed(t, d)
 			must(t, err)
 			for _, s := range decls[0].Decl.Stages {

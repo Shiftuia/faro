@@ -15,5 +15,6 @@
   {"name": "agent.run", "version": 1, "sha256": "a8603e4e0459cc085c84ca6ea652a46fb500131e56b675cabee85b207edad100"},
   {"name": "dev.repo", "version": 7, "sha256": "038d651cab41f0f9345b63b9da07db4fb63c78c3ac728537336c9f97d35531f8"},
   {"name": "dev.repo-lite", "version": 8, "sha256": "320010623d203bad351751374ce4afb1e6950d4c106fd8a6af59c7746f4b2a70"},
-  {"name": "dev.repo", "version": 10, "sha256": "5a589b7442e998cb1b031ff4f734103e2aa570a8cf7f24f9de58bb330ae2ded6"}
+  {"name": "dev.repo", "version": 10, "sha256": "5a589b7442e998cb1b031ff4f734103e2aa570a8cf7f24f9de58bb330ae2ded6"},
+  {"name": "dev.repo", "version": 11, "sha256": "8cb70494ba4c69af2c11eaad9560635acb6e2ce13c7213fb54bc6a3017c25de2"}
 ]

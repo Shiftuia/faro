@@ -159,13 +159,14 @@ func earlierRound(runs []Run, stageDef contract.WorkTypeStage, current, diffBase
 	return nil, nil
 }
 
-// rebaseOf is the dev.rebase of an rw-main job whose input is an integrate conflict: the change from the checkout's
+// rebaseOf is the dev.rebase of an rw-main job whose input is an integrate conflict or conflict_protected: the change from the checkout's
 // diff base (from) to its commit goes onto the main commit the conflict names. Nil for any other input, and without a
 // checkout there is no change to move.
 func rebaseOf(inputs contract.AgentSpecInputs, checkout *contract.JobReposElemCheckout, from *contract.GitSHA) *contract.DevRebase {
 	in := inputs.StageResult
 	if in == nil || checkout == nil || from == nil ||
-		in.Schema != contract.OutputContractFaroResultIntegrateV2 || in.RoutingKey != contract.StageOutcomeConflict {
+		in.Schema != contract.OutputContractFaroResultIntegrateV3 ||
+		(in.RoutingKey != contract.StageOutcomeConflict && in.RoutingKey != contract.StageOutcomeConflictProtected) {
 		return nil
 	}
 	main, _ := in.Body["main"].(string)

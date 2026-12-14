@@ -274,7 +274,7 @@ An agent stage MAY declare permission `web`, within its role's ceiling like any 
 - **THEN** its bundle digest is the released one; startup succeeds and health lists the shipped version active
 
 ### Requirement: The integrate stage
-`dev.repo` v3 SHALL end with an `integrate` stage after `deliver`, holding the task's repo lease. It SHALL squash the checked change onto the declared remote's main, archive the task's OpenSpec changes, check that tree, push it fast-forward only, then fast-forward the `live_path`, delete the task's branch, storing `faro/result.integrate.v2`: `landed`, `skipped` (`[dev] integrate = "none"`), `conflict` or `failed`; the last two SHALL return to `implement` once, then open a gate.
+`dev.repo` v3 SHALL end with an `integrate` stage after `deliver`, holding the task's repo lease. It SHALL squash the checked change onto the remote's main, archive the task's OpenSpec changes, check the tree, push it fast-forward only, fast-forward the `live_path`, delete the task's branch, storing `faro/result.integrate.v3`: `landed`, `skipped` (`[dev] integrate = none`), `conflict`, `conflict_protected` (where routed) or `failed`; `conflict` and `failed` return to `implement` once, then gate.
 
 #### Scenario: Two tasks land in sequence (step10: TestTwoTasksOnOneRepoLandOnMainInSequence)
 - **WHEN** two tasks of one repo run in parallel and both pass check, review and delivery
@@ -350,11 +350,30 @@ An `rw-main` agent stage MAY declare `protect_outputs_of`, other `rw-main` execu
 - **THEN** both jobs carry that `write_tests` output alone as protected, the first job's checkout is that output, the second's `implement`'s, and neither sets `writes_protected_paths`; the job carries both outputs, oldest first
 
 ### Requirement: A test author writes protected paths
-An `rw-main` agent stage that some `protect_outputs_of` names, or that the `test_return` edge targets, MAY declare `writes_protected_paths`; its start job SHALL set it, so the run may change the repo contract's protected paths (run-isolation: "Protected paths from the repo contract"). Where a stage protects its output, what it writes stays protected as that output; `dev.repo` v9 protects none.
+An `rw-main` agent stage that some `protect_outputs_of` names, or that the `test_return` edge or a `protected_return` edge targets, MAY declare `writes_protected_paths`; its start job SHALL set it, so the run may change the repo contract's protected paths (run-isolation: "Protected paths from the repo contract"). Where a stage protects its output, what it writes stays protected as that output; `dev.repo` v9 protects none.
 
 #### Scenario: Who writes protected paths (declaration: TestWritesProtectedPathsOnlyWhereItsOutputIsProtected; step3: TestDevRepoWalksTestsImplementCheckReviewDeliver, TestImplementProtectsEveryTestsOutputAcrossAGate)
-- **WHEN** the shipped `dev.repo` loads; `writes_protected_paths` sits on a stage nothing protects and no test return targets, on a read-only stage, or stays on `write_tests` once nothing protects it and no test return targets it; `write_tests` starts and resumes after a gate
+- **WHEN** the shipped `dev.repo` loads; `writes_protected_paths` sits on a stage nothing protects and no test return targets, on a read-only stage, or stays on `write_tests` once nothing protects it and no test or protected return targets it; `write_tests` starts and resumes after a gate
 - **THEN** only `write_tests` declares it; each load fails naming the stage; both jobs set it
+
+### Requirement: The protected handoff
+An edge declaring `protected_return` SHALL leave an `rw-main` agent stage on `protected_edit` or an integrate stage on `conflict_protected`, and lead to a stage that declares `writes_protected_paths` or to a decision gate. `dev.repo` v12 SHALL route both to `write_tests`, bounded twice and then a failure gate, which applies the change, resolves the conflict or refuses it, and the task continues through `implement`.
+
+#### Scenario: The loader's rules (declaration: TestAProtectedHandoffLoadsOnItsMarkedEdges, TestAReturnRuleNeedsAProtectedReturnEdge, TestProtectedReturnMarksExactlyTheHandoffEdges, TestAProtectedHandoffGoesOnlyWhereProtectedPathsMayChange, TestAProtectedHandoffMayAskTheOwnerInstead, TestADeclarationWithoutAHandoffStillLoads)
+- **WHEN** a declaration routes the handoff to the test author or to a decision gate; omits its edge or its marker; marks another edge; leads it back to `implement` or to a failure gate; returns from the read-only review; or declares none
+- **THEN** the first two load, each other load but the last fails naming the stage and outcome or `protected_return`, and a declaration without a handoff loads as before
+
+#### Scenario: The handoff runs (step3: TestAProtectedEditHandsTheTestAuthorItsDiff, TestTheTestAuthorRefusesAHandedEditWithAnUnchangedDone, TestAThirdProtectedEditOpensTheEdgeBoundGate, TestAConflictOnAProtectedPathGoesToTheTestAuthorRebased, TestAThirdProtectedConflictOpensTheEdgeBoundGate, TestAProtectedEditTheRulesDoNotReturnIsInvalidOutput)
+- **WHEN** an implementer's `protected_edit` or an integrate `conflict_protected` is routed, the author answers, and a third one follows; a result names an outcome whose rule returns none
+- **THEN** `write_tests`' job takes faro's result whole as its input (rebased onto the conflict's main for a conflict) and keeps `done` unchanged right after a protected edit; the third opens the edge-bound failure gate on its run; the other result is `invalid_output`
+
+#### Scenario: Producing the outcomes (step10: TestAConflictOnAProtectedPathGoesToTheTestAuthorWithItsMarkers, TestAConflictOnOrdinaryPathsStillGoesToImplement)
+- **WHEN** an integrate job's declaration routes `conflict_protected`, and the merge conflicts on a path the job protects or on others alone
+- **THEN** the job carries `integrate.conflict_protected`; the first ends `conflict_protected`, the second `conflict`; a stage produces `protected_edit` or `conflict_protected` only where its rule or such an edge allows
+
+#### Scenario: The owner decides instead (step3: TestAProtectedHandoffToADecisionGateAsksTheOwner)
+- **WHEN** both edges lead to a decision gate and a protected edit and a protected conflict end
+- **THEN** each opens a decision gate of source `protected_edit` on its run naming the paths, offering `owner_resolved` and `cancel` (offered on no other decision gate), `cancel` the default; `owner_resolved` runs the run's stage again with the answer as input
 
 ### Requirement: The dev.repo work type
 `dev.repo` v2 SHALL ship `active` for one repo: `write_tests` (role `test-author`, writing the repo's protected paths) and `implement` (role `dev`, protecting `write_tests`' outputs), both `rw` on `rw-main` with `faro/result.tests.v1` and `faro/result.implement.v1`; `check`; `review` (role `reviewer`, `ro` on `ro-main` over `implement`'s output, `faro/result.review.v1`); `deliver` to `local-branch` from `check`, ending `checked`.
@@ -425,11 +444,11 @@ A test author's stage MAY declare a `no_tests` outcome whose rule requires its r
 - **THEN** `implement` runs from the main pin with nothing protected and its inputs, the review's and a later `implement`'s name the reasons; no job of the tested task does
 
 ### Requirement: The implementer may change the tests
-`dev.repo` v9 SHALL declare no `protect_outputs_of` and no `protected_edit` on `implement`, so no implement job protects the test author's output and the harvest records an implementer's test edit as ordinary work; the repo contract's protected paths stay out of reach. `test_wrong` and its edge remain an optional return to the test author.
+`dev.repo` v9 SHALL declare no `protect_outputs_of` on `implement`, so no implement job protects the test author's output and the harvest records an implementer's test edit as ordinary work; the repo contract's protected paths stay out of reach, an edit of them handed on since v12 ("The protected handoff"). `test_wrong` and its edge remain an optional return to the test author.
 
 #### Scenario: Unprotected tests (step3: TestDevRepoV9ImplementerMayChangeTheTests; step10: TestAV9ImplementersEditOfTheTestsLandsWithoutAGate)
 - **WHEN** a v9 `implement` starts after the tests, after a failed check and after a review's `changes`; the implementer deletes a test the author wrote
-- **THEN** no job lists a protected output, an exact protected path or a protected-edit rule, and `test_wrong` stays allowed; the edit lands with no gate
+- **THEN** no job lists a protected output or an exact protected path, only `done` returns a protected edit, and `test_wrong` stays allowed; the edit lands with no gate
 
 ### Requirement: The review reads the test weakening
 A read-only job SHALL carry in `inputs.test_weakening` the `test_weakening` items (run-isolation: "The harvest names test weakening") of every succeeded run of a stage it reads, oldest first. The `dev.repo` v9 review SHALL block an item the implement summary gives no written reason for, which returns the task to `implement` on `changes`. It is information, never a gate.
@@ -493,10 +512,10 @@ A run of a client-result task SHALL carry the task's schema in its job, validate
 - **THEN** a succeeded run whose result holds the output; `failed(invalid_output)` with a violation under `/output`; the job holds the schema and the manifest
 
 ### Requirement: Declared outcome rules
-An execute stage MAY declare `agent.outcomes`, one rule per outcome, as `work-type.v2` defines them. The loader SHALL check them last and refuse a rule naming an outcome or member (or `status`) its schema lacks, a precondition naming an outcome its stage cannot produce, a tree policy off `rw-main` or `protected_edit = "return"` off the `test_return` source. Config load SHALL need a rule per outcome of every active execute stage, with a `tree_policy` on `rw-main`.
+An execute stage MAY declare `agent.outcomes`, one rule per outcome, as `work-type.v2` defines them. The loader SHALL check them last and refuse a rule naming an outcome or member (or `status`) its schema lacks, a precondition naming an outcome its stage cannot produce, a tree policy off `rw-main` or `protected_edit = "return"` off an `rw-main` stage;  Config load SHALL need a rule per outcome of every active execute stage, with a `tree_policy` on `rw-main`.
 
-#### Scenario: Loader rules (declaration: TestOutcomeRulesNameOnlyDeclaredMembersAndOutcomes, TestTreePolicyOnlyOnRwMainStages, TestProtectedReturnOnlyOnTheTestReturnSource)
-- **WHEN** a rule names an outcome its schema lacks, a member it lacks or `status`; `only_after`, `not_after` or `tree_policy_after` names a stage the declaration lacks or an outcome its stage cannot produce; a read-only stage's rule sets `tree_policy` or `tree_policy_after`; `protected_edit = "return"` sits on the test author, the review or an implementer without a `test_return` edge
+#### Scenario: Loader rules (declaration: TestOutcomeRulesNameOnlyDeclaredMembersAndOutcomes, TestTreePolicyOnlyOnRwMainStages, TestProtectedReturnOnlyWhereAProtectedReturnEdgeLeaves)
+- **WHEN** a rule names an outcome its schema lacks, a member it lacks or `status`; `only_after`, `not_after` or `tree_policy_after` names a stage the declaration lacks or an outcome its stage cannot produce; a read-only stage's rule sets `tree_policy` or `tree_policy_after`; `protected_edit = "return"` sits on a stage no `protected_return` edge leaves (the test author, an implementer without one) or on the read-only review
 - **THEN** each load fails naming the stage and what it got wrong; today's rules load
 
 #### Scenario: Config needs every rule (step5: TestConfigRefusesAnActiveDeclarationWithoutOutcomeRules)

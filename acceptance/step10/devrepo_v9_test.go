@@ -15,7 +15,7 @@ import (
 	"github.com/Shiftuia/faro/contract"
 )
 
-// v9Flow is a returnFlow over the shipped dev.repo, which must be v11 (v9's rules), cut as returnDeclaration cuts v8, with the
+// v9Flow is a returnFlow over the shipped dev.repo, which must be v12 (v9's rules), cut as returnDeclaration cuts v8, with the
 // result schemas it names.
 func v9Flow(t *testing.T, repo contract.ConfigReposElem, steps []agentStep) returnFlow {
 	t.Helper()
@@ -29,8 +29,8 @@ func v9Flow(t *testing.T, repo contract.ConfigReposElem, steps []agentStep) retu
 		} `json:"stages"`
 	}
 	must(t, json.Unmarshal(raw, &d))
-	if d.Version != 11 {
-		t.Fatalf("the shipped dev.repo is v%d, want v11 (v9's rules, a conflict bounded twice, implement on result.implement.v6)", d.Version)
+	if d.Version != 12 {
+		t.Fatalf("the shipped dev.repo is v%d, want v12 (v9's rules, a conflict bounded twice, implement on result.implement.v6, the protected handoff)", d.Version)
 	}
 	schemas := map[string][]byte{}
 	for _, s := range d.Stages[:2] {

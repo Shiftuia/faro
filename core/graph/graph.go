@@ -112,11 +112,18 @@ func New(decl contract.WorkType, results []Result) (*Graph, error) {
 	if err := checkWritesProtectedPaths(stages, decl.Edges); err != nil {
 		return nil, err
 	}
+	if err := checkProtectedReturn(decl.Edges, stages); err != nil {
+		return nil, err
+	}
 	gateKinds, err := buildGateKinds(decl.GateKinds)
 	if err != nil {
 		return nil, err
 	}
-	edges, nexts, ends, bounds, err := buildEdges(decl.Edges, stages, stageResults, gateKinds)
+	producible, err := producibleByStage(decl.Stages, stageResults, decl.Edges)
+	if err != nil {
+		return nil, err
+	}
+	edges, nexts, ends, bounds, err := buildEdges(decl.Edges, stages, producible, stageResults, gateKinds)
 	if err != nil {
 		return nil, err
 	}
@@ -127,7 +134,7 @@ func New(decl contract.WorkType, results []Result) (*Graph, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := checkCompleteness(decl.Stages, edges, stageResults); err != nil {
+	if err := checkCompleteness(decl.Stages, edges, producible); err != nil {
 		return nil, err
 	}
 	if err := checkReachable(decl.Entry, stages, nexts); err != nil {
@@ -142,7 +149,7 @@ func New(decl contract.WorkType, results []Result) (*Graph, error) {
 	if err := checkStatusAndCapabilities(decl); err != nil {
 		return nil, err
 	}
-	if err := checkOutcomeRules(stages, stageResults, testReturn); err != nil {
+	if err := checkOutcomeRules(stages, stageResults, producible); err != nil {
 		return nil, err
 	}
 	return &Graph{
@@ -562,6 +569,7 @@ func buildGateKinds(list []contract.GateKind) (map[contract.GateKind]bool, error
 func buildEdges(
 	list []contract.Edge,
 	stages map[contract.Key]contract.WorkTypeStage,
+	producible map[contract.Key][]contract.StageOutcome,
 	stageResults map[contract.Key]Result,
 	gateKinds map[contract.GateKind]bool,
 ) (map[edgeKey]contract.EdgeTo, map[contract.Key][]contract.Key, map[contract.OutcomeCode]bool, map[edgeKey]boundEdge, error) {
@@ -587,11 +595,7 @@ func buildEdges(
 		if _, dup := edges[k]; dup {
 			return nil, nil, nil, nil, errors.New("graph: duplicate edge " + string(e.From) + "/" + string(e.On))
 		}
-		producible, err := producibleOutcomes(src, stageResults)
-		if err != nil {
-			return nil, nil, nil, nil, err
-		}
-		if !slices.Contains(producible, e.On) {
+		if !slices.Contains(producible[e.From], e.On) {
 			return nil, nil, nil, nil, errors.New("graph: outcome " + string(e.On) + " not producible by " + string(e.From))
 		}
 		if e.To.Stage != nil {
@@ -806,6 +810,41 @@ func checkTestReturn(list []contract.Edge, stages map[contract.Key]contract.Work
 	return found, nil
 }
 
+// IsProtectedHandoff reports whether on is one of the two outcomes, faro's own, a protected_return edge leaves on.
+func IsProtectedHandoff(on contract.StageOutcome) bool {
+	return on == contract.StageOutcomeProtectedEdit || on == contract.StageOutcomeConflictProtected
+}
+
+// checkProtectedReturn applies work-type.v2's protected_return loader rule: an edge declares it exactly when it leaves
+// on protected_edit or conflict_protected; it leaves an rw-main agent stage on protected_edit or an integrate stage
+// on conflict_protected, and leads to a stage that declares writes_protected_paths or to a decision gate, where the
+// owner makes the change.
+func checkProtectedReturn(list []contract.Edge, stages map[contract.Key]contract.WorkTypeStage) error {
+	for _, e := range list {
+		id := string(e.From) + "/" + string(e.On)
+		if e.ProtectedReturn != IsProtectedHandoff(e.On) {
+			return errors.New("graph: edge " + id + " declares protected_return exactly when it leaves on protected_edit or conflict_protected")
+		}
+		if !e.ProtectedReturn {
+			continue
+		}
+		src := stages[e.From]
+		switch {
+		case e.On == contract.StageOutcomeProtectedEdit && !isRwMainExecute(src):
+			return errors.New("graph: protected_return edge " + id + " must leave an rw-main agent stage")
+		case e.On == contract.StageOutcomeConflictProtected && src.Kind != contract.StageKindIntegrate:
+			return errors.New("graph: protected_return edge " + id + " must leave an integrate stage")
+		case e.To.Gate != nil && *e.To.Gate != contract.GateKindDecision:
+			return errors.New("graph: protected_return edge " + id + " must lead to a stage or a decision gate")
+		case e.To.Stage != nil && (stages[*e.To.Stage].Agent == nil || !stages[*e.To.Stage].Agent.WritesProtectedPaths):
+			return errors.New("graph: protected_return edge " + id + " must target a stage that declares writes_protected_paths")
+		case e.To.End != nil:
+			return errors.New("graph: protected_return edge " + id + " must lead to a stage or a decision gate")
+		}
+	}
+	return nil
+}
+
 // answersOf is the outcomes of stage whose rule makes them an answer to the return that stage from ended on: those
 // allowed only right after it.
 func answersOf(s contract.WorkTypeStage, from contract.Key, on contract.StageOutcome) []contract.StageOutcome {
@@ -822,12 +861,12 @@ func answersOf(s contract.WorkTypeStage, from contract.Key, on contract.StageOut
 // checkWritesProtectedPaths applies work-type.v2's loader rule: writes_protected_paths sits only
 // on an rw-main execute stage whose output some other stage's protect_outputs_of names, since what
 // it wrote is then protected by that stage's output instead of by the repo contract, or
-// that the test_return edge targets, the author of the oracle machinery (work-types-and-roles:
-// "Who writes protected paths").
+// that the test_return edge or a protected_return edge targets, the author of the oracle machinery
+// (work-types-and-roles: "Who writes protected paths").
 func checkWritesProtectedPaths(stages map[contract.Key]contract.WorkTypeStage, edges []contract.Edge) error {
 	protected := make(map[contract.Key]bool, len(stages))
 	for _, e := range edges {
-		if e.TestReturn && e.To.Stage != nil {
+		if (e.TestReturn || e.ProtectedReturn) && e.To.Stage != nil {
 			protected[*e.To.Stage] = true
 		}
 	}
@@ -845,7 +884,7 @@ func checkWritesProtectedPaths(stages map[contract.Key]contract.WorkTypeStage, e
 			continue
 		}
 		if !isRwMainExecute(s) || !protected[id] {
-			return errors.New("graph: stage " + string(id) + " declares writes_protected_paths without a stage that protects its output or a test return to it")
+			return errors.New("graph: stage " + string(id) + " declares writes_protected_paths without a stage that protects its output or a test or protected return to it")
 		}
 	}
 	return nil
@@ -865,13 +904,9 @@ func stageIDsSorted(stages map[contract.Key]contract.WorkTypeStage) []contract.K
 	return ids
 }
 
-func checkCompleteness(stages []contract.WorkTypeStage, edges map[edgeKey]contract.EdgeTo, stageResults map[contract.Key]Result) error {
+func checkCompleteness(stages []contract.WorkTypeStage, edges map[edgeKey]contract.EdgeTo, producible map[contract.Key][]contract.StageOutcome) error {
 	for _, s := range stages {
-		producible, err := producibleOutcomes(s, stageResults)
-		if err != nil {
-			return err
-		}
-		for _, o := range producible {
+		for _, o := range producible[s.ID] {
 			if _, ok := edges[edgeKey{from: s.ID, on: o}]; !ok {
 				return errors.New("graph: stage " + string(s.ID) + " missing edge for outcome " + string(o))
 			}
@@ -985,26 +1020,47 @@ func checkStatusAndCapabilities(decl contract.WorkType) error {
 	}
 }
 
-// producibleOutcomes is a stage's result schema's status enum (execute) or delivery.v2's fixed
-// routing keys (deliver): the outcomes an edge from s may name.
-func producibleOutcomes(s contract.WorkTypeStage, stageResults map[contract.Key]Result) ([]contract.StageOutcome, error) {
-	switch s.Kind {
-	case contract.StageKindExecute:
-		r, ok := stageResults[s.ID]
-		if !ok {
-			return nil, errors.New("graph: stage " + string(s.ID) + " has no resolved result schema")
+// producibleByStage is, per stage, the outcomes an edge from it may and must name: an execute stage's result schema's
+// status enum, a deliver stage's delivery.v2 keys, a check's and an integrate's fixed ones, and the two outcomes
+// faro itself produces only when the declaration opts in (task 20166): protected_edit on an execute stage one of
+// whose rules returns protected edits, conflict_protected on an integrate stage an edge declaring protected_return
+// leaves on it.
+func producibleByStage(
+	list []contract.WorkTypeStage, stageResults map[contract.Key]Result, edges []contract.Edge,
+) (map[contract.Key][]contract.StageOutcome, error) {
+	out := make(map[contract.Key][]contract.StageOutcome, len(list))
+	for _, s := range list {
+		var keys []contract.StageOutcome
+		switch s.Kind {
+		case contract.StageKindExecute:
+			r, ok := stageResults[s.ID]
+			if !ok {
+				return nil, errors.New("graph: stage " + string(s.ID) + " has no resolved result schema")
+			}
+			keys = slices.Clone(r.RoutingKeys)
+			if slices.ContainsFunc(slices.Collect(maps.Values(s.Agent.Outcomes)), func(r contract.OutcomeRule) bool {
+				return r.ProtectedEdit == contract.OutcomeRuleProtectedEditReturn
+			}) {
+				keys = append(keys, contract.StageOutcomeProtectedEdit)
+			}
+		case contract.StageKindDeliver:
+			keys = []contract.StageOutcome{contract.StageOutcomeDelivered, contract.StageOutcomeRejected}
+		case contract.StageKindCheck:
+			keys = []contract.StageOutcome{contract.StageOutcomePassed, contract.StageOutcomeFailed}
+		case contract.StageKindIntegrate:
+			keys = []contract.StageOutcome{contract.StageOutcomeLanded, contract.StageOutcomeSkipped, contract.StageOutcomeConflict,
+				contract.StageOutcomeFailed}
+			if slices.ContainsFunc(edges, func(e contract.Edge) bool {
+				return e.From == s.ID && e.On == contract.StageOutcomeConflictProtected && e.ProtectedReturn
+			}) {
+				keys = append(keys, contract.StageOutcomeConflictProtected)
+			}
+		default:
+			return nil, errors.New("graph: unknown stage kind " + string(s.Kind))
 		}
-		return r.RoutingKeys, nil
-	case contract.StageKindDeliver:
-		return []contract.StageOutcome{contract.StageOutcomeDelivered, contract.StageOutcomeRejected}, nil
-	case contract.StageKindCheck:
-		return []contract.StageOutcome{contract.StageOutcomePassed, contract.StageOutcomeFailed}, nil
-	case contract.StageKindIntegrate:
-		return []contract.StageOutcome{contract.StageOutcomeLanded, contract.StageOutcomeSkipped, contract.StageOutcomeConflict,
-			contract.StageOutcomeFailed}, nil
-	default:
-		return nil, errors.New("graph: unknown stage kind " + string(s.Kind))
+		out[s.ID] = keys
 	}
+	return out, nil
 }
 
 func countTargets(to contract.EdgeTo) int {
@@ -1054,6 +1110,10 @@ func validGateKind(k contract.GateKind) bool {
 func gateEdgeHasContext(kind contract.GateKind, s contract.WorkTypeStage, stageResults map[contract.Key]Result, on contract.StageOutcome) bool {
 	switch kind {
 	case contract.GateKindDecision:
+		// A protected handoff asks the owner with a question faro builds, so its source needs none of its own.
+		if IsProtectedHandoff(on) {
+			return true
+		}
 		if s.Kind != contract.StageKindExecute {
 			return false
 		}

@@ -380,7 +380,7 @@
         "writes_protected_paths": {
           "type": "boolean",
           "default": false,
-          "description": "rw-main only, on a stage another stage's protect_outputs_of names: the run may change the repo contract's protected_paths, which its job then carries empty; the stages protecting its outputs may not change what it wrote."
+          "description": "rw-main only, on a stage another stage's protect_outputs_of names or a test_return or protected_return edge targets: the run may change the repo contract's protected_paths, which its job then carries empty; the stages protecting its outputs may not change what it wrote."
         },
         "outcomes": {
           "type": "object",
@@ -436,7 +436,7 @@
             "return"
           ],
           "default": "refuse",
-          "description": "What a change to a protected test (a path a stage this one protects wrote, which the repo contract's test_paths name when it declares them) does with this outcome. refuse: permission_violation; return: only on the test_return edge's source stage, the edit stays out of the run's commit and the run ends on the edge's outcome with the edit's diff as evidence."
+          "description": "What a change to a path the harvest protects (the repo contract's protected_paths, unless the stage writes them, and every path a stage this one protects wrote) does with this outcome. refuse: permission_violation; return: only on the rules of a stage a protected_return edge leaves, the edits stay out of the run's commit and the run ends protected_edit (faro/result.protected-edit.v1, their diff its evidence), which that edge routes."
         }
       },
       "description": "The rule of one execute stage outcome (work-type outcomes)."
@@ -609,6 +609,11 @@
           "type": "boolean",
           "default": false,
           "description": "Declares the test return: on test_wrong, an implementing stage sends the task back to the stage whose tests it may not change (its protect_outputs_of names to.stage). Taking it records a return outstanding for those tests; the test-author stage answers it with done (the tests changed) or test_right (the tree unchanged), test_right being a valid outcome only while a return is outstanding; either answer clears it and the implementing stage runs fresh. Only a declaration with such an edge gives test_wrong and test_right any meaning beyond an ordinary outcome."
+        },
+        "protected_return": {
+          "type": "boolean",
+          "default": false,
+          "description": "Declares a protected handoff: a change to a protected path the from-stage may not make goes where this edge leads. It leaves on protected_edit an rw-main agent stage whose outcome rules return protected edits (that run's edits, dropped from its commit, are the result's evidence), or on conflict_protected an integrate stage (a conflict on a protected path). It leads to a stage that declares writes_protected_paths, which makes or refuses the change and whose Prepare keeps a conflict's markers on protected paths, or to a decision gate, where the owner answers. Only with such an edge does the from-stage produce that outcome: without one a protected edit is refused permission_violation and an integrate conflict on a protected path ends conflict."
         }
       }
     },
@@ -663,9 +668,9 @@
     "stage ids are unique; entry and every edge target stage exist; every stage is reachable from entry",
     "exactly one of to.stage, to.gate, to.end is non-null",
     "a stage sets the sub-object its kind owns (x-faro-stage-objects) and leaves every other null",
-    "edge `on` is producible by the from-stage (an execute stage's result schema status enum; a deliver stage's delivered or rejected; a check stage's passed or failed; an integrate stage's landed, skipped, conflict or failed); (from, on) is unique; every producible outcome has an edge",
+    "edge `on` is producible by the from-stage (an execute stage's result schema status enum; a deliver stage's delivered or rejected; a check stage's passed or failed; an integrate stage's landed, skipped, conflict or failed; besides, an execute stage's protected_edit when one of its outcome rules declares protected_edit return, and an integrate stage's conflict_protected when an edge declaring protected_return leaves it on conflict_protected); (from, on) is unique; every producible outcome has an edge",
     "an execute stage's result_schema is a schema loaded from work_types_dir/schemas",
-    "a decision gate edge leaves an outcome of a result schema carrying the envelope question; a failure gate edge leaves a deliver stage's rejected or a check stage's failed",
+    "a decision gate edge leaves an outcome of a result schema carrying the envelope question, or declares protected_return; a failure gate edge leaves a deliver stage's rejected or a check stage's failed",
     "gate targets use kinds listed in gate_kinds",
     "an edge declares max_traversals exactly when it declares exhausted, and only with a non-null to.stage; exactly one of exhausted.gate, exhausted.end is non-null, and exhausted.gate is failure",
     "removing every edge that declares max_traversals leaves the stages and their to.stage edges acyclic",
@@ -673,11 +678,12 @@
     "ends_on_failure never lists limit",
     "at most one edge declares test_return: true; it leaves on test_wrong an agent stage whose protect_outputs_of names its to.stage, declares max_traversals, and its to.stage declares writes_protected_paths and an edge on test_right whose to.stage is the return's from",
     "protect_outputs_of sits only on an agent stage whose workspace slot one is rw-main and lists other such execute stages, each once",
-    "writes_protected_paths is true only on an agent stage whose workspace slot one is rw-main and that another stage's protect_outputs_of names",
+    "writes_protected_paths is true only on an agent stage whose workspace slot one is rw-main and that another stage's protect_outputs_of names or a test_return or protected_return edge targets",
     "an execute stage's outcomes, when declared, hold one rule for every outcome of its result schema and no other; a declaration config loads as active declares them on every execute stage",
     "an outcome rule's required_members name top-level properties of the stage's result schema other than status; only_after, not_after and tree_policy_after name a stage of the declaration and an outcome that stage can produce",
     "tree_policy is set exactly on the rules of a stage whose workspace slot one is rw-main; tree_policy_after only there",
-    "protected_edit return sits only on the rules of the test_return edge's from stage",
+    "an edge declares protected_return: true exactly when it leaves on protected_edit or conflict_protected; it leaves an agent stage whose workspace slot one is rw-main on protected_edit, or an integrate stage on conflict_protected; its to.stage, when set, declares writes_protected_paths, and its to.gate, when set, is decision",
+    "protected_edit return sits only on the rules of a stage that an edge declaring protected_return leaves",
     "an agent stage's workspace slot is non-null exactly when intake.repos lists its count; an alias names a listed count; alias names are unique across declarations",
     "input_from lists existing execute, check or integrate stages, each once; a deliver, check or integrate stage lists at least one; a check stage lists only execute stages whose workspace slot one is rw-main, the stages that record an output commit; an integrate stage lists only check stages, and only an execute stage whose workspace slot one is rw-main lists an integrate stage",
     "an integrate stage declares a task_primary repo_lease, so at most one integrate run per repo is admitted at a time, and needs intake.repos to be exactly one",

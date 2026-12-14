@@ -72,12 +72,13 @@ func testsRules(answering bool) map[string]rule {
 	}
 }
 
-// implRules are implement's resolved rules: done's policy, and whether rerun is allowed.
+// implRules are implement's resolved rules: done's policy, and whether rerun is allowed. dev.repo v8 returns no
+// protected edit (task 20166 retired its protected test return), so every protected_edit is null.
 func implRules(done contract.TreePolicy, rerun bool) map[string]rule {
 	return map[string]rule{
-		"done":       {true, done, nil, []string{"test_wrong", "rerun"}, "test_wrong"},
+		"done":       {true, done, nil, []string{"test_wrong", "rerun"}, ""},
 		"blocked":    {true, contract.TreePolicyAny, nil, []string{"test_wrong", "rerun"}, ""},
-		"test_wrong": {true, contract.TreePolicyAny, []string{"test_wrong"}, []string{"rerun"}, "test_wrong"},
+		"test_wrong": {true, contract.TreePolicyAny, []string{"test_wrong"}, []string{"rerun"}, ""},
 		"rerun":      {rerun, contract.TreePolicyUnchanged, []string{"rerun"}, []string{"test_wrong"}, ""},
 	}
 }
@@ -228,11 +229,11 @@ func renamedDevRepo(t *testing.T) ([]byte, map[string][]byte) {
 				"not_after": prec("implement", "test_wrong")},
 		},
 		"implement": {
-			"done": map[string]any{"tree_policy": "changed", "protected_edit": "return", "tree_policy_after": []any{
+			"done": map[string]any{"tree_policy": "changed", "tree_policy_after": []any{
 				map[string]any{"stage": "write_tests", "outcome": "done", "tree_policy": "empty_commit"},
 				map[string]any{"stage": "write_tests", "outcome": "tests_stand", "tree_policy": "empty_commit"}}},
 			"blocked":    map[string]any{"tree_policy": "any"},
-			"test_wrong": map[string]any{"tree_policy": "any", "required_members": []any{"test_wrong"}, "protected_edit": "return"},
+			"test_wrong": map[string]any{"tree_policy": "any", "required_members": []any{"test_wrong"}},
 			"rerun": map[string]any{"tree_policy": "unchanged", "required_members": []any{"rerun"},
 				"only_after": prec("integrate", "failed")},
 		},

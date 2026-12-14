@@ -176,15 +176,15 @@ Before writing any object the harvest SHALL refuse a tree changing more paths or
 
 #### Scenario: Protected paths after a conflict return (step10: TestAReturnedRebaseOverMainsProtectedEditLands, TestAReturnedImplementsOwnProtectedChangeIsStillRefused, TestAReturnedRebaseOverMainsAndTheTestAuthorsProtectedEditsLands, TestAReturnedImplementsOwnHunkInAFileMainAndTheTestAuthorChangedIsRefused)
 - **WHEN** an integrate conflict returns to implement, main's commit changed a protected path (the test author may have changed it too, on other lines) and the run leaves the start commit's protected files alone; or the run also changes a protected path itself
-- **THEN** the first run succeeds and its change lands; the second fails `permission_violation` with reason `protected`, or ends the declared test return for a protected test; earlier protected task work kept in the tree (write_tests' tests) is not refused
+- **THEN** the first run succeeds and its change lands; the second fails `permission_violation` with reason `protected`, or, where its outcome's rule returns protected edits, hands them on; earlier protected task work kept in the tree (write_tests' tests) is not refused
 
 #### Scenario: A resolved conflict return lands (step10: TestAConflictReturnThatResolvesADocsLineLandsOnTheNextIntegrate, TestASecondConflictOpensAFailureGate)
 - **WHEN** an integrate conflict returns to implement and the run resolves the marked lines its own way
 - **THEN** its output is recorded on main's commit the conflict named and the next integrate merges from that commit: it lands on that commit or a newer main that leaves the lines alone, and conflicts only on a newer main that edits them
 
-#### Scenario: A protected test edit after a conflict return (harvest: TestHarvestRefusesOrReturnsEditsPastTheStart; step10: TestAConflictReturnStartsOnMainWithTheChangeApplied, TestImplementersProtectedTestEditReturnsToTheTestAuthorWithItsDiff)
-- **WHEN** the run after a conflict return resolves its markers and also corrects a protected test
-- **THEN** it ends `test_wrong` with the diff as evidence and its resolution as its output on main's commit, not `permission_violation`
+#### Scenario: A protected edit after a conflict return (harvest: TestHarvestRefusesOrReturnsEditsPastTheStart; step10: TestAConflictReturnStartsOnMainWithTheChangeApplied, TestAnImplementersProtectedEditGoesToTheTestAuthorWhoAppliesIt)
+- **WHEN** the run after a conflict return resolves its markers and also edits a protected path
+- **THEN** it ends `protected_edit` with the diff against its start as evidence and its resolution as its output on main's commit, not `permission_violation`
 
 ### Requirement: A path is the run's change only against start and main
 Every harvest check that reasons about what a run changed (gitlinks, protected paths and outputs with their drop, `Faro-Sensitive` trailers, test weakening) SHALL read one rule: a path is the run's change only if the staged tree differs at it from the run's start (`dev.start`, else its base) and from current main, the commit Prepare pinned for the run. What the agent took from main by a merge, a rebase or a checkout is never its change.
@@ -442,7 +442,7 @@ GC SHALL remove a task's input dir under `<run_root>/inputs/` once the task clos
 - **THEN** only the first is gone
 
 ### Requirement: A conflict return starts rebased
-An `rw-main` job whose input is an integrate `conflict` SHALL carry `dev.rebase` `{onto, from}`. Prepare SHALL put the change from `from` to its checkout commit on `onto` by a three-way merge, ordinary conflicted files holding conflict markers, as one start commit on `refs/faro/start/<run hex>`, publishing `dev.base` as `onto` and `dev.start`; a conflicted protected path SHALL end `rebase_conflict` before any container, opening a failure gate at once.
+An `rw-main` job whose input is an integrate `conflict` or `conflict_protected` SHALL carry `dev.rebase` `{onto, from}`. Prepare SHALL put the change from `from` to its checkout commit on `onto` by a three-way merge, conflicted files holding conflict markers, as one start commit on `refs/faro/start/<run hex>`, publishing `dev.base` as `onto` and `dev.start`; a conflicted path the job protects SHALL end `rebase_conflict` before any container, opening a failure gate at once.
 
 #### Scenario: Started on main (worker: TestAConflictMergeMarksOnlyTheConflictedLines; step10: TestAConflictReturnStartsOnMainWithTheChangeApplied)
 - **WHEN** an integrate conflict returns to implement on a change that edits one line main also edits and another main leaves alone
@@ -451,6 +451,10 @@ An `rw-main` job whose input is an integrate `conflict` SHALL carry `dev.rebase`
 #### Scenario: A protected conflict (step10: TestAConflictInAProtectedPathFailsBeforeAnyContainer)
 - **WHEN** main and the task's test author edited the same lines of a protected test
 - **THEN** `failed(rebase_conflict)` with no container, output or ref, and a failure gate at once; main and the task's outputs unchanged
+
+#### Scenario: A protected conflict goes to the stage that writes protected paths (step10: TestAConflictOnAProtectedPathGoesToTheTestAuthorWithItsMarkers, TestAConflictOnOrdinaryPathsStillGoesToImplement)
+- **WHEN** main and the test author edited the same line of a protected contract, and in another task main and the change edited the same line of the program, under `dev.repo` v12
+- **THEN** the first integrate ends `conflict_protected` naming the contract and `write_tests`, which writes protected paths and so protects none, runs rebased onto main with the markers in its workspace; its resolution lands as one commit on main; the program's conflict ends `conflict` and returns to `implement`
 
 #### Scenario: Start refs go with their run (step10: TestStartRefsGoWithTheirRun)
 - **WHEN** a rebased run ends, succeeded or failed, and its task closes
@@ -471,28 +475,24 @@ An `rw-main` run's harvest SHALL apply the `tree_policy` its job resolved for th
 - **WHEN** `implement` ends `done` unchanged right after the tests, or after tests written across a question
 - **THEN** its output is an empty commit on the newest tests output, the check passes on it and no job names a return
 
-### Requirement: A protected test edit returns by declared rule
-A protected test edit SHALL become a return when the outcome's rule says `return`: the harvest leaves the edit out of its commit, the run ends on the return's outcome and its evidence is the diff cut to the job's result schema bounds; its other changes are the run's output, never reviewed or landed. Under `[dev] test_paths` only an edit of a test author's path inside them returns; any other is refused.
+### Requirement: A protected edit is handed on by declared rule
+A run whose outcome's rule says `protected_edit = "return"` SHALL NOT fail on an edit of a path the harvest protects: the harvest leaves every such edit out of its commit and the worker stores `faro/result.protected-edit.v1`, routing key `protected_edit`, in place of the agent's result, holding that result, the edits' paths and their diff. The declaration's `protected_return` edge routes it. A rule without `return` refuses the edit `permission_violation`.
 
 #### Scenario: Unchanged tree after an answer (step3: TestTestRightKeepsTheTestsAndRunsImplementFresh, TestQuestionDuringAReturnKeepsItOutstanding; step10: TestFixedTestReachesTheCheckThroughAnUnchangedDone)
 - **WHEN** the run after an answer ends `done` without changing its tree, after fixed tests, after `test_right`, and after a question during the return
 - **THEN** each output is one commit on the checkout with the checkout's tree under the run's out ref, and the check passes on that commit
 
-#### Scenario: A protected test edit is a return (worker: TestAProtectedTestEditAloneBecomesATestWrong, TestATestWrongWithItsOwnTestFixKeepsItsTestsAndEvidence, TestALongProtectedDiffIsCutToTheSchemasEvidenceBound; harvest: TestHarvestOfAProtectedTestEditAloneRecordsAnEmptyCommitWithTheDrop; step10: TestImplementersProtectedTestEditReturnsToTheTestAuthorWithItsDiff, TestAnImplementersProtectedContractEditIsStillRefused)
-- **WHEN** an implementer ends `done` with its code and a corrected protected test, or with the test alone, and again with a protected contract edit beside it
-- **THEN** the first two succeed on `test_wrong` with no gate, the output holding the code alone, and the returned author's job carries the diff and the implementer's reason; the contract edit fails `permission_violation` naming it, with no output
+#### Scenario: A protected edit is handed on (worker: TestAProtectedEditKeepsTheAgentsResultAndCarriesItsDiff; harvest: TestHarvestDropsEveryProtectedPathWhenTheRuleReturns, TestHarvestOfAProtectedEditAloneRecordsAnEmptyCommitWithTheDrop; step10: TestAnImplementersProtectedEditGoesToTheTestAuthorWhoAppliesIt, TestTheTestAuthorMayRefuseAHandedProtectedEdit, TestAnImplementersProtectedContractEditIsStillRefused)
+- **WHEN** an implementer ends `done` with its code and an edit of a protected contract, test or both, and the author applies the change or refuses it with an unchanged `done`; under a rule that returns none the same edit
+- **THEN** the run succeeds on `protected_edit` with no gate, its output holding the code alone, the diff taken against the run's start and the rest of the tree kept, and the author's job carries the diff and the implementer's own result; the next `implement` continues from the author's tree, its unchanged `done` an empty commit the check passes; the other rule fails `permission_violation` naming the contract, with no output
 
-#### Scenario: Code and a test edit together (worker: TestADoneWithCodeAndATestEditBecomesATestWrongNamingTheKeptCode; step3: TestTestRightKeepsTheTestsAndRunsImplementFresh; step10: TestImplementersProtectedTestEditReturnsToTheTestAuthorWithItsDiff)
-- **WHEN** an implementer ends `done` with its code and a protected test edit, and the author answers `test_right`
-- **THEN** no check, review or integrate run follows that run; the evidence says it ended `done` and names the code it kept; the next `implement` checks out that run's output and its unchanged `done` is an empty commit the check passes
+#### Scenario: Bounds of the result (worker: TestALongProtectedDiffIsCutAndSanitised, TestNoHandoffWhereTheRuleReturnsNone, TestAProtectedEditNoResultCanCarryIsRefusedAndItsOutRefGoes; step10: TestAnOversizedProtectedDiffIsCutAndMarked)
+- **WHEN** the protected diff is longer than 16384 characters or holds control characters and invalid bytes; the rule returns nothing; more paths changed than the schema holds
+- **THEN** the diff is cut to its first 16384 characters, sanitised and marked `truncated`; the edit is refused `permission_violation`, as is the one too wide for the result, whose out ref goes
 
-#### Scenario: Bounds from the job's schema (worker: TestTheConvertedReturnFitsTheJobsSchemaBounds, TestALongProtectedDiffIsCutToTheSchemasEvidenceBound, TestNoReturnWhereTheSchemaOrRuleCannotCarryIt, TestAProtectedEditNoReturnCanCarryIsRefusedAndItsOutRefGoes)
-- **WHEN** the job's implement schema allows two tests of 40 characters, reasons of 60 and evidence of 300, and three long protected tests are edited; the schema's `test_wrong` holds one test, reason and evidence
-- **THEN** the return fits those bounds and the run succeeds on `test_wrong`; the single-test schema carries no return and the edit fails `permission_violation` naming the test
-
-#### Scenario: Declared test paths (harvest: TestHarvestReturnsOnlyDeclaredTestPaths; step10: TestAReturnedImplementsOwnHunkInAFileMainAndTheTestAuthorChangedIsRefused)
-- **WHEN** the repo contract declares `test_paths = ["tests"]` and the implementer edits the test author's test under it, or the contract the test author wrote beside it
-- **THEN** the test edit returns; the contract edit fails `permission_violation` naming it, records nothing and never reaches the author; without `test_paths` both return
+#### Scenario: Every protected path (harvest: TestDropProtectedDropsATestAndAContract)
+- **WHEN** the run changes a test under a protected output's exact path and a contract under a protected prefix
+- **THEN** both leave its commit and its diff, in git's order
 
 #### Scenario: Tests kept means unchanged (step3: TestStartJobCarriesTheResolvedOutcomeRules; harvest: TestHarvestTreePolicies; step10: TestNoTestsWithAChangedTreeIsRefused)
 - **WHEN** the returned author edits a protected test and ends `test_right`

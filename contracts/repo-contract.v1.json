@@ -57,14 +57,6 @@
           "uniqueItems": true,
           "description": "The repo's own list, carried as is: Faro adds nothing to it. An entry without / matches every path holding it as a component; an entry with / names the path from the repo root and everything below it, a trailing / allowed. Matched component by component after splitting on /. Every component is non-empty and neither . nor .. (semantic rule): any other spelling, a leading ./ or a doubled /, fails the contract."
         },
-        "test_paths": {
-          "type": "array",
-          "items": {"$ref": "common.v1.json#/$defs/rel_path"},
-          "minItems": 1,
-          "maxItems": 256,
-          "uniqueItems": true,
-          "description": "Which paths a test author's stage writes are tests, matched as protected_paths entries are: an implementer's edit of such a path its test author wrote is returned to the author with its diff, and its edit of any other path the author wrote (a contract, a gate script) is refused. Absent: every path the test author wrote counts as a test."
-        },
         "scratch_mib": {"type": "integer", "minimum": 64, "maximum": 65536, "description": "Size of an rw run's /scratch tmpfs, charged to the run's memory: scratch_mib + 512 must stay below the stage capacity's mem_mib."},
         "integrate": {"enum": ["main", "none"], "description": "What an integrate stage does with the repo's checked and delivered change, read at the main branch's pin like the rest of [dev]. main, or absent: land it on the main branch of the repo's declared remote as one squash commit, checked there, and fast-forward the live_path's main to it; none: nothing, the integrate run ends skipped and the task's branch stays for a human merge."},
         "check": {

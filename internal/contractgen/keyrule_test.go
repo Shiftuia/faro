@@ -91,11 +91,13 @@ func TestReservedIDsFollowTheDecisionPolicy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := decisionReservedIDs(decision); !slices.Equal(got, []string{"stop-research"}) {
-		t.Errorf("reserved decision ids = %v, want [stop-research]", got)
+	// The decision row's other fixed option, the owner's resume on a protected handoff's gate, stays as it is.
+	if got := decisionReservedIDs(decision); !slices.Equal(got, []string{"stop-research", "owner_resolved"}) {
+		t.Errorf("reserved decision ids = %v, want [stop-research owner_resolved]", got)
 	}
-	if len(decision.FixedOptions) != 1 || decision.FixedOptions[0].ID != "stop-research" || decision.FixedOptions[0].Effect != "cancel" {
-		t.Errorf("decision fixed options = %+v, want the one renamed stopping option", decision.FixedOptions)
+	if len(decision.FixedOptions) != 2 || decision.FixedOptions[0].ID != "stop-research" || decision.FixedOptions[0].Effect != "cancel" ||
+		decision.FixedOptions[1].ID != "owner_resolved" || decision.FixedOptions[1].Effect != "resume" {
+		t.Errorf("decision fixed options = %+v, want the renamed stopping option, then the owner's resume", decision.FixedOptions)
 	}
 	if got := decisionAutoDefaultIDs(decision, auto); len(got) != 0 {
 		t.Errorf("auto-default ids = %v: only an id in common.v1 auto_default_option may apply by itself", got)

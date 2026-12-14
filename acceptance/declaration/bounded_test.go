@@ -269,8 +269,9 @@ func TestProtectOutputsOfNamesWritableStages(t *testing.T) {
 
 // A stage may write the repo contract's protected paths only when it is an rw-main stage whose outputs another stage
 // protects (dev.repo v8: what it wrote is then protected by its output instead of by the contract) or the target of
-// the declaration's test return (dev.repo v9's test author, whose output nothing protects: it writes the oracle
-// machinery, tools and contracts, which the implementer still may not change). INV-3
+// the declaration's test return or of a protected_return edge (dev.repo v9's and v12's test author, whose output
+// nothing protects: it writes the oracle machinery, tools and contracts, which the implementer still may not change).
+// INV-3
 func TestWritesProtectedPathsOnlyWhereItsOutputIsProtected(t *testing.T) {
 	decls, err := loadNamed(t, shippedDoc(t, "dev.repo"))
 	must(t, err)
@@ -292,9 +293,16 @@ func TestWritesProtectedPathsOnlyWhereItsOutputIsProtected(t *testing.T) {
 	}{
 		{"on a stage nothing protects", "dev.repo", "implement", writes("implement")},
 		{"on a read-only stage", "dev.repo", "review", writes("review")},
-		{"once nothing protects it and no test return targets it", "dev.repo", "write_tests", func(t *testing.T, d map[string]any) {
+		{"once nothing protects it and no test or protected return targets it", "dev.repo", "write_tests", func(t *testing.T, d map[string]any) {
 			delete(stage(t, d, "implement")["agent"].(map[string]any), "protect_outputs_of")
 			delete(edgeOf(t, d, "implement", "test_wrong"), "test_return")
+			// The protected handoffs ask the owner instead (AC-4), so no protected_return edge targets write_tests.
+			for _, key := range [][2]string{{"implement", "protected_edit"}, {"integrate", "conflict_protected"}} {
+				e := edgeOf(t, d, key[0], key[1])
+				e["to"] = map[string]any{"stage": nil, "gate": "decision", "end": nil}
+				delete(e, "max_traversals")
+				delete(e, "exhausted")
+			}
 		}},
 		{"on dev.repo-lite's implement", "dev.repo-lite", "implement", writes("implement")},
 	} {
@@ -330,12 +338,17 @@ func TestWritesProtectedPathsOnlyWhereItsOutputIsProtected(t *testing.T) {
 // budget_exhausted ends it failed. Version 10 (task 9767), once a conflict's rework is rebased on the conflict's main,
 // lets an integrate conflict return to implement twice before it ends conflict_exhausted. Version 11 (task 9877) moves
 // implement to faro/result.implement.v6, whose rerun and recheck need only the failing tests and why the failure is
-// not the change's, never a passing run of the whole suite: check and integrate run it themselves. INV-3
+// not the change's, never a passing run of the whole suite: check and integrate run it themselves. Version 12 (task
+// 20166) hands a needed protected change to the stage that may make it: implement's done returns its protected edits
+// as protected_edit, and an integrate conflict on a protected path ends conflict_protected, each on a protected_return
+// edge to write_tests (which now reads integrate too) bounded twice, then a failure gate; write_tests may answer the
+// handed diff with an unchanged done, refusing it. implement and write_tests keep their result schemas: protected_edit
+// is faro's own outcome, never one of the agent's statuses. INV-3
 func TestDevRepoShipsActive(t *testing.T) {
 	decls, err := worktype.Load(shipped.AllWorkTypes(t))
 	must(t, err)
 	dev := named(t, decls, "dev.repo")
-	equal(t, "version", dev.Ref.Version, 11)
+	equal(t, "version", dev.Ref.Version, 12)
 	equal(t, "status", dev.Decl.Status, contract.WorkTypeStatusActive)
 	equal(t, "gaps", len(dev.Decl.Gaps), 0)
 	equal(t, "notify_on_end", dev.Decl.NotifyOnEnd, true)
@@ -370,8 +383,9 @@ func TestDevRepoShipsActive(t *testing.T) {
 				id, s, *a, role, schema, input, protects)
 		}
 	}
-	// The returned test author reads the implementer's test_wrong and continues from its recorded tree.
-	writer("write_tests", "test-author", "faro/result.tests.v3", []contract.Key{"write_tests", "implement"}, nil)
+	// The returned test author reads the implementer's test_wrong or protected edits and continues from its recorded
+	// tree; it reads a conflict on a protected path as integrate's result.
+	writer("write_tests", "test-author", "faro/result.tests.v3", []contract.Key{"write_tests", "implement", "integrate"}, nil)
 	// A conflict's or a red merged check's evidence reaches implement as integrate's result.
 	writer("implement", "dev", "faro/result.implement.v6", []contract.Key{"write_tests", "check", "review", "implement", "integrate"},
 		nil)
@@ -443,7 +457,19 @@ func TestDevRepoShipsActive(t *testing.T) {
 		if want := e.From == "implement" && e.On == "test_wrong"; e.TestReturn != want {
 			t.Errorf("edge %s.%s test_return %v, want %v: implement's test_wrong is the one test return", e.From, e.On, e.TestReturn, want)
 		}
+		handoff := (e.From == "implement" && e.On == contract.StageOutcomeProtectedEdit) ||
+			(e.From == "integrate" && e.On == contract.StageOutcomeConflictProtected)
+		if e.ProtectedReturn != handoff {
+			t.Errorf("edge %s.%s protected_return %v, want %v: the two protected handoffs alone", e.From, e.On, e.ProtectedReturn, handoff)
+		}
 	}
+	wantEdge(t, dev, "implement", contract.StageOutcomeProtectedEdit, "stage write_tests")
+	wantBound(t, dev, "implement", contract.StageOutcomeProtectedEdit, 2, "gate failure")
+	wantEdge(t, dev, "integrate", contract.StageOutcomeConflictProtected, "stage write_tests")
+	wantBound(t, dev, "integrate", contract.StageOutcomeConflictProtected, 2, "gate failure")
+	wantProtectedEditRules(t, dev, map[contract.Key][]string{"implement": {"done"}})
+	wantTreePolicyAfter(t, dev, "write_tests", "done", contract.OutcomePrecondition{Stage: "implement", Outcome: contract.StageOutcomeProtectedEdit},
+		contract.TreePolicyAny)
 	wantEdge(t, dev, "check", contract.StageOutcomePassed, "stage review")
 	wantEdge(t, dev, "check", contract.StageOutcomeFailed, "stage implement")
 	wantBound(t, dev, "check", contract.StageOutcomeFailed, 2, "end check_exhausted")

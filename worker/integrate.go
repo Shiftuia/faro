@@ -59,7 +59,7 @@ func atStep(step string, err error) error {
 
 // execIntegrate lands the job's checked commit on the main branch of the repo's declared remote, then moves the
 // live_path's main to it, and writes what it found:
-// result.json a faro/result.integrate.v2 value with routing_key = status, or exit.json a typed failure. No CLI
+// result.json a faro/result.integrate.v3 value with routing_key = status, or exit.json a typed failure. No CLI
 // process runs for this job; the archive and the check run inside Sandbox containers.
 func (w *Worker) execIntegrate(ctx context.Context, job contract.Job) error {
 	runDir := string(job.Paths.RunDir)
@@ -108,7 +108,7 @@ func (w *Worker) execIntegrate(ctx context.Context, job contract.Job) error {
 		return err
 	}
 	stored := contract.EventPayloadStageRunEndedResult{
-		Schema: contract.OutputContractFaroResultIntegrateV2, RoutingKey: contract.StageOutcome(result.Status),
+		Schema: contract.OutputContractFaroResultIntegrateV3, RoutingKey: contract.StageOutcome(result.Status),
 		Body: contract.EventPayloadStageRunEndedResultBody(body),
 	}
 	if err := writeJSON(filepath.Join(runDir, resultFile), stored); err != nil {
@@ -190,6 +190,9 @@ func (run *integration) attempt(ctx context.Context, n int) (result contract.Int
 	switch {
 	case errors.As(mergeErr, &exit) && exit.ExitCode() == 1:
 		result.Status, result.Paths = contract.IntegrateStatusConflict, conflictedPaths(fields[1:])
+		if run.protectedConflict(result.Paths) {
+			result.Status = contract.IntegrateStatusConflictProtected
+		}
 		// The returned implement run reads main's head from Faro's clone; this run's live ref is deleted when it ends,
 		// so its out ref (kept until the task closes) holds the commit.
 		_, err := runGit(ctx, w.deps.GitTimeout, run.clone, "update-ref", outRefOf(run.job.StageRunID), string(head))
@@ -211,6 +214,19 @@ func (run *integration) attempt(ctx context.Context, n int) (result contract.Int
 		return result, false, nil
 	}
 	return run.push(ctx, result, head)
+}
+
+// protectedConflict reports whether the declaration routes conflict_protected and one of paths is a path the
+// returned run may not edit: the rule Prepare's rebase refuses a conflicted path by, so a conflict ends where its
+// markers can be resolved.
+func (run *integration) protectedConflict(paths []contract.RelPath) bool {
+	spec := run.job.Spec.Integrate
+	if spec.ConflictProtected == nil || !*spec.ConflictProtected {
+		return false
+	}
+	return slices.ContainsFunc(paths, func(p contract.RelPath) bool {
+		return harvest.Protects(run.job.Dev.Protected, run.job.Dev.ProtectedExact, string(p))
+	})
 }
 
 // landedBefore is the commit of main's first-parent history since the task's diff base whose message is the one this

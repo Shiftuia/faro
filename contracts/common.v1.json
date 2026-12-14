@@ -518,7 +518,8 @@
       "x-faro-known": [
         "faro/delivery.v2",
         "faro/result.check.v1",
-        "faro/result.integrate.v2"
+        "faro/result.integrate.v3",
+        "faro/result.protected-edit.v1"
       ],
       "description": "Open: a result schema id the reference data registers with its bytes; the key rule applies. Faro's own schemas are known to the build; an agent stage's comes from work_types_dir/schemas."
     },
@@ -536,9 +537,11 @@
         "failed",
         "landed",
         "skipped",
-        "conflict"
+        "conflict",
+        "conflict_protected",
+        "protected_edit"
       ],
-      "description": "Open: a routing key the reference data registers for its result schema (the schema's status enum); the key rule applies. passed and failed are a check stage's outcomes; landed, skipped, conflict and failed an integrate stage's."
+      "description": "Open: a routing key the reference data registers for its result schema (the schema's status enum); the key rule applies. passed and failed are a check stage's outcomes; landed, skipped, conflict, conflict_protected and failed an integrate stage's; protected_edit is faro/result.protected-edit.v1's, which an rw-main agent stage ends on in place of its agent's outcome."
     },
     "gate_kind": {
       "enum": [

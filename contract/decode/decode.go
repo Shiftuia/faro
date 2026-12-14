@@ -124,10 +124,10 @@ func compileEmbeddedSchemas(keys []string) (map[string]*jsonschema.Schema, map[s
 	return out, docs, nil
 }
 
-// isFaroSchemaFile reports whether name is a versioned faro contract schema (*.v1.json or
-// *.v2.json); a declaration's own capability may move to v2 while every other contract stays v1.
+// isFaroSchemaFile reports whether name is a versioned faro contract schema (*.v1.json, *.v2.json or
+// *.v3.json); one contract may move to a new version while every other keeps its own.
 func isFaroSchemaFile(name string) bool {
-	return strings.HasSuffix(name, ".v1.json") || strings.HasSuffix(name, ".v2.json")
+	return strings.HasSuffix(name, ".v1.json") || strings.HasSuffix(name, ".v2.json") || strings.HasSuffix(name, ".v3.json")
 }
 
 func keyToURL(key string) (string, error) {

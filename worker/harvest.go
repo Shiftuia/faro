@@ -84,12 +84,12 @@ func (w *Worker) finishHarvest(ctx context.Context, job contract.Job, pending *p
 	}
 }
 
-// finishDropped writes the run whose harvest left protected test edits out of its tree: the result becomes the
-// return its rule names, carrying their diff (task 6162), or, when no such result fits the job's schema, the refusal
-// those edits were before, with the recorded output's ref removed.
+// finishDropped writes the run whose harvest left protected edits out of its tree: the result becomes faro's
+// protected-edit result, carrying their diff (task 20166), or, when no such result fits its schema, the refusal those
+// edits were before, with the recorded output's ref removed.
 func (w *Worker) finishDropped(ctx context.Context, job contract.Job, pending *pendingHarvest, out *harvest.Output) error {
 	runDir := string(job.Paths.RunDir)
-	converted, ok := protectedReturnOf(job, pending.result, out)
+	converted, ok := protectedEditOf(job, pending.result, out)
 	if !ok {
 		w.deleteOutRefs(ctx, job)
 		refusal := &harvest.Refusal{Class: contract.FailureClassPermissionViolation, Reason: "protected", Path: out.Dropped.Paths[0]}
@@ -145,7 +145,7 @@ func (w *Worker) harvestRequest(
 		return harvest.Request{}, fmt.Errorf("worker: harvest: main pin: %w", err)
 	}
 	h := job.Dev.Harvest
-	// The job's rule for the result's outcome decides what the harvest does with the tree and with a protected test
+	// The job's rule for the result's outcome decides what the harvest does with the tree and with a protected
 	// edit; the worker names no outcome.
 	rule, ok := job.Spec.Agent.Outcomes[string(result.RoutingKey)]
 	if !ok || rule.TreePolicy == nil {
@@ -159,9 +159,9 @@ func (w *Worker) harvestRequest(
 		Limits: harvest.Limits{MaxChangedFiles: h.MaxChangedFiles, MaxChangedBytes: h.MaxChangedBytes, MaxFileBytes: h.MaxFileBytes},
 		Author: h.Author, When: w.deps.Now(), Message: message,
 		TreePolicy: *rule.TreePolicy,
-		// A protected test edit a rule returns is never the run's landed change (finishDropped).
-		DropProtected: rule.ProtectedEdit != nil, TestPaths: job.Dev.TestPaths,
-		Scanner: w.deps.SecretScanner, GitTimeout: w.deps.GitTimeout,
+		// A protected edit a rule returns is never the run's landed change (finishDropped).
+		DropProtected: rule.ProtectedEdit != nil,
+		Scanner:       w.deps.SecretScanner, GitTimeout: w.deps.GitTimeout,
 	}, nil
 }
 

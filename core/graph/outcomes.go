@@ -11,9 +11,9 @@ import (
 // checkOutcomeRules applies work-type.v2's outcome-rule loader rules, last: a stage's rules name only outcomes its
 // result schema has, members that schema declares (never status), and in only_after, not_after and
 // tree_policy_after a stage of the declaration with an outcome it can produce; a tree policy sits only on rw-main
-// stages; a protected edit returns only on the test_return edge's source. A stage without rules (a declaration
+// stages, and so does a protected edit's return. A stage without rules (a declaration
 // stored before they existed) passes: config load needs them, not the loader.
-func checkOutcomeRules(stages map[contract.Key]contract.WorkTypeStage, results map[contract.Key]Result, tr *TestReturn) error {
+func checkOutcomeRules(stages map[contract.Key]contract.WorkTypeStage, results map[contract.Key]Result, producible map[contract.Key][]contract.StageOutcome) error {
 	for _, id := range stageIDsSorted(stages) {
 		s := stages[id]
 		if s.Agent == nil || len(s.Agent.Outcomes) == 0 {
@@ -40,8 +40,8 @@ func checkOutcomeRules(stages map[contract.Key]contract.WorkTypeStage, results m
 				}
 				return fail(field + " needs workspace rw-main")
 			}
-			if rule.ProtectedEdit == contract.OutcomeRuleProtectedEditReturn && (tr == nil || tr.Implementer != id) {
-				return fail("protected_edit return needs the test_return edge's source stage")
+			if rule.ProtectedEdit == contract.OutcomeRuleProtectedEditReturn && !isRwMainExecute(s) {
+				return fail("protected_edit return needs workspace rw-main")
 			}
 			refs := make([]contract.OutcomePrecondition, 0, 2+len(rule.TreePolicyAfter))
 			for _, p := range []*contract.OutcomePrecondition{rule.OnlyAfter, rule.NotAfter} {
@@ -53,15 +53,11 @@ func checkOutcomeRules(stages map[contract.Key]contract.WorkTypeStage, results m
 				refs = append(refs, contract.OutcomePrecondition{Stage: p.Stage, Outcome: p.Outcome})
 			}
 			for _, ref := range refs {
-				other, ok := stages[ref.Stage]
+				_, ok := stages[ref.Stage]
 				if !ok {
 					return fail("names stage " + string(ref.Stage) + ", which the declaration lacks")
 				}
-				producible, err := producibleOutcomes(other, results)
-				if err != nil {
-					return err
-				}
-				if !slices.Contains(producible, ref.Outcome) {
+				if !slices.Contains(producible[ref.Stage], ref.Outcome) {
 					return fail("names outcome " + string(ref.Outcome) + ", which stage " + string(ref.Stage) + " cannot produce")
 				}
 			}

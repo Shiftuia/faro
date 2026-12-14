@@ -9,6 +9,15 @@ import (
 	"github.com/Shiftuia/faro/contract"
 )
 
+// agentBody is the body of the agent's own result: the result itself, or the result member of faro's protected-edit
+// result, which keeps what the agent reported whole.
+func agentBody(res contract.EventPayloadStageRunEndedResult) map[string]any {
+	if inner, ok := res.Body["result"].(map[string]any); ok && res.Schema == contract.OutputContractFaroResultProtectedEditV1 {
+		return inner
+	}
+	return res.Body
+}
+
 // FoundSpec is one task to file: its spec, and the identity of the item it comes from. The writer derives the
 // spec's idempotency key from the parent and Identity (core hashes nothing: its dependencies stay IO-free).
 type FoundSpec struct {
@@ -24,7 +33,8 @@ type FoundSpec struct {
 // copies it into is clipped, never refused (a brief keeps a marker naming the run whose stored result holds all of
 // it); an item whose text still breaks the task spec's own rules is left out, and must not roll back the run's end.
 func FoundSpecs(parent contract.TaskRecord, run contract.UUID, res contract.EventPayloadStageRunEndedResult, repoKnown func(contract.Key) bool) []FoundSpec {
-	items, ok := res.Body["found"].([]any)
+	body := agentBody(res)
+	items, ok := body["found"].([]any)
 	if !ok {
 		return nil
 	}
@@ -56,7 +66,7 @@ func FoundSpecs(parent contract.TaskRecord, run contract.UUID, res contract.Even
 		title, brief, repo := str(m, "title"), str(m, "brief"), str(m, "repo")
 		add("item\x00"+repo+"\x00"+title, title, brief, repo, contract.Tier(str(m, "tier")), str(m, "kind"))
 	}
-	findings, _ := res.Body["findings"].([]any)
+	findings, _ := body["findings"].([]any)
 	for _, raw := range findings {
 		m, _ := raw.(map[string]any)
 		if str(m, "severity") != "non_blocking" {
@@ -100,7 +110,7 @@ func clipRunes(s string, n int) string {
 // Only an integrate result that landed asks for any, so a task that never lands files none (work-types-and-roles:
 // "Recheck").
 func FlakySpecs(parent contract.TaskRecord, runs []Run, res contract.EventPayloadStageRunEndedResult) []FoundSpec {
-	if res.Schema != contract.OutputContractFaroResultIntegrateV2 || res.RoutingKey != contract.StageOutcomeLanded {
+	if res.Schema != contract.OutputContractFaroResultIntegrateV3 || res.RoutingKey != contract.StageOutcomeLanded {
 		return nil
 	}
 	var specs []FoundSpec

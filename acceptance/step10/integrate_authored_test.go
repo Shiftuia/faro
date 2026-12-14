@@ -93,12 +93,6 @@ func authoredFixture(t *testing.T) (runFixture, contract.ConfigReposElem) {
 	return authoredFixtureOf(t, integrating())
 }
 
-// testsUnderTests is the fixture [dev] table that also declares test_paths ["tests"]: the guide the test author
-// changes is then no test, so an implementer's edit of it is refused rather than returned.
-func testsUnderTests() string {
-	return strings.Replace(integrating(), "\nscratch_mib", "\ntest_paths = [\"tests\"]\nscratch_mib", 1)
-}
-
 // authoredFixtureOf is authoredFixture over the [dev] table dev.
 func authoredFixtureOf(t *testing.T, dev string) (runFixture, contract.ConfigReposElem) {
 	t.Helper()
@@ -195,14 +189,13 @@ func TestAReturnedRebaseOverMainsAndTheTestAuthorsProtectedEditsLands(t *testing
 }
 
 // The same return, but the rebased guide also carries a hunk of the implementer's own, in a section neither main nor
-// the test author changed: the repo contract's test_paths name tests/ alone, so the guide is no test to return and the
-// harvest refuses the run as permission_violation with no output or out ref, its one retry (task 8796) refused the
+// the test author changed: the declaration's implement rules return no protected edit, so the harvest refuses the run as permission_violation with no output or out ref, its one retry (task 8796) refused the
 // same way opens the gate, nothing is delivered or landed again, and the remote's and the live_path's main stay where
 // they were.
 func TestAReturnedImplementsOwnHunkInAFileMainAndTheTestAuthorChangedIsRefused(t *testing.T) {
 	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
-		f, repo := authoredFixtureOf(t, testsUnderTests())
+		f, repo := authoredFixture(t)
 		m0 := liveMain(t, repo)
 		var m1 string
 		own := map[string]string{"docs/guide.md": guideWith(map[int]string{

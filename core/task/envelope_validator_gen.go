@@ -5,7 +5,7 @@ package task
 
 import "unicode/utf8"
 
-var envelopeReservedDecisionOptionIDs = []string{"cancel"}
+var envelopeReservedDecisionOptionIDs = []string{"cancel", "owner_resolved"}
 
 var envelopeDecisionAutoDefaultIDs = []string{"cancel"}
 

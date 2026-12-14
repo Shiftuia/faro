@@ -560,6 +560,16 @@ func schemaViolations(
 		return broken("", "format")
 	}
 	switch {
+	case job.Spec.Agent != nil && result.Schema == contract.OutputContractFaroResultProtectedEditV1:
+		// Faro's own, stored by finishDropped in place of the agent's result: the rule of the outcome the agent
+		// ended on must return it.
+		if broken := ownViolations(result, body); len(broken) > 0 {
+			return broken
+		}
+		rule, ok := job.Spec.Agent.Outcomes[stringOf(result.Body["outcome"])]
+		if !ok || rule.ProtectedEdit == nil || *rule.ProtectedEdit != result.RoutingKey {
+			return broken("/outcome", "const")
+		}
 	case job.Spec.Agent != nil:
 		agent := job.Spec.Agent
 		if result.Schema != agent.Result.ID {
@@ -586,41 +596,49 @@ func schemaViolations(
 		// deliver job's own result, so a malformed envelope never reaches recovery as a verdict.
 		own := contract.OutputContractFaroResultCheckV1
 		if job.Spec.Integrate != nil {
-			own = contract.OutputContractFaroResultIntegrateV2
+			own = contract.OutputContractFaroResultIntegrateV3
 		}
 		if result.Schema != own {
 			return broken("", "$schema")
 		}
-		if _, err := decode.Decode(string(result.Schema), body); err != nil {
-			var out []contract.EventPayloadStageRunEndedFailureValidatorErrorsElem
-			for _, v := range decode.Violations(err) {
-				out = append(out, broken(v.Path, v.Keyword)...)
-			}
-			if len(out) == 0 {
-				return broken("", "format")
-			}
-			return out
+		if broken := ownViolations(result, body); len(broken) > 0 {
+			return broken
 		}
 	default:
 		if result.Schema != contract.OutputContractFaroDeliveryV2 {
 			return broken("", "$schema")
 		}
-		if _, err := decode.Decode(string(result.Schema), body); err != nil {
-			var out []contract.EventPayloadStageRunEndedFailureValidatorErrorsElem
-			for _, v := range decode.Violations(err) {
-				out = append(out, broken(v.Path, v.Keyword)...)
-			}
-			if len(out) == 0 {
-				// Refused before the schema looked: too large, or no strict JSON.
-				return broken("", "format")
-			}
-			return out
+		if broken := ownViolations(result, body); len(broken) > 0 {
+			return broken
 		}
 	}
 	if status, ok := result.Body["status"].(string); !ok || status != string(result.RoutingKey) {
 		return broken("/status", "const")
 	}
 	return nil
+}
+
+// ownViolations lists where result breaks its own faro schema, decoded strictly through the registry (a failure
+// before the schema looked, too large or no strict JSON, is one format error).
+func ownViolations(result contract.EventPayloadStageRunEndedResult, body []byte) []contract.EventPayloadStageRunEndedFailureValidatorErrorsElem {
+	_, err := decode.Decode(string(result.Schema), body)
+	if err == nil {
+		return nil
+	}
+	var out []contract.EventPayloadStageRunEndedFailureValidatorErrorsElem
+	for _, v := range decode.Violations(err) {
+		out = append(out, contract.EventPayloadStageRunEndedFailureValidatorErrorsElem{Path: v.Path, Keyword: v.Keyword})
+	}
+	if len(out) == 0 {
+		return []contract.EventPayloadStageRunEndedFailureValidatorErrorsElem{{Keyword: "format"}}
+	}
+	return out
+}
+
+// stringOf is v as a string, empty when it is none.
+func stringOf(v any) string {
+	s, _ := v.(string)
+	return s
 }
 
 // agentSchema is the schema an agent job's result is checked against: the registered envelope and, for a

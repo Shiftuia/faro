@@ -41,7 +41,8 @@ func startedFixture(t *testing.T) (fixture, contract.GitSHA) {
 	return f, start
 }
 
-// startedRequest is f's request from start, the test author's test a protected output a rule returns.
+// startedRequest is f's request from start under a rule that returns protected edits, the test author's test a
+// protected output.
 func startedRequest(t *testing.T, f fixture, start contract.GitSHA, policy contract.TreePolicy) harvest.Request {
 	t.Helper()
 	req := f.request(t)
@@ -95,38 +96,51 @@ func TestHarvestRecordsAnUntouchedStartOnTheBase(t *testing.T) {
 	equal(t, "the program", tree["src/main.go"].data+"\n", startsProgram)
 }
 
-// Against the start, a run's own edit of a protected path is still refused, the guide main and the test author left
-// as well as a new file under the same prefix, and its edit of the protected test is left out and returned, its diff against
-// the start's test, with the resolution kept on the base.
+// Against the start, a run's own edit of a protected path is left out and handed on when the rule returns protected
+// edits (task 20166): the guide main and the test author left, a new file under the same prefix and the protected test
+// alike, each with its diff against the start's version, the recorded tree holding the start's version and the
+// resolution kept on the base. Without DropProtected each such edit is refused permission_violation naming it.
 func TestHarvestRefusesOrReturnsEditsPastTheStart(t *testing.T) {
-	for _, tc := range []struct{ name, path, content string }{
-		{"the guide the start holds", "docs/guide.md", "guide, rewritten by the run\n"},
-		{"a new protected file", "docs/agent.md", "the run's own doc\n"},
+	for _, tc := range []struct{ name, path, start, content string }{
+		{"the guide the start holds", "docs/guide.md", startsGuide, "guide, rewritten by the run\n"},
+		{"a new protected file", "docs/agent.md", "", "the run's own doc\n"},
+		{"the protected test", authoredTest, startsTest, "package tests // corrected by the run\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f, start := startedFixture(t)
 			writeFiles(t, f.ws, map[string]string{"src/main.go": resolved, tc.path: tc.content})
 			out, err := harvest.Harvest(livewait.Context(t), startedRequest(t, f, start, contract.TreePolicyChanged))
+			tree := recordedOnTheBase(t, f, out, err)
+			if out.Dropped == nil || len(out.Dropped.Paths) != 1 || out.Dropped.Paths[0] != tc.path {
+				t.Fatalf("dropped %+v, want %s alone", out.Dropped, tc.path)
+			}
+			lines := []string{"+" + strings.TrimSuffix(tc.content, "\n")}
+			if tc.start != "" {
+				lines = append(lines, "-"+strings.TrimSuffix(tc.start, "\n"))
+			}
+			for _, line := range lines {
+				if !strings.Contains(out.Dropped.Diff, line) {
+					t.Errorf("dropped diff %q lacks %q: it must run from the start's version", out.Dropped.Diff, line)
+				}
+			}
+			recorded, ok := tree[tc.path]
+			if tc.start == "" && ok {
+				t.Errorf("the recorded tree holds the run's new %s %q", tc.path, recorded.data)
+			}
+			if tc.start != "" {
+				equal(t, "the recorded "+tc.path, recorded.data+"\n", tc.start)
+			}
+			equal(t, "the recorded program", tree["src/main.go"].data+"\n", resolved)
+			equal(t, "the workspace's edit", string(read(t, filepath.Join(f.ws, filepath.FromSlash(tc.path)))), tc.content)
+		})
+		t.Run(tc.name+" without DropProtected", func(t *testing.T) {
+			f, start := startedFixture(t)
+			writeFiles(t, f.ws, map[string]string{"src/main.go": resolved, tc.path: tc.content})
+			req := startedRequest(t, f, start, contract.TreePolicyChanged)
+			req.DropProtected = false
+			out, err := harvest.Harvest(livewait.Context(t), req)
 			r := refused(t, f, out, err, contract.FailureClassPermissionViolation, "protected")
 			equal(t, "refused path", r.Path, tc.path)
 		})
 	}
-	t.Run("the protected test", func(t *testing.T) {
-		f, start := startedFixture(t)
-		corrected := "package tests // corrected by the run\n"
-		writeFiles(t, f.ws, map[string]string{"src/main.go": resolved, authoredTest: corrected})
-		out, err := harvest.Harvest(livewait.Context(t), startedRequest(t, f, start, contract.TreePolicyChanged))
-		tree := recordedOnTheBase(t, f, out, err)
-		if out.Dropped == nil || len(out.Dropped.Paths) != 1 || out.Dropped.Paths[0] != authoredTest {
-			t.Fatalf("dropped %+v, want the protected test alone", out.Dropped)
-		}
-		for _, line := range []string{"-" + strings.TrimSuffix(startsTest, "\n"), "+" + strings.TrimSuffix(corrected, "\n")} {
-			if !strings.Contains(out.Dropped.Diff, line) {
-				t.Errorf("dropped diff %q lacks %q: it must run from the start's test", out.Dropped.Diff, line)
-			}
-		}
-		equal(t, "the recorded test", tree[authoredTest].data+"\n", startsTest)
-		equal(t, "the recorded program", tree["src/main.go"].data+"\n", resolved)
-		equal(t, "the workspace's test", string(read(t, filepath.Join(f.ws, authoredTest))), corrected)
-	})
 }

@@ -379,7 +379,7 @@ func submitLanding(t *testing.T, writer *engine.Engine, repo contract.Key, title
 	return reply.TaskID
 }
 
-// integrateOutcome requires run to be a succeeded integrate run storing a faro/result.integrate.v2 result routed by
+// integrateOutcome requires run to be a succeeded integrate run storing a faro/result.integrate.v3 result routed by
 // its status, and returns that result.
 func integrateOutcome(t *testing.T, run contract.StageRunRecord, status contract.IntegrateStatus) contract.IntegrateResult {
 	t.Helper()
@@ -387,8 +387,8 @@ func integrateOutcome(t *testing.T, run contract.StageRunRecord, status contract
 		t.Fatalf("%s run %s(%s) with result %v, want a succeeded integrate run with a result", run.Stage, run.State,
 			optional(run.FailureClass), run.Result)
 	}
-	if run.ResultSchema == nil || *run.ResultSchema != contract.OutputContractFaroResultIntegrateV2 {
-		t.Fatalf("result schema %v, want faro/result.integrate.v2", run.ResultSchema)
+	if run.ResultSchema == nil || *run.ResultSchema != contract.OutputContractFaroResultIntegrateV3 {
+		t.Fatalf("result schema %v, want faro/result.integrate.v3", run.ResultSchema)
 	}
 	raw, err := json.Marshal(*run.Result)
 	must(t, err)

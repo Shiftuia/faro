@@ -36,12 +36,12 @@ func workTypeErrors(wt map[string]any, d map[string]any, fname string) []string 
 		errs = append(errs, "entry is not a stage")
 	}
 	gateKinds, _ := stringList(d["gate_kinds"])
-	outcomes := stageOutcomes(stages)
+	edges, _ := d["edges"].([]any)
+	outcomes := producible(stages, edges)
 	type edgeKey struct{ from, on string }
 	seen := map[edgeKey]bool{}
 	nexts := map[string][]string{}
 	ends := map[string]bool{}
-	edges, _ := d["edges"].([]any)
 	for _, e := range edges {
 		em := object(e)
 		from, _ := em["from"].(string)
@@ -83,8 +83,11 @@ func workTypeErrors(wt map[string]any, d map[string]any, fname string) []string 
 				ends[end] = true
 			}
 		}
-		if !slices.Contains(outcomes[stageContract(src)], on) {
+		if !slices.Contains(outcomes[from], on) {
 			errs = append(errs, "edge "+from+"/"+on+": outcome not producible")
+		}
+		if handoff, _ := em["protected_return"].(bool); handoff != (on == "protected_edit" || on == "conflict_protected") {
+			errs = append(errs, "edge "+from+"/"+on+": protected_return exactly on protected_edit and conflict_protected")
 		}
 	}
 	owned := object(wt["x-faro-stage-objects"])
@@ -93,12 +96,12 @@ func workTypeErrors(wt map[string]any, d map[string]any, fname string) []string 
 		s := stages[sid]
 		contract := stageContract(s)
 		kind, _ := s["kind"].(string)
-		for _, o := range outcomes[contract] {
+		for _, o := range outcomes[sid] {
 			if !seen[edgeKey{sid, o}] {
 				errs = append(errs, "stage "+sid+": no edge for "+o)
 			}
 		}
-		if outcomes[contract] == nil {
+		if outcomes[sid] == nil {
 			errs = append(errs, "stage "+sid+": contract "+contract+" names no outcomes")
 		}
 		own, _ := owned[kind].(string)
@@ -162,7 +165,7 @@ func workTypeErrors(wt map[string]any, d map[string]any, fname string) []string 
 const checkOutcomes = "check: passed, failed"
 
 // stageContract is the contract a stage's outcomes come from: an execute stage's agent result schema, a deliver
-// stage's delivery.v2, a check stage's fixed pair, an integrate stage's result.integrate.v2.
+// stage's delivery.v2, a check stage's fixed pair, an integrate stage's result.integrate.v3.
 func stageContract(s map[string]any) string {
 	switch s["kind"] {
 	case "deliver":
@@ -170,15 +173,53 @@ func stageContract(s map[string]any) string {
 	case "check":
 		return checkOutcomes
 	case "integrate":
-		return "faro/result.integrate.v2"
+		return "faro/result.integrate.v3"
 	}
 	agent, _ := s["agent"].(map[string]any)
 	id, _ := agent["result_schema"].(string)
 	return id
 }
 
+// producible maps each stage to the outcomes an edge from it may and must name: its contract's routing keys, an
+// integrate stage's conflict_protected only when an edge declaring protected_return routes it, and protected_edit
+// besides on an execute stage one of whose outcome rules declares protected_edit return (task 20166). A stage whose
+// contract names no outcomes maps to nil.
+func producible(stages map[string]map[string]any, edges []any) map[string][]string {
+	byContract := stageOutcomes(stages)
+	routed := map[string]bool{}
+	for _, e := range edges {
+		em := object(e)
+		if handoff, _ := em["protected_return"].(bool); handoff {
+			from, _ := em["from"].(string)
+			routed[from] = true
+		}
+	}
+	out := map[string][]string{}
+	for sid, s := range stages {
+		keys := byContract[stageContract(s)]
+		if keys == nil {
+			continue
+		}
+		var own []string
+		for _, k := range keys {
+			if k != "conflict_protected" || routed[sid] {
+				own = append(own, k)
+			}
+		}
+		rules, _ := dig(s, "agent", "outcomes").(map[string]any)
+		for _, r := range rules {
+			if object(r)["protected_edit"] == "return" {
+				own = append(own, "protected_edit")
+				break
+			}
+		}
+		out[sid] = own
+	}
+	return out
+}
+
 // stageOutcomes maps each output contract the stages name to its routing keys: Faro's delivery.v2 and
-// result.integrate.v2 from contracts/, an execute stage's result schema from config/work-types/schemas/<id minus faro/>.json. A contract with no such
+// result.integrate.v3 from contracts/, an execute stage's result schema from config/work-types/schemas/<id minus faro/>.json. A contract with no such
 // file maps to nil.
 func stageOutcomes(stages map[string]map[string]any) map[string][]string {
 	out := map[string][]string{}
@@ -193,7 +234,7 @@ func stageOutcomes(stages map[string]map[string]any) map[string][]string {
 			continue
 		}
 		path := filepath.Join(workTypesDir, "schemas", name+".json")
-		if id == "faro/delivery.v2" || id == "faro/result.integrate.v2" {
+		if id == "faro/delivery.v2" || id == "faro/result.integrate.v3" {
 			path = filepath.Join(contractsDir, name+".json")
 		}
 		raw, err := os.ReadFile(path)
@@ -266,8 +307,9 @@ func TestWorkTypeGraphRulesBite(t *testing.T) {
 	}
 }
 
-// TestWorkTypeGraphRulesBiteIntegrate: an integrate stage's outcomes come from result.integrate.v2, so a declaration
-// that leaves one of them unrouted, or routes one it cannot produce, is refused.
+// TestWorkTypeGraphRulesBiteIntegrate: an integrate stage's outcomes come from result.integrate.v3, so a declaration
+// that leaves one of them unrouted, or routes one it cannot produce, is refused; conflict_protected is routed only by
+// an edge declaring protected_return, and needs none without it.
 func TestWorkTypeGraphRulesBiteIntegrate(t *testing.T) {
 	wt := object(loadSchemas(t)["work-type.v2.json"])
 	stage := map[string]any{"id": "integrate", "kind": "integrate", "integrate": map[string]any{"params": map[string]any{}}}
@@ -285,9 +327,15 @@ func TestWorkTypeGraphRulesBiteIntegrate(t *testing.T) {
 	if errs := workTypeErrors(wt, decl("landed", "skipped", "conflict", "failed"), "x.json"); len(errs) > 0 {
 		t.Fatalf("an integrate stage routing its four outcomes fails the rules: %v", errs)
 	}
+	handoff := decl("landed", "skipped", "conflict", "failed", "conflict_protected")
+	handoff["edges"].([]any)[4].(map[string]any)["protected_return"] = true
+	if errs := workTypeErrors(wt, handoff, "x.json"); len(errs) > 0 {
+		t.Fatalf("an integrate stage handing conflict_protected on fails the rules: %v", errs)
+	}
 	for what, d := range map[string]map[string]any{
-		"conflict unrouted":     decl("landed", "skipped", "failed"),
-		"an unproducible route": decl("landed", "skipped", "conflict", "failed", "passed"),
+		"conflict unrouted":                           decl("landed", "skipped", "failed"),
+		"an unproducible route":                       decl("landed", "skipped", "conflict", "failed", "passed"),
+		"conflict_protected without protected_return": decl("landed", "skipped", "conflict", "failed", "conflict_protected"),
 	} {
 		if len(workTypeErrors(wt, d, "x.json")) == 0 {
 			t.Errorf("the rules accept an integrate stage with %s", what)

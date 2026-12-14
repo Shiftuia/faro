@@ -74,14 +74,12 @@ type Request struct {
 	When           time.Time
 	Message        string
 	TreePolicy     contract.TreePolicy
-	// DropProtected leaves each ProtectedExact path the tree changes that TestPaths names (every one when TestPaths is
-	// empty) out of the recorded tree and reports it as Output.Dropped instead of refusing it (run-isolation: "A
-	// protected test edit returns by declared rule").
+	// DropProtected leaves every path the tree changes that Protects names (a Protected entry's or a ProtectedExact
+	// one) out of the recorded tree and reports it as Output.Dropped instead of refusing it (run-isolation: "A
+	// protected edit is handed on by declared rule").
 	DropProtected bool
-	// TestPaths is the repo contract's test_paths, matched as Protected is.
-	TestPaths  []contract.RelPath
-	Scanner    SecretScanner
-	GitTimeout time.Duration
+	Scanner       SecretScanner
+	GitTimeout    time.Duration
 }
 
 // Output is what a harvest recorded: nil with a nil error means an unchanged tree that
@@ -174,7 +172,7 @@ func Harvest(ctx context.Context, req Request) (*Output, error) {
 	}
 	var dropped *Dropped
 	if req.DropProtected {
-		if tree, dropped, err = withoutProtectedExact(ctx, g, req, tree); err != nil {
+		if tree, dropped, err = withoutProtected(ctx, g, req, tree); err != nil {
 			return nil, err
 		}
 	}
@@ -262,10 +260,9 @@ func ownChange(ctx context.Context, g gitRunner, req Request, tree contract.GitS
 	return slices.DeleteFunc(sinceStart, func(e diffEntry) bool { return !differsFromMain[e.path] }), nil
 }
 
-// withoutProtectedExact resets in the scratch index every path of the run's own change (ownChange) that
-// req.ProtectedExact names and req.TestPaths calls a test (a contract or gate script is none and stays the refusal's),
+// withoutProtected resets in the scratch index every path of the run's own change (ownChange) that Protects names,
 // and returns the tree that results with the diff it left out; tree itself when there is none.
-func withoutProtectedExact(
+func withoutProtected(
 	ctx context.Context, g gitRunner, req Request, tree contract.GitSHA,
 ) (contract.GitSHA, *Dropped, error) {
 	from := startOf(req)
@@ -275,8 +272,7 @@ func withoutProtectedExact(
 	}
 	var paths, specs []string
 	for _, e := range diff {
-		if slices.Contains(req.ProtectedExact, contract.RelPath(e.path)) &&
-			(len(req.TestPaths) == 0 || matchesAny(req.TestPaths, e.components)) {
+		if Protects(req.Protected, req.ProtectedExact, e.path) {
 			paths = append(paths, e.path)
 			specs = append(specs, ":(top,literal)"+e.path)
 		}

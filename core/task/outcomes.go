@@ -74,9 +74,8 @@ func resolveOutcomes(g *graph.Graph, stageDef contract.WorkTypeStage, runs []Run
 			}
 			o.TreePolicy = &policy
 		}
-		if tr := g.TestReturn(); r.ProtectedEdit == contract.OutcomeRuleProtectedEditReturn && tr != nil {
-			returns := tr.On
-			o.ProtectedEdit = &returns
+		if r.ProtectedEdit == contract.OutcomeRuleProtectedEditReturn {
+			o.ProtectedEdit = ptr(contract.StageOutcomeProtectedEdit)
 		}
 		out[name] = o
 	}

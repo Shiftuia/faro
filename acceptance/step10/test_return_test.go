@@ -58,6 +58,15 @@ func cutDeclaration(t *testing.T, raw []byte) []byte {
 		t.Fatalf("dev.repo's third stage is %v, want check", id)
 	}
 	d["stages"].([]any)[1].(map[string]any)["input_from"] = []any{"write_tests", "check", "implement"}
+	// The test author reads only the stages kept: v12's reads integrate too (task 20166).
+	tests := d["stages"].([]any)[0].(map[string]any)
+	var reads []any
+	for _, s := range tests["input_from"].([]any) {
+		if s == "write_tests" || s == "implement" {
+			reads = append(reads, s)
+		}
+	}
+	tests["input_from"] = reads
 	to := func(gate, end any) map[string]any { return map[string]any{"stage": nil, "gate": gate, "end": end} }
 	edges := []any{
 		map[string]any{"from": "check", "on": "passed", "to": to(nil, "checked")},

@@ -45,7 +45,6 @@ func ResolveToolchain(repoID contract.Key, dev *contract.DevSpec, declared *cont
 	dev.Toolchain = &toolchain
 	dev.CheckArgv = append([]string{}, settings.Check.Argv...)
 	dev.Protected = protectedPaths(dev, settings.ProtectedPaths)
-	dev.TestPaths = slices.Clone(settings.TestPaths)
 	return ref, nil
 }
 

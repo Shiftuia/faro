@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "faro/result.protected-edit.v1",
+  "title": "Stage result: protected edit",
+  "description": "An rw-main agent run's result when its tree changed a path the harvest protects (the job's dev.protected or dev.protected_exact, from the run's start) and the rule of the outcome its agent ended on returns protected edits (job.v1 agent_outcome.protected_edit): stored by the worker in place of the agent's result; produced by faro, never by an agent. Routing key: status, always protected_edit, which core routes on the stage's protected_return edge. The protected edits stay out of the run's commit, which records the rest of its tree (an empty commit on its base when nothing else changed); this result carries them as evidence. A stage listing the run's stage in input_from takes the whole result as its input.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["status", "outcome", "result", "paths", "diff", "truncated"],
+  "properties": {
+    "status": {"$ref": "#/$defs/protected_edit_status"},
+    "outcome": {"$ref": "common.v1.json#/$defs/stage_outcome", "description": "The outcome the agent's own result ended on, whose rule returned the edits."},
+    "result": {"type": "object", "description": "The agent's own result, as its stage's result schema and outcome rules accepted it, verbatim: its summary is the agent's reason for the edits."},
+    "paths": {
+      "type": "array",
+      "items": {"$ref": "common.v1.json#/$defs/rel_path"},
+      "minItems": 1,
+      "maxItems": 1000,
+      "uniqueItems": true,
+      "description": "Every protected path the run's tree changed against its start, in git's order: the paths left out of its commit."
+    },
+    "diff": {"type": "string", "minLength": 1, "maxLength": 16384, "description": "The protected edits as `git diff --no-renames --no-ext-diff --no-textconv --no-color <start> <tree> -- <paths>` prints them with no git configuration, sanitised as faro/result.check.v1's log_tail (every invalid UTF-8 sequence and control character but tab and newline become U+FFFD), its first 16384 characters."},
+    "truncated": {"type": "boolean", "description": "true when diff was cut to its bound."}
+  },
+  "$defs": {
+    "protected_edit_status": {"enum": ["protected_edit"]}
+  }
+}

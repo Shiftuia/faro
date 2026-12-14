@@ -89,10 +89,11 @@ type AgentOutcome struct {
 	// or absent; a non-null one fails invalid_output with keyword forbidden.
 	ForbiddenMembers []string `json:"forbidden_members"`
 
-	// null: a change to a protected test is refused permission_violation. Else the
-	// outcome the run ends on instead (the test_return edge's): the edits stay out
-	// of its commit and their diff is that outcome's member's evidence, cut to the
-	// result schema's bounds.
+	// null: a change to a path protected or protected_exact protects
+	// is refused permission_violation. Else protected_edit, the outcome the run ends
+	// on instead (the declaration's protected_return edge routes it): every such edit
+	// stays out of its commit, and the worker stores a faro/result.protected-edit.v1
+	// result in place of the agent's, the edits' diff its evidence.
 	ProtectedEdit *StageOutcome `json:"protected_edit"`
 
 	// Members the result must hold non-null on this outcome; a null or missing one
@@ -1188,12 +1189,20 @@ type Context struct {
 	// source check: the failed check result's log_tail, as stored.
 	LogTail *string `json:"log_tail,omitzero"`
 
+	// source protected_edit: the paths of the run's result as stored, a
+	// protected_edit's protected paths or a conflict_protected's conflicted paths.
+	ProtectedPaths []RelPath `json:"protected_paths,omitzero"`
+
 	// source retry_ladder, class secret_in_output: the first 50 findings of the
 	// failed run's end, in its order; absent when it names none.
 	SecretFindings []SecretFinding `json:"secret_findings,omitzero"`
 
 	// edge_bound: a bounded edge's outcome passed its max_traversals and its
 	// exhausted target is this failure gate, on the run that produced the outcome.
+	// protected_edit: a protected_return edge's outcome (protected_edit or
+	// conflict_protected) whose target is this decision gate, on the run that
+	// produced it; the question is faro's, built from protected_paths and, for
+	// protected_edit, as much of the result's diff as fits.
 	Source ContextSource `json:"source"`
 
 	// StageRunID corresponds to the JSON schema field "stage_run_id".
@@ -1206,6 +1215,7 @@ const ContextSourceAgentBlocked ContextSource = "agent_blocked"
 const ContextSourceCheck ContextSource = "check"
 const ContextSourceDeliver ContextSource = "deliver"
 const ContextSourceEdgeBound ContextSource = "edge_bound"
+const ContextSourceProtectedEdit ContextSource = "protected_edit"
 const ContextSourceRetryLadder ContextSource = "retry_ladder"
 
 // Inputs only; core computes no place. The Deliverer named by target resolves
@@ -1407,13 +1417,6 @@ type DevSettings struct {
 	// 512 must stay below the stage capacity's mem_mib.
 	ScratchMiB int `json:"scratch_mib"`
 
-	// Which paths a test author's stage writes are tests, matched as protected_paths
-	// entries are: an implementer's edit of such a path its test author wrote is
-	// returned to the author with its diff, and its edit of any other path the author
-	// wrote (a contract, a gate script) is refused. Absent: every path the test
-	// author wrote counts as a test.
-	TestPaths []RelPath `json:"test_paths,omitzero"`
-
 	// A config [images.<key>] key: the image this repo's rw-main runs launch. The
 	// repo names a key, never an image reference; Faro's config maps it to a digest.
 	Toolchain Key `json:"toolchain"`
@@ -1498,11 +1501,13 @@ type DevSpec struct {
 	// read-only path beneath it.
 	ReadOnly []RelPath `json:"read_only"`
 
-	// Filled by core on an rw-main agent job whose input is an integrate conflict,
-	// and on no other job; absent means none. Prepare puts the change from its from
-	// to the checkout commit on its onto by a three-way merge, conflicted ordinary
-	// files holding conflict markers, as one start commit whose parent is onto; a
-	// conflicted protected path ends rebase_conflict before any container.
+	// Filled by core on an rw-main agent job whose input is an integrate conflict or
+	// conflict_protected, and on no other job; absent means none. Prepare puts the
+	// change from its from to the checkout commit on its onto by a three-way merge,
+	// conflicted files holding conflict markers, as one start commit whose parent is
+	// onto; a conflicted path the job's protected or protected_exact protects ends
+	// rebase_conflict before any container, so a stage that writes protected paths,
+	// whose job carries neither, keeps the markers on them too.
 	Rebase *DevRebase `json:"rebase,omitzero"`
 
 	// null in the start job. Published: the contract's scratch_mib, the size of the
@@ -1514,12 +1519,6 @@ type DevSpec struct {
 	// The harvest checks protected paths and gitlinks against its tree (against
 	// base's without one).
 	Start *GitSHA `json:"start,omitzero"`
-
-	// Absent in the start job. Published: the main branch contract's [dev] test_paths
-	// as written, or absent when it declares none; the harvest returns an edit of a
-	// protected output path only when it matches one of them (or always when absent),
-	// and refuses an edit of any other protected output path.
-	TestPaths []RelPath `json:"test_paths,omitzero"`
 
 	// Filled by core only for a declaration with a test_return edge, on the two jobs
 	// a return concerns; absent on every other job.
@@ -1565,6 +1564,18 @@ type Edge struct {
 
 	// On corresponds to the JSON schema field "on".
 	On StageOutcome `json:"on"`
+
+	// Declares a protected handoff: a change to a protected path the from-stage may
+	// not make goes where this edge leads. It leaves on protected_edit an rw-main
+	// agent stage whose outcome rules return protected edits (that run's edits,
+	// dropped from its commit, are the result's evidence), or on conflict_protected
+	// an integrate stage (a conflict on a protected path). It leads to a stage that
+	// declares writes_protected_paths, which makes or refuses the change and whose
+	// Prepare keeps a conflict's markers on protected paths, or to a decision gate,
+	// where the owner answers. Only with such an edge does the from-stage produce
+	// that outcome: without one a protected edit is refused permission_violation and
+	// an integrate conflict on a protected path ends conflict.
+	ProtectedReturn bool `json:"protected_return,omitzero"`
 
 	// Declares the test return: on test_wrong, an implementing stage sends the task
 	// back to the stage whose tests it may not change (its protect_outputs_of names
@@ -2835,16 +2846,21 @@ type IntakeResponse struct {
 // one squash commit whose only parent is main, checked green; skipped: the repo
 // contract's [dev] integrate is none, nothing fetched, merged, run or pushed;
 // conflict: the change from the checkout's diff_base to its commit does not apply
-// on main, nothing run or pushed; failed: the check failed on the merged tree,
-// nothing pushed; its go test FAIL lines are kept from the whole output, not only
-// the tail. A run that could not decide (a fetch, a container or a push that
-// failed) is no result: it ends with a failure class. Core reads status; a stage
-// listing integrate in input_from takes the whole result as its input.
+// on main, nothing run or pushed; conflict_protected: a conflict at least one of
+// whose paths the job's dev.protected or dev.protected_exact protects (the rule
+// Prepare's rebase refuses a conflicted path by), ended only when the job's
+// integrate.conflict_protected is true, else such a conflict is conflict; failed:
+// the check failed on the merged tree, nothing pushed; its go test FAIL lines are
+// kept from the whole output, not only the tail. A run that could not decide (a
+// fetch, a container or a push that failed) is no result: it ends with a failure
+// class. Core reads status; a stage listing integrate in input_from takes the
+// whole result as its input.
 type IntegrateResult struct {
 	// The OpenSpec changes the task's change adds (each a changes/<id> folder of the
 	// repo's OpenSpec directory, the archive folder excepted) that `openspec archive
 	// <id> -y` archived into commit before the check, in byte order; the commit holds
-	// neither those folders nor the archive folder. Empty on skipped and conflict.
+	// neither those folders nor the archive folder. Empty on skipped, conflict and
+	// conflict_protected.
 	Archived []Key `json:"archived"`
 
 	// Fetches of main the run made: one, plus one each time main moved between the
@@ -2852,21 +2868,22 @@ type IntegrateResult struct {
 	// ends the run failed(transient) with main untouched.
 	Attempts int `json:"attempts"`
 
-	// landed and failed: the repo contract's check on commit; null on skipped and
-	// conflict.
+	// landed and failed: the repo contract's check on commit; null on skipped,
+	// conflict and conflict_protected.
 	Check *MergedCheck `json:"check"`
 
 	// landed: the commit main now names; failed: the merged commit the check failed
-	// on, kept in Faro's clone; null on skipped and conflict.
+	// on, kept in Faro's clone; null on skipped, conflict and conflict_protected.
 	Commit *GitSHA `json:"commit"`
 
 	// The main branch head of the repo's live_path the run last fetched: landed, the
-	// commit's only parent; conflict, the head the change does not apply on; failed,
-	// the head the merged tree was built on; skipped, the main branch's pin.
+	// commit's only parent; conflict and conflict_protected, the head the change does
+	// not apply on; failed, the head the merged tree was built on; skipped, the main
+	// branch's pin.
 	Main GitSHA `json:"main"`
 
-	// conflict: every path the merge left conflicted, in byte order, at least one
-	// (semantic rule); empty otherwise.
+	// conflict and conflict_protected: every path the merge left conflicted, in byte
+	// order, at least one (semantic rule); empty otherwise.
 	Paths []RelPath `json:"paths"`
 
 	// Status corresponds to the JSON schema field "status".
@@ -2883,6 +2900,13 @@ type IntegrateSpec struct {
 	// timeout_s and output_bytes published by Prepare from the main branch's
 	// contract.
 	Check CheckSpec `json:"check"`
+
+	// Filled by core: true when the declaration routes the stage's conflict_protected
+	// (an edge declaring protected_return leaves it on conflict_protected); absent
+	// means false. True: a conflict one of whose paths dev.protected or
+	// dev.protected_exact protects ends conflict_protected, every other conflict
+	// conflict; false: every conflict ends conflict.
+	ConflictProtected *bool `json:"conflict_protected,omitzero"`
 
 	// The squash commit's whole message, composed by core: the task title, a blank
 	// line, the summary member of the newest succeeded rw-main execute run's result
@@ -2903,6 +2927,7 @@ type IntegrateSpec struct {
 type IntegrateStatus string
 
 const IntegrateStatusConflict IntegrateStatus = "conflict"
+const IntegrateStatusConflictProtected IntegrateStatus = "conflict_protected"
 const IntegrateStatusFailed IntegrateStatus = "failed"
 const IntegrateStatusLanded IntegrateStatus = "landed"
 const IntegrateStatusSkipped IntegrateStatus = "skipped"
@@ -3598,11 +3623,13 @@ type OutcomeRule struct {
 	// ended outcome.
 	OnlyAfter *OutcomePrecondition `json:"only_after,omitzero"`
 
-	// What a change to a protected test (a path a stage this one protects wrote,
-	// which the repo contract's test_paths name when it declares them) does with this
-	// outcome. refuse: permission_violation; return: only on the test_return edge's
-	// source stage, the edit stays out of the run's commit and the run ends on the
-	// edge's outcome with the edit's diff as evidence.
+	// What a change to a path the harvest protects (the repo contract's
+	// protected_paths, unless the stage writes them, and every path a stage this one
+	// protects wrote) does with this outcome. refuse: permission_violation; return:
+	// only on the rules of a stage a protected_return edge leaves, the edits stay out
+	// of the run's commit and the run ends protected_edit
+	// (faro/result.protected-edit.v1, their diff its evidence), which that edge
+	// routes.
 	ProtectedEdit OutcomeRuleProtectedEdit `json:"protected_edit,omitzero"`
 
 	// Result members this outcome needs non-null; each one is null or absent on every
@@ -3628,7 +3655,8 @@ type OutputContract string
 
 const OutputContractFaroDeliveryV2 OutputContract = "faro/delivery.v2"
 const OutputContractFaroResultCheckV1 OutputContract = "faro/result.check.v1"
-const OutputContractFaroResultIntegrateV2 OutputContract = "faro/result.integrate.v2"
+const OutputContractFaroResultIntegrateV3 OutputContract = "faro/result.integrate.v3"
+const OutputContractFaroResultProtectedEditV1 OutputContract = "faro/result.protected-edit.v1"
 
 type OutputMode string
 
@@ -3692,6 +3720,50 @@ type PriorityRequest struct {
 	// Schema corresponds to the JSON schema field "schema".
 	Schema string `json:"schema"`
 }
+
+// An rw-main agent run's result when its tree changed a path the harvest protects
+// (the job's dev.protected or dev.protected_exact, from the run's start) and the
+// rule of the outcome its agent ended on returns protected edits (job.v1
+// agent_outcome.protected_edit): stored by the worker in place of the agent's
+// result; produced by faro, never by an agent. Routing key: status, always
+// protected_edit, which core routes on the stage's protected_return edge. The
+// protected edits stay out of the run's commit, which records the rest of its tree
+// (an empty commit on its base when nothing else changed); this result carries
+// them as evidence. A stage listing the run's stage in input_from takes the whole
+// result as its input.
+type ProtectedEditResult struct {
+	// The protected edits as `git diff --no-renames --no-ext-diff --no-textconv
+	// --no-color <start> <tree> -- <paths>` prints them with no git configuration,
+	// sanitised as faro/result.check.v1's log_tail (every invalid UTF-8 sequence and
+	// control character but tab and newline become U+FFFD), its first 16384
+	// characters.
+	Diff string `json:"diff"`
+
+	// The outcome the agent's own result ended on, whose rule returned the edits.
+	Outcome StageOutcome `json:"outcome"`
+
+	// Every protected path the run's tree changed against its start, in git's order:
+	// the paths left out of its commit.
+	Paths []RelPath `json:"paths"`
+
+	// The agent's own result, as its stage's result schema and outcome rules accepted
+	// it, verbatim: its summary is the agent's reason for the edits.
+	Result ProtectedEditResultResult `json:"result"`
+
+	// Status corresponds to the JSON schema field "status".
+	Status ProtectedEditStatus `json:"status"`
+
+	// true when diff was cut to its bound.
+	Truncated bool `json:"truncated"`
+}
+
+// The agent's own result, as its stage's result schema and outcome rules accepted
+// it, verbatim: its summary is the agent's reason for the edits.
+type ProtectedEditResultResult map[string]interface{}
+
+type ProtectedEditStatus string
+
+const ProtectedEditStatusProtectedEdit ProtectedEditStatus = "protected_edit"
 
 // One recorded stage output whose changed paths a later run may not change: the
 // run's output base and commit, both in Faro's clone of the job's repo.
@@ -4197,9 +4269,10 @@ type StageAgent struct {
 	// accepts its count.
 	Workspace StageAgentWorkspace `json:"workspace"`
 
-	// rw-main only, on a stage another stage's protect_outputs_of names: the run may
-	// change the repo contract's protected_paths, which its job then carries empty;
-	// the stages protecting its outputs may not change what it wrote.
+	// rw-main only, on a stage another stage's protect_outputs_of names or a
+	// test_return or protected_return edge targets: the run may change the repo
+	// contract's protected_paths, which its job then carries empty; the stages
+	// protecting its outputs may not change what it wrote.
 	WritesProtectedPaths bool `json:"writes_protected_paths,omitzero"`
 }
 
@@ -4277,11 +4350,13 @@ type StageOutcome string
 
 const StageOutcomeBlocked StageOutcome = "blocked"
 const StageOutcomeConflict StageOutcome = "conflict"
+const StageOutcomeConflictProtected StageOutcome = "conflict_protected"
 const StageOutcomeDelivered StageOutcome = "delivered"
 const StageOutcomeDone StageOutcome = "done"
 const StageOutcomeFailed StageOutcome = "failed"
 const StageOutcomeLanded StageOutcome = "landed"
 const StageOutcomePassed StageOutcome = "passed"
+const StageOutcomeProtectedEdit StageOutcome = "protected_edit"
 const StageOutcomeRejected StageOutcome = "rejected"
 const StageOutcomeSkipped StageOutcome = "skipped"
 

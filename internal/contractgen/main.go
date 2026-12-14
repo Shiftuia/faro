@@ -36,19 +36,20 @@ const (
 )
 
 var rootTypeNames = map[string]string{
-	"command.v1.json":          "CommandRecord",
-	"config.v1.json":           "Config",
-	"delivery.v2.json":         "DeliveryResult",
-	"event.v1.json":            "EventRecord",
-	"gate.v1.json":             "GateRecord",
-	"job.v1.json":              "Job",
-	"repo-contract.v1.json":    "RepoContract",
-	"result.check.v1.json":     "CheckResult",
-	"result.integrate.v2.json": "IntegrateResult",
-	"run-manifest.v1.json":     "RunManifest",
-	"stage-run.v1.json":        "StageRunRecord",
-	"task-spec.v1.json":        "TaskSpec",
-	"work-type.v2.json":        "WorkType",
+	"command.v1.json":               "CommandRecord",
+	"config.v1.json":                "Config",
+	"delivery.v2.json":              "DeliveryResult",
+	"event.v1.json":                 "EventRecord",
+	"gate.v1.json":                  "GateRecord",
+	"job.v1.json":                   "Job",
+	"repo-contract.v1.json":         "RepoContract",
+	"result.check.v1.json":          "CheckResult",
+	"result.integrate.v3.json":      "IntegrateResult",
+	"result.protected-edit.v1.json": "ProtectedEditResult",
+	"run-manifest.v1.json":          "RunManifest",
+	"stage-run.v1.json":             "StageRunRecord",
+	"task-spec.v1.json":             "TaskSpec",
+	"work-type.v2.json":             "WorkType",
 }
 
 var capitalizations = []string{
@@ -287,15 +288,15 @@ func loadFaroSchemas(dir string) (map[string]map[string]any, error) {
 		out[e.Name()] = doc
 	}
 	if len(out) == 0 {
-		return nil, errors.New("no *.v1.json or *.v2.json schemas found in contracts/")
+		return nil, errors.New("no *.v1.json, *.v2.json or *.v3.json schemas found in contracts/")
 	}
 	return out, nil
 }
 
-// isFaroSchemaFile reports whether name is a versioned faro contract schema (*.v1.json or
-// *.v2.json); a declaration's own capability may move to v2 while every other contract stays v1.
+// isFaroSchemaFile reports whether name is a versioned faro contract schema (*.v1.json, *.v2.json or
+// *.v3.json); one contract may move to a new version while every other keeps its own.
 func isFaroSchemaFile(name string) bool {
-	return strings.HasSuffix(name, ".v1.json") || strings.HasSuffix(name, ".v2.json")
+	return strings.HasSuffix(name, ".v1.json") || strings.HasSuffix(name, ".v2.json") || strings.HasSuffix(name, ".v3.json")
 }
 
 // parseStrictJSONObject decodes one JSON object with UseNumber while rejecting duplicate

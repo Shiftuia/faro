@@ -105,7 +105,7 @@ func frozenSchemaViolations(t testing.TB, released map[contract.OutputContract]c
 func TestShippedResultSchemasKeepTheirReleasedBytes(t *testing.T) {
 	schemas := shippedResultSchemas(t)
 	// Both sources are covered: faro's own schemas and the declarations'.
-	for _, id := range []contract.OutputContract{"faro/result.integrate.v2", "faro/result.tests.v3"} {
+	for _, id := range []contract.OutputContract{"faro/result.integrate.v3", "faro/result.protected-edit.v1", "faro/result.tests.v3"} {
 		if _, ok := schemas[id]; !ok {
 			t.Fatalf("shipped result schemas miss %s", id)
 		}
@@ -133,11 +133,11 @@ func TestTheRecordedDigestIsTheRegisteredOne(t *testing.T) {
 }
 
 // The live defect of 2026-12-07: a description edited in place in faro/result.integrate.v1, here in its successor
-// faro/result.integrate.v2. The check refuses it, and a schema no release recorded, naming each.
+// faro/result.integrate.v3. The check refuses it, and a schema no release recorded, naming each.
 func TestTheFrozenSchemaCheckRefusesAnEditedDescriptionAndAnUnrecordedSchema(t *testing.T) {
 	released := releasedSchemas(t)
 	schemas := shippedResultSchemas(t)
-	const id = contract.OutputContract("faro/result.integrate.v2")
+	const id = contract.OutputContract("faro/result.integrate.v3")
 	edited, n := strings.CutPrefix(string(schemas[id]), "{")
 	if !n || !strings.Contains(edited, `"description": "`) {
 		t.Fatalf("%s has no description to edit", id)

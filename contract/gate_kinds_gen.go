@@ -29,6 +29,7 @@ func GateKindTable(kind GateKind) (GateKindSpec, bool) {
 			AgentOptionEffect: GateEffectResume,
 			FixedOptions: []GateKindOptionSpec{
 				{ID: Key("cancel"), Label: Label("Cancel"), Effect: GateEffectCancel, NeedsExtendBudgetS: false},
+				{ID: Key("owner_resolved"), Label: Label("Resolved by the owner: continue"), Effect: GateEffectResume, NeedsExtendBudgetS: false},
 			},
 		}, true
 	case GateKindFailure:

@@ -220,7 +220,8 @@ func ResultFits(g *graph.Graph, gates []contract.GateRecord, runs []Run, stage c
 func validateSucceededResult(stageDef contract.WorkTypeStage, res contract.EventPayloadStageRunEndedResult, gates []contract.GateRecord, runs []Run, env Env) bool {
 	switch stageDef.Kind {
 	case contract.StageKindExecute:
-		if stageDef.Agent == nil || res.Schema != stageDef.Agent.ResultSchema {
+		if stageDef.Agent == nil ||
+			(res.Schema != stageDef.Agent.ResultSchema && res.Schema != contract.OutputContractFaroResultProtectedEditV1) {
 			return false
 		}
 	case contract.StageKindDeliver:
@@ -232,7 +233,7 @@ func validateSucceededResult(stageDef contract.WorkTypeStage, res contract.Event
 			return false
 		}
 	case contract.StageKindIntegrate:
-		if stageDef.Integrate == nil || res.Schema != contract.OutputContractFaroResultIntegrateV2 {
+		if stageDef.Integrate == nil || res.Schema != contract.OutputContractFaroResultIntegrateV3 {
 			return false
 		}
 	default:
@@ -248,6 +249,9 @@ func validateSucceededResult(stageDef contract.WorkTypeStage, res contract.Event
 	}
 	switch stageDef.Kind {
 	case contract.StageKindExecute:
+		if res.Schema == contract.OutputContractFaroResultProtectedEditV1 {
+			return handedEditFits(env.Graph, stageDef, runs, res)
+		}
 		return outcomeFits(env.Graph, stageDef, runs, res) &&
 			validEnvelopeQuestion(res.Body, to.Gate, env.Graph.DecisionAutoDefault())
 	case contract.StageKindDeliver:
@@ -278,7 +282,7 @@ func validateSucceededResult(stageDef contract.WorkTypeStage, res contract.Event
 		// Faro's own body as well; what core routes on beyond status is that a conflict names its paths
 		// and that a landing and a failure name the commit they concern.
 		switch contract.IntegrateStatus(statusStr) {
-		case contract.IntegrateStatusConflict:
+		case contract.IntegrateStatusConflict, contract.IntegrateStatusConflictProtected:
 			paths, _ := res.Body["paths"].([]any)
 			return len(paths) > 0
 		case contract.IntegrateStatusLanded, contract.IntegrateStatusFailed:
@@ -531,7 +535,7 @@ func deliveryRefFromResult(s State, res contract.EventPayloadStageRunEndedResult
 	if res.Schema == contract.OutputContractFaroDeliveryV2 {
 		ref, commit = stringField(res.Body, "ref"), stringField(res.Body, "commit")
 	}
-	if res.Schema == contract.OutputContractFaroResultIntegrateV2 {
+	if res.Schema == contract.OutputContractFaroResultIntegrateV3 {
 		switch res.Body["status"] {
 		case "landed":
 			ref, commit = mainBranchOf(s, env), stringField(res.Body, "commit")
@@ -581,6 +585,9 @@ func openGateFromResult(
 ) (Output, error) {
 	switch kind {
 	case contract.GateKindDecision:
+		if graph.IsProtectedHandoff(res.RoutingKey) {
+			return openProtectedEditGate(s, in, inTS, runID, stage, res, env, ids, closeRun)
+		}
 		return openDecisionGate(s, in, inTS, runID, res.Body, env, ids, closeRun)
 	case contract.GateKindFailure:
 		switch res.Schema {
@@ -605,9 +612,9 @@ func openGateFromResult(
 				StageRunID: ptr(runID),
 			}
 			return openFailureGate(s, in, inTS, runID, checkFailureQuestion(stage, res.Body, tail), ctx, env, ids, closeRun)
-		case contract.OutputContractFaroResultIntegrateV2:
-			// Integrate's failure gate comes from its exhausted edge bound, never from a gate edge.
-			return Output{}, errors.New("task: an integrate result opens no gate of its own")
+		case contract.OutputContractFaroResultIntegrateV3, contract.OutputContractFaroResultProtectedEditV1:
+			// Their failure gate comes from an exhausted edge bound, never from a gate edge.
+			return Output{}, errors.New("task: an integrate or protected-edit result opens no failure gate of its own")
 		default:
 			return Output{}, errors.New("task: gate kind failure names an unsupported result schema " + string(res.Schema))
 		}
@@ -678,29 +685,27 @@ func parseEnvelopeQuestion(body contract.EventPayloadStageRunEndedResultBody, al
 	}
 	if !spec.AgentDefault {
 		// Fixed-default mode supplies the entire option list and default from the generated table.
-		opts := make([]contract.Option, 0, len(spec.FixedOptions))
-		for _, fo := range spec.FixedOptions {
-			opts = append(opts, contract.Option{
-				ID:     fo.ID,
-				Label:  fo.Label,
-				Effect: fo.Effect,
-			})
-		}
+		opts := decisionOptions(spec, contract.ContextSourceAgentBlocked)
 		if _, found := findGateOption(opts, spec.DefaultOption); !found {
 			return "", nil, "", false
 		}
 		return qText, opts, spec.DefaultOption, true
 	}
-	opts := make([]contract.Option, 0, len(agentOpts)+len(spec.FixedOptions))
-	opts = append(opts, agentOpts...)
-	for _, fo := range spec.FixedOptions {
-		opts = append(opts, contract.Option{
-			ID:     fo.ID,
-			Label:  fo.Label,
-			Effect: fo.Effect,
-		})
-	}
+	opts := append(agentOpts, decisionOptions(spec, contract.ContextSourceAgentBlocked)...)
 	return qText, opts, contract.Key(defStr), true
+}
+
+// decisionOptions are the fixed options of the decision gate kind a gate opened from source offers: every decision
+// gate offers the table's stopping option, and a protected_edit gate offers the owner's resume option beside it, which
+// gate.v1 offers on no other (the generated table names no source, so the effect tells them apart).
+func decisionOptions(spec contract.GateKindSpec, source contract.ContextSource) []contract.Option {
+	opts := make([]contract.Option, 0, len(spec.FixedOptions))
+	for _, fo := range spec.FixedOptions {
+		if source == contract.ContextSourceProtectedEdit || fo.Effect == contract.GateEffectCancel {
+			opts = append(opts, contract.Option{ID: fo.ID, Label: fo.Label, Effect: fo.Effect})
+		}
+	}
+	return opts
 }
 
 func runeLenInRange(s string, minRunes, maxRunes int) bool {

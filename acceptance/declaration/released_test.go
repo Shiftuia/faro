@@ -3,6 +3,7 @@ package declaration_test
 import (
 	"encoding/json"
 	"os"
+	"strconv"
 	"testing"
 
 	"github.com/Shiftuia/faro/acceptance/internal/shipped"
@@ -35,22 +36,28 @@ func TestShippedDeclarationsKeepTheirReleasedDigests(t *testing.T) {
 
 // A declaration frozen under acceptance/internal/shipped/released for the tasks pinned to it, loaded with the result
 // schemas it names, has the digest testdata/released.json records for it: the bundle the host database applied.
-// dev.repo v10 (task 9767) is recorded; v11 (task 9877) changes its implement text.
+// dev.repo v10 (task 9767) is recorded, v11 (task 9877) changing its implement text; v11 is recorded, v12 (task 20166)
+// adding the protected handoff.
 func TestAFrozenDeclarationKeepsItsReleasedDigest(t *testing.T) {
 	raw, err := os.ReadFile("testdata/released.json")
 	must(t, err)
 	var released []contract.WorkTypeRef
 	must(t, json.Unmarshal(raw, &released))
-	const name, version = "dev.repo", 10
-	decls, err := worktype.Load(shipped.AllWorkTypesReleased(t, name, version))
-	must(t, err)
-	got := named(t, decls, name)
-	equal(t, "version", got.Ref.Version, version)
-	for _, r := range released {
-		if r.Name == name && r.Version == version {
-			equal(t, "dev.repo v10 digest", got.Ref.SHA256, r.SHA256)
-			return
+	const name = "dev.repo"
+	for _, version := range []int{10, 11} {
+		decls, err := worktype.Load(shipped.AllWorkTypesReleased(t, name, version))
+		must(t, err)
+		got := named(t, decls, name)
+		equal(t, "version", got.Ref.Version, version)
+		recorded := false
+		for _, r := range released {
+			if r.Name == name && r.Version == version {
+				equal(t, "dev.repo v"+strconv.Itoa(version)+" digest", got.Ref.SHA256, r.SHA256)
+				recorded = true
+			}
+		}
+		if !recorded {
+			t.Errorf("testdata/released.json does not record %s v%d", name, version)
 		}
 	}
-	t.Fatalf("testdata/released.json does not record %s v%d", name, version)
 }

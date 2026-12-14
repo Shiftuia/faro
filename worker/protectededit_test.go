@@ -1,63 +1,48 @@
 package worker
 
-// The protected test return's conversion rules (task 6162), one case each, on the shipped implement schema or a
-// narrowed copy of it: the step10 suite keeps one end-to-end return through the writer, the container and the harvest.
+// The protected handoff's conversion rules (task 20166), one case each, on the shipped implement schema: the step10
+// suite keeps one end-to-end handoff through the writer, the container and the harvest.
 
 import (
 	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 	"unicode/utf8"
 
 	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/contract/decode"
 	"github.com/Shiftuia/faro/gitx"
 	"github.com/Shiftuia/faro/harvest"
 )
 
 const (
-	returnTest   = "tests/fixture_test.go"
-	returnReason = "The fixture test wants 2 but AC-1 says 1, so I corrected the test to want 1."
-	returnDiff   = "diff --git a/tests/fixture_test.go b/tests/fixture_test.go\n-want 2\n+want 1\n"
+	returnTest   = "contracts/api.json"
+	returnReason = "AC-1 needs the new enum value, so I added it to the contract."
+	returnDiff   = "diff --git a/contracts/api.json b/contracts/api.json\n-{\"version\": 1}\n+{\"version\": 2}\n"
 )
 
-// implementSchema is the shipped implement result schema, after edit changes its JSON when edit is set.
-func implementSchema(t *testing.T, edit func(schema map[string]any)) string {
+// implementSchema is the shipped implement result schema.
+func implementSchema(t *testing.T) string {
 	t.Helper()
 	raw, err := os.ReadFile("../config/work-types/schemas/result.implement.v6.json")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if edit == nil {
-		return string(raw)
-	}
-	var schema map[string]any
-	if err := json.Unmarshal(raw, &schema); err != nil {
-		t.Fatal(err)
-	}
-	edit(schema)
-	if raw, err = json.Marshal(schema); err != nil {
-		t.Fatal(err)
-	}
 	return string(raw)
 }
 
-// testWrongBranch is the schema's test_wrong object (its non-null branch).
-func testWrongBranch(schema map[string]any) map[string]any {
-	return schema["properties"].(map[string]any)["test_wrong"].(map[string]any)["anyOf"].([]any)[0].(map[string]any)
-}
-
-// returnJob is an implement job whose done and test_wrong outcomes return a protected test edit as test_wrong, as core
-// resolves dev.repo's implement after write_tests, checked against schema.
+// returnJob is an implement job whose done outcome returns its protected edits as protected_edit, as core resolves
+// dev.repo's implement.
 func returnJob(schema string) contract.Job {
-	changed, anyTree := contract.TreePolicyChanged, contract.TreePolicyAny
-	returns := contract.StageOutcome("test_wrong")
+	changed := contract.TreePolicyChanged
+	returns := contract.StageOutcomeProtectedEdit
 	rules := contract.AgentSpecOutcomes{
-		"done":       {Allowed: true, TreePolicy: &changed, ProtectedEdit: &returns, ForbiddenMembers: []string{"test_wrong"}},
-		"test_wrong": {Allowed: true, TreePolicy: &anyTree, ProtectedEdit: &returns, RequiredMembers: []string{"test_wrong"}},
+		"done": {Allowed: true, TreePolicy: &changed, ProtectedEdit: &returns, ForbiddenMembers: []string{"test_wrong"}},
 	}
 	return contract.Job{Spec: contract.JobSpec{Agent: &contract.AgentSpec{
 		Result:   contract.AgentSpecResult{ID: "faro/result.implement.v6", Schema: schema},
@@ -82,157 +67,70 @@ func dropped(diff string, changed []string, paths ...string) *harvest.Output {
 	return &harvest.Output{Dropped: &harvest.Dropped{Paths: paths, Diff: diff}, Changed: changed}
 }
 
-// returnedMember is the converted result's test_wrong tests and evidence, after requiring it to end on test_wrong.
-func returnedMember(t *testing.T, got *contract.EventPayloadStageRunEndedResult, ok bool) ([]any, string) {
+// handed is the protected-edit result of a done run that dropped the edits of paths with diff, after requiring one.
+func handed(t *testing.T, res *contract.EventPayloadStageRunEndedResult, diff string, paths ...string) *contract.EventPayloadStageRunEndedResult {
 	t.Helper()
+	got, ok := protectedEditOf(returnJob(implementSchema(t)), res, dropped(diff, []string{"src/code.go"}, paths...))
 	if !ok || got == nil {
-		t.Fatalf("protectedReturnOf = %v, %v; want a test_wrong return", got, ok)
+		t.Fatalf("protectedEditOf = %v, %v; want faro's protected-edit result", got, ok)
 	}
-	if got.RoutingKey != "test_wrong" || got.Body["status"] != "test_wrong" {
-		t.Fatalf("converted result routes %s with status %v, want test_wrong", got.RoutingKey, got.Body["status"])
+	if got.RoutingKey != contract.StageOutcomeProtectedEdit || got.Schema != contract.OutputContractFaroResultProtectedEditV1 ||
+		got.Body["status"] != "protected_edit" {
+		t.Fatalf("converted result routes %s on %s with status %v, want protected_edit on faro's schema", got.RoutingKey, got.Schema,
+			got.Body["status"])
 	}
-	member, _ := got.Body["test_wrong"].(map[string]any)
-	tests, _ := member["tests"].([]any)
-	evidence, _ := member["evidence"].(string)
-	return tests, evidence
+	return got
 }
 
-// testOf is the test field of the i-th disputed test.
-func testOf(t *testing.T, tests []any, i int) string {
-	t.Helper()
-	if i >= len(tests) {
-		t.Fatalf("%d disputed tests, want at least %d", len(tests), i+1)
-	}
-	s, _ := tests[i].(map[string]any)["test"].(string)
-	return s
-}
-
-// A done run with code and a protected test edit becomes test_wrong: the test, the implementer's summary as its
-// reason, and evidence saying the run ended done, which code it kept and the diff.
-func TestADoneWithCodeAndATestEditBecomesATestWrongNamingTheKeptCode(t *testing.T) {
+// The agent's own result is kept whole as the member, beside its outcome, the edits' paths and their diff; the run's
+// own result is left as it was.
+func TestAProtectedEditKeepsTheAgentsResultAndCarriesItsDiff(t *testing.T) {
 	res := implementResult("done", nil)
-	got, ok := protectedReturnOf(returnJob(implementSchema(t, nil)), res, dropped(returnDiff, []string{"src/code.go"}, returnTest))
-	tests, evidence := returnedMember(t, got, ok)
-	if len(tests) != 1 || testOf(t, tests, 0) != returnTest {
-		t.Errorf("disputed tests %v, want %s alone", tests, returnTest)
+	got := handed(t, res, returnDiff, returnTest)
+	if got.Body["outcome"] != "done" || got.Body["truncated"] != false || got.Body["diff"] != returnDiff {
+		t.Errorf("body %+v, want outcome done, the whole diff and truncated false", got.Body)
 	}
-	if reason, _ := tests[0].(map[string]any)["reason"].(string); !strings.Contains(reason, returnReason) {
-		t.Errorf("reason %q lacks the implementer's summary", reason)
+	if paths, _ := got.Body["paths"].([]any); len(paths) != 1 || paths[0] != returnTest {
+		t.Errorf("paths %v, want %s alone", got.Body["paths"], returnTest)
 	}
-	for _, part := range []string{"ended done", "src/code.go", "-want 2", "+want 1"} {
-		if !strings.Contains(evidence, part) {
-			t.Errorf("evidence %q lacks %q", evidence, part)
-		}
+	if own, _ := got.Body["result"].(map[string]any); own["summary"] != returnReason {
+		t.Errorf("result member %v, want the agent's own with its summary", own)
 	}
 	if res.RoutingKey != "done" || res.Body["status"] != "done" {
 		t.Errorf("the run's own result changed to %s/%v, want it left done", res.RoutingKey, res.Body["status"])
 	}
 }
 
-// A run whose only change is the protected test still returns it: no code is named as kept.
-func TestAProtectedTestEditAloneBecomesATestWrong(t *testing.T) {
-	got, ok := protectedReturnOf(returnJob(implementSchema(t, nil)), implementResult("done", nil), dropped(returnDiff, nil, returnTest))
-	tests, evidence := returnedMember(t, got, ok)
-	if testOf(t, tests, 0) != returnTest || !strings.Contains(evidence, "+want 1") {
-		t.Errorf("tests %v and evidence %q, want %s and its diff", tests, evidence, returnTest)
+// A diff past the schema's bound is cut to its first 16384 characters and marked, and every control character or
+// invalid byte of it is replaced, so the result still decodes.
+func TestALongProtectedDiffIsCutAndSanitised(t *testing.T) {
+	diff := "diff --git a/x b/x\n" + strings.Repeat("+case want 1\x00\xff\n", 6000)
+	got := handed(t, implementResult("done", nil), diff, returnTest)
+	text, _ := got.Body["diff"].(string)
+	if n := utf8.RuneCountInString(text); n != 16384 || got.Body["truncated"] != true || !strings.HasPrefix(text, "diff --git") {
+		t.Errorf("diff of %d characters, truncated %v, want its first 16384 marked truncated", n, got.Body["truncated"])
 	}
-	if strings.Contains(evidence, "stays in the run's output") {
-		t.Errorf("evidence %q names kept code for a run that changed none", evidence)
+	if strings.ContainsRune(text, 0) || !utf8.ValidString(text) {
+		t.Error("the diff keeps a control character or an invalid byte")
 	}
-}
-
-// A run that ended test_wrong itself but left its fix of the test keeps its own tests and evidence, the diff added.
-func TestATestWrongWithItsOwnTestFixKeepsItsTestsAndEvidence(t *testing.T) {
-	own := map[string]any{
-		"tests":    []any{map[string]any{"test": returnTest + " TestFixture", "reason": "It wants 2; AC-1 says 1."}},
-		"evidence": "fixture_test.go:1: want 2",
+	raw, err := json.Marshal(got.Body)
+	if err != nil {
+		t.Fatal(err)
 	}
-	got, ok := protectedReturnOf(returnJob(implementSchema(t, nil)), implementResult("test_wrong", own),
-		dropped(returnDiff, []string{"src/code.go"}, returnTest))
-	tests, evidence := returnedMember(t, got, ok)
-	if testOf(t, tests, 0) != returnTest+" TestFixture" {
-		t.Errorf("disputed tests %v, want the implementer's own first", tests)
-	}
-	if !strings.HasPrefix(evidence, "fixture_test.go:1: want 2") || !strings.Contains(evidence, "+want 1") {
-		t.Errorf("evidence %q, want the implementer's own followed by the protected diff", evidence)
-	}
-	if strings.Contains(evidence, "The run ended") {
-		t.Errorf("evidence %q says the run ended elsewhere, but it ended test_wrong", evidence)
+	if _, err := decode.Decode(string(got.Schema), raw); err != nil {
+		t.Errorf("the converted result does not decode: %v", err)
 	}
 }
 
-// A diff longer than the schema's evidence bound is cut to it, and the result still fits the shipped schema.
-func TestALongProtectedDiffIsCutToTheSchemasEvidenceBound(t *testing.T) {
-	diff := strings.Repeat("+case want 1\n", 6000)
-	got, ok := protectedReturnOf(returnJob(implementSchema(t, nil)), implementResult("done", nil), dropped(diff, []string{"src/code.go"}, returnTest))
-	tests, evidence := returnedMember(t, got, ok)
-	if n := utf8.RuneCountInString(evidence); n != 32000 {
-		t.Errorf("evidence of %d characters, want cut to the schema's 32000", n)
-	}
-	if testOf(t, tests, 0) != returnTest {
-		t.Errorf("disputed tests %v, want %s", tests, returnTest)
-	}
-}
-
-// The bounds are the job's schema's: with at most two tests of 40 characters, reasons of 60 and evidence of 300,
-// three long test paths return as two tests within them.
-func TestTheConvertedReturnFitsTheJobsSchemaBounds(t *testing.T) {
-	schema := implementSchema(t, func(schema map[string]any) {
-		props := testWrongBranch(schema)["properties"].(map[string]any)
-		tests := props["tests"].(map[string]any)
-		tests["maxItems"] = 2
-		item := tests["items"].(map[string]any)["properties"].(map[string]any)
-		item["test"].(map[string]any)["maxLength"] = 40
-		item["reason"].(map[string]any)["maxLength"] = 60
-		props["evidence"].(map[string]any)["maxLength"] = 300
-	})
-	const dir = "tests/a_directory_name_long_enough_to_be_clipped/"
-	out := dropped(strings.Repeat(returnDiff, 20), []string{"src/code.go"}, dir+"one_test.go", dir+"three_test.go", dir+"two_test.go")
-	got, ok := protectedReturnOf(returnJob(schema), implementResult("done", nil), out)
-	tests, evidence := returnedMember(t, got, ok)
-	if len(tests) != 2 {
-		t.Errorf("%d disputed tests, want the schema's 2", len(tests))
-	}
-	for _, e := range tests {
-		m := e.(map[string]any)
-		if n := utf8.RuneCountInString(m["test"].(string)); n > 40 {
-			t.Errorf("test %q of %d characters, want at most 40", m["test"], n)
-		}
-		if n := utf8.RuneCountInString(m["reason"].(string)); n > 60 {
-			t.Errorf("reason %q of %d characters, want at most 60", m["reason"], n)
-		}
-	}
-	if n := utf8.RuneCountInString(evidence); n > 300 {
-		t.Errorf("evidence of %d characters, want at most 300", n)
-	}
-}
-
-// A schema whose test_wrong holds one test, reason and evidence (implement before dev.repo v7) carries no converted
-// return, so the harvest refuses the edit instead; so does a rule that returns nothing.
-func TestNoReturnWhereTheSchemaOrRuleCannotCarryIt(t *testing.T) {
-	out := dropped(returnDiff, []string{"src/code.go"}, returnTest)
-	if got, ok := protectedReturnOf(returnJob(singleTestSchema(t)), implementResult("done", nil), out); ok {
-		t.Errorf("protectedReturnOf on a one-test schema = %v, true; want no return", got)
-	}
-	job := returnJob(implementSchema(t, nil))
+// A rule that returns no protected edit carries none, so the harvest refuses the edit instead.
+func TestNoHandoffWhereTheRuleReturnsNone(t *testing.T) {
+	job := returnJob(implementSchema(t))
 	done := job.Spec.Agent.Outcomes["done"]
 	done.ProtectedEdit = nil
 	job.Spec.Agent.Outcomes["done"] = done
-	if got, ok := protectedReturnOf(job, implementResult("done", nil), out); ok {
-		t.Errorf("protectedReturnOf under a rule without protected_edit = %v, true; want no return", got)
+	if got, ok := protectedEditOf(job, implementResult("done", nil), dropped(returnDiff, nil, returnTest)); ok {
+		t.Errorf("protectedEditOf under a rule without protected_edit = %v, true; want none", got)
 	}
-}
-
-// singleTestSchema is implement's schema before dev.repo v7: its test_wrong holds one test, reason and evidence.
-func singleTestSchema(t *testing.T) string {
-	t.Helper()
-	return implementSchema(t, func(schema map[string]any) {
-		member := testWrongBranch(schema)
-		props := member["properties"].(map[string]any)
-		item := props["tests"].(map[string]any)["items"].(map[string]any)["properties"].(map[string]any)
-		member["required"] = []any{"test", "reason", "evidence"}
-		member["properties"] = map[string]any{"test": item["test"], "reason": item["reason"], "evidence": props["evidence"]}
-	})
 }
 
 // testClone is an empty repository on main and a runner of git in it, hooks off (gitx drops global config).
@@ -267,9 +165,10 @@ func baseClone(t *testing.T) (string, func(args ...string) string) {
 	return clone, git
 }
 
-// A protected test edit the job's schema cannot return is the refusal it was before: the run's end names the edit
-// permission_violation(protected), nothing becomes its result, and the out ref the harvest recorded goes.
-func TestAProtectedEditNoReturnCanCarryIsRefusedAndItsOutRefGoes(t *testing.T) {
+// A protected edit its result cannot carry (more paths than the schema holds) is the refusal it was before: the run's
+// end names the first path permission_violation(protected), nothing becomes its result, and the out ref the harvest
+// recorded goes.
+func TestAProtectedEditNoResultCanCarryIsRefusedAndItsOutRefGoes(t *testing.T) {
 	ctx := context.Background()
 	clone, git := baseClone(t)
 	runDir := t.TempDir()
@@ -277,13 +176,17 @@ func TestAProtectedEditNoReturnCanCarryIsRefusedAndItsOutRefGoes(t *testing.T) {
 	ref := "refs/faro/out/0193a1b2c3d47e5f8a9b0000000000f1"
 	git("update-ref", ref, git("rev-parse", "HEAD"))
 
-	job := returnJob(singleTestSchema(t))
+	job := returnJob(implementSchema(t))
 	job.StageRunID, job.Paths.RunDir = run, contract.AbsPath(runDir)
 	job.Dev = &contract.DevSpec{}
 	job.Repos = []contract.JobReposElem{{RepoID: "fixture", ClonePath: contract.AbsPath(clone)}}
 	pending := &pendingHarvest{result: implementResult("done", nil)}
 	w := &Worker{deps: Dependencies{GitTimeout: time.Minute}}
-	if err := w.finishDropped(ctx, job, pending, dropped(returnDiff, []string{"src/code.go"}, returnTest)); err != nil {
+	var paths []string
+	for i := range 1001 {
+		paths = append(paths, "contracts/c"+strconv.Itoa(i)+".json")
+	}
+	if err := w.finishDropped(ctx, job, pending, dropped(returnDiff, []string{"src/code.go"}, paths...)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(runDir, resultFile)); !os.IsNotExist(err) {
@@ -299,8 +202,8 @@ func TestAProtectedEditNoReturnCanCarryIsRefusedAndItsOutRefGoes(t *testing.T) {
 	}
 	f := exit.Failure
 	if f == nil || f.Class != contract.FailureClassPermissionViolation || len(f.ValidatorErrors) != 1 ||
-		f.ValidatorErrors[0].Path != returnTest || f.ValidatorErrors[0].Keyword != "protected" {
-		t.Errorf("the run's end failure %+v, want permission_violation with one protected error naming %s", f, returnTest)
+		f.ValidatorErrors[0].Path != paths[0] || f.ValidatorErrors[0].Keyword != "protected" {
+		t.Errorf("the run's end failure %+v, want permission_violation with one protected error naming %s", f, paths[0])
 	}
 	if got := git("for-each-ref", "--format=%(refname)", "refs/faro/out/"); got != "" {
 		t.Errorf("the refused run's out ref is still there: %s", got)
@@ -310,7 +213,7 @@ func TestAProtectedEditNoReturnCanCarryIsRefusedAndItsOutRefGoes(t *testing.T) {
 // A decision outcome needs the agent's question and every other outcome refuses one: the worker refuses a blocked
 // result without its question as /question required before any harvest, and the same for a done carrying one.
 func TestADecisionOutcomeNeedsItsQuestion(t *testing.T) {
-	job := returnJob(implementSchema(t, nil))
+	job := returnJob(implementSchema(t))
 	job.Spec.Agent.Result.DecisionKeys = []contract.StageOutcome{"blocked"}
 	question := map[string]any{"text": "Which default?", "options": []any{map[string]any{"id": "a", "label": "A"}}, "default_option": "a"}
 	for _, tc := range []struct {
@@ -402,7 +305,7 @@ func endRun(t *testing.T, job contract.Job, files map[string]string, result *con
 // blockedJob is returnJob whose blocked outcome is a decision that may change the tree.
 func blockedJob(t *testing.T) contract.Job {
 	t.Helper()
-	job := returnJob(implementSchema(t, nil))
+	job := returnJob(implementSchema(t))
 	job.Spec.Agent.Result.DecisionKeys = []contract.StageOutcome{"blocked"}
 	job.Spec.Agent.Outcomes["blocked"] = contract.AgentOutcome{Allowed: true, TreePolicy: job.Spec.Agent.Outcomes["done"].TreePolicy}
 	return job
@@ -444,7 +347,7 @@ func TestABlockedResultWithItsQuestionIsHarvested(t *testing.T) {
 // A done result that leaves the tree as checked out ends harvest_refused naming no_change: the reason the ladder's
 // retry shows the agent comes from the worker's own end, never from the harvest alone.
 func TestAnUnchangedDoneEndsHarvestRefusedNamingNoChange(t *testing.T) {
-	exit, git, _ := endRun(t, returnJob(implementSchema(t, nil)), map[string]string{"src/code.go": "package main\n"}, implementResult("done", nil), false)
+	exit, git, _ := endRun(t, returnJob(implementSchema(t)), map[string]string{"src/code.go": "package main\n"}, implementResult("done", nil), false)
 	if f := exit.Failure; f == nil || f.Class != contract.FailureClassHarvestRefused || len(f.ValidatorErrors) != 1 ||
 		f.ValidatorErrors[0].Keyword != "no_change" {
 		t.Errorf("the run's end failure %+v, want harvest_refused with one no_change error", f)
@@ -463,7 +366,7 @@ func TestTwentyWrongTestsFitOneReturn(t *testing.T) {
 		tests = append(tests, map[string]any{"test": name, "reason": "It wants 2; AC-1 says 1."})
 	}
 	res := implementResult("test_wrong", map[string]any{"tests": tests, "evidence": "fixture_test.go:1: want 2"})
-	if got := schemaViolations(returnJob(implementSchema(t, nil)), *res); len(got) != 0 {
+	if got := schemaViolations(returnJob(implementSchema(t)), *res); len(got) != 0 {
 		t.Errorf("violations %+v, want none", got)
 	}
 }

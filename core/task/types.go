@@ -293,6 +293,7 @@ func cloneContext(c contract.Context) contract.Context {
 		FailureClass:      copyPtr(c.FailureClass),
 		FailureSignature:  copyPtr(c.FailureSignature),
 		LogTail:           copyPtr(c.LogTail),
+		ProtectedPaths:    slices.Clone(c.ProtectedPaths),
 		SecretFindings:    slices.Clone(c.SecretFindings),
 		Source:            c.Source,
 		StageRunID:        copyPtr(c.StageRunID),

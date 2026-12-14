@@ -70,7 +70,10 @@ func WorkType(t testing.TB, name string) []byte {
 
 // Released is the declaration name as version released it, frozen under acceptance/internal/shipped/released: what
 // a task pinned to that version keeps running on after a newer version ships (dev.repo v8, whose implementer may not
-// change the tests, beside v9, whose implementer may).
+// change the tests, beside v9, whose implementer may). dev.repo v8's copy declares no protected_edit return: its
+// protected test return, the conversion of a test edit into test_wrong, is gone with the general protected handoff
+// (task 20166), whose loader refuses a return rule no protected_return edge routes; v8 keeps its test protection and
+// its test_return edge, so a protected test edit under it is refused permission_violation.
 func Released(t testing.TB, name string, version int) []byte {
 	t.Helper()
 	return Read(t, releasedDir+"/"+name+".v"+strconv.Itoa(version)+".json")

@@ -175,7 +175,9 @@ func validateStageRunRecord(rec contract.StageRunRecord, g *graph.Graph) error {
 			if !ok || statusStr != string(*rec.RoutingKey) {
 				return errors.New("task: stored result status does not match routing_key")
 			}
-			if rec.Kind != contract.StageKindDeliver && g != nil {
+			// Only an agent's own result carries the envelope question: faro's protected-edit result goes to a
+			// decision gate with a question core builds.
+			if rec.Kind == contract.StageKindExecute && *rec.ResultSchema != contract.OutputContractFaroResultProtectedEditV1 && g != nil {
 				if to, ok := g.Next(rec.Stage, *rec.RoutingKey); ok {
 					body := contract.EventPayloadStageRunEndedResultBody(*rec.Result)
 					if !validEnvelopeQuestion(body, to.Gate, g.DecisionAutoDefault()) {
@@ -502,7 +504,7 @@ func validGateAllowedActor(a contract.ActorName) bool {
 func validContextSource(s contract.ContextSource) bool {
 	switch s {
 	case contract.ContextSourceAgentBlocked, contract.ContextSourceRetryLadder, contract.ContextSourceDeliver,
-		contract.ContextSourceCheck, contract.ContextSourceEdgeBound:
+		contract.ContextSourceCheck, contract.ContextSourceEdgeBound, contract.ContextSourceProtectedEdit:
 		return true
 	default:
 		return false

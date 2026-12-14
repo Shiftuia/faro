@@ -20,9 +20,9 @@ func (noLeak) Scan(context.Context, string, contract.GitSHA, contract.GitSHA, st
 	return nil, nil
 }
 
-// A ProtectedExact path under a Protected entry (a test the test author wrote into acceptance/) is dropped from the
-// tree and reported; a Protected path that is no ProtectedExact path keeps its refusal.
-func TestDropProtectedDropsATestUnderAProtectedEntryAndStillRefusesAContract(t *testing.T) {
+// With DropProtected every protected path, a ProtectedExact test under a Protected entry and a contract under another
+// alike, is dropped from the tree and reported; the rest of the tree is recorded.
+func TestDropProtectedDropsATestAndAContract(t *testing.T) {
 	t.Setenv("GIT_CONFIG_GLOBAL", "/dev/null")
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	root := t.TempDir()
@@ -67,7 +67,8 @@ func TestDropProtectedDropsATestUnderAProtectedEntryAndStillRefusesAContract(t *
 	}{
 		{"the test alone", map[string]string{"acceptance/s/t_test.go": "fixed\n"}, []string{"acceptance/s/t_test.go"}, ""},
 		{"the test with code", map[string]string{"acceptance/s/t_test.go": "fixed\n", "src/a.go": "b\n"}, []string{"acceptance/s/t_test.go"}, ""},
-		{"the test beside a contract edit", map[string]string{"acceptance/s/t_test.go": "fixed\n", "contracts/api.json": "{\"x\":1}\n"}, nil, "contracts/api.json"},
+		{"the test beside a contract edit", map[string]string{"acceptance/s/t_test.go": "fixed\n", "contracts/api.json": "{\"x\":1}\n"},
+			[]string{"acceptance/s/t_test.go", "contracts/api.json"}, ""},
 	}
 	for i, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

@@ -9,7 +9,8 @@ import (
 )
 
 // A decision gate offers the agent's options as asked, each with the table's agent effect, then the decision row's
-// fixed options with the table's labels and effects, and the agent's default; values at their bounds pass unchanged.
+// fixed options with the table's labels and effects but the owner's resume option, which only a protected_edit gate offers, and
+// the agent's default; values at their bounds pass unchanged.
 func TestADecisionGateOffersTheAgentsOptionsThenTheTablesFixedOnes(t *testing.T) {
 	spec, ok := contract.GateKindTable(contract.GateKindDecision)
 	if !ok || !spec.AgentDefault {
@@ -23,7 +24,9 @@ func TestADecisionGateOffersTheAgentsOptionsThenTheTablesFixedOnes(t *testing.T)
 		{ID: "b", Label: "B", Effect: spec.AgentOptionEffect},
 	}
 	for _, fo := range spec.FixedOptions {
-		want = append(want, contract.Option{ID: fo.ID, Label: fo.Label, Effect: fo.Effect})
+		if fo.Effect == contract.GateEffectCancel {
+			want = append(want, contract.Option{ID: fo.ID, Label: fo.Label, Effect: fo.Effect})
+		}
 	}
 	got, opts, def, ok := parseEnvelopeQuestion(body, false)
 	if !ok || got != text || def != contract.Key(id) || !slices.Equal(opts, want) {

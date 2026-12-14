@@ -48,13 +48,13 @@ func v9Body(status string) map[string]any {
 	return body
 }
 
-// newDevWorldV9 drives a task of the shipped dev.repo, which must be v11: v9's rules with an integrate conflict
+// newDevWorldV9 drives a task of the shipped dev.repo, which must be v12 (task 20166's protected handoff): v9's rules with an integrate conflict
 // bounded twice (v10, task 9767) and implement on faro/result.implement.v6 (task 9877).
 func newDevWorldV9(t *testing.T) *devWorld {
 	t.Helper()
 	d := newDevWorld(t, "dev.repo")
-	if d.ref.Version != 11 {
-		t.Fatalf("the shipped dev.repo is v%d, want v11", d.ref.Version)
+	if d.ref.Version != 12 {
+		t.Fatalf("the shipped dev.repo is v%d, want v12", d.ref.Version)
 	}
 	if got := implSchemaOf(d); got != implV6Schema {
 		t.Fatalf("the shipped dev.repo's implement writes %s, want %s", got, implV6Schema)
@@ -153,9 +153,14 @@ func TestDevRepoV9ImplementerMayChangeTheTests(t *testing.T) {
 			t.Fatalf("%s job dev protects %+v (exact %q, writes protected %v), want nothing protected beyond the repo contract",
 				what, job.Dev.ProtectedOutputs, job.Dev.ProtectedExact, writesProtected(job))
 		}
+		// Since v12 (task 20166) done hands a protected edit on as protected_edit; nothing else returns one.
 		for outcome, rule := range job.Spec.Agent.Outcomes {
-			if rule.ProtectedEdit != nil {
-				t.Errorf("%s job: outcome %s returns a protected edit as %s, want no protected edit rule", what, outcome, *rule.ProtectedEdit)
+			want := contract.StageOutcome("")
+			if outcome == "done" {
+				want = contract.StageOutcomeProtectedEdit
+			}
+			if got := contract.StageOutcome(optional(rule.ProtectedEdit)); got != want {
+				t.Errorf("%s job: outcome %s returns a protected edit as %q, want %q", what, outcome, got, want)
 			}
 		}
 		if rule, ok := job.Spec.Agent.Outcomes["test_wrong"]; !ok || !rule.Allowed {
@@ -480,9 +485,9 @@ func TestDevRepoV9BudgetExhaustedEndsTheTaskUnlessItsSpecAsksForTheGate(t *testi
 	})
 }
 
-// A task pinned to v8 keeps v8's rules after v9 ships: its implement job protects the tests' output and returns a
-// protected edit as test_wrong, a review's third changes opens the edge-bound failure gate, and budget_exhausted
-// opens the failure gate.
+// A task pinned to v8 keeps v8's rules after v9 ships: its implement job protects the tests' output, a review's third
+// changes opens the edge-bound failure gate, and budget_exhausted opens the failure gate. Its protected test return is
+// retired (task 20166): no rule of its implement job returns a protected edit.
 func TestDevRepoV8TaskKeepsV8Rules(t *testing.T) {
 	t.Run("protection and the review bound", func(t *testing.T) {
 		d := newDevWorldV8(t)
@@ -496,8 +501,10 @@ func TestDevRepoV8TaskKeepsV8Rules(t *testing.T) {
 		if job.Dev == nil || len(job.Dev.ProtectedOutputs) != 1 || job.Dev.ProtectedOutputs[0].FromRun != tests {
 			t.Fatalf("v8 implement job dev %+v, want the tests' output protected", job.Dev)
 		}
-		if rule := job.Spec.Agent.Outcomes["done"]; rule.ProtectedEdit == nil || *rule.ProtectedEdit != "test_wrong" {
-			t.Fatalf("v8 implement rule for done %+v, want a protected edit returned as test_wrong", rule)
+		for outcome, rule := range job.Spec.Agent.Outcomes {
+			if rule.ProtectedEdit != nil {
+				t.Errorf("v8 implement rule for %s returns a protected edit as %s, want none", outcome, *rule.ProtectedEdit)
+			}
 		}
 		d2 := newDevWorldV8(t)
 		reviewChangesThrice(t, d2)
