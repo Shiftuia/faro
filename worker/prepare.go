@@ -199,6 +199,10 @@ func (h *handling) prepareRwMainAgent(ctx context.Context, job contract.Job, rep
 		return nil, err
 	}
 	defer h.w.dropRwMainPins(ctx, repo, refs)
+	// The harvest reads it as current main: what the run took from main is never its own change.
+	if err := writeFile(filepath.Join(string(job.Paths.RunDir), mainFile), []byte(mainPin)); err != nil {
+		return nil, err
+	}
 	declared, err := prepare.ReadRepoContract(ctx, h.w.deps.GitTimeout, repo, mainPin)
 	if err != nil {
 		return nil, err

@@ -92,11 +92,12 @@ func newFixture(t *testing.T, extra map[string]string) fixture {
 	return f
 }
 
-// request harvests f as a done result whose tree must change, scanned by the host's gitleaks.
+// request harvests f as a done result whose tree must change, scanned by the host's gitleaks; current main is the
+// fixture's base, as the clone's main holds it.
 func (f fixture) request(t *testing.T) harvest.Request {
 	t.Helper()
 	return harvest.Request{
-		Clone: f.clone, Workspace: f.ws, Scratch: f.scratch, Base: f.base, Run: run,
+		Clone: f.clone, Workspace: f.ws, Scratch: f.scratch, Base: f.base, Main: f.base, Run: run,
 		Protected: protected, Sensitive: sensitive,
 		Limits: harvest.Limits{MaxChangedFiles: 400, MaxChangedBytes: 8388608, MaxFileBytes: 2097152},
 		Author: author, When: when, Message: message, TreePolicy: contract.TreePolicyChanged,

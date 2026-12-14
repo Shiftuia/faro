@@ -57,10 +57,12 @@ type Request struct {
 	Base                      contract.GitSHA
 	Run                       contract.UUID
 	// Start is the commit the workspace was started at when it is not Base: Prepare's rebase of the task's change onto
-	// Base (explicit-rebase-base). Protected paths, protected outputs and gitlinks are checked over what the tree
-	// changes against its tree, and a dropped protected edit is reset to its version, so what the start already holds
-	// is never the run's edit. Empty means Base.
+	// Base (explicit-rebase-base). Empty means Base. Main is current main, as Prepare pinned it when the run started.
+	// A path is the run's own change only if the recorded tree differs at it from Start and from Main (ownChange), so
+	// what the start already holds and what the agent took from main are never its edit; a dropped protected edit is
+	// reset to its start version. Main is required.
 	Start     contract.GitSHA
+	Main      contract.GitSHA
 	Protected []contract.RelPath
 	// ProtectedExact is every protected output's diff path (run-isolation: "Protected outputs
 	// match exactly"), refused on a whole-path match alone, never Protected's component rule, so a
@@ -95,7 +97,7 @@ type Output struct {
 	// Changed is the paths the recorded commit changes against Base, in git's order: the code a return that dropped
 	// protected edits keeps.
 	Changed []string
-	// TestWeakening is what the run's own change (from its start) may do to the tests, in path order, nil when it
+	// TestWeakening is what the run's own change (ownChange) may do to the tests, in path order, nil when it
 	// weakens none (task 8794): information for the review, never a refusal.
 	TestWeakening []contract.TestWeakening
 }
@@ -149,6 +151,9 @@ func Harvest(ctx context.Context, req Request) (*Output, error) {
 	if req.Scanner == nil {
 		return nil, &StepError{Step: "scanner", Err: errors.New("no secret scanner configured")}
 	}
+	if req.Main == "" {
+		return nil, &StepError{Step: "main", Err: errors.New("no current main commit given")}
+	}
 	if err := os.Mkdir(req.Scratch, 0o700); err != nil {
 		return nil, &StepError{Step: "scratch", Err: err}
 	}
@@ -167,14 +172,9 @@ func Harvest(ctx context.Context, req Request) (*Output, error) {
 	if err != nil {
 		return nil, err
 	}
-	// What protection and gitlinks are measured against: the start's tree, which already holds what Prepare put there.
-	from := req.Base
-	if req.Start != "" {
-		from = req.Start
-	}
 	var dropped *Dropped
 	if req.DropProtected {
-		if tree, dropped, err = withoutProtectedExact(ctx, g, req, from, tree); err != nil {
+		if tree, dropped, err = withoutProtectedExact(ctx, g, req, tree); err != nil {
 			return nil, err
 		}
 	}
@@ -197,26 +197,24 @@ func Harvest(ctx context.Context, req Request) (*Output, error) {
 	if err != nil {
 		return nil, err
 	}
-	checked := recorded
-	if from != req.Base {
-		if checked, err = diffTree(ctx, g, from, tree); err != nil {
-			return nil, err
-		}
-	}
-	if path, ok := firstGitlink(checked); ok {
-		return nil, refuseHarvest("gitlink", path)
-	}
-	if path, ok := firstMatch(checked, req.Protected); ok {
-		return nil, refuse(contract.FailureClassPermissionViolation, "protected", path)
-	}
-	if path, ok := firstExactMatch(checked, req.ProtectedExact); ok {
-		return nil, refuse(contract.FailureClassPermissionViolation, "protected", path)
-	}
-	weakening, err := testWeakening(ctx, g, from, tree, checked)
+	own, err := ownChange(ctx, g, req, tree)
 	if err != nil {
 		return nil, err
 	}
-	message := req.Message + sensitiveTrailers(recorded, req.Sensitive)
+	if path, ok := firstGitlink(own); ok {
+		return nil, refuseHarvest("gitlink", path)
+	}
+	if path, ok := firstMatch(own, req.Protected); ok {
+		return nil, refuse(contract.FailureClassPermissionViolation, "protected", path)
+	}
+	if path, ok := firstExactMatch(own, req.ProtectedExact); ok {
+		return nil, refuse(contract.FailureClassPermissionViolation, "protected", path)
+	}
+	weakening, err := testWeakening(ctx, g, startOf(req), tree, own)
+	if err != nil {
+		return nil, err
+	}
+	message := req.Message + sensitiveTrailers(own, req.Sensitive)
 	commit, err := commitTree(ctx, g, req, req.Base, tree, message)
 	if err != nil {
 		return nil, err
@@ -235,13 +233,43 @@ func Harvest(ctx context.Context, req Request) (*Output, error) {
 	return &Output{Commit: commit, Tree: tree, Ref: ref, Base: req.Base, Dropped: dropped, Changed: changedOf(recorded), TestWeakening: weakening}, nil
 }
 
-// withoutProtectedExact resets in the scratch index every path tree changes against from (the run's start) that
+// startOf is the commit the run's workspace was started at: Request.Start, else Base.
+func startOf(req Request) contract.GitSHA {
+	if req.Start != "" {
+		return req.Start
+	}
+	return req.Base
+}
+
+// ownChange is the one rule for what a run changed, read by every check that reasons about it (protected paths,
+// protected outputs, gitlinks, Faro-Sensitive trailers, test weakening, the drop): the entries of the tree's diff
+// against the run's start whose path also differs from current main (run-isolation: "What the run changed"). A run
+// that merged, rebased onto or checked out main after an integrate failed, a gate's answer or a merge holds main's
+// files at those paths, and they are main's, never its own. The entries are as git prints them against the start.
+func ownChange(ctx context.Context, g gitRunner, req Request, tree contract.GitSHA) ([]diffEntry, error) {
+	sinceStart, err := diffTree(ctx, g, startOf(req), tree)
+	if err != nil {
+		return nil, err
+	}
+	sinceMain, err := diffTree(ctx, g, req.Main, tree)
+	if err != nil {
+		return nil, err
+	}
+	differsFromMain := make(map[string]bool, len(sinceMain))
+	for _, e := range sinceMain {
+		differsFromMain[e.path] = true
+	}
+	return slices.DeleteFunc(sinceStart, func(e diffEntry) bool { return !differsFromMain[e.path] }), nil
+}
+
+// withoutProtectedExact resets in the scratch index every path of the run's own change (ownChange) that
 // req.ProtectedExact names and req.TestPaths calls a test (a contract or gate script is none and stays the refusal's),
 // and returns the tree that results with the diff it left out; tree itself when there is none.
 func withoutProtectedExact(
-	ctx context.Context, g gitRunner, req Request, from, tree contract.GitSHA,
+	ctx context.Context, g gitRunner, req Request, tree contract.GitSHA,
 ) (contract.GitSHA, *Dropped, error) {
-	diff, err := diffTree(ctx, g, from, tree)
+	from := startOf(req)
+	diff, err := ownChange(ctx, g, req, tree)
 	if err != nil {
 		return "", nil, err
 	}

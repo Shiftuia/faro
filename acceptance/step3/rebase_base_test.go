@@ -27,7 +27,7 @@ func wantRebase(t *testing.T, job contract.Job, onto, from contract.GitSHA) {
 func wantNoRebase(t *testing.T, job contract.Job, what string) {
 	t.Helper()
 	if job.Dev != nil && job.Dev.Rebase != nil {
-		t.Fatalf("%s job dev.rebase %+v, want none: only a job whose input is an integrate conflict rebases", what, *job.Dev.Rebase)
+		t.Fatalf("%s job dev.rebase %+v, want none: only a job whose input is an integrate result rebases", what, *job.Dev.Rebase)
 	}
 }
 
@@ -67,8 +67,8 @@ func conflictOnE(t *testing.T, d *devWorld) (tests, impl, again contract.UUID, j
 }
 
 // The implement run that takes an integrate conflict as its input rebases: its job checks out the newest implement
-// output and carries dev.rebase onto the conflict's main e from the task's diff base b. No earlier job rebases, and
-// neither does the implement run a red merged check returns to.
+// output and carries dev.rebase onto the conflict's main e from the task's diff base b. No earlier job rebases; the
+// implement run a red merged check returns to rebases, if at all, onto that result's main e from b.
 func TestAnImplementJobAfterAConflictCarriesItsRebase(t *testing.T) {
 	t.Run("a conflict", func(t *testing.T) {
 		d := newDevWorldV8(t)
@@ -95,7 +95,12 @@ func TestAnImplementJobAfterAConflictCarriesItsRebase(t *testing.T) {
 		again := d.next(integ, "implement")
 		job := d.admit(again)
 		wantCheckout(t, job, sha("2"), impl)
-		wantNoRebase(t, job, "the implement after a red merged check")
+		// Task 20162 leaves the rebase after a red merged check to the implementation: the harvest no longer refuses
+		// what the run takes from main either way. When the job does rebase, it is onto that result's main e from the
+		// task's diff base b, as after a conflict.
+		if job.Dev != nil && job.Dev.Rebase != nil {
+			wantRebase(t, job, sha("e"), sha("b"))
+		}
 	})
 }
 

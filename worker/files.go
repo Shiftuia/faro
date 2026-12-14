@@ -18,6 +18,7 @@ import (
 // The files of a run directory.
 const (
 	jobFile      = "job.json"
+	mainFile     = "main"
 	promptFile   = "prompt.md"
 	launchFile   = "launch.json"
 	execFile     = "exec.json"

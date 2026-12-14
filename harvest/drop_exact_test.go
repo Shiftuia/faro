@@ -76,7 +76,7 @@ func TestDropProtectedDropsATestUnderAProtectedEntryAndStillRefusesAContract(t *
 			write(ws, c.edits)
 			out, err := Harvest(context.Background(), Request{
 				Clone: clone, Workspace: ws, Scratch: filepath.Join(root, "scratch"+string(rune('a'+i))),
-				Base: base, Run: contract.UUID("0193a1b2-c3d4-7e5f-8a9b-00000000000" + string(rune('1'+i))),
+				Base: base, Main: base, Run: contract.UUID("0193a1b2-c3d4-7e5f-8a9b-00000000000" + string(rune('1'+i))),
 				Protected: []contract.RelPath{"acceptance", "contracts"}, ProtectedExact: []contract.RelPath{"acceptance/s/t_test.go"},
 				DropProtected: true,
 				Limits:        Limits{MaxChangedFiles: 10, MaxChangedBytes: 1 << 20, MaxFileBytes: 1 << 20},

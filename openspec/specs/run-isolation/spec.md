@@ -153,7 +153,7 @@ An `rw` run's protected paths SHALL be its main branch contract's `[dev] protect
 - **THEN** the published job lists no protected path and the run succeeds recording both files; the other fails `permission_violation`
 
 ### Requirement: The harvest refuses before it records
-Before writing any object the harvest SHALL refuse a tree changing more paths or bytes than its limits allow (`harvest_refused`, `limit`); then, over the paths the staged tree changes against the run's start (`dev.start`, else its base), a gitlink it records (`harvest_refused`, `gitlink`) or a protected path (`permission_violation`, `protected`), naming the path. Its commit's parent SHALL be `dev.base`. A refused harvest creates no out ref; GC prunes what it wrote.
+Before writing any object the harvest SHALL refuse a tree changing more paths or bytes than its limits allow (`harvest_refused`, `limit`); then, over the run's own change, a gitlink it records (`harvest_refused`, `gitlink`) or a protected path (`permission_violation`, `protected`), naming the path. Its commit's parent SHALL be `dev.base`. The run's own change is defined by "A path is the run's change only against start and main". A refused harvest creates no out ref; GC prunes what it wrote.
 
 #### Scenario: Limits (harvest: TestHarvestLimitsStopBeforeAnyObjectIsWritten)
 - **WHEN** a tree changes more paths than `max_changed_files`, holds one file over `max_file_bytes`, or changes more than `max_changed_bytes` together
@@ -178,6 +178,13 @@ Before writing any object the harvest SHALL refuse a tree changing more paths or
 #### Scenario: A protected test edit after a conflict return (harvest: TestHarvestRefusesOrReturnsEditsPastTheStart; step10: TestAConflictReturnStartsOnMainWithTheChangeApplied, TestImplementersProtectedTestEditReturnsToTheTestAuthorWithItsDiff)
 - **WHEN** the run after a conflict return resolves its markers and also corrects a protected test
 - **THEN** it ends `test_wrong` with the diff as evidence and its resolution as its output on main's commit, not `permission_violation`
+
+### Requirement: A path is the run's change only against start and main
+Every harvest check that reasons about what a run changed (gitlinks, protected paths and outputs with their drop, `Faro-Sensitive` trailers, test weakening) SHALL read one rule: a path is the run's change only if the staged tree differs at it from the run's start (`dev.start`, else its base) and from current main, the commit Prepare pinned for the run. What the agent took from main by a merge, a rebase or a checkout is never its change.
+
+#### Scenario: What the run took from main (harvest: TestHarvestLeavesOutWhatTheRunTookFromMain, TestHarvestStillJudgesTheRunsOwnChangeAfterItTookMain, TestHarvestOfARebasedRunThatTookANewerMain; step10: TestAReturnFromAFailedIntegrateThatTookMainsProtectedEditLands, TestAFailedIntegratesReturnedImplementsOwnProtectedChangeIsStillRefused)
+- **WHEN** a run, after a failed integrate or any other return, merges main that changed a protected guide, a sensitive workflow and a test, and adds a note; or also edits a protected path itself
+- **THEN** the first is recorded on its base with no refusal, no `Faro-Sensitive` trailer and no weakening for main's files; the second fails `permission_violation` with reason `protected` for its own path only
 
 ### Requirement: Sensitive paths named at merge
 A harvest commit SHALL end with one `Faro-Sensitive: <path>` trailer per path it changes that matches a sensitive entry, matched as a protected entry is: Faro's `.github/`, `.gitattributes`, `.gitmodules`, `.envrc`, `.vscode/`, `.devcontainer/`, then its CLI's own (Claude: `.claude/`, `.mcp.json`). A sensitive change never refuses the harvest.
@@ -396,7 +403,7 @@ Inside the window GC SHALL change a mode only of a directory it removes, only th
 - **THEN** both link targets keep content and mode and `bytes_freed` counts only removed files
 
 ### Requirement: The harvest names test weakening
-The harvest SHALL record with an output `test_weakening`, at most 200 items in path order, from the diff between the run's start and its tree, and SHALL record the tree as without it: the note is information, never a refusal. It SHALL parse Go with its own parser and scan other languages by lines, never by a regular expression.
+The harvest SHALL record with an output `test_weakening`, at most 200 items in path order, from the run's own change, and SHALL record the tree as without it: the note is information, never a refusal. It SHALL parse Go with its own parser and scan other languages by lines, never by a regular expression.
 
 #### Scenario: What the change did to the tests (harvest: TestHarvestNamesWhatTheChangeDoesToTheTests, TestHarvestOfAChangeThatKeepsTheTestsNamesNoWeakening)
 - **WHEN** a change deletes a test file and a Go test, adds a Go, pytest and vitest skip, cuts a test file's assertions from three to one and edits a Makefile's `go test` flags, beside a code edit and a new test; another only edits code and adds a test

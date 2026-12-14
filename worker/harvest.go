@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -139,6 +140,10 @@ func (w *Worker) harvestRequest(
 	if err != nil {
 		return harvest.Request{}, err
 	}
+	main, err := os.ReadFile(filepath.Join(string(job.Paths.RunDir), mainFile))
+	if err != nil {
+		return harvest.Request{}, fmt.Errorf("worker: harvest: main pin: %w", err)
+	}
 	h := job.Dev.Harvest
 	// The job's rule for the result's outcome decides what the harvest does with the tree and with a protected test
 	// edit; the worker names no outcome.
@@ -149,7 +154,7 @@ func (w *Worker) harvestRequest(
 	return harvest.Request{
 		Clone: string(repo.ClonePath), Workspace: string(job.Paths.Workspace),
 		Scratch: filepath.Join(string(job.Paths.RunDir), "harvest"),
-		Base:    *job.Dev.Base, Run: job.StageRunID, Start: startOf(job),
+		Base:    *job.Dev.Base, Run: job.StageRunID, Start: startOf(job), Main: contract.GitSHA(main),
 		Protected: job.Dev.Protected, ProtectedExact: job.Dev.ProtectedExact, Sensitive: w.deps.SensitivePaths,
 		Limits: harvest.Limits{MaxChangedFiles: h.MaxChangedFiles, MaxChangedBytes: h.MaxChangedBytes, MaxFileBytes: h.MaxFileBytes},
 		Author: h.Author, When: w.deps.Now(), Message: message,

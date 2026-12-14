@@ -368,6 +368,9 @@ func endRun(t *testing.T, job contract.Job, files map[string]string, result *con
 	base := contract.GitSHA(git("rev-parse", "HEAD"))
 	job.StageRunID, job.Paths.RunDir, job.Paths.Workspace = "0193a1b2-c3d4-7e5f-8a9b-0000000000f2", contract.AbsPath(runDir), contract.AbsPath(workspace)
 	job.Timeouts.WallS = 60
+	if err := os.WriteFile(filepath.Join(runDir, mainFile), []byte(base), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	job.Dev = &contract.DevSpec{Base: &base, Harvest: contract.HarvestSpec{
 		Author:          contract.GitIdentity{Name: "Faro", Email: "faro@example.invalid"},
 		MaxChangedFiles: 100, MaxChangedBytes: 1 << 20, MaxFileBytes: 1 << 20}}
