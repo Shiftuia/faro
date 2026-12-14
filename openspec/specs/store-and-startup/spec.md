@@ -206,6 +206,10 @@ On SIGHUP `faro serve` SHALL apply only routing and roles to later inputs, after
 - **THEN** `config_reload_failed` carries the error and nothing is recorded or applied; one `config_reload_needs_restart` names each other changed field, which no validation reads from the file; the account is applied and `config.applied` holds the running values
 - **AND** a reload the work in flight cannot run under (a waiting run pinned to a removed account, a task or run whose role is removed or no longer allows its work type) is refused whole with the old configuration kept
 
+#### Scenario: Reload outcome in health (daemon: TestHealthConfigAtStartNamesTheFileFaroStartedWith, TestHealthConfigAfterACleanReloadIsReloaded, TestHealthConfigNeedsRestartNamesTheFieldsAndAppliesTheRest, TestHealthConfigRejectedFileIsFailedAndKeepsTheLiveConfig)
+- **WHEN** faro starts, then reloads a clean file, a file with restart-only edits, a file it rejects and a file it cannot read
+- **THEN** the health `config.last_read` is started, reloaded, needs_restart with the sorted dotted fields, failed with the error and a null sha256 for the unreadable file; its sha256 is of the file's raw bytes and `live_sha256` is the `config_sha256` of the configuration in force
+
 #### Scenario: Failure on a removed account (step12: TestRunOnARemovedAccountFailsWithoutStoppingTheDaemonOrARestart, TestRestartWhileARunHoldsARemovedAccountStarts)
 - **WHEN** a run past admission holds an account a reload removed or disabled, then fails
 - **THEN** a restart meanwhile starts with the run on its account; at its end a session loss retries unpinned and a transient or limit end with no other route opens the failure gate; scheduling and a restart go on

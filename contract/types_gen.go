@@ -2466,6 +2466,11 @@ type Health struct {
 	// CheckedAt corresponds to the JSON schema field "checked_at".
 	CheckedAt Timestamp `json:"checked_at"`
 
+	// What faro runs with against the config file it last read, so a deployer tells
+	// after `systemctl reload faro` whether its file was applied, needs a restart or
+	// was rejected.
+	Config HealthConfig `json:"config"`
+
 	// DB corresponds to the JSON schema field "db".
 	DB HealthDB `json:"db"`
 
@@ -2528,6 +2533,47 @@ type HealthBrokerHealth string
 const HealthBrokerHealthDegraded HealthBrokerHealth = "degraded"
 const HealthBrokerHealthFailing HealthBrokerHealth = "failing"
 const HealthBrokerHealthOk HealthBrokerHealth = "ok"
+
+// What faro runs with against the config file it last read, so a deployer tells
+// after `systemctl reload faro` whether its file was applied, needs a restart or
+// was rejected.
+type HealthConfig struct {
+	// LastRead corresponds to the JSON schema field "last_read".
+	LastRead HealthConfigLastRead `json:"last_read"`
+
+	// The config_sha256 of the configuration faro runs with: the newest
+	// config.applied's.
+	LiveSHA256 SHA256 `json:"live_sha256"`
+}
+
+type HealthConfigLastRead struct {
+	// When faro read it.
+	At Timestamp `json:"at"`
+
+	// Why the reload rejected the file; null unless outcome is failed.
+	Error *string `json:"error"`
+
+	// started: the file faro started with. reloaded: a reload applied the whole file.
+	// needs_restart: a reload applied the reloadable parts and left restart_fields as
+	// they run. failed: a reload rejected the file whole and the live configuration
+	// stayed.
+	Outcome HealthConfigLastReadOutcome `json:"outcome"`
+
+	// The changed restart-only fields by dotted TOML path (server.unix_socket); empty
+	// unless outcome is needs_restart.
+	RestartFields []string `json:"restart_fields"`
+
+	// Of the raw bytes of the config file faro last read, at start or on SIGHUP;
+	// null when the file could not be read.
+	SHA256 *SHA256 `json:"sha256"`
+}
+
+type HealthConfigLastReadOutcome string
+
+const HealthConfigLastReadOutcomeFailed HealthConfigLastReadOutcome = "failed"
+const HealthConfigLastReadOutcomeNeedsRestart HealthConfigLastReadOutcome = "needs_restart"
+const HealthConfigLastReadOutcomeReloaded HealthConfigLastReadOutcome = "reloaded"
+const HealthConfigLastReadOutcomeStarted HealthConfigLastReadOutcome = "started"
 
 type HealthDB struct {
 	// EventCount corresponds to the JSON schema field "event_count".

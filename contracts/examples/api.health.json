@@ -25,6 +25,16 @@
     "work_types": [
       {"name": "dev.repo-lite", "version": 1, "status": "preview", "gaps": ["rw-workspace", "harvest", "check-stage", "local-branch-delivery"]},
       {"name": "research", "version": 5, "status": "active", "gaps": []}
-    ]
+    ],
+    "config": {
+      "live_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+      "last_read": {
+        "sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+        "at": "2026-11-26T09:58:00Z",
+        "outcome": "needs_restart",
+        "restart_fields": ["limits.agent_slots", "server.unix_socket"],
+        "error": null
+      }
+    }
   }
 }

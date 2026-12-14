@@ -43,6 +43,7 @@ type HostFacts struct {
 	Broker      contract.HealthBroker
 	Runners     []contract.HealthRunnersElem
 	Disk        contract.HealthDisk
+	Config      contract.HealthConfig
 	EngineLagMs int
 }
 

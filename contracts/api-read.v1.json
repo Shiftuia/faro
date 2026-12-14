@@ -1630,7 +1630,8 @@
         "open_alerts",
         "broker_warnings_24h",
         "notifications",
-        "work_types"
+        "work_types",
+        "config"
       ],
       "properties": {
         "schema": {
@@ -2009,6 +2010,81 @@
             }
           },
           "description": "Every work type of the latest config.applied, by name; a preview never colours health."
+        },
+        "config": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "live_sha256",
+            "last_read"
+          ],
+          "properties": {
+            "live_sha256": {
+              "$ref": "common.v1.json#/$defs/sha256",
+              "description": "The config_sha256 of the configuration faro runs with: the newest config.applied's."
+            },
+            "last_read": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "sha256",
+                "at",
+                "outcome",
+                "restart_fields",
+                "error"
+              ],
+              "properties": {
+                "sha256": {
+                  "anyOf": [
+                    {
+                      "$ref": "common.v1.json#/$defs/sha256"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "Of the raw bytes of the config file faro last read, at start or on SIGHUP; null when the file could not be read."
+                },
+                "at": {
+                  "$ref": "common.v1.json#/$defs/timestamp",
+                  "description": "When faro read it."
+                },
+                "outcome": {
+                  "enum": [
+                    "started",
+                    "reloaded",
+                    "needs_restart",
+                    "failed"
+                  ],
+                  "description": "started: the file faro started with. reloaded: a reload applied the whole file. needs_restart: a reload applied the reloadable parts and left restart_fields as they run. failed: a reload rejected the file whole and the live configuration stayed."
+                },
+                "restart_fields": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  },
+                  "maxItems": 256,
+                  "description": "The changed restart-only fields by dotted TOML path (server.unix_socket); empty unless outcome is needs_restart."
+                },
+                "error": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 8192
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "Why the reload rejected the file; null unless outcome is failed."
+                }
+              }
+            }
+          },
+          "description": "What faro runs with against the config file it last read, so a deployer tells after `systemctl reload faro` whether its file was applied, needs a restart or was rejected."
         }
       },
       "description": "red: DB check failed, the broker unreachable past its alert delay, or an incompatible broker; yellow: any open alert (stateful conditions only)."

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -56,6 +57,14 @@ func TestHealthReport(t *testing.T) {
 	want(t, encoded(t, doc["open_alerts"]), "[]")
 	want(t, integer(t, doc["broker_warnings_24h"]), 0)
 	want(t, encoded(t, doc["maintenance"]), encoded(t, object{"last_gc_at": nil, "last_backup_at": nil}))
+	// Task 22491 AC-1: the config block is the daemon's, passed through as it reported it.
+	want(t, encoded(t, doc["config"]), encoded(t, object{
+		"live_sha256": strings.Repeat("a", 64),
+		"last_read": object{
+			"sha256": strings.Repeat("b", 64), "at": epoch, "outcome": "needs_restart",
+			"restart_fields": []string{"server.unix_socket"}, "error": nil,
+		},
+	}))
 
 	operatorSwitch(t, f.db, 50, "pause", 1, epoch, nil)
 	operatorSwitch(t, f.db, 51, "agent_slots", 1, epoch, nil)

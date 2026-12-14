@@ -193,11 +193,18 @@ func (f *fixture) reads(now func() time.Time) http.Handler {
 func hostFacts(context.Context) (api.HostFacts, error) {
 	version := "2.1.322"
 	health := contract.HealthBrokerHealthOk
+	read := contract.SHA256(strings.Repeat("d", 64))
 	return api.HostFacts{
 		Revision: contract.GitSHA(strings.Repeat("a", 40)),
 		Broker:   contract.HealthBroker{Reachable: true, Compatible: true, Health: &health, Since: epoch},
 		Runners:  []contract.HealthRunnersElem{{CLI: "subscription", Version: &version, FixtureTested: true}},
 		Disk:     contract.HealthDisk{RunRootFreeMiB: 1234},
+		Config: contract.HealthConfig{
+			LiveSHA256: contract.SHA256(strings.Repeat("c", 64)),
+			LastRead: contract.HealthConfigLastRead{
+				SHA256: &read, At: epoch, Outcome: contract.HealthConfigLastReadOutcomeStarted, RestartFields: []string{},
+			},
+		},
 	}, nil
 }
 

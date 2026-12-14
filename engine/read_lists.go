@@ -569,6 +569,7 @@ type HostFacts struct {
 	Broker      contract.HealthBroker
 	Runners     []contract.HealthRunnersElem
 	Disk        contract.HealthDisk
+	Config      contract.HealthConfig
 	EngineLagMs int
 }
 
@@ -589,7 +590,7 @@ func Health(
 	dayAgo := parsed.Add(-24 * time.Hour).UTC().Format(canonicalUTCLayout)
 	out := contract.Health{
 		Schema: "faro.api.v1.health", CheckedAt: now, Revision: host.Revision, Broker: host.Broker,
-		Runners: append([]contract.HealthRunnersElem{}, host.Runners...), Disk: host.Disk,
+		Runners: append([]contract.HealthRunnersElem{}, host.Runners...), Disk: host.Disk, Config: host.Config,
 		OpenAlerts: []contract.HealthOpenAlertsElem{},
 	}
 	out.Engine.LagMs = host.EngineLagMs

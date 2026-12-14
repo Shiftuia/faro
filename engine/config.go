@@ -54,16 +54,25 @@ func (e *Engine) Reload(
 	return e.applyConfig(ctx, appliedConfig{cfg: next, skillsCommit: skillsCommit}, revision, types, true)
 }
 
-func (e *Engine) applyConfig(
-	ctx context.Context, next appliedConfig, revision contract.GitSHA, types []WorkTypeBody, fitsWork bool,
-) (contract.SHA256, error) {
-	cfg := next.cfg
+// ConfigSHA256 is the config_sha256 a config.applied records for cfg: the one owner of that digest, which
+// the health read also serves as the configuration faro runs with.
+func ConfigSHA256(cfg contract.Config) (contract.SHA256, error) {
 	raw, err := json.Marshal(cfg)
 	if err != nil {
 		return "", fmt.Errorf("engine: encode config: %w", err)
 	}
 	digest := sha256.Sum256(raw)
-	sum := contract.SHA256(hex.EncodeToString(digest[:]))
+	return contract.SHA256(hex.EncodeToString(digest[:])), nil
+}
+
+func (e *Engine) applyConfig(
+	ctx context.Context, next appliedConfig, revision contract.GitSHA, types []WorkTypeBody, fitsWork bool,
+) (contract.SHA256, error) {
+	cfg := next.cfg
+	sum, err := ConfigSHA256(cfg)
+	if err != nil {
+		return "", err
+	}
 	payload := contract.EventPayloadConfigApplied{
 		Config:            cfg,
 		ConfigSHA256:      sum,

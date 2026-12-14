@@ -92,7 +92,7 @@ func serve(ctx context.Context) error {
 	}
 	defer owned.release()
 
-	reload := newReloader(path, cfg)
+	reload := newReloader(path, cfg, data)
 	cfg, err = config.ResolveRoots(cfg)
 	if err != nil {
 		return err
@@ -126,7 +126,7 @@ func serve(ctx context.Context) error {
 	started := time.Now()
 	open := func(ctx context.Context, writer *engine.Engine) (daemon.Loop, error) {
 		handler := routes(
-			api.NewReadHandlerWith(reader, cfg, api.ReadDeps{Host: hostFacts(cfg, started), Nodes: writer.NodeBook, HostBusy: writer.HostBusy, Config: writer.Config}),
+			api.NewReadHandlerWith(reader, cfg, api.ReadDeps{Host: hostFacts(cfg, started, reload.health(cfg)), Nodes: writer.NodeBook, HostBusy: writer.HostBusy, Config: writer.Config}),
 			api.NewWriteHandler(writer, cfg),
 		)
 		servers, err := listeners(cfg, handler)
@@ -401,12 +401,16 @@ func revision() contract.GitSHA {
 
 // hostFacts answers what /v1/health asks of the host. The broker none is always
 // reachable and compatible; no runner CLI is wired yet.
-func hostFacts(cfg contract.Config, started time.Time) func(context.Context) (api.HostFacts, error) {
+func hostFacts(cfg contract.Config, started time.Time, configFacts func() (contract.HealthConfig, error)) func(context.Context) (api.HostFacts, error) {
 	since := contract.Timestamp(started.UTC().Format("2006-01-02T15:04:05.000000000Z"))
 	return func(context.Context) (api.HostFacts, error) {
 		var stat unix.Statfs_t
 		if err := unix.Statfs(string(cfg.Server.RunRoot), &stat); err != nil {
 			return api.HostFacts{}, fmt.Errorf("free space of the run root: %w", err)
+		}
+		config, err := configFacts()
+		if err != nil {
+			return api.HostFacts{}, err
 		}
 		free := min(uint64(stat.Bavail)*uint64(stat.Bsize)>>20, uint64(1<<31-1))
 		return api.HostFacts{
@@ -416,6 +420,7 @@ func hostFacts(cfg contract.Config, started time.Time) func(context.Context) (ap
 			},
 			Runners: []contract.HealthRunnersElem{},
 			Disk:    contract.HealthDisk{RunRootFreeMiB: int(free)},
+			Config:  config,
 		}, nil
 	}
 }

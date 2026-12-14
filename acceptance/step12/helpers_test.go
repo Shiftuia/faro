@@ -87,7 +87,21 @@ func hostFacts(context.Context) (api.HostFacts, error) {
 		Disk:     contract.HealthDisk{RunRootFreeMiB: 1234},
 		// The daemon measures its own lag; the read API passes it through.
 		EngineLagMs: 7,
+		// Task 22491: the configuration in force against the file last read is the daemon's own fact too.
+		Config: configFacts(),
 	}, nil
+}
+
+// configFacts is a daemon's config block after a reload that left a restart-only field as it runs.
+func configFacts() contract.HealthConfig {
+	read := contract.SHA256(strings.Repeat("b", 64))
+	return contract.HealthConfig{
+		LiveSHA256: contract.SHA256(strings.Repeat("a", 64)),
+		LastRead: contract.HealthConfigLastRead{
+			SHA256: &read, At: epoch, Outcome: contract.HealthConfigLastReadOutcomeNeedsRestart,
+			RestartFields: []string{"server.unix_socket"},
+		},
+	}
 }
 
 func intake(t *testing.T, key string) object {

@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"log/slog"
 	"os"
@@ -9,6 +11,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"syscall"
+	"time"
 
 	"github.com/Shiftuia/faro/config"
 	"github.com/Shiftuia/faro/contract"
@@ -27,10 +30,47 @@ type reloader struct {
 	started contract.Config
 	// writer is the engine whose holder every reader shares; set when the serving binds.
 	writer atomic.Pointer[engine.Engine]
+	// last is the outcome of the newest read of the file, replaced whole by each; the health read serves it.
+	last atomic.Pointer[contract.HealthConfigLastRead]
 }
 
-func newReloader(path string, started contract.Config) *reloader {
-	return &reloader{path: path, started: started}
+// newReloader records the read of data, the bytes of path the daemon started on, as outcome started.
+func newReloader(path string, started contract.Config, data []byte) *reloader {
+	r := &reloader{path: path, started: started}
+	r.record(data, contract.HealthConfigLastReadOutcomeStarted, nil, nil)
+	return r
+}
+
+// record replaces the last read; data nil is a file that could not be read.
+func (r *reloader) record(data []byte, outcome contract.HealthConfigLastReadOutcome, restart []string, failure error) {
+	read := contract.HealthConfigLastRead{
+		At:            contract.Timestamp(time.Now().UTC().Format("2006-01-02T15:04:05.000000000Z")),
+		Outcome:       outcome,
+		RestartFields: append([]string{}, restart...),
+	}
+	if data != nil {
+		sum := sha256.Sum256(data)
+		digest := contract.SHA256(hex.EncodeToString(sum[:]))
+		read.SHA256 = &digest
+	}
+	if failure != nil {
+		msg := failure.Error()
+		read.Error = &msg
+	}
+	r.last.Store(&read)
+}
+
+// health is the config block of the health read: the digest of the configuration in force, which a
+// rejected file leaves as it was, and the last read of the file.
+func (r *reloader) health(initial contract.Config) func() (contract.HealthConfig, error) {
+	current := r.config(initial)
+	return func() (contract.HealthConfig, error) {
+		live, err := engine.ConfigSHA256(current())
+		if err != nil {
+			return contract.HealthConfig{}, err
+		}
+		return contract.HealthConfig{LiveSHA256: live, LastRead: *r.last.Load()}, nil
+	}
 }
 
 // config is the configuration in force: the engine's once it exists, the one started with until then.
@@ -64,18 +104,31 @@ func (r *reloader) serving() daemon.Serving {
 	}
 }
 
-// reload applies the file as it is now, or logs why not and keeps the old configuration.
+// reload applies the file as it is now, or logs why not and keeps the old configuration; either way the
+// outcome is the last read the health read serves.
 func (r *reloader) reload(ctx context.Context, writer *engine.Engine) {
-	if err := r.apply(ctx, writer); err != nil {
-		slog.ErrorContext(ctx, "config_reload_failed", "error", err.Error())
-	}
-}
-
-func (r *reloader) apply(ctx context.Context, writer *engine.Engine) error {
 	data, err := os.ReadFile(r.path)
 	if err != nil {
-		return fmt.Errorf("faro: read %s: %w", r.path, err)
+		err = fmt.Errorf("faro: read %s: %w", r.path, err)
+		r.record(nil, contract.HealthConfigLastReadOutcomeFailed, nil, err)
+		slog.ErrorContext(ctx, "config_reload_failed", "error", err.Error())
+		return
 	}
+	restart, err := r.apply(ctx, writer, data)
+	if err != nil {
+		r.record(data, contract.HealthConfigLastReadOutcomeFailed, nil, err)
+		slog.ErrorContext(ctx, "config_reload_failed", "error", err.Error())
+		return
+	}
+	if len(restart) > 0 {
+		r.record(data, contract.HealthConfigLastReadOutcomeNeedsRestart, restart, nil)
+		return
+	}
+	r.record(data, contract.HealthConfigLastReadOutcomeReloaded, nil, nil)
+}
+
+// apply validates and applies data, returning the restart-only fields it left as they run.
+func (r *reloader) apply(ctx context.Context, writer *engine.Engine, data []byte) ([]string, error) {
 	running := writer.Config()
 	// The file is checked as the daemon will run it: the running configuration with the file's live
 	// parts, so a restart-only edit (the broker, the agent-skills path, a notify sink) can neither fail
@@ -88,7 +141,7 @@ func (r *reloader) apply(ctx context.Context, writer *engine.Engine) error {
 		return merged, err
 	})
 	if err != nil {
-		return err
+		return nil, err
 	}
 	bodies := make([]engine.WorkTypeBody, 0, len(ok.types))
 	for _, t := range ok.types {
@@ -96,11 +149,11 @@ func (r *reloader) apply(ctx context.Context, writer *engine.Engine) error {
 	}
 	sum, err := writer.Reload(ctx, ok.cfg, ok.skillsCommit, revision(), bodies)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if len(restart) > 0 {
 		slog.WarnContext(ctx, "config_reload_needs_restart", "fields", strings.Join(restart, ","))
 	}
 	slog.InfoContext(ctx, "config_reloaded", "config_sha256", string(sum))
-	return nil
+	return restart, nil
 }

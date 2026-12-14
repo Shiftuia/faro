@@ -1,0 +1,7 @@
+{
+  "schema": "faro/api-read.v1#/$defs/health",
+  "valid": false,
+  "why": "the last read's outcome is one of started, reloaded, needs_restart and failed; a consumer switches on it",
+  "base": "api.health.json",
+  "patch": {"config": {"last_read": {"outcome": "applied"}}}
+}
