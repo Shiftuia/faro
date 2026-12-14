@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/contract/decode"
@@ -32,8 +33,8 @@ type writer struct {
 	// releasable marks that the transaction may have freed capacity: a run ended,
 	// or a unit was recorded quiet.
 	releasable bool
-	// sample offers the adapter's live wait of a run to a read; nil offers none.
-	sample WaitSampler
+	// live offers a read what only the running daemon knows; its zero value offers nothing.
+	live Live
 	// declCache keeps every declaration this transaction already decoded, by sha256, so a read
 	// touching many tasks of a few work types (a list, the queue's snapshot) decodes each one once.
 	declCache map[string]declaration
@@ -603,8 +604,16 @@ func (w *writer) snapshot(ctx context.Context, now contract.Timestamp) (queue.Sn
 		if err != nil {
 			return queue.Snapshot{}, fmt.Errorf("engine: stage run %s: %w", row.ID, err)
 		}
+		if err := w.placeCheck(ctx, agg, &run, contract.UUID(row.ID)); err != nil {
+			return queue.Snapshot{}, fmt.Errorf("engine: stage run %s: %w", row.ID, err)
+		}
 		snap.Runs[contract.UUID(row.ID)] = run
 	}
+	at, err := time.Parse(time.RFC3339Nano, string(now))
+	if err != nil {
+		return queue.Snapshot{}, fmt.Errorf("engine: snapshot time: %w", err)
+	}
+	snap.PlaceableNodes, snap.HostBusy = w.placementFacts(at)
 	gates, err := w.q.OpenGateDeadlines(ctx)
 	if err != nil {
 		return queue.Snapshot{}, fmt.Errorf("engine: gate deadlines: %w", err)

@@ -66,6 +66,8 @@ func renderWait(w contract.Wait) waitLabel {
 		return waitLabel{Prefix: "#" + strconv.Itoa(n) + " in queue"}
 	case contract.WaitKindAgentSlots:
 		return waitLabel{Prefix: "all slots busy (" + runsCount(len(w.Holders)) + ")"}
+	case contract.WaitKindCheckCapacity:
+		return waitLabel{Prefix: "no node or host capacity for the check (" + runsCount(len(w.Holders)) + ")"}
 	case contract.WaitKindAccountBusy:
 		return waitLabel{Prefix: "account busy (" + runsCount(len(w.Holders)) + ")"}
 	case contract.WaitKindRetryBackoff:

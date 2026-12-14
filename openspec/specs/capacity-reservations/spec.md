@@ -63,6 +63,13 @@ In `starting` or `running`, an observation `lost` for any reason but `released` 
 - **WHEN** the broker expires or revokes a running reservation; a crash follows the SIGTERM; Faro releases its own
 - **THEN** one stop, `ended(failed: capacity_lost)` only after unit inactivity, then attempt 2; one terminal event; settled, no stop
 
+### Requirement: A check asks for what its placement takes
+A check placed on the host SHALL ask its broker for its whole need granted now or declined (`wait_timeout_s` 0), so it never waits there while a node may free, and one placed on a node SHALL ask for the `remote-check` row alone, waiting as any request; a declined request ends the unstarted run `failed(capacity_lost)`, which is no outcome of the check (no retry count, no breaker) and keeps the host out of placement for a minute.
+
+#### Scenario: Request by placement (step7: TestLeaseRequestFollowsTheJobsPlacement; step3: TestACheckPlacedOnANodeCarriesItsNodeAndTheHostShare; core/task: TestADeclinedHostRequestIsNoOutcomeOfTheCheck)
+- **WHEN** a check is placed on the host, on a node; the broker declines the host request
+- **THEN** the whole need with no wait; the host share, waiting; a fresh waiting check run that is placed again
+
 ### Requirement: Broker unavailable (FR-41)
 While the broker is unavailable no new run SHALL start: an unanswered request keeps its run's state with a `broker_unavailable` wait and a `broker_unreachable` alert after `alert_after_s`, running units continue, and Faro SHALL never fall back to another broker or mode.
 

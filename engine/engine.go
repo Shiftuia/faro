@@ -12,6 +12,7 @@ import (
 
 	"github.com/Shiftuia/faro/broker"
 	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/core/node"
 	"github.com/Shiftuia/faro/core/queue"
 	"github.com/Shiftuia/faro/store"
 )
@@ -61,6 +62,12 @@ type Engine struct {
 	// holding turn makes, so it is its own atomic rather than a plain field turn alone would
 	// guard.
 	cacheTrim atomic.Bool
+	// nodeMu guards the node health owner's book, its prober and the host-busy mark: the one place
+	// check placement's live facts live.
+	nodeMu        sync.Mutex
+	nodes         node.Book
+	nodeProber    node.Prober
+	hostBusyUntil time.Time
 }
 
 // New binds an engine to a migrated database, the applied configuration and its
@@ -79,6 +86,7 @@ func New(db *sql.DB, cfg contract.Config, agentSkillsCommit contract.GitSHA, now
 		turn:              make(chan struct{}, 1),
 		wake:              make(chan struct{}, 1),
 		due:               make(chan struct{}, 1),
+		nodes:             node.NewBook(cfg, now()),
 	}
 }
 
@@ -156,6 +164,9 @@ func (e *Engine) Run(ctx context.Context) error {
 		}
 		if err != nil {
 			return err
+		}
+		if ends := e.hostBusyEnds(); !ends.IsZero() && (next.IsZero() || ends.Before(next)) {
+			next = ends
 		}
 		var due <-chan time.Time
 		var timer *time.Timer

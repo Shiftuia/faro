@@ -47,6 +47,10 @@ type Run struct {
 	// the first one, and RequestPending marks a request not answered yet.
 	Capacity       *contract.BrokerStatus
 	RequestPending bool
+	// Need is a check run's whole need, its stage's capacity row, and Placement where it runs once it is not
+	// waiting (the host or a node id; empty when no node was configured when it was admitted).
+	Need      Need
+	Placement contract.Key
 }
 
 // GateDeadline mirrors an open gate row for deadline evaluation.
@@ -74,6 +78,11 @@ type Snapshot struct {
 	// SignedOut are the accounts whose login expired (an open account_signed_out alert): the router skips them
 	// as it skips an account switched off, until the owner signs them in.
 	SignedOut []contract.Key
+	// PlaceableNodes are the configured nodes that take a check now, as their health owner says; a node not
+	// listed takes none. HostBusy says a request for the host's capacity was just declined and nothing has
+	// freed since: the host takes no check now. Both matter only when Config has nodes.
+	PlaceableNodes []contract.Key
+	HostBusy       bool
 }
 
 // Decision is the next event proposed by Evaluate (stamped with ID and Seq by the writer).
@@ -132,7 +141,8 @@ func Evaluate(s Snapshot) (*Decision, WaitMap, error) {
 		return nil, nil, err
 	}
 
-	waits, workDecision := selectWorkAndWaits(items, s.Config, switches, now, nowTS, effectiveSlots, agentHolders, accountHolders, repoHolders)
+	waits, workDecision := selectWorkAndWaits(items, s.Config, switches, now, nowTS, effectiveSlots, agentHolders, accountHolders, repoHolders,
+		newCheckPlacer(s, runs))
 	if err := addBrokerWaits(waits, runs); err != nil {
 		return nil, nil, err
 	}
@@ -682,6 +692,7 @@ func selectWorkAndWaits(
 	agentHolders []contract.UUID,
 	accountHolders map[contract.Key][]contract.UUID,
 	repoHolders map[contract.Key][]contract.UUID,
+	checks *checkPlacer,
 ) (WaitMap, *Decision) {
 	waits := make(WaitMap)
 	remAgentSlots := max(effectiveSlots-len(agentHolders), 0)
@@ -729,16 +740,25 @@ func selectWorkAndWaits(
 					remRepoFree[repoID] = false
 				}
 				if winner == nil {
-					winner = buildAdmitDecision(item, route, now, nowTS)
+					winner = buildAdmitDecision(item, route, "", now, nowTS)
 				}
 			} else {
 				waits[item.entityID] = []contract.Wait{priorityWait(agentRank)}
 			}
 		case workAdmitCheck:
 			// A check holds no route, account or repo lease (work-types-and-roles: "The check
-			// stage"): nothing here ever makes it wait.
+			// stage"); only the capacity of a node or the host can make it wait, and only when nodes exist.
+			var placement contract.Key
+			if checks.active() {
+				where, ok := checks.place(item.run.run.Need)
+				if !ok {
+					waits[item.entityID] = []contract.Wait{checks.wait()}
+					continue
+				}
+				placement = where
+			}
 			if winner == nil {
-				winner = buildAdmitDecision(item, nil, now, nowTS)
+				winner = buildAdmitDecision(item, nil, placement, now, nowTS)
 			}
 		case workAdmitDeliver:
 			repoID := item.run.run.RepoID
@@ -750,7 +770,7 @@ func selectWorkAndWaits(
 			if free {
 				remRepoFree[repoID] = false
 				if winner == nil {
-					winner = buildAdmitDecision(item, nil, now, nowTS)
+					winner = buildAdmitDecision(item, nil, "", now, nowTS)
 				}
 			} else {
 				waits[item.entityID] = []contract.Wait{priorityWait(repoRank[repoID])}
@@ -786,11 +806,15 @@ func buildClaimDecision(item workItem, switches []parsedSwitch, now time.Time, n
 	}
 }
 
-func buildAdmitDecision(item workItem, route *contract.Route, now time.Time, nowTS contract.Timestamp) *Decision {
+func buildAdmitDecision(item workItem, route *contract.Route, placement contract.Key, now time.Time, nowTS contract.Timestamp) *Decision {
 	waitedS, split := admitWaitSplit(item.run.createdAt, item.run.retryAfter, now)
 	var repoLease *contract.EventPayloadStageRunAdmittedRepoLease
 	if item.run.run.RepoID != "" {
 		repoLease = &contract.EventPayloadStageRunAdmittedRepoLease{RepoID: item.run.run.RepoID}
+	}
+	var where *contract.Key
+	if placement != "" {
+		where = &placement
 	}
 	return &Decision{
 		Event: contract.EventRecord{
@@ -804,6 +828,7 @@ func buildAdmitDecision(item workItem, route *contract.Route, now time.Time, now
 		Payload: contract.EventPayloadStageRunAdmitted{
 			Route:     route,
 			RepoLease: repoLease,
+			Placement: where,
 			WaitedS:   waitedS,
 			Wait:      split,
 		},

@@ -131,6 +131,13 @@ GC SHALL also remove every `<run_root>/inputs/.staging-*` directory last changed
 - **THEN** the open one, then a new one; `forbidden`; exit 1, `unavailable`; no successor; health shows it
 - **AND** residual: a trigger has no event
 
+### Requirement: Nodes in config
+Config SHALL take up to 16 `[[nodes]]` rows (`id`, `ssh` alias, `cpu_tokens`, `mem_mib`) and `limits.node_min_free_disk_mib` (default 20480), and refuse a duplicate id, the id `host`, an ssh alias breaking the key rule, and any node without a `[capacity.remote-check]` row; without nodes, config and behaviour are those of a host alone.
+
+#### Scenario: Nodes load or refuse (step5: TestConfigLoadsNodesWithTheRemoteCheckRow, TestConfigWithoutNodesIsUnchanged, TestConfigRefusesUnusableNodes)
+- **WHEN** valid nodes load; none are configured; a row breaks one rule
+- **THEN** the rows and the default minimum; no node row or `remote-check` row; a refusal naming the rule
+
 ### Requirement: Host facts in config, defaults in Faro
 Config SHALL require only host facts: the state dir, the broker's endpoint and token, repos, agent skills, the work types dir, capacity, images, roles, accounts, clients and gate actors, with the optional git, harvest, owner, notify and dev settings. Every other field SHALL take the default `config.v1` documents, an omitted server path, sessions file or backup dir lying under `server.state_dir`; an explicit value SHALL win, and `config.applied` SHALL record it as loaded, zero included.
 

@@ -190,9 +190,34 @@
           "type": "integer",
           "minimum": 1,
           "maximum": 1048576
+        },
+        "host": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "cpu_tokens",
+            "mem_mib"
+          ],
+          "properties": {
+            "cpu_tokens": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 64
+            },
+            "mem_mib": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1048576
+            }
+          },
+          "description": "Present only on a check job placed on a node: the [capacity.remote-check] config row, the share of the host the run itself takes while its container runs on the node. The broker adapter requests this instead of the whole need; cpu_tokens and mem_mib still size the container."
         }
       },
-      "description": "The whole need of the run: its stage's [capacity.<key>] config row, resolved by core when the job is built. The broker adapter turns it into its own request, whose identity is the start_job command id."
+      "description": "The whole need of the run: its stage's [capacity.<key>] config row, resolved by core when the job is built. It sizes the run's container (thread budget, scratch). The broker adapter turns it, or host when present, into its own request, whose identity is the start_job command id."
+    },
+    "placement": {
+      "$ref": "common.v1.json#/$defs/placement",
+      "description": "Only on a check job when config has at least one node: the admission's placement, host or the node the payload runs the check's container on. host asks the broker to grant now or decline, so the check never waits in the broker while a node may free. Absent: the host, waiting in the broker as without nodes."
     },
     "timeouts": {
       "type": "object",

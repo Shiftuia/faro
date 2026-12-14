@@ -303,6 +303,7 @@ const AlertKindDiskLow AlertKind = "disk_low"
 const AlertKindEngineLag AlertKind = "engine_lag"
 const AlertKindLivenessQueryFailed AlertKind = "liveness_query_failed"
 const AlertKindMaintenanceFailed AlertKind = "maintenance_failed"
+const AlertKindNodeUnhealthy AlertKind = "node_unhealthy"
 const AlertKindNotificationFailed AlertKind = "notification_failed"
 const AlertKindOutboxStuck AlertKind = "outbox_stuck"
 
@@ -731,6 +732,13 @@ type Config struct {
 	// backups. Nothing reads `gc_every_s` or `backup_every_s`.
 	Maintenance ConfigMaintenance `json:"maintenance,omitzero"`
 
+	// `[[nodes]]`: LAN machines faro may run a check stage's container on, beside its
+	// own host; ids are unique (semantic rule). Absent or empty: every check runs on
+	// the host as before. With at least one node, config needs a
+	// `[capacity.remote-check]` row: the host share of a check placed on a node
+	// (semantic rule).
+	Nodes []NodeRow `json:"nodes,omitzero"`
+
 	// Notification sinks: the chat sink (target and discord, both set or both null)
 	// and the optional agent sink. Every notification goes to each configured sink
 	// whose templates take it; with no sink, notifications are off.
@@ -931,6 +939,10 @@ type ConfigLimits struct {
 	ClientFailureAlertAfter int `json:"client_failure_alert_after"`
 
 	ExitGraceS int `json:"exit_grace_s"`
+
+	// A node whose probe reports less free disk in the home directory than this is
+	// unhealthy (disk_low) and takes no check.
+	NodeMinFreeDiskMiB int `json:"node_min_free_disk_mib"`
 
 	ResumeMinS int `json:"resume_min_s"`
 
@@ -1881,6 +1893,10 @@ type EventPayloadGateOpened struct {
 // Schedule decision `admit`: waiting → starting + start_job (naming the
 // resource profile).
 type EventPayloadStageRunAdmitted struct {
+	// A check run's placement, present only when config has at least one node; the
+	// start job carries it.
+	Placement *Key `json:"placement,omitzero"`
+
 	// The repo lease this run takes; its fencing token is this event's envelope
 	// seq, set by Apply, not carried here.
 	RepoLease *EventPayloadStageRunAdmittedRepoLease `json:"repo_lease"`
@@ -2959,8 +2975,9 @@ type Job struct {
 	Attempt int `json:"attempt"`
 
 	// The whole need of the run: its stage's [capacity.<key>] config row, resolved by
-	// core when the job is built. The broker adapter turns it into its own request,
-	// whose identity is the start_job command id.
+	// core when the job is built. It sizes the run's container (thread budget,
+	// scratch). The broker adapter turns it, or host when present, into its own
+	// request, whose identity is the start_job command id.
 	Capacity JobCapacity `json:"capacity"`
 
 	// Set exactly on an rw-main job, agent or check (semantic rule); absent or null
@@ -2980,6 +2997,13 @@ type Job struct {
 
 	// Paths corresponds to the JSON schema field "paths".
 	Paths JobPaths `json:"paths"`
+
+	// Only on a check job when config has at least one node: the admission's
+	// placement, host or the node the payload runs the check's container on. host
+	// asks the broker to grant now or decline, so the check never waits in the broker
+	// while a node may free. Absent: the host, waiting in the broker as without
+	// nodes.
+	Placement *Key `json:"placement,omitzero"`
 
 	// The task's repos (execute, check, integrate) or the repo of the stage's
 	// repo_lease (deliver), from the registry.
@@ -3008,14 +3032,33 @@ type Job struct {
 }
 
 // The whole need of the run: its stage's [capacity.<key>] config row, resolved by
-// core when the job is built. The broker adapter turns it into its own request,
-// whose identity is the start_job command id.
+// core when the job is built. It sizes the run's container (thread budget,
+// scratch). The broker adapter turns it, or host when present, into its own
+// request, whose identity is the start_job command id.
 type JobCapacity struct {
 	// CPUTokens corresponds to the JSON schema field "cpu_tokens".
 	CPUTokens int `json:"cpu_tokens"`
 
+	// Present only on a check job placed on a node: the [capacity.remote-check]
+	// config row, the share of the host the run itself takes while its container runs
+	// on the node. The broker adapter requests this instead of the whole need;
+	// cpu_tokens and mem_mib still size the container.
+	Host *JobCapacityHost `json:"host,omitzero"`
+
 	// The stage's declared capacity key.
 	Key Key `json:"key"`
+
+	// MemMiB corresponds to the JSON schema field "mem_mib".
+	MemMiB int `json:"mem_mib"`
+}
+
+// Present only on a check job placed on a node: the [capacity.remote-check] config
+// row, the share of the host the run itself takes while its container runs on the
+// node. The broker adapter requests this instead of the whole need; cpu_tokens and
+// mem_mib still size the container.
+type JobCapacityHost struct {
+	// CPUTokens corresponds to the JSON schema field "cpu_tokens".
+	CPUTokens int `json:"cpu_tokens"`
 
 	// MemMiB corresponds to the JSON schema field "mem_mib".
 	MemMiB int `json:"mem_mib"`
@@ -3347,6 +3390,98 @@ type NoTests struct {
 
 	// The test author's run that ended no_tests.
 	StageRunID UUID `json:"stage_run_id"`
+}
+
+type NodeCheck struct {
+	// StageRunID corresponds to the JSON schema field "stage_run_id".
+	StageRunID UUID `json:"stage_run_id"`
+
+	// TaskSeq corresponds to the JSON schema field "task_seq".
+	TaskSeq Seq `json:"task_seq"`
+}
+
+type NodeRow struct {
+	// The node's threads: the sum of the cpu_tokens of the checks faro runs there at
+	// once never exceeds it.
+	CPUTokens int `json:"cpu_tokens"`
+
+	// ID corresponds to the JSON schema field "id".
+	ID Key `json:"id"`
+
+	// The node's usable memory: the sum of the mem_mib of the checks faro runs there
+	// at once never exceeds it.
+	MemMiB int `json:"mem_mib"`
+
+	// The host alias the node's remote-execution adapter connects through, as the
+	// owner's client configuration names it. Opaque to core.
+	Ssh Key `json:"ssh"`
+}
+
+type NodeStatus struct {
+	// The check runs placed on the node that have not ended, in creation order.
+	Checks []NodeCheck `json:"checks"`
+
+	// The node row's total.
+	CPUTokens int `json:"cpu_tokens"`
+
+	// The sum of cpu_tokens of the check runs faro holds on the node.
+	CPUTokensUsed int `json:"cpu_tokens_used"`
+
+	// Free disk in the home directory the latest probe that reached the node read;
+	// null before one.
+	DiskFreeMiB *int `json:"disk_free_mib"`
+
+	// ID corresponds to the JSON schema field "id".
+	ID Key `json:"id"`
+
+	// When the latest probe that reached the node ran; null before one.
+	LastSeen *Timestamp `json:"last_seen"`
+
+	// The one-minute load average the latest probe that reached the node read; null
+	// before one.
+	Loadavg1M *Decimal `json:"loadavg_1m"`
+
+	// MemAvailable the latest probe that reached the node read; null before one.
+	MemAvailableMiB *int `json:"mem_available_mib"`
+
+	// The node row's total.
+	MemMiB int `json:"mem_mib"`
+
+	// The sum of mem_mib of the check runs faro holds on the node.
+	MemMiBUsed int `json:"mem_mib_used"`
+
+	// Null exactly while status is ok.
+	Reason *NodeUnhealthyReason `json:"reason"`
+
+	// ok: the node takes checks. unhealthy: it takes none until reason clears.
+	Status NodeStatusStatus `json:"status"`
+}
+
+type NodeStatusStatus string
+
+const NodeStatusStatusOk NodeStatusStatus = "ok"
+const NodeStatusStatusUnhealthy NodeStatusStatus = "unhealthy"
+
+type NodeUnhealthyReason string
+
+const NodeUnhealthyReasonDiskLow NodeUnhealthyReason = "disk_low"
+const NodeUnhealthyReasonNotProbed NodeUnhealthyReason = "not_probed"
+const NodeUnhealthyReasonRuntimeFailed NodeUnhealthyReason = "runtime_failed"
+const NodeUnhealthyReasonStartFailed NodeUnhealthyReason = "start_failed"
+const NodeUnhealthyReasonUnreachable NodeUnhealthyReason = "unreachable"
+
+// GET /v1/nodes (read): each configured node's health from its latest probe, the
+// capacity faro's checks use there and the checks running on it. It takes no query
+// parameter.
+type Nodes struct {
+	// The read clock: status counts to it.
+	ComputedAt Timestamp `json:"computed_at"`
+
+	// Every configured node in config order; empty with none.
+	Nodes []NodeStatus `json:"nodes"`
+
+	// Schema corresponds to the JSON schema field "schema".
+	Schema string `json:"schema"`
 }
 
 // The JSON body the agent sink posts: one notification with its rendered text.
@@ -5153,7 +5288,8 @@ type Wait struct {
 	// faro.
 	Broker *WaitBroker `json:"broker"`
 
-	// agent_slots, account_busy, repo_lease: the runs holding the capacity.
+	// agent_slots, account_busy, repo_lease, check_capacity: the runs holding the
+	// capacity.
 	Holders []UUID `json:"holders"`
 
 	// Kind corresponds to the JSON schema field "kind".
@@ -5181,6 +5317,7 @@ const WaitKindAccountSignedOut WaitKind = "account_signed_out"
 const WaitKindAgentSlots WaitKind = "agent_slots"
 const WaitKindBrokerUnavailable WaitKind = "broker_unavailable"
 const WaitKindBrokerWaiting WaitKind = "broker_waiting"
+const WaitKindCheckCapacity WaitKind = "check_capacity"
 const WaitKindHalted WaitKind = "halted"
 const WaitKindPaused WaitKind = "paused"
 const WaitKindPriority WaitKind = "priority"

@@ -33,6 +33,11 @@ var brokerWords = []string{
 // adapter and configuration may use them.
 var notifierWords = []string{"discord", "webhook", "webhooks", "allowed mentions"}
 
+// nodeWords name the tools a node is reached and driven with (task 17707): only the remote-execution and probe
+// adapters may use them; core, the engine and the read path speak of nodes, placements and probes. The config
+// field `ssh` is a node row's opaque alias, never spelled outside contract and that adapter.
+var nodeWords = []string{"ssh", "podman", "rsync", "scp"}
+
 var actorNames = []string{
 	"dima", "randy", "agy", "antigravity", "claude", "codex", "gemini", "hermes",
 }
@@ -240,10 +245,11 @@ func scanVocabulary(base string, scope vocabularyScope) ([]string, error) {
 func TestFaroVocabulary(t *testing.T) {
 	terms := slices.Concat(brokerWords, notifierWords, actorNames)
 	keys := readEnum(t, "common.v1.json", "$defs", "cli", "x-faro-known")
+	nodeTerms := slices.Concat(terms, nodeWords)
 	for _, scope := range []vocabularyScope{
-		{"core", ".go", terms, nil}, {"engine", ".go", terms, nil}, {"store", ".go", terms, nil},
-		{"api", ".go", terms, nil}, {"notify", ".go", terms, nil}, {"dispatch", ".go", terms, nil},
-		{"db", ".sql", terms, nil}, {"contracts", ".json", terms, keys}, {"contracts", ".yaml", terms, nil},
+		{"core", ".go", nodeTerms, nil}, {"engine", ".go", nodeTerms, nil}, {"store", ".go", nodeTerms, nil},
+		{"api", ".go", nodeTerms, nil}, {"notify", ".go", nodeTerms, nil}, {"dispatch", ".go", nodeTerms, nil},
+		{"db", ".sql", nodeTerms, nil}, {"contracts", ".json", terms, keys}, {"contracts", ".yaml", terms, nil},
 	} {
 		t.Run(scope.dir+scope.extension, func(t *testing.T) {
 			findings, err := scanVocabulary(repoRoot, scope)

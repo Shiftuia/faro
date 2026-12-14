@@ -1122,6 +1122,10 @@
           },
           "wait": {
             "$ref": "#/$defs/wait_split"
+          },
+          "placement": {
+            "$ref": "common.v1.json#/$defs/placement",
+            "description": "A check run's placement, present only when config has at least one node; the start job carries it."
           }
         },
         "description": "Schedule decision `admit`: waiting → starting + start_job (naming the resource profile)."

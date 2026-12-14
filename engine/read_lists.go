@@ -224,7 +224,7 @@ func Queue(
 	db *sql.DB,
 	cfg contract.Config,
 	now contract.Timestamp,
-	sample WaitSampler,
+	live Live,
 ) (contract.Queue, error) {
 	out := contract.Queue{
 		Schema: "faro.api.v1.queue", ComputedAt: now,
@@ -232,7 +232,7 @@ func Queue(
 	}
 	err := store.ReadTx(ctx, db, func(tx *sql.Tx) error {
 		w := (&Engine{cfg: cfg}).writer(tx)
-		w.sample = sample
+		w.live = live
 		snapshot, err := w.snapshot(ctx, now)
 		if err != nil {
 			return err

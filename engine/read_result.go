@@ -25,13 +25,13 @@ func TaskResultWith(
 	cfg contract.Config,
 	now contract.Timestamp,
 	taskID contract.UUID,
-	sample WaitSampler,
+	live Live,
 ) (contract.TaskResult, bool, error) {
 	var out contract.TaskResult
 	found := false
 	err := store.ReadTx(ctx, db, func(tx *sql.Tx) error {
 		w := (&Engine{cfg: cfg}).writer(tx)
-		w.sample = sample
+		w.live = live
 		agg, err := w.loadTaskForRead(ctx, string(taskID))
 		if err != nil || agg.state.Task == nil {
 			return err

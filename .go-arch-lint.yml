@@ -35,6 +35,8 @@ components:
     in: core/graph
   coreTask:
     in: core/task
+  coreNode:
+    in: core/node
   coreOps:
     in: core/ops
   coreQueue:
@@ -79,6 +81,8 @@ components:
     in: adapters/agycli
   adapterHostres:
     in: adapters/hostres
+  adapterSshnode:
+    in: adapters/sshnode
   adapterPodman:
     in: adapters/podman
   adapterSystemd:
@@ -143,10 +147,15 @@ deps:
   coreOutcomerule:
     mayDependOn:
       - contract
+  # Node health, in core's own words: no tool that reaches a node.
+  coreNode:
+    mayDependOn:
+      - contract
   coreTask:
     mayDependOn:
       - contract
       - coreGraph
+      - coreNode
       - coreOutcomerule
   coreOps:
     mayDependOn:
@@ -155,6 +164,7 @@ deps:
   coreQueue:
     mayDependOn:
       - contract
+      - coreNode
       - coreTask
       - coreOps
   notify:
@@ -178,6 +188,7 @@ deps:
       - contract
       - contractDecode
       - coreGraph
+      - coreNode
       - coreTask
       - coreOps
       - coreQueue
@@ -188,6 +199,7 @@ deps:
     mayDependOn:
       - contract
       - contractDecode
+      - coreNode
       - engine
       - worktype
   # *engine.Engine reaches dispatch only through the NotifyWriter interface the
@@ -247,6 +259,11 @@ deps:
       - contract
       - contracts
       - worker
+  # adapterSshnode is the Prober adapter of the LAN nodes: the only package that names ssh.
+  adapterSshnode:
+    mayDependOn:
+      - contract
+      - coreNode
   adapterSystemd:
     mayDependOn:
       - contract
@@ -274,6 +291,7 @@ deps:
       - broker
       - config
       - contract
+      - coreNode
     canUse:
       - hostresContract
   # Supervise takes worker's own Clock interface, which adapterClaudecli's
@@ -357,6 +375,7 @@ deps:
       - adapterHostres
       - adapterLocalbranch
       - adapterPodman
+      - adapterSshnode
       - adapterSystemd
       - adapterVault
       - adapterWebhook
@@ -402,6 +421,7 @@ deps:
     mayDependOn:
       - contract
       - contractDecode
+      - coreNode
       - worktype
       - resultschema
     canUse:

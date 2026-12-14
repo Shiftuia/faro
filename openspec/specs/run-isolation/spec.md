@@ -130,6 +130,13 @@ A check run SHALL use one fresh rootless container under the agent run's naming 
 - **WHEN** a check job declares `[dev] scratch_mib`, the same condition that mounts `/scratch`; one that does not
 - **THEN** its exec's `TMPDIR` is `/scratch`; `/tmp`
 
+### Requirement: A check on a node
+A check placed on a node SHALL run its container there instead, as the host's check container otherwise: with no placement check against the host, its toolchain image moved by `podman save` and `load`, and the startup sweep run on the node.
+
+#### Scenario: Remote variant (not yet built: task 17707's payload half)
+- **WHEN** a check job names a node
+- **THEN** its container, image and sweep are the node's; the host holds only the `remote-check` share
+
 ### Requirement: Check output and time
 A check's stdout and stderr SHALL go as one stream to `<run dir>/check.log` (`0600`) up to `output_bytes`, read and counted past it so the command never blocks, and `timeout_s` SHALL bound the command, after which Faro ends it and removes its container. The result's `log_tail` SHALL be the output's last bytes, sanitised so every invalid UTF-8 sequence and every control but tab and newline is U+FFFD, at most 16384 bytes from a character boundary.
 

@@ -15,6 +15,7 @@ import (
 
 	"github.com/Shiftuia/faro/broker"
 	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/core/node"
 	"github.com/Shiftuia/faro/store"
 )
 
@@ -171,9 +172,20 @@ func (w *writer) observeCapacity(
 		"faro/event.v1#/$defs/payload/stage_run_capacity_observed", payload); err != nil {
 		return err
 	}
+	if declinedHost(run, observed) {
+		w.e.noteHostDeclined()
+	}
 	return w.applyRun(ctx, run, contract.EventRecord{
 		Kind: contract.EventKindStageRunCapacityObserved, IdempotencyKey: &key,
 	}, payload, &observed.Ref)
+}
+
+// declinedHost reports the broker's decline of a check's grant-now request for host capacity: that request alone
+// carries a wait timeout, so only it can end by one.
+func declinedHost(run broker.Run, observed contract.BrokerObservation) bool {
+	return run.Job != nil && run.Job.Kind == contract.StageKindCheck && run.Job.Placement != nil &&
+		*run.Job.Placement == node.Host && observed.Status == contract.BrokerStatusLost &&
+		observed.Reason != nil && *observed.Reason == contract.BrokerReasonTimeout
 }
 
 // applyRun applies one of the engine's own inputs about a stage run to its task.

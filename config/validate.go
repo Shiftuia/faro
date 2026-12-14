@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/core/node"
 	"github.com/Shiftuia/faro/worktype"
 )
 
@@ -87,7 +88,32 @@ func validateSemantics(cfg contract.Config) error {
 	if err := validateDevFacts(cfg); err != nil {
 		return err
 	}
+	if err := validateNodes(cfg); err != nil {
+		return err
+	}
 	return validateWallBudgets(cfg.Limits.WallBudgetS)
+}
+
+// validateNodes checks the `[[nodes]]` rows: ids are unique and never the host's own placement, each ssh alias
+// follows the key rule (it reaches a command line, so it holds no whitespace), and a config with nodes names the
+// host's share of a check placed on one.
+func validateNodes(cfg contract.Config) error {
+	seen := make(map[contract.Key]bool, len(cfg.Nodes))
+	for _, n := range cfg.Nodes {
+		switch {
+		case n.ID == node.Host:
+			return fmt.Errorf("config: nodes id %q is the host's own placement", n.ID)
+		case seen[n.ID]:
+			return fmt.Errorf("config: duplicate nodes id %q", n.ID)
+		case !validKey(string(n.Ssh)):
+			return fmt.Errorf("config: nodes %q has an invalid ssh alias %q", n.ID, n.Ssh)
+		}
+		seen[n.ID] = true
+	}
+	if _, ok := cfg.Capacity[node.RemoteCheckCapacity]; len(cfg.Nodes) > 0 && !ok {
+		return fmt.Errorf("config: nodes need a [capacity.%s] row, the host's share of a check placed on one", node.RemoteCheckCapacity)
+	}
+	return nil
 }
 
 // validateDevFacts checks [dev]'s host facts and every [images.<key>] row's caches and

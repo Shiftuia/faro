@@ -49,11 +49,12 @@ var staticDecoders = map[string]boundedDecoder{
 	"faro/task-spec.v1":        makeBoundedDecoder[contract.TaskSpec]("faro/task-spec.v1"),
 	"faro/work-type.v2":        makeBoundedDecoder[contract.WorkType]("faro/work-type.v2"),
 
-	// api-read.v1 $defs (11)
+	// api-read.v1 $defs (12)
 	"faro/api-read.v1#/$defs/events_page":         makeBoundedDecoder[contract.EventsPage]("faro/api-read.v1#/$defs/events_page"),
 	"faro/api-read.v1#/$defs/health":              makeBoundedDecoder[contract.Health]("faro/api-read.v1#/$defs/health"),
 	"faro/api-read.v1#/$defs/insight":             makeBoundedDecoder[contract.Insight]("faro/api-read.v1#/$defs/insight"),
 	"faro/api-read.v1#/$defs/maintenance_command": makeBoundedDecoder[contract.MaintenanceCommand]("faro/api-read.v1#/$defs/maintenance_command"),
+	"faro/api-read.v1#/$defs/nodes":               makeBoundedDecoder[contract.Nodes]("faro/api-read.v1#/$defs/nodes"),
 	"faro/api-read.v1#/$defs/queue":               makeBoundedDecoder[contract.Queue]("faro/api-read.v1#/$defs/queue"),
 	"faro/api-read.v1#/$defs/quota":               makeBoundedDecoder[contract.Quota]("faro/api-read.v1#/$defs/quota"),
 	"faro/api-read.v1#/$defs/switch_list":         makeBoundedDecoder[contract.SwitchList]("faro/api-read.v1#/$defs/switch_list"),
@@ -148,6 +149,7 @@ var readAnswers = map[string]bool{
 	"faro/api-read.v1#/$defs/health":              true,
 	"faro/api-read.v1#/$defs/insight":             true,
 	"faro/api-read.v1#/$defs/maintenance_command": true,
+	"faro/api-read.v1#/$defs/nodes":               true,
 	"faro/api-read.v1#/$defs/queue":               true,
 	"faro/api-read.v1#/$defs/quota":               true,
 	"faro/api-read.v1#/$defs/switch_list":         true,

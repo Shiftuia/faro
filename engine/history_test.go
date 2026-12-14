@@ -132,7 +132,7 @@ func wantWholeReads(t *testing.T, edit func(decl, stage map[string]any)) {
 	}
 	wantPipeline(t, "task list", list.Items[0].Pipeline)
 
-	q, err := Queue(ctx, db, historyConfig, historyTS, nil)
+	q, err := Queue(ctx, db, historyConfig, historyTS, Live{})
 	if err != nil {
 		t.Fatalf("queue: %v", err)
 	}
@@ -179,7 +179,7 @@ func TestReadsOfATaskPinnedToABrokenDeclarationMarkItsPipelineUnavailable(t *tes
 	}
 	wantUnavailable(t, "task list", list.Items[0].PipelineUnavailable, list.Items[0].Pipeline)
 
-	q, err := Queue(ctx, db, historyConfig, historyTS, nil)
+	q, err := Queue(ctx, db, historyConfig, historyTS, Live{})
 	if err != nil {
 		t.Fatalf("queue over a broken declaration: %v", err)
 	}

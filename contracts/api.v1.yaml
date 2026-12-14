@@ -148,6 +148,13 @@ paths:
       responses:
         '200': {description: Stage run., content: {application/json: {schema: {$ref: './stage-run.v1.json'}}}}
         default: {$ref: '#/components/responses/Error'}
+  /v1/nodes:
+    get:
+      operationId: getNodes
+      description: Each configured node's health from its latest probe, the capacity faro's checks use there against its total, and the checks running on it; any query parameter is 422 schema_invalid.
+      responses:
+        '200': {description: Nodes., content: {application/json: {schema: {$ref: './api-read.v1.json#/$defs/nodes'}}}}
+        default: {$ref: '#/components/responses/Error'}
   /v1/queue:
     get:
       operationId: getQueue

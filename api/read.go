@@ -17,6 +17,7 @@ import (
 
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/contract/decode"
+	"github.com/Shiftuia/faro/core/node"
 	"github.com/Shiftuia/faro/engine"
 )
 
@@ -54,9 +55,13 @@ type ReadDeps struct {
 	Host func(context.Context) (HostFacts, error)
 	// BrokerSample answers a run's live adapter wait; nil means there is none.
 	BrokerSample func(context.Context, contract.UUID) (BrokerSample, bool)
+	// Nodes answers the one current health of the configured nodes, and HostBusy whether the host has no
+	// capacity free for a check now. Without Nodes every configured node is not probed.
+	Nodes    func() node.Book
+	HostBusy func() bool
 }
 
-// NewReadHandler serves the twelve read routes with default dependencies: the wall
+// NewReadHandler serves the thirteen read routes with default dependencies: the wall
 // clock, no live broker samples and no host facts, so /v1/health is refused.
 func NewReadHandler(db *sql.DB, cfg contract.Config) http.Handler {
 	return NewReadHandlerWith(db, cfg, ReadDeps{})
@@ -76,6 +81,7 @@ func NewReadHandlerWith(db *sql.DB, cfg contract.Config, deps ReadDeps) http.Han
 	mux.HandleFunc("GET /v1/maintenance/{id}", r.authorized(r.maintenanceCommand))
 	mux.HandleFunc("GET /v1/queue", r.authorized(r.queue))
 	mux.HandleFunc("GET /v1/switches", r.authorized(r.switches))
+	mux.HandleFunc("GET /v1/nodes", r.authorized(r.nodes))
 	mux.HandleFunc("GET /v1/quota", r.authorized(r.quota))
 	mux.HandleFunc("GET /v1/events", r.authorized(r.events))
 	mux.HandleFunc("GET /v1/insights/{name}", r.authorized(r.insight))
@@ -101,14 +107,15 @@ func (r reader) timestamp() contract.Timestamp {
 	return contract.Timestamp(r.now().Format(readTimeLayout))
 }
 
-func (r reader) sampler() engine.WaitSampler {
-	if r.deps.BrokerSample == nil {
-		return nil
+func (r reader) live() engine.Live {
+	live := engine.Live{Nodes: r.deps.Nodes, HostBusy: r.deps.HostBusy}
+	if r.deps.BrokerSample != nil {
+		live.Sample = func(ctx context.Context, run contract.UUID) (engine.BrokerSample, bool) {
+			sample, ok := r.deps.BrokerSample(ctx, run)
+			return engine.BrokerSample(sample), ok
+		}
 	}
-	return func(ctx context.Context, run contract.UUID) (engine.BrokerSample, bool) {
-		sample, ok := r.deps.BrokerSample(ctx, run)
-		return engine.BrokerSample(sample), ok
-	}
+	return live
 }
 
 // authorized wraps a read in the bearer check and the read permission.
@@ -136,7 +143,7 @@ func (r reader) taskDetail(w http.ResponseWriter, req *http.Request) {
 	}
 	var detail contract.TaskDetail
 	if found {
-		detail, found, err = engine.TaskDetailWith(req.Context(), r.db, r.cfg, r.timestamp(), id, r.sampler())
+		detail, found, err = engine.TaskDetailWith(req.Context(), r.db, r.cfg, r.timestamp(), id, r.live())
 	}
 	if err != nil {
 		fail(w, req, err)
@@ -157,7 +164,7 @@ func (r reader) taskResult(w http.ResponseWriter, req *http.Request) {
 	}
 	var result contract.TaskResult
 	if found {
-		result, found, err = engine.TaskResultWith(req.Context(), r.db, r.cfg, r.timestamp(), id, r.sampler())
+		result, found, err = engine.TaskResultWith(req.Context(), r.db, r.cfg, r.timestamp(), id, r.live())
 	}
 	if err != nil {
 		fail(w, req, err)
@@ -203,7 +210,7 @@ func (r reader) queue(w http.ResponseWriter, req *http.Request) {
 		fail(w, req, invalid(err))
 		return
 	}
-	doc, err := engine.Queue(req.Context(), r.db, r.cfg, r.timestamp(), r.sampler())
+	doc, err := engine.Queue(req.Context(), r.db, r.cfg, r.timestamp(), r.live())
 	if err != nil {
 		fail(w, req, err)
 		return
@@ -217,6 +224,23 @@ func (r reader) switches(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	doc, err := engine.Switches(req.Context(), r.db, r.cfg, r.timestamp())
+	if err != nil {
+		fail(w, req, err)
+		return
+	}
+	answer(w, req, doc)
+}
+
+func (r reader) nodes(w http.ResponseWriter, req *http.Request) {
+	if err := noParameters(req); err != nil {
+		fail(w, req, invalid(err))
+		return
+	}
+	book := node.NewBook(r.cfg, r.now())
+	if r.deps.Nodes != nil {
+		book = r.deps.Nodes()
+	}
+	doc, err := engine.Nodes(req.Context(), r.db, r.cfg, book, r.now())
 	if err != nil {
 		fail(w, req, err)
 		return
@@ -483,7 +507,12 @@ func newQuery(req *http.Request, allowed ...string) (query, error) {
 	return query{values: values}, nil
 }
 
+// noParameters refuses any query, a bare "?" included: the route answers one question, and a query part names
+// another.
 func noParameters(req *http.Request) error {
+	if req.URL.ForceQuery {
+		return errors.New("malformed query")
+	}
 	_, err := newQuery(req)
 	return err
 }

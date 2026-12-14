@@ -287,6 +287,13 @@
           "maximum": 9223372036854775807,
           "default": 60
         },
+        "node_min_free_disk_mib": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1048576,
+          "default": 20480,
+          "description": "A node whose probe reports less free disk in the home directory than this is unhealthy (disk_low) and takes no check."
+        },
         "client_failure_alert_after": {
           "type": "integer",
           "minimum": 1,
@@ -447,6 +454,15 @@
     },
     "work_types_dir": {
       "$ref": "common.v1.json#/$defs/abs_path"
+    },
+    "nodes": {
+      "type": "array",
+      "maxItems": 16,
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/node_row"
+      },
+      "description": "`[[nodes]]`: LAN machines faro may run a check stage's container on, beside its own host; ids are unique (semantic rule). Absent or empty: every check runs on the host as before. With at least one node, config needs a `[capacity.remote-check]` row: the host share of a check placed on a node (semantic rule)."
     },
     "capacity": {
       "type": "object",
@@ -897,6 +913,37 @@
         },
         "enabled": {
           "type": "boolean"
+        }
+      }
+    },
+    "node_row": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "ssh",
+        "cpu_tokens",
+        "mem_mib"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "common.v1.json#/$defs/node_id"
+        },
+        "ssh": {
+          "$ref": "common.v1.json#/$defs/key",
+          "description": "The host alias the node's remote-execution adapter connects through, as the owner's client configuration names it. Opaque to core."
+        },
+        "cpu_tokens": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 64,
+          "description": "The node's threads: the sum of the cpu_tokens of the checks faro runs there at once never exceeds it."
+        },
+        "mem_mib": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1048576,
+          "description": "The node's usable memory: the sum of the mem_mib of the checks faro runs there at once never exceeds it."
         }
       }
     },

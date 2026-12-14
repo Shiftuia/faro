@@ -9,6 +9,7 @@ import (
 
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/core/graph"
+	"github.com/Shiftuia/faro/core/node"
 )
 
 const (
@@ -474,6 +475,9 @@ func applyAdmitted(s State, in Input, inTS time.Time, p contract.EventPayloadSta
 	if pinned && !sameRouteIdentity(p.Route, reqRoute) {
 		return reject(s, in, ids, contract.RejectReasonInvalidTransition, "retry admission must keep predecessor route"), nil
 	}
+	if !validPlacement(p.Placement, r.Record.Kind, env.Config.Nodes) {
+		return reject(s, in, ids, contract.RejectReasonInvalidTransition, "placement names no configured node, or the run is no check"), nil
+	}
 
 	var fencingToken *contract.Seq
 	if p.RepoLease != nil {
@@ -484,7 +488,7 @@ func applyAdmitted(s State, in Input, inTS time.Time, p contract.EventPayloadSta
 	r.Record.RepoLeaseFencingToken = fencingToken
 	s.Task.Record.UpdatedAt = in.Event.Ts
 
-	cmd, err := makeStartJobCommand(in, s, rIdx, stageDef, p.RepoLease, env, ids)
+	cmd, err := makeStartJobCommand(in, s, rIdx, stageDef, p.RepoLease, p.Placement, env, ids)
 	if err != nil {
 		return Output{}, err
 	}
@@ -710,6 +714,7 @@ func makeStartJobCommand(
 	rIdx int,
 	stageDef contract.WorkTypeStage,
 	repoLease *contract.EventPayloadStageRunAdmittedRepoLease,
+	placement *contract.Key,
 	env Env,
 	ids IDSource,
 ) (Command, error) {
@@ -722,7 +727,7 @@ func makeStartJobCommand(
 	if IsProbe(taskRec.Spec) {
 		timeouts.WallS = min(timeouts.WallS, ProbeWallS)
 	}
-	capacity, err := startJobCapacity(env, stageDef.Capacity)
+	capacity, err := startJobCapacity(env, stageDef.Capacity, placement)
 	if err != nil {
 		return Command{}, err
 	}
@@ -768,6 +773,7 @@ func makeStartJobCommand(
 		Repos:         repos,
 		WorkspaceKind: wsKind,
 		Capacity:      capacity,
+		Placement:     copyPtr(placement),
 		Timeouts:      timeouts,
 		Spec:          spec,
 		Dev:           dev,
@@ -820,14 +826,35 @@ func startJobTimeouts(env Env, tier contract.Tier, kind contract.StageKind) (con
 	return timeouts, nil
 }
 
-// startJobCapacity resolves a stage's declared capacity key into the job's whole
-// need, config having already refused an unconfigured key at load.
-func startJobCapacity(env Env, key contract.Key) (contract.JobCapacity, error) {
+// validPlacement reports whether an admission's placement is one core may record: absent, or on a check run the
+// host or a configured node.
+func validPlacement(placement *contract.Key, kind contract.StageKind, nodes []contract.NodeRow) bool {
+	if placement == nil {
+		return true
+	}
+	if kind != contract.StageKindCheck {
+		return false
+	}
+	return *placement == node.Host || slices.ContainsFunc(nodes, func(n contract.NodeRow) bool { return n.ID == *placement })
+}
+
+// startJobCapacity resolves a stage's declared capacity key into the job's whole need, config having already
+// refused an unconfigured key at load. The container is sized by that need whatever the placement; a check placed
+// on a node asks its broker for the remote-check row instead (Host).
+func startJobCapacity(env Env, key contract.Key, placement *contract.Key) (contract.JobCapacity, error) {
 	capRow, ok := env.Config.Capacity[string(key)]
 	if !ok {
 		return contract.JobCapacity{}, errors.New("task: unknown capacity key " + string(key))
 	}
-	return contract.JobCapacity{Key: key, CPUTokens: capRow.CPUTokens, MemMiB: capRow.MemMiB}, nil
+	out := contract.JobCapacity{Key: key, CPUTokens: capRow.CPUTokens, MemMiB: capRow.MemMiB}
+	if placement != nil && *placement != node.Host {
+		share, ok := env.Config.Capacity[node.RemoteCheckCapacity]
+		if !ok {
+			return contract.JobCapacity{}, errors.New("task: unknown capacity key " + node.RemoteCheckCapacity)
+		}
+		out.Host = &contract.JobCapacityHost{CPUTokens: share.CPUTokens, MemMiB: share.MemMiB}
+	}
+	return out, nil
 }
 
 // buildExecuteJob builds the repos, workspace kind, agent spec and (for an rw-main stage) the

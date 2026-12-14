@@ -9,6 +9,7 @@ import (
 
 	"github.com/Shiftuia/faro/broker"
 	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/core/node"
 	wire "github.com/Shiftuia/hostres/contractv1"
 )
 
@@ -187,18 +188,27 @@ func (r Run) request() (*wire.LeaseRequest, error) {
 	return leaseRequest(broker.Run{ID: r.StageRunID, TaskSeq: r.TaskSeq, Job: r.Job}, r.RequestID)
 }
 
-// leaseRequest builds the request of a run: class work without a GPU, waiting
-// without bound, holding at most the run's wall budget.
+// leaseRequest builds the request of a run: class work without a GPU, holding at most the run's wall budget. It
+// waits without bound, except a check placed on the host, which asks to be granted now or declined so it never
+// waits here while a node may free. A check placed on a node asks for the host's share of it, not its whole need.
 func leaseRequest(run broker.Run, requestID string) (*wire.LeaseRequest, error) {
 	if run.Job == nil {
 		return nil, errors.New("hostres: run " + string(run.ID) + " has no start_job")
 	}
 	cpuTokens, memMiB := run.Job.Capacity.CPUTokens, run.Job.Capacity.MemMiB
+	if share := run.Job.Capacity.Host; share != nil {
+		cpuTokens, memMiB = share.CPUTokens, share.MemMiB
+	}
+	var wait wire.LeaseRequestWaitTimeoutS
+	if run.Job.Placement != nil && *run.Job.Placement == node.Host {
+		tryNow := 0
+		wait = &tryNow
+	}
 	hold := run.Job.Timeouts.WallS
 	label := wire.Label("faro task " + strconv.Itoa(int(run.TaskSeq)) + " " + string(run.Job.Stage))
 	return &wire.LeaseRequest{
 		RequestID: wire.RequestID(requestID), Class: wire.ClassWork, CPUTokens: cpuTokens, MemMiB: memMiB,
-		GPU: wire.GPUNone, MaxHoldS: &hold, HolderLabel: &label,
+		GPU: wire.GPUNone, WaitTimeoutS: wait, MaxHoldS: &hold, HolderLabel: &label,
 	}, nil
 }
 

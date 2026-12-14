@@ -22,24 +22,23 @@ func TaskDetail(
 	now contract.Timestamp,
 	taskID contract.UUID,
 ) (contract.TaskDetail, bool, error) {
-	return TaskDetailWith(ctx, db, cfg, now, taskID, nil)
+	return TaskDetailWith(ctx, db, cfg, now, taskID, Live{})
 }
 
-// TaskDetailWith is TaskDetail with the adapter's live wait samples offered to
-// the broker waits.
+// TaskDetailWith is TaskDetail with the daemon's live facts offered to the waits.
 func TaskDetailWith(
 	ctx context.Context,
 	db *sql.DB,
 	cfg contract.Config,
 	now contract.Timestamp,
 	taskID contract.UUID,
-	sample WaitSampler,
+	live Live,
 ) (contract.TaskDetail, bool, error) {
 	var detail contract.TaskDetail
 	found := false
 	err := store.ReadTx(ctx, db, func(tx *sql.Tx) error {
 		w := (&Engine{cfg: cfg}).writer(tx)
-		w.sample = sample
+		w.live = live
 		agg, err := w.loadTaskForRead(ctx, string(taskID))
 		if err != nil || agg.state.Task == nil {
 			return err

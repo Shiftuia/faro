@@ -182,6 +182,11 @@ func parse(args []string) (request, error) {
 			return request{}, usageErr("queue takes no argument")
 		}
 		return request{path: "/v1/queue", schema: readSchema + "queue"}, nil
+	case "nodes":
+		if len(rest) != 0 {
+			return request{}, usageErr("nodes takes no argument")
+		}
+		return request{path: "/v1/nodes", schema: readSchema + "nodes"}, nil
 	case "halt":
 		return parseHalt(rest)
 	case "quota":

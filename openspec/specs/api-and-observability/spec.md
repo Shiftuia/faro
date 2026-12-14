@@ -5,6 +5,13 @@ The `/v1` write and read API and its callers, the CLI, health, alerts, insights 
 
 ## Requirements
 
+### Requirement: Node health and `GET /v1/nodes`
+Faro SHALL probe every configured node every minute through its Prober port: a node takes a check only while its probe reached it, its container runtime answered and its home had `limits.node_min_free_disk_mib` free; a failed check start keeps it out for 5 minutes unless a probe follows. `GET /v1/nodes` (no query) SHALL list each node's status, reason, totals, tokens used, running checks and probe facts; 30 minutes unhealthy SHALL raise `node_unhealthy` until a good probe.
+
+#### Scenario: Health and read (step4: TestAProbeDecidesANodesHealth, TestAStartFailureMarksANodeUnhealthyUntilAProbeOrFiveMinutes, TestANodeUnhealthyForThirtyMinutesIsOverdue; step12: TestNodesReadShowsEachNodesHealthCapacityAndProbeFacts, TestCLINodesPrintsTheNodesRead)
+- **WHEN** probes answer, fail or stop; a check start fails; the read and `faro nodes` run
+- **THEN** ok or unhealthy with its reason; skipped 5 minutes or until a probe; the shape of the read, printed unchanged
+
 ### Requirement: Validated intake (FR-1, FR-2)
 `faro task create`, `faro task submit` and `POST /v1/tasks` SHALL validate a `task-spec.v1` by one path, a spec failing the schema or the declaration's intake rules (a repo's `base_branch` only on the primary repo of a type with an `rw-main` stage) getting typed `422` errors and an unknown `rerun_of_task_id` `404 unknown_task`, storing nothing and consuming no key; the CLI SHALL write only through this API on the Unix socket.
 

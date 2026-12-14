@@ -23,14 +23,14 @@ type WaitSampler func(ctx context.Context, run contract.UUID) (BrokerSample, boo
 // run holds now. A stored wait duration is never a sample.
 func (w *writer) liveWaits(ctx context.Context, waits []contract.Wait, run contract.StageRunRecord) []contract.Wait {
 	out := append([]contract.Wait{}, waits...)
-	if w.sample == nil || run.Capacity == nil {
+	if w.live.Sample == nil || run.Capacity == nil {
 		return out
 	}
 	for i := range out {
 		if out[i].Kind != contract.WaitKindBrokerWaiting {
 			continue
 		}
-		sample, ok := w.sample(ctx, run.ID)
+		sample, ok := w.live.Sample(ctx, run.ID)
 		if !ok || sample.Run != run.ID || sample.Wait == nil || len(sample.Ref) == 0 {
 			continue
 		}

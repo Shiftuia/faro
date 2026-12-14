@@ -9,6 +9,7 @@ import (
 
 	"github.com/Shiftuia/faro/adapters/discord"
 	"github.com/Shiftuia/faro/adapters/hostres"
+	"github.com/Shiftuia/faro/adapters/sshnode"
 	"github.com/Shiftuia/faro/adapters/webhook"
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/daemon"
@@ -88,6 +89,15 @@ func notifyServing(db *sql.DB, cfg contract.Config, sinks dispatch.Sinks, now fu
 			return func(ctx context.Context) error { <-ctx.Done(); return ctx.Err() }, nil
 		}
 		return notifications.Serve, nil
+	}
+}
+
+// nodeServing is the serving that probes the configured nodes over ssh once a minute: the one place the ssh
+// adapter is named, behind the writer's node.Prober port.
+func nodeServing() daemon.Serving {
+	return func(_ context.Context, writer *engine.Engine) (daemon.Loop, error) {
+		writer.SetNodeProber(sshnode.New())
+		return writer.RunNodeProbes, nil
 	}
 }
 

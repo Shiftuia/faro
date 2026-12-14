@@ -945,9 +945,6 @@ func applyRetryLadder(
 		}
 		return openFailureGate(s, in, inTS, cur.ID, question, ctx, env, ids, closeRun)
 	}
-	if breakerTripped(streak, class, sig) {
-		return gateOut()
-	}
 	stageDef, ok := env.Graph.Stage(cur.Stage)
 	if !ok {
 		return Output{}, errors.New("task: stage " + string(cur.Stage) + " not in graph")
@@ -958,6 +955,13 @@ func applyRetryLadder(
 		run, ev := newStageRun(&s, in, stageDef, inputs, retryAfter, resumedFrom, ids)
 		s.Runs = append(s.Runs, run)
 		return Output{State: s, Derived: []Derived{ev}, CloseRun: closeRun}
+	}
+	// A declined request is a wait, not an outcome: the check asks again, whatever its signature says.
+	if declined(cur) {
+		return retry(nil, nil), nil
+	}
+	if breakerTripped(streak, class, sig) {
+		return gateOut()
 	}
 
 	switch class {
@@ -1073,15 +1077,25 @@ func sessionLossAction(kind contract.StageKind, n, resumeAttempts int) (doRetry,
 	}
 }
 
+// declined reports a check whose broker declined its try-now request for host capacity (the lease ended on its
+// wait timeout, which only that request carries) before anything ran: no outcome of the check, so it neither
+// counts nor breaks a streak and is asked again at once.
+func declined(rec contract.StageRunRecord) bool {
+	return rec.Kind == contract.StageKindCheck && rec.State == contract.StageRunStateFailed &&
+		rec.FailureClass != nil && *rec.FailureClass == contract.FailureClassCapacityLost &&
+		rec.StartedAt == nil && rec.Capacity != nil && rec.Capacity.Status == contract.BrokerStatusLost &&
+		rec.Capacity.Reason != nil && *rec.Capacity.Reason == contract.BrokerReasonTimeout
+}
+
 // consecutiveFailures returns failed runs of stage ending at the newest run (most recent first),
 // stopping at any run of another stage, non-failed run, or a run that opened a gate. A halted run is no
-// outcome of its own (INV-14), so it neither counts nor breaks the streak.
+// outcome of its own (INV-14) and a declined request none either, so neither counts nor breaks the streak.
 func consecutiveFailures(runs []Run, gates []contract.GateRecord, stage contract.Key) []contract.StageRunRecord {
 	var out []contract.StageRunRecord
 	for i := len(runs) - 1; i >= 0; i-- {
 		rec := runs[i].Record
-		if rec.Stage == stage && rec.State == contract.StageRunStateStopped &&
-			rec.StopCause != nil && *rec.StopCause == contract.StopCauseHalted {
+		if rec.Stage == stage && ((rec.State == contract.StageRunStateStopped &&
+			rec.StopCause != nil && *rec.StopCause == contract.StopCauseHalted) || declined(rec)) {
 			continue
 		}
 		if rec.Stage != stage || rec.State != contract.StageRunStateFailed {

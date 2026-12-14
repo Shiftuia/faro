@@ -14,6 +14,7 @@ var KnownAlertKindValues = []AlertKind{
 	AlertKind("engine_lag"),
 	AlertKind("liveness_query_failed"),
 	AlertKind("maintenance_failed"),
+	AlertKind("node_unhealthy"),
 	AlertKind("notification_failed"),
 	AlertKind("outbox_stuck"),
 }

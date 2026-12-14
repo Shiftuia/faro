@@ -33,6 +33,13 @@ The router SHALL treat an account switched off by `account_off`, or by `cli_off`
 - **WHEN** accounts or a cli are switched off, then on; every usable account is off; the one usable account is only full; a pinned retry's account is off
 - **THEN** the next available route; `account_off` naming them; `account_busy`; `account_off` naming the account; the running run untouched
 
+### Requirement: Check placement
+With at least one configured node, every pass SHALL place each waiting check run from its snapshot alone: on the first placeable node, in config order, whose unused `cpu_tokens` and `mem_mib` fit its whole need, else on the host unless a request for host capacity was just declined, else the run SHALL wait `check_capacity` naming the check runs holding node or host capacity; with none, every check is admitted at once.
+
+#### Scenario: Node, host or wait (step4: TestCheckPlacementPrefersAFittingNodeThenTheHostNowThenWaits, TestTwoFourTokenChecksShareAnEightTokenNode, TestASixTokenCheckLeavesTwoTokensOnTheNode, TestAnUnplaceableNodeIsSkippedUntilItIsPlaceableAgain, TestZeroNodesLeaveCheckAdmissionUnchanged)
+- **WHEN** nodes fit, fill, go unhealthy and return; the host is busy; no node is configured
+- **THEN** the first fitting node, else the host, else `check_capacity` with its holders; nothing placed and no wait without nodes
+
 ### Requirement: Repo lease (FR-25)
 At most one run per repo SHALL hold its repo lease, taken by a run of any kind whose stage declares a `repo_lease` (the task's primary repo, or a configured one) and fenced by the admitting envelope `seq`; an admit SHALL carry that lease exactly when declared and a route exactly when the stage has an agent, and a result for a non-holder or older attempt SHALL be rejected.
 

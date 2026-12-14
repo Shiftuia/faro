@@ -1,0 +1,40 @@
+{
+  "schema": "faro/api-read.v1#/$defs/nodes",
+  "valid": true,
+  "instance": {
+    "schema": "faro.api.v1.nodes",
+    "computed_at": "2026-11-26T10:20:00Z",
+    "nodes": [
+      {
+        "id": "mini",
+        "status": "ok",
+        "reason": null,
+        "cpu_tokens": 8,
+        "cpu_tokens_used": 4,
+        "mem_mib": 18432,
+        "mem_mib_used": 8192,
+        "checks": [
+          {"task_seq": 17707, "stage_run_id": "0193a1b2-c3d4-7e5f-8a9b-000000000002"}
+        ],
+        "loadavg_1m": 3.5,
+        "mem_available_mib": 9000,
+        "disk_free_mib": 120000,
+        "last_seen": "2026-11-26T10:19:30Z"
+      },
+      {
+        "id": "spare",
+        "status": "unhealthy",
+        "reason": "unreachable",
+        "cpu_tokens": 4,
+        "cpu_tokens_used": 0,
+        "mem_mib": 8192,
+        "mem_mib_used": 0,
+        "checks": [],
+        "loadavg_1m": null,
+        "mem_available_mib": null,
+        "disk_free_mib": null,
+        "last_seen": null
+      }
+    ]
+  }
+}

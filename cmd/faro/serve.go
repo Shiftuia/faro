@@ -125,7 +125,7 @@ func serve(ctx context.Context) error {
 	started := time.Now()
 	open := func(ctx context.Context, writer *engine.Engine) (daemon.Loop, error) {
 		handler := routes(
-			api.NewReadHandlerWith(reader, cfg, api.ReadDeps{Host: hostFacts(cfg, started)}),
+			api.NewReadHandlerWith(reader, cfg, api.ReadDeps{Host: hostFacts(cfg, started), Nodes: writer.NodeBook, HostBusy: writer.HostBusy}),
 			api.NewWriteHandler(writer, cfg),
 		)
 		servers, err := listeners(cfg, handler)
@@ -135,6 +135,9 @@ func serve(ctx context.Context) error {
 		return func(ctx context.Context) error { return serveBound(ctx, servers) }, nil
 	}
 	opens := []daemon.Serving{open, notifyServing(db, cfg, sinks, deps.Now)}
+	if len(cfg.Nodes) > 0 {
+		opens = append(opens, nodeServing())
+	}
 	transport, err := hostresTransport(cfg)
 	if err != nil {
 		return err

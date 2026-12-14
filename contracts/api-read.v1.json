@@ -1123,7 +1123,7 @@
           "items": {
             "$ref": "common.v1.json#/$defs/stage_run_id"
           },
-          "description": "agent_slots, account_busy, repo_lease: the runs holding the capacity."
+          "description": "agent_slots, account_busy, repo_lease, check_capacity: the runs holding the capacity."
         },
         "position": {
           "anyOf": [
@@ -1167,9 +1167,183 @@
         "broker_waiting",
         "halted",
         "account_off",
-        "account_signed_out"
+        "account_signed_out",
+        "check_capacity"
       ],
-      "description": "halted: pause 2 is on; nothing is claimed or admitted until it clears. account_off: every account the run's routing candidates (or its pinned route) could use is switched off by account_off or cli_off. account_signed_out: as account_off, where at least one of those accounts is signed out (an open account_signed_out alert); a wait of each kind then names its own accounts."
+      "description": "check_capacity: a waiting check run that no healthy node fits while the host has no capacity free now (only with at least one configured node); its holders are the check runs holding node or host capacity, in creation order, and it is admitted where capacity frees first. halted: pause 2 is on; nothing is claimed or admitted until it clears. account_off: every account the run's routing candidates (or its pinned route) could use is switched off by account_off or cli_off. account_signed_out: as account_off, where at least one of those accounts is signed out (an open account_signed_out alert); a wait of each kind then names its own accounts."
+    },
+    "nodes": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema",
+        "computed_at",
+        "nodes"
+      ],
+      "properties": {
+        "schema": {
+          "const": "faro.api.v1.nodes"
+        },
+        "computed_at": {
+          "$ref": "common.v1.json#/$defs/timestamp",
+          "description": "The read clock: status counts to it."
+        },
+        "nodes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/node_status"
+          },
+          "description": "Every configured node in config order; empty with none."
+        }
+      },
+      "description": "GET /v1/nodes (read): each configured node's health from its latest probe, the capacity faro's checks use there and the checks running on it. It takes no query parameter."
+    },
+    "node_status": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "status",
+        "reason",
+        "cpu_tokens",
+        "cpu_tokens_used",
+        "mem_mib",
+        "mem_mib_used",
+        "checks",
+        "loadavg_1m",
+        "mem_available_mib",
+        "disk_free_mib",
+        "last_seen"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "common.v1.json#/$defs/node_id"
+        },
+        "status": {
+          "enum": [
+            "ok",
+            "unhealthy"
+          ],
+          "description": "ok: the node takes checks. unhealthy: it takes none until reason clears."
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/node_unhealthy_reason"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Null exactly while status is ok."
+        },
+        "cpu_tokens": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 64,
+          "description": "The node row's total."
+        },
+        "cpu_tokens_used": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1048576,
+          "description": "The sum of cpu_tokens of the check runs faro holds on the node."
+        },
+        "mem_mib": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1048576,
+          "description": "The node row's total."
+        },
+        "mem_mib_used": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 67108864,
+          "description": "The sum of mem_mib of the check runs faro holds on the node."
+        },
+        "checks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/node_check"
+          },
+          "description": "The check runs placed on the node that have not ended, in creation order."
+        },
+        "loadavg_1m": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The one-minute load average the latest probe that reached the node read; null before one."
+        },
+        "mem_available_mib": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1048576
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "MemAvailable the latest probe that reached the node read; null before one."
+        },
+        "disk_free_mib": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9223372036854775807
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Free disk in the home directory the latest probe that reached the node read; null before one."
+        },
+        "last_seen": {
+          "anyOf": [
+            {
+              "$ref": "common.v1.json#/$defs/timestamp"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "When the latest probe that reached the node ran; null before one."
+        }
+      }
+    },
+    "node_check": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "task_seq",
+        "stage_run_id"
+      ],
+      "properties": {
+        "task_seq": {
+          "$ref": "common.v1.json#/$defs/seq"
+        },
+        "stage_run_id": {
+          "$ref": "common.v1.json#/$defs/stage_run_id"
+        }
+      }
+    },
+    "node_unhealthy_reason": {
+      "enum": [
+        "not_probed",
+        "unreachable",
+        "runtime_failed",
+        "disk_low",
+        "start_failed"
+      ],
+      "description": "not_probed: no probe has reached the node since the daemon started. unreachable: the latest probe could not reach the node. runtime_failed: it reached the node, whose container runtime did not answer. disk_low: its free disk is below limits.node_min_free_disk_mib. start_failed: a check's start on the node failed to reach it in the last 5 minutes and no probe followed; a later probe's verdict replaces it. A node unhealthy since its last ok probe (or since the daemon started) for 30 minutes raises node_unhealthy."
     },
     "quota": {
       "type": "object",

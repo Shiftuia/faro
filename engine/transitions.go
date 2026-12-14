@@ -179,6 +179,7 @@ func (w *writer) applyEnd(ctx context.Context, r runReport, ended contract.Event
 	if unproven && chosen.State != contract.TerminalStageRunStateSucceeded {
 		return outcome{}, errNotQuiet
 	}
+	w.e.noteStartFailure(r.run, chosen)
 	return w.applyEndFiling(ctx, r, chosen)
 }
 
