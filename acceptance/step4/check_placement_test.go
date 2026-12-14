@@ -9,7 +9,10 @@ import (
 
 // Task 17707 (remote check placement), AC-1: with a node configured, a waiting check run is placed on a node when
 // it fits, else on the host when host capacity is free now, else it waits with a visible reason; with zero nodes
-// behaviour is unchanged. The queue decides placement on every pass while the check waits, from the snapshot alone:
+// behaviour is unchanged. Task 24524, AC-1: when no node can take the check (none placeable, or none whose totals fit
+// its whole need), it is admitted without placement, whatever HostBusy says, so its host request waits in the broker
+// without bound instead of asking to be granted now. The queue decides placement on every pass while the check
+// waits, from the snapshot alone:
 //   - Snapshot.Config.Nodes are the configured nodes (totals, config order);
 //   - Snapshot.PlaceableNodes are the node ids the node health owner reports ok now; a configured node not listed
 //     (unhealthy, or never probed) takes no check;
@@ -19,7 +22,8 @@ import (
 //     runs ("host" or a node id; empty without nodes).
 // A node's use is the sum of the needs of the non-waiting check runs placed on it. The first node in config order
 // that fits the whole need (cpu_tokens and mem_mib) wins; the admitted payload names the placement, which the start
-// job carries.
+// job carries. A placement of host (a grant-now request) happens only while some placeable node's totals fit the
+// whole need, so the check has somewhere else to go when the host declines.
 
 // node is a configured node row.
 func nodeRow(id contract.Key, cpuTokens, memMiB int) contract.NodeRow {
@@ -67,6 +71,9 @@ func admittedAt(t *testing.T, d *queue.Decision, waits queue.WaitMap, n int) con
 	return *p.Placement
 }
 
+// unplaced is an admission without placement: the host, waiting in the broker without bound.
+const unplaced contract.Key = "(none)"
+
 // TestCheckPlacementPrefersAFittingNodeThenTheHostNowThenWaits is the placement rule as a table over snapshots.
 func TestCheckPlacementPrefersAFittingNodeThenTheHostNowThenWaits(t *testing.T) {
 	const waiting = 1
@@ -77,7 +84,7 @@ func TestCheckPlacementPrefersAFittingNodeThenTheHostNowThenWaits(t *testing.T) 
 		hostBusy  bool
 		need      [2]int
 		running   []queue.Run
-		want      contract.Key // "" means it waits check_capacity
+		want      contract.Key // "" means it waits check_capacity, unplaced an admission without placement
 		holders   []contract.UUID
 	}{
 		{name: "an idle node that fits", nodes: []contract.NodeRow{nodeRow("mini", 8, 18432)}, placeable: []contract.Key{"mini"},
@@ -86,14 +93,22 @@ func TestCheckPlacementPrefersAFittingNodeThenTheHostNowThenWaits(t *testing.T) 
 			hostBusy: false, need: [2]int{4, 4096}, want: "mini"},
 		{name: "the first fitting node in config order", nodes: []contract.NodeRow{nodeRow("small", 2, 4096), nodeRow("mini", 8, 18432), nodeRow("big", 16, 65536)},
 			placeable: []contract.Key{"big", "mini", "small"}, need: [2]int{4, 4096}, want: "mini"},
-		{name: "the host now when no node fits the tokens", nodes: []contract.NodeRow{nodeRow("mini", 4, 18432)}, placeable: []contract.Key{"mini"},
-			need: [2]int{6, 4096}, want: "host"},
-		{name: "the host now when no node fits the memory", nodes: []contract.NodeRow{nodeRow("mini", 8, 4096)}, placeable: []contract.Key{"mini"},
-			need: [2]int{4, 7168}, want: "host"},
-		{name: "the host now when the only node is not placeable", nodes: []contract.NodeRow{nodeRow("mini", 8, 18432)},
-			need: [2]int{4, 4096}, want: "host"},
-		{name: "a wait when no node fits and the host is busy", nodes: []contract.NodeRow{nodeRow("mini", 4, 18432)}, placeable: []contract.Key{"mini"},
-			hostBusy: true, need: [2]int{6, 4096}, want: ""},
+		{name: "the host now when the fitting node is full", nodes: []contract.NodeRow{nodeRow("mini", 8, 18432)}, placeable: []contract.Key{"mini"},
+			need: [2]int{4, 4096}, running: []queue.Run{check(3, "running", 6, 4096, "mini")}, want: "host"},
+		{name: "the host now when the fitting node's memory is full", nodes: []contract.NodeRow{nodeRow("mini", 8, 18432)}, placeable: []contract.Key{"mini"},
+			need: [2]int{2, 8192}, running: []queue.Run{check(3, "running", 2, 12288, "mini")}, want: "host"},
+		{name: "no placement when no node's tokens could ever fit", nodes: []contract.NodeRow{nodeRow("mini", 4, 18432)}, placeable: []contract.Key{"mini"},
+			need: [2]int{6, 4096}, want: unplaced},
+		{name: "no placement when no node's memory could ever fit", nodes: []contract.NodeRow{nodeRow("mini", 8, 4096)}, placeable: []contract.Key{"mini"},
+			need: [2]int{4, 7168}, want: unplaced},
+		{name: "no placement when the only node is not placeable", nodes: []contract.NodeRow{nodeRow("mini", 8, 18432)},
+			need: [2]int{4, 4096}, want: unplaced},
+		{name: "no placement and no wait for a busy host when no node could take the check", nodes: []contract.NodeRow{nodeRow("mini", 4, 18432)},
+			placeable: []contract.Key{"mini"}, hostBusy: true, need: [2]int{6, 4096}, want: unplaced},
+		{name: "no placement and no wait for a busy host when no node is placeable", nodes: []contract.NodeRow{nodeRow("mini", 8, 18432)},
+			hostBusy: true, need: [2]int{4, 4096}, running: []queue.Run{check(3, "running", 6, 7168, "host")}, want: unplaced},
+		{name: "a node too small is no reason to try the host now", nodes: []contract.NodeRow{nodeRow("small", 2, 4096), nodeRow("mini", 8, 18432)},
+			placeable: []contract.Key{"small"}, need: [2]int{4, 4096}, want: unplaced},
 		{name: "a wait naming the checks that hold capacity", nodes: []contract.NodeRow{nodeRow("mini", 8, 18432)}, placeable: []contract.Key{"mini"},
 			hostBusy: true, need: [2]int{4, 4096},
 			running: []queue.Run{check(3, "running", 6, 7168, "mini"), check(4, "starting", 6, 7168, "host")},
@@ -115,6 +130,10 @@ func TestCheckPlacementPrefersAFittingNodeThenTheHostNowThenWaits(t *testing.T) 
 				s.Runs[id(3+i)] = r
 			}
 			d, waits := evaluate(t, s)
+			if tc.want == unplaced {
+				equal(t, "placement", admittedAt(t, d, waits, waiting), contract.Key(""))
+				return
+			}
 			if tc.want != "" {
 				equal(t, "placement", admittedAt(t, d, waits, waiting), tc.want)
 				return
@@ -189,7 +208,9 @@ func TestASixTokenCheckLeavesTwoTokensOnTheNode(t *testing.T) {
 }
 
 // TestAnUnplaceableNodeIsSkippedUntilItIsPlaceableAgain: the health owner leaving a node out of PlaceableNodes
-// sends the check to the host or makes it wait; once the node is placeable again (a good probe) it takes the check.
+// sends the check to the host now, or makes it wait while the host is busy and a placeable node could take it, or,
+// with no placeable node left, admits it without placement to wait for the host in the broker; once the node is
+// placeable again (a good probe) it takes the check.
 func TestAnUnplaceableNodeIsSkippedUntilItIsPlaceableAgain(t *testing.T) {
 	s := withNodes(t, nodeRow("mini", 8, 18432), nodeRow("spare", 8, 18432))
 	s.PlaceableNodes = []contract.Key{"spare"}
@@ -197,14 +218,23 @@ func TestAnUnplaceableNodeIsSkippedUntilItIsPlaceableAgain(t *testing.T) {
 	d, waits := evaluate(t, s)
 	equal(t, "placement past the unhealthy node", admittedAt(t, d, waits, 1), contract.Key("spare"))
 
-	s.PlaceableNodes = nil
+	s.PlaceableNodes = []contract.Key{"mini"}
+	s.Runs[id(3)] = check(3, "running", 6, 4096, "mini")
+	d, waits = evaluate(t, s)
+	equal(t, "placement past the unhealthy node beside a full one", admittedAt(t, d, waits, 1), contract.Key("host"))
+
 	s.HostBusy = true
 	d, waits = evaluate(t, s)
 	if d != nil {
-		t.Fatalf("decided %s, want a wait with no placeable node and a busy host", d.Event.Kind)
+		t.Fatalf("decided %s, want a wait while the placeable node is full and the host busy", d.Event.Kind)
 	}
 	waitFor(t, waits, id(1), contract.WaitKindCheckCapacity)
 
+	s.PlaceableNodes = nil
+	d, waits = evaluate(t, s)
+	equal(t, "placement with no placeable node and a busy host", admittedAt(t, d, waits, 1), contract.Key(""))
+
+	delete(s.Runs, id(3))
 	s.PlaceableNodes = []contract.Key{"mini"}
 	d, waits = evaluate(t, s)
 	equal(t, "placement once cleared", admittedAt(t, d, waits, 1), contract.Key("mini"))
@@ -236,7 +266,9 @@ func TestZeroNodesLeaveCheckAdmissionUnchanged(t *testing.T) {
 // keep an execute run from its slot.
 func TestCheckCapacityWaitIsPerCheckAndKeepsHaltFirst(t *testing.T) {
 	s := withNodes(t, nodeRow("mini", 8, 18432))
+	s.PlaceableNodes = []contract.Key{"mini"}
 	s.HostBusy = true
+	s.Runs[id(3)] = check(3, "running", 6, 4096, "mini")
 	s.Runs[id(1)] = check(1, "waiting", 4, 4096, "")
 	s.Runs[id(2)] = run(2, "execute", "waiting")
 	d, waits := evaluate(t, s)

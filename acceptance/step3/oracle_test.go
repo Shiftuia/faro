@@ -372,8 +372,8 @@ func (o *oracle) checkRunFields(r contract.StageRunRecord) {
 	if (r.State == contract.StageRunStateFailed) != (r.FailureClass != nil) {
 		o.errorf("run %s#%d %s: failed ⇔ failure_class", r.Stage, r.Attempt, r.State)
 	}
-	if r.State == contract.StageRunStateStopped && (r.StopCause == nil || *r.StopCause != contract.StopCauseCancel) {
-		o.errorf("run %s#%d stopped without stop_cause cancel", r.Stage, r.Attempt)
+	if r.State == contract.StageRunStateStopped && (r.StopCause == nil || *r.StopCause == contract.StopCauseCapacityLost) {
+		o.errorf("run %s#%d stopped without stop_cause cancel, halted or not_placed", r.Stage, r.Attempt)
 	}
 	if r.State == contract.StageRunStateStopping && r.StopCause == nil {
 		o.errorf("run %s#%d stopping without a stop_cause", r.Stage, r.Attempt)
@@ -650,7 +650,7 @@ func (o *oracle) checkLeases() {
 		if target && settles(br, p) {
 			wantLease, wantGen = &p.Capacity, p.Generation
 			if leaseLost(br.Record.State, p.Capacity) {
-				wantState, wantCause = contract.StageRunStateStopping, ptr(contract.StopCauseCapacityLost)
+				wantState, wantCause = contract.StageRunStateStopping, ptr(lossCause(br.Record, p.Capacity))
 			}
 		}
 		if !jsonEqual(o.t, ar.Record.Capacity, wantLease) || ar.CapacityGen != wantGen {
@@ -690,6 +690,16 @@ func settles(r task.Run, p contract.EventPayloadStageRunCapacityObserved) bool {
 		return false
 	}
 	return p.Generation > r.CapacityGen || p.Generation == r.CapacityGen && p.Capacity.Version > l.Version
+}
+
+// lossCause is why a loss stops its run: not_placed for a starting check whose reservation ended on its wait timeout
+// (the broker declined its grant-now request for host capacity, never granting it), capacity_lost for any other.
+func lossCause(r contract.StageRunRecord, v contract.BrokerObservation) contract.StopCause {
+	if r.Kind == contract.StageKindCheck && r.State == contract.StageRunStateStarting && v.Reason != nil &&
+		*v.Reason == contract.BrokerReasonTimeout {
+		return contract.StopCauseNotPlaced
+	}
+	return contract.StopCauseCapacityLost
 }
 
 // A loss stops active work unless it is the expected result of Faro's release.

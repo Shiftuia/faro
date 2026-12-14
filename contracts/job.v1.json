@@ -217,7 +217,7 @@
     },
     "placement": {
       "$ref": "common.v1.json#/$defs/placement",
-      "description": "Only on a check job when config has at least one node: the admission's placement, host or the node the payload runs the check's container on. host asks the broker to grant now or decline, so the check never waits in the broker while a node may free. Absent: the host, waiting in the broker as without nodes."
+      "description": "Only on a check job that a configured node could take (placeable, its totals fit the whole need): the admission's placement, host or the node the payload runs the check's container on. host asks the broker to grant now or decline, so the check never waits in the broker while a node may free. Absent: the host, waiting in the broker without bound, as without nodes or when no node could take the check."
     },
     "timeouts": {
       "type": "object",

@@ -301,7 +301,7 @@ func conclude(
 	var stopped, lost bool
 	if cause := record.StopCause; cause != nil {
 		switch *cause {
-		case contract.StopCauseCancel, contract.StopCauseHalted:
+		case contract.StopCauseCancel, contract.StopCauseHalted, contract.StopCauseNotPlaced:
 			stopped = true
 		case contract.StopCauseCapacityLost:
 			lost = true

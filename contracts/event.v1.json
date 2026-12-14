@@ -1145,7 +1145,7 @@
           },
           "placement": {
             "$ref": "common.v1.json#/$defs/placement",
-            "description": "A check run's placement, present only when config has at least one node; the start job carries it."
+            "description": "A check run's placement, present only when a configured node could take the check (the node is placeable and its totals fit the whole need), so host asks the broker to grant now or decline; absent, the check waits for the host in the broker without bound. The start job carries it."
           }
         },
         "description": "Schedule decision `admit`: waiting → starting + start_job (naming the resource profile)."
@@ -1563,7 +1563,7 @@
             }
           }
         ],
-        "description": "The one terminal report, sent only once the unit is inactive. Accepted from starting or running, and from stopping by its stop_job alone, once the run no longer holds or awaits capacity. A reported result that does not fit the stage is recorded as what the facts at commit make of it: stopped or failed capacity_lost for a stopping run, lost when a restarted daemon reports it, else failed invalid_output. In its transaction every other open outbox row of the run closes: the reporting command `done`, the rest `cancelled` by this event; the repo lease frees. A failure ladder retry derives the next stage_run.created at once, with retry_after for limit and transient. A recorded cancel (stop_cause = cancel, or the task's pending_intent = cancel) takes precedence: the run's actual state, result or failure is stored, the task becomes cancelled, and no successor, retry or gate is derived. A recorded halt (stop_cause = halted) without a recorded cancel ends the run `stopped` whatever it reports, and the task becomes `queued` at the run's stage: no failure, no retry consumed, no gate, no successor; its next run there is a fresh one (new session, no previous_failure). Broker usage is not here: it arrives by stage_run.capacity_observed."
+        "description": "The one terminal report, sent only once the unit is inactive. Accepted from starting or running, and from stopping by its stop_job alone, once the run no longer holds or awaits capacity. A reported result that does not fit the stage is recorded as what the facts at commit make of it: stopped or failed capacity_lost for a stopping run, lost when a restarted daemon reports it, else failed invalid_output. In its transaction every other open outbox row of the run closes: the reporting command `done`, the rest `cancelled` by this event; the repo lease frees. A failure ladder retry derives the next stage_run.created at once, with retry_after for limit and transient. A recorded cancel (stop_cause = cancel, or the task's pending_intent = cancel) takes precedence: the run's actual state, result or failure is stored, the task becomes cancelled, and no successor, retry or gate is derived. A recorded halt (stop_cause = halted) without a recorded cancel ends the run `stopped` whatever it reports, and the task becomes `queued` at the run's stage: no failure, no retry consumed, no gate, no successor; its next run there is a fresh one (new session, no previous_failure). A recorded not_placed (stop_cause = not_placed) without a recorded cancel ends the run `stopped` whatever it reports, the task stays running and a fresh run of the stage is derived at once, waiting for placement: no failure, no retry consumed (the stopped run neither counts in nor breaks a failure streak), no gate, no previous_failure. Broker usage is not here: it arrives by stage_run.capacity_observed."
       },
       "stage_run_capacity_observed": {
         "type": "object",
@@ -1583,7 +1583,7 @@
             "$ref": "common.v1.json#/$defs/broker_observation"
           }
         },
-        "description": "One confirmed view of the run's reservation, reported through the broker port for the run's current reference. Accepted in every run state: it is stored if (generation, version) is higher than the stored pair, so after a restore the first re-read view is the new baseline even with a lower version. In starting or running, a lost reservation whose reason is not released also moves the run to stopping(capacity_lost) with a stop_job."
+        "description": "One confirmed view of the run's reservation, reported through the broker port for the run's current reference. Accepted in every run state: it is stored if (generation, version) is higher than the stored pair, so after a restore the first re-read view is the new baseline even with a lower version. In starting or running, a lost reservation whose reason is not released also moves the run to stopping(capacity_lost) with a stop_job, except a starting check's that ended on its wait timeout (the broker declined its grant-now request, never granting it), which moves the run to stopping(not_placed) with a stop_job."
       },
       "stage_run_unit_quiesced": {
         "type": "object",

@@ -17,18 +17,30 @@ type NodeLoad struct {
 	Placeable         bool
 }
 
+// eligible reports a node that could take the need once it has room: placeable, and its totals hold the whole need.
+func (n NodeLoad) eligible(need Need) bool {
+	return n.Placeable && need.CPUTokens <= n.CPUTokens && need.MemMiB <= n.MemMiB
+}
+
 func (n NodeLoad) fits(need Need) bool {
-	return n.Placeable && n.UsedCPU+need.CPUTokens <= n.CPUTokens && n.UsedMem+need.MemMiB <= n.MemMiB
+	return n.eligible(need) && n.UsedCPU+need.CPUTokens <= n.CPUTokens && n.UsedMem+need.MemMiB <= n.MemMiB
 }
 
 // Place is the one rule that decides where a check runs: the first node, in config order, that fits the whole
-// need; else the host while it has capacity free now; else nowhere yet (ok false), and the check waits for
-// whichever frees first. A later filter or stage joins here, not in the queue's branches.
+// need; else, while some node could take it once it frees, the host if it has capacity free now, else nowhere yet
+// (ok false) and the check waits for whichever frees first. With no node that could ever take it, the check
+// is placed nowhere (an empty where): it waits for the host in the broker, without bound. A later filter or
+// stage joins here, not in the queue's branches.
 func Place(need Need, nodes []NodeLoad, hostBusy bool) (where contract.Key, ok bool) {
+	anyEligible := false
 	for _, n := range nodes {
 		if n.fits(need) {
 			return n.ID, true
 		}
+		anyEligible = anyEligible || n.eligible(need)
+	}
+	if !anyEligible {
+		return "", true
 	}
 	return node.Host, !hostBusy
 }
@@ -65,9 +77,6 @@ func newCheckPlacer(s Snapshot, runs []indexedRun) *checkPlacer {
 	}
 	return p
 }
-
-// active reports whether checks are placed at all: without nodes they are not.
-func (p *checkPlacer) active() bool { return len(p.nodes) > 0 }
 
 // place decides one waiting check and charges a node placement.
 func (p *checkPlacer) place(need Need) (contract.Key, bool) {

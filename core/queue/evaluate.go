@@ -747,15 +747,11 @@ func selectWorkAndWaits(
 			}
 		case workAdmitCheck:
 			// A check holds no route, account or repo lease (work-types-and-roles: "The check
-			// stage"); only the capacity of a node or the host can make it wait, and only when nodes exist.
-			var placement contract.Key
-			if checks.active() {
-				where, ok := checks.place(item.run.run.Need)
-				if !ok {
-					waits[item.entityID] = []contract.Wait{checks.wait()}
-					continue
-				}
-				placement = where
+			// stage"); only the capacity of a node or the host can make it wait, and only while a node could take it.
+			placement, ok := checks.place(item.run.run.Need)
+			if !ok {
+				waits[item.entityID] = []contract.Wait{checks.wait()}
+				continue
 			}
 			if winner == nil {
 				winner = buildAdmitDecision(item, nil, placement, now, nowTS)

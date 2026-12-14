@@ -9,10 +9,11 @@ import (
 )
 
 // Task 17707 (remote check placement), AC-1: the broker request follows the start job's placement. A job placed on
-// the host (placement "host", only when nodes are configured) asks for its whole need granted now or declined
-// (wait_timeout_s 0), so a check never waits in the broker while a node may free; a job placed on a node asks for
-// capacity.host, the remote-check row, waiting as any other request; a job without placement is the request of
-// today (TestBrokerPortLifecycle's checkSubmit).
+// the host (placement "host", only when a configured node could take the check) asks for its whole need granted now
+// or declined (wait_timeout_s 0), so a check never waits in the broker while a node may free; a job placed on a node
+// asks for capacity.host, the remote-check row, waiting as any other request; a job without placement (no node could
+// take the check, task 24524 AC-1) is the request of today, waiting without bound (TestBrokerPortLifecycle's
+// checkSubmit).
 func TestLeaseRequestFollowsTheJobsPlacement(t *testing.T) {
 	for _, tc := range []struct {
 		name, placement string

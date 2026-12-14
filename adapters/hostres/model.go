@@ -190,7 +190,7 @@ func (r Run) request() (*wire.LeaseRequest, error) {
 
 // leaseRequest builds the request of a run: class work without a GPU, holding at most the run's wall budget. It
 // waits without bound, except a check placed on the host, which asks to be granted now or declined so it never
-// waits here while a node may free. A check placed on a node asks for the host's share of it, not its whole need.
+// waits here while a node may free (placement leaves it unplaced when no node could take it). A check placed on a node asks for the host's share of it, not its whole need.
 func leaseRequest(run broker.Run, requestID string) (*wire.LeaseRequest, error) {
 	if run.Job == nil {
 		return nil, errors.New("hostres: run " + string(run.ID) + " has no start_job")

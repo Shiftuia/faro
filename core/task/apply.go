@@ -1102,7 +1102,7 @@ func buildCheckToolchain(image contract.Key, env Env) (string, *contract.DevSpec
 func rebasingCheck(s State, rIdx int) bool {
 	stage := s.Runs[rIdx].Record.Stage
 	for j := rIdx; ; {
-		p := beforeHalted(s.Runs, j)
+		p := beforeNoOutcome(s.Runs, j)
 		if p < 0 || s.Runs[p].Record.Stage != stage {
 			return false
 		}
@@ -1352,7 +1352,7 @@ func buildAgentInputs(s State, rIdx int, inputFrom []contract.Key, reviewed, dis
 	if rIdx > 0 {
 		// The owner's answer outlives a halt of the run it went to; a failure does not (a halt starts fresh).
 		prev := s.Runs[rIdx-1].Record
-		if pIdx := beforeHalted(s.Runs, rIdx); pIdx >= 0 && s.Runs[pIdx].Record.Stage == cur.Stage {
+		if pIdx := beforeNoOutcome(s.Runs, rIdx); pIdx >= 0 && s.Runs[pIdx].Record.Stage == cur.Stage {
 			for i := len(s.Gates) - 1; i >= 0; i-- {
 				g := s.Gates[i]
 				if inheritsAnswer(g, s.Runs[pIdx].Record.ID) {
@@ -1527,11 +1527,18 @@ func cancelTask(s *State, in Input, cause contract.StateCause, gateID *contract.
 	})
 }
 
-// beforeHalted is the index of the newest run before runs[end] that no halt stopped, or -1: a halt is
-// transparent to what the next run of the stage inherits (the owner's gate answer, the previous failure).
-func beforeHalted(runs []Run, end int) int {
+// noOutcome reports a run that ended stopped by a halt (INV-14) or by a declined try-now request: no outcome of
+// its own, so it is transparent to what the next run of the stage inherits (the owner's gate answer, the previous
+// failure) and to a failure streak.
+func noOutcome(rec contract.StageRunRecord) bool {
+	return rec.State == contract.StageRunStateStopped && rec.StopCause != nil &&
+		(*rec.StopCause == contract.StopCauseHalted || *rec.StopCause == contract.StopCauseNotPlaced)
+}
+
+// beforeNoOutcome is the index of the newest run before runs[end] that is not noOutcome, or -1.
+func beforeNoOutcome(runs []Run, end int) int {
 	i := end - 1
-	for i >= 0 && runs[i].Record.StopCause != nil && *runs[i].Record.StopCause == contract.StopCauseHalted {
+	for i >= 0 && noOutcome(runs[i].Record) {
 		i--
 	}
 	return i
@@ -1544,7 +1551,7 @@ func gateResumeInputs(s State, stage contract.Key) contract.EventPayloadStageRun
 		return contract.EventPayloadStageRunCreatedInputs{}
 	}
 	g := s.Gates[len(s.Gates)-1]
-	last := beforeHalted(s.Runs, len(s.Runs))
+	last := beforeNoOutcome(s.Runs, len(s.Runs))
 	if last < 0 {
 		return contract.EventPayloadStageRunCreatedInputs{}
 	}

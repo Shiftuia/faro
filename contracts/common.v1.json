@@ -469,9 +469,10 @@
       "enum": [
         "cancel",
         "capacity_lost",
-        "halted"
+        "halted",
+        "not_placed"
       ],
-      "description": "Why faro stops a run. A cancel ends `stopped`; a capacity loss ends `failed(capacity_lost)`; a halt (pause 2) ends `stopped` and returns the task to `queued` at the run's stage: no failure, no retry consumed, no gate. Watchdogs run inside the unit and end as failure classes."
+      "description": "Why faro stops a run. A cancel ends `stopped`; a capacity loss (a reservation granted and then lost) ends `failed(capacity_lost)`; a halt (pause 2) ends `stopped` and returns the task to `queued` at the run's stage: no failure, no retry consumed, no gate. not_placed: the broker declined a starting check's grant-now request for host capacity (it ended on its wait timeout, never granted); the run ends `stopped` and a fresh run of its stage waits for placement at once: no failure, no retry consumed, no gate. Watchdogs run inside the unit and end as failure classes."
     },
     "pending_intent": {
       "enum": [

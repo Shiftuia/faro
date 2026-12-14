@@ -35,8 +35,8 @@ func applyEnded(s State, in Input, inTS time.Time, p contract.EventPayloadStageR
 		return Output{}, errors.New("task: unknown run state " + string(r.Record.State))
 	}
 	if p.State == contract.TerminalStageRunStateStopped &&
-		(r.Record.StopCause == nil || (*r.Record.StopCause != contract.StopCauseCancel && *r.Record.StopCause != contract.StopCauseHalted)) {
-		return reject(s, in, ids, contract.RejectReasonInvalidTransition, "stopped requires stop_cause cancel or halted"), nil
+		(r.Record.StopCause == nil || *r.Record.StopCause == contract.StopCauseCapacityLost) {
+		return reject(s, in, ids, contract.RejectReasonInvalidTransition, "stopped requires stop_cause cancel, halted or not_placed"), nil
 	}
 
 	stageDef, ok := env.Graph.Stage(r.Record.Stage)
@@ -60,6 +60,13 @@ func applyEnded(s State, in Input, inTS time.Time, p contract.EventPayloadStageR
 		p.Invocations, p.Transcript = keptInvs, keptTranscript
 		recordRunStopped(&r.Record, in.Event.Ts, p)
 		return requeueHalted(s, in, r.Record.Stage, closeRun, ids), nil
+	}
+	// A declined try-now request is no outcome of the check either: it ends stopped whatever it reports, and a fresh
+	// run of the stage waits to be placed again, with no failure, retry or gate.
+	if r.Record.StopCause != nil && *r.Record.StopCause == contract.StopCauseNotPlaced && !recordedCancel {
+		p.Invocations, p.Transcript = keptInvs, keptTranscript
+		recordRunStopped(&r.Record, in.Event.Ts, p)
+		return requeueUnplaced(s, in, stageDef, closeRun, ids), nil
 	}
 	if !metaOK {
 		recordRunProtocolError(&r.Record, in.Event.Ts, p.RunningS, keptInvs, keptTranscript)
@@ -153,6 +160,14 @@ func requeueHalted(s State, in Input, stage contract.Key, closeRun *CloseRun, id
 	ev := makeDerived(in, ids, contract.EventKindTaskStateChanged, nil, contract.EventPayloadTaskStateChanged{
 		From: &from, To: contract.TaskStateQueued, Cause: contract.StateCauseHalted,
 	})
+	return Output{State: s, Derived: []Derived{ev}, CloseRun: closeRun}
+}
+
+// requeueUnplaced derives the fresh run of a declined check's stage; the task stays running.
+func requeueUnplaced(s State, in Input, stageDef contract.WorkTypeStage, closeRun *CloseRun, ids IDSource) Output {
+	s.Task.Record.UpdatedAt = in.Event.Ts
+	run, ev := newStageRun(&s, in, stageDef, gateResumeInputs(s, stageDef.ID), nil, nil, ids)
+	s.Runs = append(s.Runs, run)
 	return Output{State: s, Derived: []Derived{ev}, CloseRun: closeRun}
 }
 
@@ -961,10 +976,6 @@ func applyRetryLadder(
 		s.Runs = append(s.Runs, run)
 		return Output{State: s, Derived: []Derived{ev}, CloseRun: closeRun}
 	}
-	// A declined request is a wait, not an outcome: the check asks again, whatever its signature says.
-	if declined(cur) {
-		return retry(nil, nil), nil
-	}
 	if breakerTripped(streak, class, sig) {
 		return gateOut()
 	}
@@ -1101,25 +1112,14 @@ func sessionLossAction(kind contract.StageKind, n, resumeAttempts int) (doRetry,
 	}
 }
 
-// declined reports a check whose broker declined its try-now request for host capacity (the lease ended on its
-// wait timeout, which only that request carries) before anything ran: no outcome of the check, so it neither
-// counts nor breaks a streak and is asked again at once.
-func declined(rec contract.StageRunRecord) bool {
-	return rec.Kind == contract.StageKindCheck && rec.State == contract.StageRunStateFailed &&
-		rec.FailureClass != nil && *rec.FailureClass == contract.FailureClassCapacityLost &&
-		rec.StartedAt == nil && rec.Capacity != nil && rec.Capacity.Status == contract.BrokerStatusLost &&
-		rec.Capacity.Reason != nil && *rec.Capacity.Reason == contract.BrokerReasonTimeout
-}
-
 // consecutiveFailures returns failed runs of stage ending at the newest run (most recent first),
-// stopping at any run of another stage, non-failed run, or a run that opened a gate. A halted run is no
-// outcome of its own (INV-14) and a declined request none either, so neither counts nor breaks the streak.
+// stopping at any run of another stage, non-failed run, or a run that opened a gate. A run without an outcome
+// (noOutcome) neither counts nor breaks the streak.
 func consecutiveFailures(runs []Run, gates []contract.GateRecord, stage contract.Key) []contract.StageRunRecord {
 	var out []contract.StageRunRecord
 	for i := len(runs) - 1; i >= 0; i-- {
 		rec := runs[i].Record
-		if rec.Stage == stage && ((rec.State == contract.StageRunStateStopped &&
-			rec.StopCause != nil && *rec.StopCause == contract.StopCauseHalted) || declined(rec)) {
+		if rec.Stage == stage && noOutcome(rec) {
 			continue
 		}
 		if rec.Stage != stage || rec.State != contract.StageRunStateFailed {
@@ -1209,12 +1209,16 @@ func applyCapacityObserved(s State, in Input, p contract.EventPayloadStageRunCap
 	r.CapacityGen = p.Generation
 
 	if isCapacityLost(r.Record.State, p.Capacity) {
-		cmd, err := makeStopJobCommand(in, r.Record.ID, contract.StopCauseCapacityLost, env.Config.Limits.StopGraceS, ids)
+		cause := contract.StopCauseCapacityLost
+		if declinedTryNow(r.Record, p.Capacity) {
+			cause = contract.StopCauseNotPlaced
+		}
+		cmd, err := makeStopJobCommand(in, r.Record.ID, cause, env.Config.Limits.StopGraceS, ids)
 		if err != nil {
 			return Output{}, err
 		}
 		r.Record.State = contract.StageRunStateStopping
-		r.Record.StopCause = ptr(contract.StopCauseCapacityLost)
+		r.Record.StopCause = ptr(cause)
 		s.Task.Record.UpdatedAt = in.Event.Ts
 		return Output{State: s, Commands: []Command{cmd}}, nil
 	}
@@ -1235,6 +1239,13 @@ func isCapacityLost(state contract.StageRunState, v contract.BrokerObservation) 
 	default:
 		return true
 	}
+}
+
+// declinedTryNow reports the broker's decline of a starting check's grant-now request: only that request carries a
+// wait timeout, so a reservation lost on one was never granted and the check ran nothing.
+func declinedTryNow(rec contract.StageRunRecord, v contract.BrokerObservation) bool {
+	return rec.Kind == contract.StageKindCheck && rec.State == contract.StageRunStateStarting && rec.StartedAt == nil &&
+		v.Status == contract.BrokerStatusLost && v.Reason != nil && *v.Reason == contract.BrokerReasonTimeout
 }
 
 func matchesRunRef(rec contract.StageRunRecord, ref contract.BrokerRef) bool {

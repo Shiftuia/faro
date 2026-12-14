@@ -1938,8 +1938,10 @@ type EventPayloadGateOpened struct {
 // Schedule decision `admit`: waiting → starting + start_job (naming the
 // resource profile).
 type EventPayloadStageRunAdmitted struct {
-	// A check run's placement, present only when config has at least one node; the
-	// start job carries it.
+	// A check run's placement, present only when a configured node could take the
+	// check (the node is placeable and its totals fit the whole need), so host asks
+	// the broker to grant now or decline; absent, the check waits for the host in the
+	// broker without bound. The start job carries it.
 	Placement *Key `json:"placement,omitzero"`
 
 	// The repo lease this run takes; its fencing token is this event's envelope
@@ -1967,7 +1969,10 @@ type EventPayloadStageRunAdmittedRepoLease struct {
 // (generation, version) is higher than the stored pair, so after a restore the
 // first re-read view is the new baseline even with a lower version. In starting
 // or running, a lost reservation whose reason is not released also moves the
-// run to stopping(capacity_lost) with a stop_job.
+// run to stopping(capacity_lost) with a stop_job, except a starting check's
+// that ended on its wait timeout (the broker declined its grant-now request,
+// never granting it), which moves the run to stopping(not_placed) with a
+// stop_job.
 type EventPayloadStageRunCapacityObserved struct {
 	// Capacity corresponds to the JSON schema field "capacity".
 	Capacity BrokerObservation `json:"capacity"`
@@ -2027,8 +2032,13 @@ type EventPayloadStageRunCreatedInputsGateAnswer struct {
 // recorded halt (stop_cause = halted) without a recorded cancel ends the run
 // `stopped` whatever it reports, and the task becomes `queued` at the run's
 // stage: no failure, no retry consumed, no gate, no successor; its next run
-// there is a fresh one (new session, no previous_failure). Broker usage is not
-// here: it arrives by stage_run.capacity_observed.
+// there is a fresh one (new session, no previous_failure). A recorded
+// not_placed (stop_cause = not_placed) without a recorded cancel ends the run
+// `stopped` whatever it reports, the task stays running and a fresh run of the
+// stage is derived at once, waiting for placement: no failure, no retry
+// consumed (the stopped run neither counts in nor breaks a failure streak), no
+// gate, no previous_failure. Broker usage is not here: it arrives by
+// stage_run.capacity_observed.
 type EventPayloadStageRunEnded struct {
 	Failure *EventPayloadStageRunEndedFailure `json:"failure"`
 
@@ -3103,11 +3113,12 @@ type Job struct {
 	// Paths corresponds to the JSON schema field "paths".
 	Paths JobPaths `json:"paths"`
 
-	// Only on a check job when config has at least one node: the admission's
-	// placement, host or the node the payload runs the check's container on. host
-	// asks the broker to grant now or decline, so the check never waits in the broker
-	// while a node may free. Absent: the host, waiting in the broker as without
-	// nodes.
+	// Only on a check job that a configured node could take (placeable, its totals
+	// fit the whole need): the admission's placement, host or the node the payload
+	// runs the check's container on. host asks the broker to grant now or decline, so
+	// the check never waits in the broker while a node may free. Absent: the host,
+	// waiting in the broker without bound, as without nodes or when no node could
+	// take the check.
 	Placement *Key `json:"placement,omitzero"`
 
 	// The task's repos (execute, check, integrate) or the repo of the stage's
@@ -4497,7 +4508,7 @@ type StageResultBody map[string]interface{}
 
 // One attempt of one stage: GET /v1/stage-runs/{id}, and embedded whole in the run
 // manifest. `result` is valid against `result_schema`. failure_class iff failed;
-// stopped iff stop_cause is cancel or halted. No message text.
+// stopped iff stop_cause is cancel, halted or not_placed. No message text.
 type StageRunRecord struct {
 	AgentSkillsCommit *GitSHA `json:"agent_skills_commit"`
 
@@ -4633,6 +4644,7 @@ type StopCause string
 const StopCauseCancel StopCause = "cancel"
 const StopCauseCapacityLost StopCause = "capacity_lost"
 const StopCauseHalted StopCause = "halted"
+const StopCauseNotPlaced StopCause = "not_placed"
 
 // One active switch row as the operator set it.
 type SwitchEntry struct {
