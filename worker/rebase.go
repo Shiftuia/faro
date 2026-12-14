@@ -26,19 +26,23 @@ func outRefOf(run contract.UUID) string {
 	return "refs/faro/out/" + strings.ReplaceAll(string(run), "-", "")
 }
 
-// mergeChange is the tree of the three-way merge that puts the change from from to commit on onto, written into the
-// clone's object store with no index or ref touched, and the paths it conflicts at: those hold conflict markers in
-// the tree (git exit 1). Only a failure of git itself is an error. Merge attributes come from onto's tree, because
+// mergeChange is the tree of the three-way merge that puts commit's whole branch, everything it holds that onto does
+// not (its base_branch's work included), on onto, written into the clone's object store with no index or ref touched,
+// and the paths it conflicts at: those hold conflict markers in the tree (git exit 1). A caller commits a conflicted
+// tree only where the returned run resolves the markers (rebaseStart, never a protected path). git
+// finds the merge base itself, so the range has one owner. Only a failure of git itself is an error. Merge attributes come from onto's tree, because
 // a bare clone has no work tree to read .gitattributes from; only git's built-in drivers (union, binary, text)
 // apply, a custom one needs git config this clone never has.
-func (w *Worker) mergeChange(ctx context.Context, clone string, onto, from, commit contract.GitSHA) (string, []string, error) {
+func (w *Worker) mergeChange(ctx context.Context, clone string, onto, commit contract.GitSHA) (string, []string, error) {
 	raw, err := gitx.Run(ctx, gitx.Options{Timeout: w.deps.GitTimeout}, clone,
-		"--attr-source="+string(onto), "merge-tree", "--write-tree", "--name-only", "-z", "--no-messages", "--merge-base="+string(from), string(onto), string(commit))
+		"--attr-source="+string(onto), "merge-tree", "--write-tree", "--name-only", "-z", "--no-messages", string(onto), string(commit))
+	hadConflict := false
 	if err != nil {
 		var exit *exec.ExitError
 		if !errors.As(err, &exit) || exit.ExitCode() != 1 {
 			return "", nil, err
 		}
+		hadConflict = true
 	}
 	fields := strings.Split(strings.TrimSuffix(string(raw), "\x00"), "\x00")
 	var conflicted []string
@@ -47,20 +51,19 @@ func (w *Worker) mergeChange(ctx context.Context, clone string, onto, from, comm
 			conflicted = append(conflicted, p)
 		}
 	}
+	if hadConflict && len(conflicted) == 0 {
+		return "", nil, errors.New("worker: git merge-tree reported a conflict and named no path")
+	}
 	return fields[0], conflicted, nil
 }
 
-// rebaseOntoMain puts the change from the checkout's diff_base to its commit on mainPin as one commit whose
+// rebaseOntoMain puts the checkout's whole branch on mainPin as one commit whose
 // parent is mainPin, held by the run's out ref, and returns it. The input commit, its run's output and out ref
 // stay as they are. A change that does not apply is errRebaseConflict and leaves no ref.
 func (w *Worker) rebaseOntoMain(
 	ctx context.Context, job contract.Job, repo contract.JobReposElem, mainPin contract.GitSHA,
 ) (contract.GitSHA, error) {
-	co := repo.Checkout
-	if co.DiffBase == nil {
-		return "", fmt.Errorf("worker: rebasing check of repo %s names no diff base: %w", repo.RepoID, errRebaseNoBase)
-	}
-	tree, conflicted, err := w.mergeChange(ctx, string(repo.ClonePath), mainPin, *co.DiffBase, co.Commit)
+	tree, conflicted, err := w.mergeChange(ctx, string(repo.ClonePath), mainPin, repo.Checkout.Commit)
 	if err != nil {
 		return "", err
 	}
@@ -76,13 +79,13 @@ func startRefOf(run contract.UUID) string {
 	return "refs/faro/start/" + strings.ReplaceAll(string(run), "-", "")
 }
 
-// rebaseStart puts the change from rb.From to the checkout's commit on rb.Onto as one start commit whose parent is
+// rebaseStart puts the checkout's whole branch on rb.Onto as one start commit whose parent is
 // rb.Onto, held by the run's start ref, and returns it. Conflicted ordinary files hold their markers in it for the run
 // to resolve; a conflicted path the run may not edit (dev.protected, dev.protected_exact) is errRebaseConflict and
 // leaves no ref, since the run could neither resolve it nor have the owner's edit of it recorded.
 func (w *Worker) rebaseStart(ctx context.Context, job contract.Job, repo contract.JobReposElem) (contract.GitSHA, error) {
 	rb := job.Dev.Rebase
-	tree, conflicted, err := w.mergeChange(ctx, string(repo.ClonePath), rb.Onto, rb.From, repo.Checkout.Commit)
+	tree, conflicted, err := w.mergeChange(ctx, string(repo.ClonePath), rb.Onto, repo.Checkout.Commit)
 	if err != nil {
 		return "", err
 	}
@@ -125,9 +128,6 @@ func (w *Worker) commitTree(
 	}
 	return contract.GitSHA(strings.TrimSpace(string(out))), nil
 }
-
-// errRebaseNoBase marks a rebasing check job without the diff base its change starts from: a job the core never builds.
-var errRebaseNoBase = errors.New("worker: no diff base")
 
 // rebasedOutput is the output a rebasing check records: its commit (job.dev.base, Prepare's record of the commit it
 // checked), the main pin that commit's only parent is, and the run's out ref.

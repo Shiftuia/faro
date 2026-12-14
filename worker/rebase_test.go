@@ -29,7 +29,7 @@ func TestAConflictMergeMarksOnlyTheConflictedLines(t *testing.T) {
 		git("commit", "-q", "-m", message)
 		return contract.GitSHA(git("rev-parse", "HEAD"))
 	}
-	base := commit(map[string]string{"src/lines.txt": lines("two", "eight")}, "nine lines")
+	commit(map[string]string{"src/lines.txt": lines("two", "eight")}, "nine lines")
 	git("switch", "-q", "-c", "task")
 	task := commit(map[string]string{"src/lines.txt": lines("two, as the task has it", "eight, as the task has it"),
 		"notes/change.txt": "the agent's work\n"}, "the task")
@@ -37,7 +37,7 @@ func TestAConflictMergeMarksOnlyTheConflictedLines(t *testing.T) {
 	main := commit(map[string]string{"src/lines.txt": lines("two, as main has it", "eight")}, "main edits line two")
 
 	w := &Worker{deps: Dependencies{GitTimeout: time.Minute}}
-	tree, conflicted, err := w.mergeChange(ctx, clone, main, base, task)
+	tree, conflicted, err := w.mergeChange(ctx, clone, main, task)
 	if err != nil {
 		t.Fatal(err)
 	}

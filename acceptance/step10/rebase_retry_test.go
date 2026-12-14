@@ -32,6 +32,8 @@ const mainFix = "fix/landed.txt"
 // gate) through the writer, the dispatcher and the container worker. The implement run makes edit's change.
 type rebaseFlow struct {
 	repo contract.ConfigReposElem
+	// base is the base_branch the task's spec names, main when nil.
+	base *contract.Key
 	edit func(t *testing.T, ws string)
 	// exits is each check's exit code in turn; a check past them exits 0.
 	exits []string
@@ -59,7 +61,7 @@ func runRebaseFlow(t *testing.T, f runFixture, flow rebaseFlow) rebaseOutcome {
 	rev := contract.GitSHA(strings.Repeat("a", 40))
 	local := broker.NewNone()
 	writer := engine.NewWithBroker(db, cfg, rev, fixtureClock, nil, local)
-	reply := submitDeclared(t, writer, checkDeclaration(t, ""), flow.repo.ID, nil)
+	reply := submitDeclared(t, writer, checkDeclaration(t, ""), flow.repo.ID, flow.base)
 
 	out := rebaseOutcome{found: map[contract.UUID]map[string]string{}, heads: map[contract.UUID]string{}}
 	units := &quietUnit{}

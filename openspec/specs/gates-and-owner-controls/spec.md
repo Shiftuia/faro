@@ -76,7 +76,7 @@ A failure gate whose run is a check stage's SHALL also offer `rebase_retry` (eff
 - **THEN** every contract option in order; no `rebase_retry`, and answering it is `unknown_option` with the gate open; a check with `rebase` and the task's diff base; the recorded tree again
 
 ### Requirement: The rebased check
-A rebasing check's Prepare SHALL put the change from `diff_base` to its commit on the main branch's pin as one commit whose parent is the pin, held by the run's out ref, and check it, recording it as the run's output and the result's `commit`; a change that does not apply SHALL end `rebase_conflict` before any container, opening a failure gate at once. The input commit, its output and out ref SHALL stay unchanged.
+A rebasing check's Prepare SHALL put every commit its commit holds that the pin does not (a `base_branch`'s work included) on the main branch's pin as one commit whose parent is the pin, held by the run's out ref, and check it, recording it as the run's output and the result's `commit`; a change that does not apply SHALL end `rebase_conflict` before any container, opening a failure gate at once. The input commit, its output and out ref SHALL stay unchanged.
 
 #### Scenario: Rebased on main (step3: TestRebasedCheckIsWhatTheTaskDelivers, TestImplementAfterARebasedCheckContinuesFromTheRebasedCommit; step10: TestRebaseRetryChecksTheRecordedChangeOnCurrentMain)
 - **WHEN** a check fails, main gets the fix, `retry` fails again and `rebase_retry` passes; a rebased check fails

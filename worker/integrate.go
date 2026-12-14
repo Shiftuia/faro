@@ -138,11 +138,6 @@ func (w *Worker) integrate(ctx context.Context, job contract.Job) (contract.Inte
 	defer func() {
 		_, _ = runGit(context.WithoutCancel(ctx), w.deps.GitTimeout, run.clone, "update-ref", "--no-deref", "-d", run.mainRef)
 	}()
-	archives, err := run.changesToArchive(ctx)
-	if err != nil {
-		return contract.IntegrateResult{}, atStep("archive list", err)
-	}
-	run.archives = archives
 	for attempt := 1; attempt <= integrateMaxAttempts; attempt++ {
 		result, moved, err := run.attempt(ctx, attempt)
 		if err != nil || !moved {
@@ -181,8 +176,12 @@ func (run *integration) attempt(ctx context.Context, n int) (result contract.Int
 		result, err := run.finishLanded(ctx, result, landed)
 		return result, false, atStep("landed commit", err)
 	}
+	// The archive list reads the same range the merge carries, from this attempt's main.
+	if run.archives, err = run.changesToArchive(ctx, head); err != nil {
+		return result, false, atStep("archive list", err)
+	}
 	// A conflict lists its paths; the clean merge's tree is built in the clone's object store.
-	tree, conflicted, mergeErr := w.mergeChange(ctx, run.clone, head, *co.DiffBase, co.Commit)
+	tree, conflicted, mergeErr := w.mergeChange(ctx, run.clone, head, co.Commit)
 	switch {
 	case mergeErr != nil:
 		return result, false, atStep("merge", mergeErr)
@@ -225,12 +224,12 @@ func (run *integration) protectedConflict(paths []contract.RelPath) bool {
 	})
 }
 
-// landedBefore is the commit of main's first-parent history since the task's diff base whose message is the one this
+// landedBefore is the commit of main's first-parent history since the task's branch left it whose message is the one this
 // task's landing writes: an earlier run of this integrate stage pushed it and died before it ended. Empty when main
 // holds no such landing. shortcut: the newest integrateScan commits only, a longer history is landed again.
 func (run *integration) landedBefore(ctx context.Context, head contract.GitSHA) (contract.GitSHA, error) {
 	raw, err := runGit(ctx, run.w.deps.GitTimeout, run.clone, "log", "--first-parent", "-z", "--format=%H%n%B",
-		"--max-count="+strconv.Itoa(integrateScan), string(*run.repo.Checkout.DiffBase)+".."+string(head))
+		"--max-count="+strconv.Itoa(integrateScan), string(run.repo.Checkout.Commit)+".."+string(head))
 	if err != nil {
 		return "", err
 	}
@@ -253,6 +252,11 @@ func (run *integration) finishLanded(
 	if err != nil {
 		return result, err
 	}
+	// The landing's own parent, not today's main: the changes it archived are those the branch added over that commit.
+	archives, err := run.changesToArchive(ctx, parent)
+	if err != nil {
+		return result, fmt.Errorf("worker: archive list: %w", err)
+	}
 	if err := run.w.deps.Checkout(ctx, run.job, prepare.Pins{run.repo.RepoID: landed}); err != nil {
 		return result, fmt.Errorf("worker: integrate checkout: %w", err)
 	}
@@ -269,7 +273,7 @@ func (run *integration) finishLanded(
 	}
 	run.deleteBranch(ctx)
 	result.Status, result.Main, result.Commit, result.Check = contract.IntegrateStatusLanded, parent, &landed, v.merged()
-	result.Archived = append(result.Archived, run.archives...)
+	result.Archived = append(result.Archived, archives...)
 	return result, nil
 }
 
@@ -414,12 +418,12 @@ func (run *integration) rev(ctx context.Context, ref string) (contract.GitSHA, e
 	return contract.GitSHA(strings.TrimSpace(string(raw))), err
 }
 
-// changesToArchive is the OpenSpec changes the task's change adds or edits, by id, in byte order: the ones
-// `openspec archive` turns into specs. A name that cannot be an argument is no change.
-func (run *integration) changesToArchive(ctx context.Context) ([]contract.Key, error) {
+// changesToArchive is the OpenSpec changes the task's branch adds or edits since it left head, by id, in byte order:
+// the ones `openspec archive` turns into specs. A name that cannot be an argument is no change.
+func (run *integration) changesToArchive(ctx context.Context, head contract.GitSHA) ([]contract.Key, error) {
 	co := run.repo.Checkout
 	raw, err := runGit(ctx, run.w.deps.GitTimeout, run.clone, "diff", "--no-renames", "--name-only", "-z",
-		"--diff-filter=AM", string(*co.DiffBase), string(co.Commit), "--", openspecChanges)
+		"--diff-filter=AM", string(head)+"..."+string(co.Commit), "--", openspecChanges)
 	if err != nil {
 		return nil, err
 	}

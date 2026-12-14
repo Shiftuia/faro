@@ -442,7 +442,7 @@ GC SHALL remove a task's input dir under `<run_root>/inputs/` once the task clos
 - **THEN** only the first is gone
 
 ### Requirement: A conflict return starts rebased
-An `rw-main` job whose input is an integrate `conflict` or `conflict_protected` SHALL carry `dev.rebase` `{onto, from}`. Prepare SHALL put the change from `from` to its checkout commit on `onto` by a three-way merge, conflicted files holding conflict markers, as one start commit on `refs/faro/start/<run hex>`, publishing `dev.base` as `onto` and `dev.start`; a conflicted path the job protects SHALL end `rebase_conflict` before any container, opening a failure gate at once.
+An `rw-main` job whose input is an integrate `conflict` or `conflict_protected` SHALL carry `dev.rebase` `{onto, from}`. Prepare SHALL put every commit its checkout commit holds that `onto` does not on `onto` by a three-way merge, conflicted files holding conflict markers, as one start commit on `refs/faro/start/<run hex>`, publishing `dev.base` as `onto` and `dev.start`; a conflicted path the job protects SHALL end `rebase_conflict` before any container, opening a failure gate at once.
 
 #### Scenario: Started on main (worker: TestAConflictMergeMarksOnlyTheConflictedLines; step10: TestAConflictReturnStartsOnMainWithTheChangeApplied)
 - **WHEN** an integrate conflict returns to implement on a change that edits one line main also edits and another main leaves alone

@@ -150,10 +150,11 @@ func landingFixture(t *testing.T, dev string) (runFixture, contract.ConfigReposE
 	return f, repo
 }
 
-// landingTask is one task of the flow: its title and its implement runs in order, each one's work and result members
-// over a done result's.
+// landingTask is one task of the flow: its title, the base_branch its spec names (main when nil) and its implement runs
+// in order, each one's work and result members over a done result's.
 type landingTask struct {
 	title string
+	base  *contract.Key
 	steps []agentStep
 }
 
@@ -225,7 +226,7 @@ func runLandingFlow(t *testing.T, f runFixture, flow landingFlow) landingOutcome
 	var ids []contract.UUID
 	steps := map[contract.UUID][]agentStep{}
 	for _, task := range flow.tasks {
-		id := submitLanding(t, writer, flow.repo.ID, task.title)
+		id := submitLanding(t, writer, flow.repo.ID, task.title, task.base)
 		ids = append(ids, id)
 		steps[id] = slices.Clone(task.steps)
 	}
@@ -365,14 +366,15 @@ func declaredSchemas(t *testing.T, raw []byte) map[string][]byte {
 	return files
 }
 
-// submitLanding submits a task of the applied landing declaration titled title on repo and schedules it.
-func submitLanding(t *testing.T, writer *engine.Engine, repo contract.Key, title string) contract.UUID {
+// submitLanding submits a task of the applied landing declaration titled title on repo (from base when not nil) and
+// schedules it.
+func submitLanding(t *testing.T, writer *engine.Engine, repo contract.Key, title string, base *contract.Key) contract.UUID {
 	t.Helper()
 	ctx := t.Context()
 	spec := example[contract.TaskSpec](t, "task-spec.research")
 	spec.WorkType, spec.Role, spec.Options, spec.Title = devProbe, nil, nil, title
 	spec.IdempotencyKey = contract.IdempotencyKey("landing-" + strings.ReplaceAll(title, " ", "-"))
-	spec.Repos = []contract.TaskRepo{{RepoID: repo, Kind: contract.RepoKindPrimary}}
+	spec.Repos = []contract.TaskRepo{{RepoID: repo, Kind: contract.RepoKindPrimary, BaseBranch: base}}
 	reply, err := writer.CreateTask(ctx, contract.Actor{Kind: "human", ID: "reviewer"}, spec, contract.SHA256(strings.Repeat("b", 64)))
 	must(t, err)
 	must(t, writer.Schedule(ctx))

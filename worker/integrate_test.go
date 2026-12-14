@@ -157,3 +157,63 @@ func TestAnIntegrateContainerStartsOnAnEmptyDiskScratch(t *testing.T) {
 		t.Fatalf("a job without a disk scratch: %v", err)
 	}
 }
+
+func TestARetryOnAnAlreadyLandedCommitStillReportsTheChangesItArchived(t *testing.T) {
+	ctx := t.Context()
+	root := t.TempDir()
+	clone, live, workspace, runDir := filepath.Join(root, "clone"), filepath.Join(root, "live.git"),
+		filepath.Join(root, "ws"), filepath.Join(root, "run")
+	for _, dir := range []string{clone, workspace, runDir} {
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	who := contract.GitIdentity{Name: "Faro", Email: "faro@example.invalid"}
+	git := func(dir string, args ...string) string {
+		t.Helper()
+		out, err := gitx.Run(ctx, gitx.Options{Timeout: time.Minute, Env: []string{
+			"GIT_AUTHOR_NAME=" + who.Name, "GIT_AUTHOR_EMAIL=" + who.Email,
+			"GIT_COMMITTER_NAME=" + who.Name, "GIT_COMMITTER_EMAIL=" + who.Email,
+		}}, dir, append([]string{"-c", "core.hooksPath=/dev/null"}, args...)...)
+		if err != nil {
+			t.Fatalf("git %q: %v", args, err)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	git(root, "init", "-q", "--bare", "-b", "main", live)
+	git(clone, "init", "-q", "-b", "main")
+	writeTree(t, clone, map[string]string{"README.md": "readme\n"})
+	git(clone, "add", "-A")
+	git(clone, "commit", "-q", "-m", "base")
+	base := git(clone, "rev-parse", "HEAD")
+	writeTree(t, clone, map[string]string{"openspec/changes/demo/proposal.md": "## Why\n"})
+	git(clone, "add", "-A")
+	git(clone, "commit", "-q", "-m", "change")
+	task := contract.GitSHA(git(clone, "rev-parse", "HEAD"))
+	// The landing a crashed run pushed: the archived tree on base, with the task's message.
+	git(clone, "checkout", "-q", "--detach", base)
+	git(clone, "commit", "-q", "--allow-empty", "-m", "land")
+	landed := contract.GitSHA(git(clone, "rev-parse", "HEAD"))
+
+	sandbox := &archivingSandbox{workspace: workspace}
+	w := New(Dependencies{Sandbox: sandbox, GitTimeout: time.Minute, Now: time.Now,
+		Checkout: func(context.Context, contract.Job, prepare.Pins) error { return nil }})
+	outputBytes := 4096
+	repo := contract.JobReposElem{RepoID: "faro", ClonePath: contract.AbsPath(clone), MainBranch: "main",
+		Checkout: &contract.JobReposElemCheckout{Commit: task}}
+	job := contract.Job{StageRunID: "00000000-0000-4000-8000-000000000001",
+		Paths: contract.JobPaths{RunDir: contract.AbsPath(runDir), Workspace: contract.AbsPath(workspace)},
+		Spec: contract.JobSpec{Integrate: &contract.IntegrateSpec{Message: "land",
+			Check: contract.CheckSpec{Image: "toolchain", OutputBytes: &outputBytes}}},
+		Dev:   &contract.DevSpec{CheckArgv: []string{"make", "check"}, Harvest: contract.HarvestSpec{Author: who}},
+		Repos: []contract.JobReposElem{repo}}
+	run := &integration{w: w, job: job, repo: repo, clone: clone, live: live}
+
+	result, err := run.finishLanded(ctx, contract.IntegrateResult{Archived: []contract.Key{}}, landed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(result.Archived, []contract.Key{"demo"}) {
+		t.Fatalf("archived %q, want [demo]: the landing's change is reported on a retry too", result.Archived)
+	}
+}
