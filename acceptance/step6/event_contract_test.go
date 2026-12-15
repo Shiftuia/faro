@@ -13,6 +13,7 @@ package step6_test
 // node, a check on the host without route or placement).
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -27,9 +28,19 @@ import (
 	"github.com/Shiftuia/faro/cli"
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/contract/decode"
+	"github.com/Shiftuia/faro/core/quota"
 	"github.com/Shiftuia/faro/engine"
 	"github.com/Shiftuia/faro/worktype"
 )
+
+type conformUsageProber struct{}
+
+func (conformUsageProber) Usage(context.Context, contract.Account) ([]contract.LimitWindow, error) {
+	pool := "gemini"
+	status := contract.LimitWindowStatusAllowed
+	pct := contract.Decimal("10")
+	return []contract.LimitWindow{{Pool: &pool, Window: "weekly", Status: &status, UsedPct: &pct}}, nil
+}
 
 // served carries the CLI's requests to a handler in this process.
 type served struct{ h http.Handler }
@@ -171,6 +182,8 @@ func emitSystemInputs(t *testing.T, r *hostRig) {
 
 	must(t, r.e.RaiseAlert(ctx, contract.AlertKind("disk_low"), "workspace_root"))
 	must(t, r.e.ClearAlert(ctx, contract.AlertKind("disk_low"), "workspace_root"))
+	r.e.SetUsageProbers(map[contract.CLI]quota.Prober{r.f.cfg.Routing.Accounts[0].CLI: conformUsageProber{}})
+	must(t, r.e.ProbeUsage(ctx))
 	r.now = r.now.Add(time.Minute)
 	must(t, r.e.WatchChatSignals(ctx))
 	must(t, r.e.Submit(ctx, example[contract.EventRecord](t, "event.unknown-kind.invalid")))

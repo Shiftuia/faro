@@ -39,6 +39,8 @@ components:
     in: core/task
   coreNode:
     in: core/node
+  coreQuota:
+    in: core/quota
   coreOps:
     in: core/ops
   coreQueue:
@@ -160,6 +162,10 @@ deps:
   coreNode:
     mayDependOn:
       - contract
+  # How an account's usage is asked of its CLI, in core's own words.
+  coreQuota:
+    mayDependOn:
+      - contract
   coreTask:
     mayDependOn:
       - contract
@@ -198,6 +204,7 @@ deps:
       - contractDecode
       - coreGraph
       - coreNode
+      - coreQuota
       - coreTask
       - coreOps
       - coreQueue
@@ -262,6 +269,7 @@ deps:
     mayDependOn:
       - contract
       - contractDecode
+      - coreQuota
       - worker
   # adapterPodman also runs a check on a LAN node: the same container over ssh, the image moved by save and
   # load, the workspace by rsync (the one package that names rsync). Only its tests use the fake-executable
@@ -409,6 +417,7 @@ deps:
       - contract
       - contractDecode
       - coreNode
+      - coreQuota
       - coreTask
       - daemon
       - dbMigrations

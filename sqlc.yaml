@@ -20,6 +20,7 @@ sql:
       - "db/migrations/0011_not_placed.sql"
       - "db/migrations/0012_task_resume.sql"
       - "db/migrations/0013_last_success.sql"
+      - "db/migrations/0014_quota_source.sql"
     gen:
       go:
         package: "sqlcgen"

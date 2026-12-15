@@ -41,6 +41,7 @@ var KnownEventKindValues = []EventKind{
 	EventKind("gate.answered"),
 	EventKind("gate.closed"),
 	EventKind("gate.opened"),
+	EventKind("quota.probed"),
 	EventKind("stage_run.admitted"),
 	EventKind("stage_run.capacity_observed"),
 	EventKind("stage_run.created"),

@@ -139,7 +139,7 @@ func serve(ctx context.Context) error {
 		}
 		return func(ctx context.Context) error { return serveBound(ctx, servers) }, nil
 	}
-	opens := []daemon.Serving{reload.serving(), open, notifyServing(db, cfg, sinks, deps.Now)}
+	opens := []daemon.Serving{reload.serving(), open, notifyServing(db, cfg, sinks, deps.Now), usageServing()}
 	if len(cfg.Nodes) > 0 {
 		opens = append(opens, nodeServing())
 	}

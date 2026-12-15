@@ -1126,6 +1126,10 @@ type ConfigQuota struct {
 	// limits; at most one probe per account per this span, a failed one retried
 	// only at the next span.
 	ProbeAfterH int `json:"probe_after_h"`
+
+	// Minutes between direct CLI usage probes for each eligible account whose CLI
+	// has a usage probe adapter; at most one attempt per account per this span.
+	UsageProbeEveryMin int `json:"usage_probe_every_min"`
 }
 
 type ConfigReposElem struct {
@@ -1805,6 +1809,7 @@ const EventKindEventRejected EventKind = "event.rejected"
 const EventKindGateAnswered EventKind = "gate.answered"
 const EventKindGateClosed EventKind = "gate.closed"
 const EventKindGateOpened EventKind = "gate.opened"
+const EventKindQuotaProbed EventKind = "quota.probed"
 const EventKindStageRunAdmitted EventKind = "stage_run.admitted"
 const EventKindStageRunCapacityObserved EventKind = "stage_run.capacity_observed"
 const EventKindStageRunCreated EventKind = "stage_run.created"
@@ -2000,6 +2005,15 @@ type EventPayloadGateOpened struct {
 
 	// Question corresponds to the JSON schema field "question".
 	Question string `json:"question"`
+}
+
+// Recorded by the writer when a direct CLI usage probe succeeds for an account.
+type EventPayloadQuotaProbed struct {
+	// AccountID corresponds to the JSON schema field "account_id".
+	AccountID Key `json:"account_id"`
+
+	// The usage windows the CLI probe reported.
+	Windows []LimitWindow `json:"windows"`
 }
 
 // Schedule decision `admit`: waiting → starting + start_job (naming the
@@ -4091,8 +4105,7 @@ type QueueTasksElem struct {
 }
 
 // GET /v1/quota (read): each account's sign-in state and the windows its runs'
-// CLIs reported, by pool. Faro never polls a CLI: an observation is what an ended
-// run reported. It takes no query parameter.
+// CLIs or usage probes reported, by pool. It takes no query parameter.
 type Quota struct {
 	// Every configured account, enabled or not, in config order.
 	Accounts []QuotaAccount `json:"accounts"`
@@ -4151,6 +4164,11 @@ type QuotaPool struct {
 	Windows []QuotaWindow `json:"windows"`
 }
 
+type QuotaSource string
+
+const QuotaSourceProbe QuotaSource = "probe"
+const QuotaSourceTurn QuotaSource = "turn"
+
 // The current state of one window: its newest observation.
 type QuotaWindow struct {
 	// Whole seconds from observed_at to computed_at; 0 when observed_at is later.
@@ -4162,14 +4180,18 @@ type QuotaWindow struct {
 	// so the rejection no longer holds); else fresh while age_s <= 3600, stale after.
 	Freshness QuotaWindowFreshness `json:"freshness"`
 
-	// The ended_at of the run that reported this state: the newest observation of the
-	// window, whatever order the runs ended in.
+	// The run's end or the probe's answer that reported this state: the newest
+	// observation of the window, whatever order they arrived in.
 	ObservedAt Timestamp `json:"observed_at"`
 
 	ResetsAt *Timestamp `json:"resets_at"`
 
-	// The run that reported it.
-	StageRunID UUID `json:"stage_run_id"`
+	// Whether this observation came from an ended run (turn) or a direct CLI usage
+	// probe (probe).
+	Source QuotaSource `json:"source"`
+
+	// The run that reported it; null when source is probe.
+	StageRunID *UUID `json:"stage_run_id"`
 
 	Status *LimitWindowStatus `json:"status"`
 

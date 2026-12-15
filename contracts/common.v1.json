@@ -1150,6 +1150,13 @@
       ],
       "description": "The CLI's state of one usage window."
     },
+    "quota_source": {
+      "enum": [
+        "turn",
+        "probe"
+      ],
+      "description": "Where a quota observation came from: an ended stage run (turn) or a direct CLI usage probe (probe)."
+    },
     "limit_window": {
       "type": "object",
       "additionalProperties": false,

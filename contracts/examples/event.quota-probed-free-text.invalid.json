@@ -1,0 +1,11 @@
+{
+  "schema": "faro/event.v1",
+  "valid": false,
+  "why": "quota.probed payload is closed and holds no free text",
+  "base": "event.quota-probed.json",
+  "patch": {
+    "payload": {
+      "description": "You have hit your weekly limit"
+    }
+  }
+}

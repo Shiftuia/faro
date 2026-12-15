@@ -1381,7 +1381,7 @@
           "description": "Every configured account, enabled or not, in config order."
         }
       },
-      "description": "GET /v1/quota (read): each account's sign-in state and the windows its runs' CLIs reported, by pool. Faro never polls a CLI: an observation is what an ended run reported. It takes no query parameter."
+      "description": "GET /v1/quota (read): each account's sign-in state and the windows its runs' CLIs or usage probes reported, by pool. It takes no query parameter."
     },
     "quota_account": {
       "type": "object",
@@ -1482,6 +1482,7 @@
         "observed_at",
         "age_s",
         "freshness",
+        "source",
         "stage_run_id"
       ],
       "properties": {
@@ -1523,7 +1524,7 @@
         },
         "observed_at": {
           "$ref": "common.v1.json#/$defs/timestamp",
-          "description": "The ended_at of the run that reported this state: the newest observation of the window, whatever order the runs ended in."
+          "description": "The run's end or the probe's answer that reported this state: the newest observation of the window, whatever order they arrived in."
         },
         "age_s": {
           "type": "integer",
@@ -1539,9 +1540,20 @@
           ],
           "description": "unknown when status is null, when resets_at is at or before computed_at (the window has reset since), or when status is rejected and the account's last_success_at is after observed_at (the account has completed a turn since, so the rejection no longer holds); else fresh while age_s <= 3600, stale after."
         },
+        "source": {
+          "$ref": "common.v1.json#/$defs/quota_source",
+          "description": "Whether this observation came from an ended run (turn) or a direct CLI usage probe (probe)."
+        },
         "stage_run_id": {
-          "$ref": "common.v1.json#/$defs/stage_run_id",
-          "description": "The run that reported it."
+          "anyOf": [
+            {
+              "$ref": "common.v1.json#/$defs/stage_run_id"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The run that reported it; null when source is probe."
         }
       },
       "description": "The current state of one window: its newest observation."

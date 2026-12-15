@@ -204,7 +204,7 @@ A turn of the agy CLI SHALL be one print-mode invocation (`--print=`, stream-jso
 
 #### Scenario: Typed failures and pools (agy: TestAgyRecordedFailuresAreTyped, TestAgyLimitNamesItsPool, TestAgyBrokenRunsAreNoSuccess; agycli: TestStatusCodeIsAWholeNumber)
 - **WHEN** recorded streams end in a rate limit, an exhausted quota, a sign-in failure, a locked keyring or a broken stream
-- **THEN** the limit ones are `limit` and name the pool of the route's model (Gemini, or Claude and GPT), the sign-in ones `auth`, a broken stream is no success; a status code counts only as a whole number; a limit message that states a reset (Codex: a local clock time or date after "try again at"; agy: a span after "reset after") records it as `resets_at`, one that states none records none
+- **THEN** the limit ones are `limit` and name the pool of the route's model (Gemini, or Claude and GPT), the sign-in ones `auth`, a broken stream is no success; a status code counts only as a whole number; a limit message that states a reset (Codex: a local clock time or date after "try again at"; agy: a span after "reset after" or "resets in") records it as `resets_at`, one that states none records none
 - **AND** the stream states an error as text alone, so one list of fixed phrases is the only text read (ADR 0034)
 
 #### Scenario: Routing (deploy: TestValidateAdmitsAnAgyAccountByItsHome, TestValidateRefusesAnAgyAccountWithoutItsHome, TestNoShippedWorkTypeRoutesToAgy)
@@ -220,8 +220,26 @@ A Runner SHALL declare whether its CLI names its own sessions, and each of its t
 - **AND** agy keeps no transcript record, so a resume of a lost conversation ends `protocol_error`
 
 ### Requirement: Window share and pool
-A reported window SHALL carry the share used as `used_pct`, 100 × the CLI's `utilization` for it (the event's own, else its `unifiedWindows` entry's) rounded to one decimal, null when the CLI gave none, and SHALL name its pool only when the account meters pools apart: an agy limit SHALL be the rejected window `limit` of the route's model family's pool.
+A reported window SHALL carry the share used as `used_pct`, 100 × the CLI's `utilization` for it (the event's own, else its `unifiedWindows` entry's) rounded to one decimal, null when the CLI gave none, and SHALL name its pool only when the account meters pools apart: an agy limit SHALL be the rejected window `limit` of the route's model family's pool (`gemini` or `3p`).
 
 #### Scenario: Share and pool (step9: TestRunReportsTheShareOfEachWindowUsed; agy: TestAgyLimitNamesItsPool)
 - **WHEN** Claude windows report a utilization of their own, only a unified one, or none; agy limits hit each pool
-- **THEN** 84, 102.5 and null with no pool; the `limit` window of the gemini or claude_gpt pool, rejected, with no share
+- **THEN** 84, 102.5 and null with no pool; the `limit` window of the gemini or 3p pool, rejected, with no share
+
+### Requirement: The agy usage probe
+The agy adapter SHALL implement the usage probe by running `agy usage --json` in the account's home and reading only `status` and `command.data.groups[].buckets[]`: a bucket's pool is its id up to the first dash, its window its `window`, its share used 100 × (1 − `remaining_fraction`) rounded to one decimal, rejected at no remaining share, and its reset `reset_time` or none while the window has not started; a `disabled` bucket SHALL be allowed with no share and no reset.
+
+#### Scenario: A recorded usage (agy: TestAgyUsageProbeParsesPinnedCaptureAndSetsAccountHome, TestAgyUsageProbePoolsMatchTurnLimitPools)
+- **WHEN** the capture of agy 1.5.31 is read
+- **THEN** `gemini` weekly is rejected at 100 with its reset, `gemini` 5h allowed with none, `3p` weekly 17.3 with its reset and `3p` 5h 0; the command is `agy usage --json` with the account's home, no auto-update and no host credential; the pools are the ones a turn's limit names
+
+#### Scenario: Failures and odd buckets (agy: TestAgyUsageProbeHandlesEdgeCasesAndTypedFailures)
+- **WHEN** the status is not `SUCCESS`, the answer has no command data or no usable bucket, the process fails, or a bucket has an unknown id, a name that is no quota name or a share outside 0..1
+- **THEN** the probe fails `refused`, `unreadable` or `unreachable` and stores nothing; the unknown id is kept as data and the unusable bucket dropped
+
+### Requirement: An agy limit states its reset
+A limit message of agy that states a span after "reset after" or "resets in" SHALL record `resets_at` at the turn's end plus the span.
+
+#### Scenario: A five-minute limit (agy: TestAgyLimitRecordsResetsInDuration; step12: TestAgyLimitResetsInBlocksUntilResetAndClearsOnSuccess)
+- **WHEN** an agy turn ends on "Individual quota reached. ... Resets in 4m44s."
+- **THEN** the pool's window `limit` is rejected with that reset, the pool is blocked until it, and a later success clears it

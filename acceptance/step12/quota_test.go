@@ -327,7 +327,7 @@ func seedQuota(t *testing.T, f *fixture, account string, n int, windows []object
 		if !ok {
 			pool = "default"
 		}
-		write(t, f.db, `INSERT INTO quota_windows(account_id,pool,window_name,status,used_pct,resets_at,observed_at,stage_run_id)
- VALUES(?,?,?,?,?,?,?,?)`, account, pool, w["window"], w["status"], w["used_pct"], w["resets_at"], epoch, id(n))
+		write(t, f.db, `INSERT INTO quota_windows(account_id,pool,window_name,status,used_pct,resets_at,observed_at,source,stage_run_id)
+ VALUES(?,?,?,?,?,?,?,'turn',?)`, account, pool, w["window"], w["status"], w["used_pct"], w["resets_at"], epoch, id(n))
 	}
 }

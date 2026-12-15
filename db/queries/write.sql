@@ -355,20 +355,21 @@ VALUES (sqlc.arg(id), sqlc.arg(kind), sqlc.arg(subject), sqlc.arg(severity), sql
 UPDATE alerts SET cleared_event_id = sqlc.arg(cleared_event_id) WHERE id = sqlc.arg(id) AND cleared_event_id IS NULL;
 
 -- name: InsertQuotaObservation :exec
--- One window of an ended run's account as its CLI reported it, observed at the run's end.
-INSERT INTO quota_observations (account_id, pool, window_name, status, used_pct, resets_at, observed_at, stage_run_id)
+-- One window of an account as its CLI reported it: observed at an ended run's end (source turn, with the run) or
+-- at a usage probe's answer (source probe, no run).
+INSERT INTO quota_observations (account_id, pool, window_name, status, used_pct, resets_at, observed_at, source, stage_run_id)
 VALUES (sqlc.arg(account_id), sqlc.arg(pool), sqlc.arg(window_name), sqlc.narg(status), sqlc.narg(used_pct),
-        sqlc.narg(resets_at), sqlc.arg(observed_at), sqlc.arg(stage_run_id));
+        sqlc.narg(resets_at), sqlc.arg(observed_at), sqlc.arg(source), sqlc.narg(stage_run_id));
 
 -- name: UpsertQuotaWindow :exec
 -- The window's current state is its newest observation: an older one (a run that ended earlier but is imported
 -- later) leaves it alone.
-INSERT INTO quota_windows (account_id, pool, window_name, status, used_pct, resets_at, observed_at, stage_run_id)
+INSERT INTO quota_windows (account_id, pool, window_name, status, used_pct, resets_at, observed_at, source, stage_run_id)
 VALUES (sqlc.arg(account_id), sqlc.arg(pool), sqlc.arg(window_name), sqlc.narg(status), sqlc.narg(used_pct),
-        sqlc.narg(resets_at), sqlc.arg(observed_at), sqlc.arg(stage_run_id))
+        sqlc.narg(resets_at), sqlc.arg(observed_at), sqlc.arg(source), sqlc.narg(stage_run_id))
 ON CONFLICT (account_id, pool, window_name) DO UPDATE SET
   status = excluded.status, used_pct = excluded.used_pct, resets_at = excluded.resets_at,
-  observed_at = excluded.observed_at, stage_run_id = excluded.stage_run_id
+  observed_at = excluded.observed_at, source = excluded.source, stage_run_id = excluded.stage_run_id
 WHERE excluded.observed_at >= quota_windows.observed_at;
 
 -- name: StrandedSince :one

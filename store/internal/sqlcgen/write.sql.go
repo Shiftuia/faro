@@ -645,9 +645,9 @@ func (q *Queries) InsertInvocation(ctx context.Context, arg InsertInvocationPara
 }
 
 const insertQuotaObservation = `-- name: InsertQuotaObservation :exec
-INSERT INTO quota_observations (account_id, pool, window_name, status, used_pct, resets_at, observed_at, stage_run_id)
+INSERT INTO quota_observations (account_id, pool, window_name, status, used_pct, resets_at, observed_at, source, stage_run_id)
 VALUES (?1, ?2, ?3, ?4, ?5,
-        ?6, ?7, ?8)
+        ?6, ?7, ?8, ?9)
 `
 
 type InsertQuotaObservationParams struct {
@@ -658,10 +658,12 @@ type InsertQuotaObservationParams struct {
 	UsedPct    sql.NullFloat64
 	ResetsAt   sql.NullString
 	ObservedAt string
-	StageRunID string
+	Source     string
+	StageRunID sql.NullString
 }
 
-// One window of an ended run's account as its CLI reported it, observed at the run's end.
+// One window of an account as its CLI reported it: observed at an ended run's end (source turn, with the run) or
+// at a usage probe's answer (source probe, no run).
 func (q *Queries) InsertQuotaObservation(ctx context.Context, arg InsertQuotaObservationParams) error {
 	_, err := q.db.ExecContext(ctx, insertQuotaObservation,
 		arg.AccountID,
@@ -671,6 +673,7 @@ func (q *Queries) InsertQuotaObservation(ctx context.Context, arg InsertQuotaObs
 		arg.UsedPct,
 		arg.ResetsAt,
 		arg.ObservedAt,
+		arg.Source,
 		arg.StageRunID,
 	)
 	return err
@@ -1552,12 +1555,12 @@ func (q *Queries) UpdateTask(ctx context.Context, arg UpdateTaskParams) (int64, 
 }
 
 const upsertQuotaWindow = `-- name: UpsertQuotaWindow :exec
-INSERT INTO quota_windows (account_id, pool, window_name, status, used_pct, resets_at, observed_at, stage_run_id)
+INSERT INTO quota_windows (account_id, pool, window_name, status, used_pct, resets_at, observed_at, source, stage_run_id)
 VALUES (?1, ?2, ?3, ?4, ?5,
-        ?6, ?7, ?8)
+        ?6, ?7, ?8, ?9)
 ON CONFLICT (account_id, pool, window_name) DO UPDATE SET
   status = excluded.status, used_pct = excluded.used_pct, resets_at = excluded.resets_at,
-  observed_at = excluded.observed_at, stage_run_id = excluded.stage_run_id
+  observed_at = excluded.observed_at, source = excluded.source, stage_run_id = excluded.stage_run_id
 WHERE excluded.observed_at >= quota_windows.observed_at
 `
 
@@ -1569,7 +1572,8 @@ type UpsertQuotaWindowParams struct {
 	UsedPct    sql.NullFloat64
 	ResetsAt   sql.NullString
 	ObservedAt string
-	StageRunID string
+	Source     string
+	StageRunID sql.NullString
 }
 
 // The window's current state is its newest observation: an older one (a run that ended earlier but is imported
@@ -1583,6 +1587,7 @@ func (q *Queries) UpsertQuotaWindow(ctx context.Context, arg UpsertQuotaWindowPa
 		arg.UsedPct,
 		arg.ResetsAt,
 		arg.ObservedAt,
+		arg.Source,
 		arg.StageRunID,
 	)
 	return err

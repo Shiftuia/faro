@@ -57,8 +57,8 @@ func observe(t *testing.T, f *fixture, account string, n int, observedAt string,
 	f.finished(t, n/10, "execute", "failed", "transient", 5, observedAt)
 	write(t, f.db, "UPDATE stage_runs SET account_id=? WHERE id=?", account, id(n))
 	for _, w := range windows {
-		write(t, f.db, `INSERT INTO quota_windows(account_id,pool,window_name,status,used_pct,resets_at,observed_at,stage_run_id)
- VALUES(?,'default',?,?,?,?,?,?)`, account, w["window"], w["status"], w["used_pct"], w["resets_at"], observedAt, id(n))
+		write(t, f.db, `INSERT INTO quota_windows(account_id,pool,window_name,status,used_pct,resets_at,observed_at,source,stage_run_id)
+ VALUES(?,'default',?,?,?,?,?,'turn',?)`, account, w["window"], w["status"], w["used_pct"], w["resets_at"], observedAt, id(n))
 	}
 }
 

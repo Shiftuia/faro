@@ -7,6 +7,7 @@ import (
 	"github.com/Shiftuia/faro/adapters/claudecli"
 	"github.com/Shiftuia/faro/adapters/codexcli"
 	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/core/quota"
 	"github.com/Shiftuia/faro/worker"
 )
 
@@ -18,6 +19,12 @@ func buildRunners() map[contract.CLI]worker.Runner {
 		contract.CLICodex:        codexcli.New(),
 		contract.CLIAgy:          agycli.New(),
 	}
+}
+
+// buildUsageProbers is the registry of the CLIs that can report an account's usage without a model turn. A CLI
+// with no entry keeps its turn observations alone.
+func buildUsageProbers() map[contract.CLI]quota.Prober {
+	return map[contract.CLI]quota.Prober{contract.CLIAgy: agycli.NewUsageProbe()}
 }
 
 // checkRunners refuses at startup an account whose cli names no runner in

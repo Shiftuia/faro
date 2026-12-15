@@ -15,6 +15,7 @@ var quotaDocuments = []string{
 	"api-read.v1.json#/$defs/quota",
 	"api-write.v1.json#/$defs/signed_in_request",
 	"event.v1.json#/$defs/payload/alert_cleared",
+	"event.v1.json#/$defs/payload/quota_probed",
 }
 
 // quotaIdentities are the string definitions a quota document may hold besides enums, consts and the structural
@@ -113,6 +114,8 @@ func TestQuotaNamesRefuseTextEmailsAndCredentials(t *testing.T) {
 	for _, row := range []struct{ file, ptr string }{
 		{"event.stage-run-ended-pools.json", "/payload/limit_windows/0/window"},
 		{"event.stage-run-ended-pools.json", "/payload/limit_windows/2/pool"},
+		{"event.quota-probed.json", "/payload/windows/0/pool"},
+		{"event.quota-probed.json", "/payload/windows/0/window"},
 		{"api.quota.json", "/accounts/0/pools/0/pool"},
 		{"api.quota.json", "/accounts/0/pools/0/windows/0/window"},
 	} {

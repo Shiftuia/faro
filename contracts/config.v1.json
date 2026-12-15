@@ -609,6 +609,13 @@
           "maximum": 8760,
           "default": 24,
           "description": "Hours an enabled account whose CLI reports usage in its stream may go without a usage observation before Faro runs one minimal probe run on it to learn its limits; at most one probe per account per this span, a failed one retried only at the next span."
+        },
+        "usage_probe_every_min": {
+          "type": "integer",
+          "minimum": 5,
+          "maximum": 1440,
+          "default": 60,
+          "description": "Minutes between direct CLI usage probes for each eligible account whose CLI has a usage probe adapter; at most one attempt per account per this span."
         }
       }
     },

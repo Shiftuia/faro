@@ -560,6 +560,25 @@
       "if": {
         "properties": {
           "kind": {
+            "const": "quota.probed"
+          }
+        },
+        "required": [
+          "kind"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/payload/quota_probed"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
             "const": "task.state_changed"
           }
         },
@@ -774,6 +793,7 @@
         "alert.cleared",
         "broker.event_imported",
         "digest.composed",
+        "quota.probed",
         "task.state_changed",
         "stage_run.created",
         "gate.opened",
@@ -1891,6 +1911,28 @@
         },
         "description": "The writer's daily digest, appended once the chat sink's configured digest_at has passed in its timezone on a day that has none yet; its digest notification goes to the chat sink alone."
       },
+      "quota_probed": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "account_id",
+          "windows"
+        ],
+        "properties": {
+          "account_id": {
+            "$ref": "common.v1.json#/$defs/account_id"
+          },
+          "windows": {
+            "type": "array",
+            "maxItems": 64,
+            "items": {
+              "$ref": "common.v1.json#/$defs/limit_window"
+            },
+            "description": "The usage windows the CLI probe reported."
+          }
+        },
+        "description": "Recorded by the writer when a direct CLI usage probe succeeds for an account."
+      },
       "broker_event_imported": {
         "type": "object",
         "additionalProperties": false,
@@ -2355,6 +2397,7 @@
     "alert.cleared": "input",
     "broker.event_imported": "input",
     "digest.composed": "input",
+    "quota.probed": "input",
     "task.state_changed": "derived",
     "stage_run.created": "derived",
     "gate.opened": "derived",

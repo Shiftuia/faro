@@ -23,8 +23,8 @@ const (
 )
 
 // observeQuota folds an accepted end into the run's account: every window its CLI reported becomes an observation
-// at the run's end, and a login that expired signs the account out. Faro never polls a CLI, so this is the only
-// way a window is ever learned.
+// at the run's end, and a login that expired signs the account out. A usage probe (ProbeUsage) is the other way a
+// window is learned.
 func (w *writer) observeQuota(ctx context.Context, r runReport, ended contract.EventPayloadStageRunEnded) error {
 	route := r.record.Route
 	if route == nil {
@@ -35,7 +35,7 @@ func (w *writer) observeQuota(ctx context.Context, r runReport, ended contract.E
 		return err
 	}
 	for _, win := range reportedWindows(ended) {
-		if err := w.observeWindow(ctx, route.AccountID, win, observedAt, r.record.ID); err != nil {
+		if err := w.observeWindow(ctx, route.AccountID, win, observedAt, quotaOrigin{contract.QuotaSourceTurn, &r.record.ID}); err != nil {
 			return err
 		}
 	}
@@ -62,8 +62,14 @@ func reportedWindows(ended contract.EventPayloadStageRunEnded) []contract.LimitW
 	return append(out, contract.LimitWindow{Window: limitWindow, Status: &status, ResetsAt: ended.Failure.ResetsAt})
 }
 
+// quotaOrigin is where an observation came from: an ended run (source turn, with the run) or a usage probe (no run).
+type quotaOrigin struct {
+	source contract.QuotaSource
+	run    *contract.UUID
+}
+
 func (w *writer) observeWindow(
-	ctx context.Context, account contract.Key, win contract.LimitWindow, observedAt string, run contract.UUID,
+	ctx context.Context, account contract.Key, win contract.LimitWindow, observedAt string, origin quotaOrigin,
 ) error {
 	pool := defaultPool
 	if win.Pool != nil {
@@ -89,15 +95,19 @@ func (w *writer) observeWindow(
 	if win.Status != nil {
 		status = sql.NullString{String: string(*win.Status), Valid: true}
 	}
+	source, run := string(origin.source), sql.NullString{}
+	if origin.run != nil {
+		run = sql.NullString{String: string(*origin.run), Valid: true}
+	}
 	if err := w.q.InsertQuotaObservation(ctx, store.InsertQuotaObservationParams{
 		AccountID: string(account), Pool: pool, WindowName: win.Window, Status: status, UsedPct: used,
-		ResetsAt: resets, ObservedAt: observedAt, StageRunID: string(run),
+		ResetsAt: resets, ObservedAt: observedAt, Source: source, StageRunID: run,
 	}); err != nil {
 		return fmt.Errorf("engine: quota observation: %w", err)
 	}
 	if err := w.q.UpsertQuotaWindow(ctx, store.UpsertQuotaWindowParams{
 		AccountID: string(account), Pool: pool, WindowName: win.Window, Status: status, UsedPct: used,
-		ResetsAt: resets, ObservedAt: observedAt, StageRunID: string(run),
+		ResetsAt: resets, ObservedAt: observedAt, Source: source, StageRunID: run,
 	}); err != nil {
 		return fmt.Errorf("engine: quota window: %w", err)
 	}
@@ -170,7 +180,7 @@ func Quota(ctx context.Context, db *sql.DB, cfg contract.Config, now contract.Ti
 				if row.AccountID != string(a.ID) {
 					continue
 				}
-				win, err := quotaWindow(row.WindowName, row.Status, row.UsedPct, row.ResetsAt, row.ObservedAt, row.StageRunID, success, at)
+				win, err := quotaWindow(row, success, at)
 				if err != nil {
 					return err
 				}
@@ -193,20 +203,19 @@ func Quota(ctx context.Context, db *sql.DB, cfg contract.Config, now contract.Ti
 	return out, nil
 }
 
-func quotaWindow(
-	name string, status sql.NullString, used sql.NullFloat64, resets sql.NullString, observed, run, lastSuccess string, now time.Time,
-) (contract.QuotaWindow, error) {
-	seen, err := time.Parse(time.RFC3339Nano, observed)
+func quotaWindow(row store.QuotaWindow, lastSuccess string, now time.Time) (contract.QuotaWindow, error) {
+	seen, err := time.Parse(time.RFC3339Nano, row.ObservedAt)
 	if err != nil {
-		return contract.QuotaWindow{}, fmt.Errorf("engine: quota window %s: %w", name, err)
+		return contract.QuotaWindow{}, fmt.Errorf("engine: quota window %s: %w", row.WindowName, err)
 	}
 	win := contract.QuotaWindow{
-		Window: contract.QuotaName(name), Status: optional[contract.LimitWindowStatus](status),
-		ResetsAt: optional[contract.Timestamp](resets), ObservedAt: contract.Timestamp(observed), StageRunID: contract.UUID(run),
+		Window: contract.QuotaName(row.WindowName), Status: optional[contract.LimitWindowStatus](row.Status),
+		ResetsAt: optional[contract.Timestamp](row.ResetsAt), ObservedAt: contract.Timestamp(row.ObservedAt),
+		Source: contract.QuotaSource(row.Source), StageRunID: optional[contract.UUID](row.StageRunID),
 		AgeS: int(max(now.Sub(seen)/time.Second, 0)),
 	}
-	if used.Valid {
-		pct := contract.Decimal(strconv.FormatFloat(used.Float64, 'f', -1, 64))
+	if row.UsedPct.Valid {
+		pct := contract.Decimal(strconv.FormatFloat(row.UsedPct.Float64, 'f', -1, 64))
 		win.UsedPct = &pct
 	}
 	switch {

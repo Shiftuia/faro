@@ -18,6 +18,16 @@ type accountView struct {
 	ID, CLI, Class, State string
 	// Percent is the used share of the most constraining window, empty with no bar.
 	Percent, Reset, Age, Spend, SpendTitle string
+	// Pools is the line under the row of each pool the account's CLI meters on its own.
+	Pools []poolView
+}
+
+// poolView is one pool's line under its account's row: Percent is the used share of its most constraining window
+// (empty with no bar), State the phrase that overrides it ("limit reached until 15:04", "unknown"), Others the
+// other windows as "5h 0%". Class styles the line by its state.
+type poolView struct {
+	Name, Class, State, Percent, Reset, Age string
+	Others                                  []string
 }
 
 type healthView struct {

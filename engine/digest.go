@@ -244,7 +244,7 @@ func (w *writer) digestAccounts(ctx context.Context, at time.Time) ([]notify.Acc
 				continue
 			}
 			seen = true
-			win, err := quotaWindow(row.WindowName, row.Status, row.UsedPct, row.ResetsAt, row.ObservedAt, row.StageRunID, lastSuccess[row.AccountID], at)
+			win, err := quotaWindow(row, lastSuccess[row.AccountID], at)
 			if err != nil {
 				return nil, err
 			}
@@ -422,7 +422,7 @@ func exhaustedSince(rows []store.QuotaWindow, lastSuccess map[string]string, acc
 		if row.AccountID != string(account) {
 			continue
 		}
-		win, err := quotaWindow(row.WindowName, row.Status, row.UsedPct, row.ResetsAt, row.ObservedAt, row.StageRunID, lastSuccess[row.AccountID], now)
+		win, err := quotaWindow(row, lastSuccess[row.AccountID], now)
 		if err != nil {
 			return time.Time{}, false, err
 		}

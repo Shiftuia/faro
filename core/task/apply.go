@@ -89,7 +89,7 @@ func Apply(s State, in Input, env Env, ids IDSource) (Output, error) {
 		}
 		return applyCapacityObserved(next, in, p, env, ids)
 	case contract.EventKindSwitchSet, contract.EventKindCommandFinished, contract.EventKindConfigApplied,
-		contract.EventKindStageRunUnitQuiesced, contract.EventKindAlertRaised, contract.EventKindAlertCleared, contract.EventKindBrokerEventImported, contract.EventKindDigestComposed,
+		contract.EventKindStageRunUnitQuiesced, contract.EventKindAlertRaised, contract.EventKindAlertCleared, contract.EventKindBrokerEventImported, contract.EventKindDigestComposed, contract.EventKindQuotaProbed,
 		contract.EventKindTaskStateChanged, contract.EventKindStageRunCreated, contract.EventKindGateOpened,
 		contract.EventKindGateClosed, contract.EventKindEventRejected:
 		return Output{}, errors.New("task: event kind " + string(in.Event.Kind) + " is not a core/task input")

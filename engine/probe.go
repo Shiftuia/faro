@@ -61,11 +61,7 @@ func (e *Engine) dueProbes(ctx context.Context) ([]contract.Key, error) {
 	var due []contract.Key
 	err := store.ReadTx(ctx, e.db, func(tx *sql.Tx) error {
 		w := e.writer(tx)
-		off, offCLIs, err := w.offProbeSubjects(ctx)
-		if err != nil {
-			return err
-		}
-		signedOut, err := w.signedOutAccounts(ctx)
+		eligible, err := w.probeable(ctx)
 		if err != nil {
 			return err
 		}
@@ -74,11 +70,8 @@ func (e *Engine) dueProbes(ctx context.Context) ([]contract.Key, error) {
 			return fmt.Errorf("engine: first config.applied: %w", err)
 		}
 		cutoff := e.now().UTC().Add(-time.Duration(w.cfg.Quota.ProbeAfterH) * time.Hour)
-		for _, a := range w.cfg.Routing.Accounts {
-			if !a.Enabled || !slices.Contains(e.probedCLIs, a.CLI) || off[a.ID] || offCLIs[a.CLI] {
-				continue
-			}
-			if _, out := signedOut[a.ID]; out {
+		for _, a := range eligible {
+			if !slices.Contains(e.probedCLIs, a.CLI) {
 				continue
 			}
 			label, fits := task.ProbeLabel(a.ID)
@@ -108,6 +101,26 @@ func (e *Engine) dueProbes(ctx context.Context) ([]contract.Key, error) {
 		return nil
 	})
 	return due, err
+}
+
+// probeable are the accounts a probe of either kind may ask now, in config order: enabled, not switched off (itself
+// or its CLI) and not signed out. The queue blocks a run of any other, so a probe on it would only wait.
+func (w *writer) probeable(ctx context.Context) ([]contract.Account, error) {
+	off, offCLIs, err := w.offProbeSubjects(ctx)
+	if err != nil {
+		return nil, err
+	}
+	signedOut, err := w.signedOutAccounts(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var out []contract.Account
+	for _, a := range w.cfg.Routing.Accounts {
+		if _, gone := signedOut[a.ID]; a.Enabled && !off[a.ID] && !offCLIs[a.CLI] && !gone {
+			out = append(out, a)
+		}
+	}
+	return out, nil
 }
 
 // offProbeSubjects are the accounts an account_off switch and the CLIs a cli_off switch hold off now: the queue

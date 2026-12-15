@@ -121,7 +121,7 @@ func (r *Reading) rateLimit(info map[string]json.RawMessage) {
 	}
 	state := window{status: text(info["status"]), reset: unixSeconds(info["resetsAt"])}
 	r.limits[name] = state
-	if validLimitWindowName(name) {
+	if decode.IsQuotaName(name) {
 		entry := contract.LimitWindow{
 			Window: name, Status: limitWindowStatus(state.status), ResetsAt: limitWindowReset(state.reset),
 			UsedPct: usedPct(info["utilization"], object(info["unifiedWindows"])[name]),
@@ -144,22 +144,6 @@ func (r *Reading) rateLimit(info map[string]json.RawMessage) {
 		}
 	}
 	r.warned = append(r.warned, warning)
-}
-
-// validLimitWindowName reports a name the runner can keep verbatim: 1 to 64
-// bytes, each a lowercase ASCII letter, digit or underscore.
-func validLimitWindowName(name string) bool {
-	if name == "" || len(name) > 64 {
-		return false
-	}
-	for i := 0; i < len(name); i++ {
-		c := name[i]
-		valid := c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '_'
-		if !valid {
-			return false
-		}
-	}
-	return true
 }
 
 // usedPct is the share of a window used in percent, rounded to one decimal: 100 times the event's own utilization,

@@ -103,7 +103,7 @@ func For(
 		contract.EventKindTaskReleased, contract.EventKindTaskLabelled, contract.EventKindTaskPrioritySet, contract.EventKindTaskArchived,
 		contract.EventKindTaskClaimed, contract.EventKindStageRunAdmitted, contract.EventKindStageRunStarted,
 		contract.EventKindStageRunEnded, contract.EventKindStageRunCapacityObserved, contract.EventKindCommandFinished,
-		contract.EventKindStageRunUnitQuiesced, contract.EventKindConfigApplied, contract.EventKindTaskStateChanged, contract.EventKindStageRunCreated,
+		contract.EventKindStageRunUnitQuiesced, contract.EventKindConfigApplied, contract.EventKindQuotaProbed, contract.EventKindTaskStateChanged, contract.EventKindStageRunCreated,
 		contract.EventKindGateOpened, contract.EventKindGateClosed, contract.EventKindEventRejected:
 	}
 
@@ -121,7 +121,7 @@ func For(
 			contract.EventKindStageRunStarted, contract.EventKindStageRunEnded, contract.EventKindStageRunCapacityObserved,
 			contract.EventKindStageRunUnitQuiesced,
 			contract.EventKindCommandFinished, contract.EventKindConfigApplied, contract.EventKindAlertRaised,
-			contract.EventKindAlertCleared, contract.EventKindBrokerEventImported, contract.EventKindDigestComposed,
+			contract.EventKindAlertCleared, contract.EventKindBrokerEventImported, contract.EventKindDigestComposed, contract.EventKindQuotaProbed,
 			contract.EventKindStageRunCreated, contract.EventKindGateClosed, contract.EventKindEventRejected:
 		}
 	}

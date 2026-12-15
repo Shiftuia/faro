@@ -251,9 +251,9 @@ func isFaroEndpoint(s string) bool {
 	return false
 }
 
-// isQuotaName checks a usage pool or window name: 1 to 64 lowercase ASCII letters, digits and `_`, so it can
+// IsQuotaName checks a usage pool or window name: 1 to 64 lowercase ASCII letters, digits and `_`, so it can
 // hold no free text, email address or credential (common.v1#/$defs/quota_name).
-func isQuotaName(s string) bool {
+func IsQuotaName(s string) bool {
 	if len(s) == 0 || len(s) > 64 {
 		return false
 	}
@@ -274,7 +274,7 @@ func registerProjectFormats(c *jsonschema.Compiler) {
 		"hostname":      isHostname,
 		"uri":           isURI,
 		"faro-endpoint": isFaroEndpoint,
-		"quota-name":    isQuotaName,
+		"quota-name":    IsQuotaName,
 	} {
 		fn := check
 		errInvalid := errors.New("invalid " + name)

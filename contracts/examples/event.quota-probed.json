@@ -1,0 +1,27 @@
+{
+  "schema": "faro/event.v1",
+  "valid": true,
+  "instance": {
+    "schema": "faro.event.v1",
+    "id": "0193a1b2-c3d4-7e5f-8a9b-0000000000d2",
+    "seq": 121,
+    "ts": "2026-12-15T09:44:00.000000000Z",
+    "kind": "quota.probed",
+    "task_id": null,
+    "stage_run_id": null,
+    "actor": {"kind": "system", "id": "engine"},
+    "causation_kind": null,
+    "causation_id": null,
+    "causation_attempt": null,
+    "idempotency_key": null,
+    "payload": {
+      "account_id": "agy-varya",
+      "windows": [
+        {"pool": "gemini", "window": "weekly", "status": "rejected", "used_pct": 100.0, "resets_at": "2026-12-20T17:07:23Z"},
+        {"pool": "gemini", "window": "5h", "status": "allowed", "used_pct": null, "resets_at": null},
+        {"pool": "3p", "window": "weekly", "status": "allowed", "used_pct": 17.3, "resets_at": "2026-12-15T13:24:18Z"},
+        {"pool": "3p", "window": "5h", "status": "allowed", "used_pct": 0.0, "resets_at": null}
+      ]
+    }
+  }
+}

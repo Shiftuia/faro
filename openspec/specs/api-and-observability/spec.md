@@ -347,7 +347,7 @@ A spec of a work type that takes a client result MAY name at most 8 `mcp_servers
 - **THEN** `201`, the files are stored, and intake allocated less than the bytes it received
 
 ### Requirement: Quota read
-`GET /v1/quota` (read) SHALL list every configured account in config order with its cli, its state (`signed_out` while its `account_signed_out` alert is open, since that alert's raise), `last_success_at` (the end of its newest run that ended succeeded, null when none; a success reports no usage, so it adds no window) and its pools by name, each with its windows by name, a window being its newest observation; any query parameter SHALL be `422 schema_invalid`.
+`GET /v1/quota` (read) SHALL list every configured account in config order with its cli, its state (`signed_out` while its alert is open), `last_success_at` (null when none) and its pools, each with its windows by name, a window being its newest observation with its `source` (`turn` or `probe`) and its run (null for a probe); any query parameter SHALL be `422 schema_invalid`.
 
 #### Scenario: Quota by pool (step12: TestQuotaFoldsEndedRunWindowsByPool, TestQuotaReadRefusesQueryParameters, TestReadAuthAndSchemas)
 - **WHEN** a run reports windows of two pools; the quota is read with a query parameter; without a read bearer
@@ -368,7 +368,7 @@ No field of a quota document (a reported window, the quota read, the signed-in w
 - **THEN** no open string or object; each refused, a lowercase name of up to 64 bytes accepted
 
 ### Requirement: Quota in the header
-The screen SHALL show the accounts in one block of their own: one row per configured account naming it once with its CLI, its most constraining window from `/v1/quota` (the highest `used_pct` among windows that have not reset) as a bar with percent and reset, and one state: `off`, `signed out`, `limit reached until` a local time, or `no data`. A row never shows a window id, a fake 0 % or "—".
+The screen SHALL show the accounts in one block of their own: one row per configured account naming it once with its CLI, its most constraining window from `/v1/quota` (the highest `used_pct` among windows that have not reset) as a bar with percent and reset, and one state: `off`, `signed out`, `limit reached until` a local time, or `no data`. An account SHALL be at its limit only when every pool with windows is blocked. A row never shows a window id, a fake 0 % or "—".
 
 #### Scenario: Account rows (step12: TestUIAccountsAreOneRowEach, TestUIAccountRowStates, TestUIAccountRowIsOneLineAndOnlyALimitIsRed)
 - **WHEN** accounts are fresh, stale, off, at a limit, past a reset, never observed and signed out
@@ -416,3 +416,10 @@ Every event the read API answers SHALL carry its task's notify_ref (absent for a
 #### Scenario: Carried and filtered (backlog: TestEventsCarryTheirTasksNotifyRef, TestEventsFilterByNotifyRef, TestEventsRefusesAMalformedNotifyRefFilter, TestCLIEventsTakesANotifyRef)
 - **WHEN** events are read with and without `notify_ref=R`, with `task`, `since` and `limit`, with a ref that only starts with R, an empty, over-long, unprintable or repeated value, and `faro events --notify-ref R`
 - **THEN** each event of a task with a ref carries it and others carry none; only the events of tasks whose ref is R, whole; `422`; the CLI sends the value whole, and exits 2 on an empty, valueless or repeated flag before any request
+
+### Requirement: Pool lines
+Under each account row the screen SHALL show one line per pool: its most constraining window as a bar with percent and reset, its other windows as `window pct`, its age when stale, `unknown` when no window holds, and `limit reached until` a local time, in red, while the pool is blocked.
+
+#### Scenario: Pool lines (step12: TestUIQuotaShowsProbePoolsWithPercentResetAndFreshness)
+- **WHEN** an agy account has `gemini` blocked with its 5h window not applying and `3p` at 17.3 %; another has both pools blocked; another's probe has reset
+- **THEN** the first has one line per pool, the blocked one red with its limit and no 0 % for the window that does not apply, and its row is not at its limit; the second's row says `limit reached` and its lines their age; the third's line says `unknown`

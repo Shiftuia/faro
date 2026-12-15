@@ -169,6 +169,12 @@ th[data-key=seq] { width: 3.5rem; }
 #accounts .bar { width: 6rem; height: 0.55rem; }
 #accounts .account-off, #accounts .account-nodata { color: var(--wait); }
 #accounts .account-limit .state, #accounts .account-signed-out .state { color: var(--bad); font-weight: 600; }
+/* A pool's line sits under its account's row, indented; a blocked pool is red like a limit reached. */
+#accounts .pool { display: flex; flex-wrap: nowrap; gap: 0.5rem; align-items: center; white-space: nowrap; font-size: 11px; margin: 0 0 0 1rem; }
+#accounts .pool-name { font-weight: 600; }
+#accounts .pool .acc-reset, #accounts .pool .acc-age, #accounts .pool-other { color: var(--wait); }
+#accounts .pool .bar { width: 4rem; }
+#accounts .pool-limit { color: var(--bad); }
 /* One node per line, like an account; an unhealthy node's status is red. */
 #nodes .nodeline { display: flex; flex-wrap: wrap; gap: 0.2rem 0.75rem; align-items: center; margin: 0; font-size: 12px; }
 #nodes .node-name { font-weight: 600; }

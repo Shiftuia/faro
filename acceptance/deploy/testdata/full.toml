@@ -142,6 +142,7 @@ toolchain_cache_max_mib = 20480
 
 [quota]
 probe_after_h = 24
+usage_probe_every_min = 60
 
 [observability]
 log_level = "info"

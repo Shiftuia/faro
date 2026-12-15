@@ -31,7 +31,7 @@ var (
 // its own. A limit on one leaves the other usable.
 const (
 	poolGemini    = "gemini"
-	poolClaudeGPT = "claude_gpt"
+	poolClaudeGPT = "3p"
 )
 
 // poolOf is the limit pool of a route's model, by the family its name starts with; "" for a model
@@ -140,27 +140,31 @@ func classify(message string, at time.Time) *contract.EventPayloadStageRunEndedF
 	return failed
 }
 
-// resetPhrase precedes the span until the quota resets in the model service's exhaustion text ("Your quota will
-// reset after 3h12m5s."). shortcut: agy's own "exhausted your quota" text states none; upgrade when the CLI emits
-// a typed reset.
-const resetPhrase = "reset after "
+// resetPhrases precede the span until the quota resets: the model service's exhaustion text ("Your quota will
+// reset after 3h12m5s.") and agy's own ("Individual quota reached. ... Resets in 4m44s."). They are matched in the
+// lowercased text, whose span Go's own duration units already spell in lowercase. shortcut: both are prose, as the stream carries no typed reset; upgrade when the CLI emits one.
+var resetPhrases = []string{"reset after ", "resets in "}
 
 // statedReset is the instant the text's span ends when counted from at, nil when it states none.
 func statedReset(message string, at time.Time) *contract.Timestamp {
-	_, rest, found := strings.Cut(message, resetPhrase)
-	if !found {
-		return nil
+	lower := strings.ToLower(message)
+	for _, phrase := range resetPhrases {
+		i := strings.Index(lower, phrase)
+		if i < 0 {
+			continue
+		}
+		fields := strings.Fields(lower[i+len(phrase):])
+		if len(fields) == 0 {
+			continue
+		}
+		span, err := time.ParseDuration(strings.TrimRight(fields[0], "."))
+		if err != nil || span <= 0 {
+			continue
+		}
+		stamp := contract.Timestamp(at.Add(span).UTC().Format(time.RFC3339))
+		return &stamp
 	}
-	fields := strings.Fields(rest)
-	if len(fields) == 0 {
-		return nil
-	}
-	span, err := time.ParseDuration(strings.TrimRight(fields[0], "."))
-	if err != nil || span <= 0 {
-		return nil
-	}
-	stamp := contract.Timestamp(at.Add(span).UTC().Format(time.RFC3339))
-	return &stamp
+	return nil
 }
 
 func containsAny(s string, markers []string) bool {

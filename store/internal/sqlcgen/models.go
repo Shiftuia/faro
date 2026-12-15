@@ -114,7 +114,8 @@ type QuotaObservation struct {
 	UsedPct    sql.NullFloat64
 	ResetsAt   sql.NullString
 	ObservedAt string
-	StageRunID string
+	Source     string
+	StageRunID sql.NullString
 }
 
 type QuotaWindow struct {
@@ -125,7 +126,8 @@ type QuotaWindow struct {
 	UsedPct    sql.NullFloat64
 	ResetsAt   sql.NullString
 	ObservedAt string
-	StageRunID string
+	Source     string
+	StageRunID sql.NullString
 }
 
 type RefAlertKind struct {

@@ -312,7 +312,7 @@ GROUP BY s.kind, s.failure_class ORDER BY s.kind, s.failure_class;
 -- name: QuotaWindows :many
 -- The current state of every observed window, grouped by account and pool in name order.
 SELECT q.account_id AS account_id, q.pool AS pool, q.window_name AS window_name, q.status AS status, q.used_pct AS used_pct,
-       q.resets_at AS resets_at, q.observed_at AS observed_at, q.stage_run_id AS stage_run_id
+       q.resets_at AS resets_at, q.observed_at AS observed_at, q.source AS source, q.stage_run_id AS stage_run_id
 FROM quota_windows q ORDER BY q.account_id, q.pool, q.window_name;
 
 -- name: AccountLastSuccess :one

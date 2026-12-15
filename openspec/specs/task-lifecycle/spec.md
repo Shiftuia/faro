@@ -175,7 +175,7 @@ When one source's last `limits.client_failure_alert_after` ended tasks of client
 - **THEN** the prompt shows the detail unescaped after the stage inputs; the retry's job and prompt name the path, `changed` or `no_change`, and the retry's refusal opens the one gate
 
 ### Requirement: Quota observations
-In a run's `stage_run.ended` transaction the writer SHALL store each reported window of the run's account as an observation at the run's `ended_at` (pool `default` unless named) and make it the window's state only when newer than the stored one; a `limit` failure whose run reported no rejected window SHALL be a rejected observation of window `limit` with the failure's reset. Faro SHALL never poll a CLI for quota.
+In a run's `stage_run.ended` transaction the writer SHALL store each reported window of the run's account as an observation of source `turn` at the run's `ended_at` (pool `default` unless named) and make it the window's state only when newer than the stored one; a `limit` failure whose run reported no rejected window SHALL be a rejected observation of window `limit` with the failure's reset.
 
 #### Scenario: Observations (step12: TestQuotaFoldsEndedRunWindowsByPool, TestLimitFailureIsARejectedQuotaObservation, TestQuotaKeepsTheNewestObservation)
 - **WHEN** a run reports windows with a rejected one; limits end with and without a reset and no windows; an older end arrives after a newer one
@@ -213,3 +213,14 @@ The new task SHALL enter at a check stage or an agent stage with an `rw-main` wo
 #### Scenario: Resume at the check (step10: TestResumeAfterCheckExhaustedFromCheckChecksTheOldOutputRebasedOnMain)
 - **WHEN** a task ended `check_exhausted`, main was fixed, and the resume names `check`
 - **THEN** the check runs first, on the old output rebased onto main's new head, and its output is based on that head
+
+### Requirement: Usage probes
+An enabled account that is neither `account_off`, nor on a switched-off CLI, nor signed out, on a CLI with a usage prober, SHALL be asked for its usage once per `quota.usage_probe_every_min` (default 60, 5 to 1440) whether the last attempt answered or failed, in the daemon with no broker lease; an answer SHALL be one `quota.probed` event and its windows observations of source `probe`, with no run, at the event's time; a failure SHALL be logged and store nothing.
+
+#### Scenario: Probed hourly (step12: TestUsageProbeScheduleDueAndTried, TestUsageProbeRecordsTwoPoolsWithSourceProbeAndFreshness, TestUsageProbeIntervalSkipsAt59MinAndProbesAt60Min, TestUsageProbeSkipsOffDisabledSignedOutAndUnprobedAccounts, TestUsageProbeFailureRecordsNothingAndWaitsFullInterval; deploy: TestQuotaUsageProbeEveryMinDefaultsTo60AndBoundsConfig)
+- **WHEN** agy accounts are on, off, cli-off, disabled or signed out and a codex one has no prober; time passes 59 and 60 minutes; a probe fails
+- **THEN** only the on, signed-in agy accounts are asked, at first sight and every 60 minutes, and one `quota.probed` event each; a failed one is asked again after the interval and records nothing; a switched-on account is asked at the next tick
+
+#### Scenario: Migration 0014 (epoch2: TestMigration0014AddsQuotaSourceAndDropsClaudeGPTCurrentWindows)
+- **WHEN** a database at 0013 with a run's observations of two pools, one of them `claude_gpt`, is migrated
+- **THEN** every observation and current window is source `turn` with its run, the current windows of `claude_gpt` are gone, a probe row has no run, and a probe with a run or a turn without one is refused

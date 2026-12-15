@@ -324,8 +324,8 @@ func TestDigestNamesTheAccountsWithQuotaData(t *testing.T) {
 	r.task(t, 1, "done", "integrate", ts("2026-12-12T08:00"), "landed", ts("2026-12-12T10:00"),
 		run{stage: "integrate", state: "succeeded", routing: "landed", created: ts("2026-12-12T09:00"), ended: ts("2026-12-12T10:00")})
 	runID := scalar[string](t, r.f.db, "SELECT id FROM stage_runs WHERE task_id=?", id(1))
-	write(t, r.f.db, `INSERT INTO quota_windows(account_id,pool,window_name,status,used_pct,resets_at,observed_at,stage_run_id)
- VALUES('primary-account','default','seven_day','allowed',41.0,?,?,?)`, ts("2026-12-16T00:00"), ts("2026-12-12T10:00"), runID)
+	write(t, r.f.db, `INSERT INTO quota_windows(account_id,pool,window_name,status,used_pct,resets_at,observed_at,source,stage_run_id)
+ VALUES('primary-account','default','seven_day','allowed',41.0,?,?,'turn',?)`, ts("2026-12-16T00:00"), ts("2026-12-12T10:00"), runID)
 	r.pass(t, slot)
 	posts := r.hook.contents()
 	want(t, len(posts), 1)

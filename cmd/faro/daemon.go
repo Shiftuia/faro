@@ -101,6 +101,15 @@ func nodeServing() daemon.Serving {
 	}
 }
 
+// usageServing is the serving that asks each account's CLI for its usage once an interval, through the writer's
+// quota.Prober ports: the one place the usage adapters are named.
+func usageServing() daemon.Serving {
+	return func(_ context.Context, writer *engine.Engine) (daemon.Loop, error) {
+		writer.SetUsageProbers(buildUsageProbers())
+		return writer.RunUsageProbes, nil
+	}
+}
+
 // runDaemon is daemon.Run, except that the unbuilt service-manager stub runs the API alone: no unit can
 // run, so nothing may be scheduled, given capacity or dispatched.
 func runDaemon(

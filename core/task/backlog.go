@@ -40,7 +40,7 @@ func applyBacklogInput(s State, in Input, ids IDSource) (Output, error) {
 		contract.EventKindGateAnswered, contract.EventKindStageRunAdmitted, contract.EventKindStageRunStarted,
 		contract.EventKindStageRunEnded, contract.EventKindStageRunCapacityObserved, contract.EventKindSwitchSet,
 		contract.EventKindCommandFinished, contract.EventKindConfigApplied, contract.EventKindStageRunUnitQuiesced,
-		contract.EventKindAlertRaised, contract.EventKindAlertCleared, contract.EventKindBrokerEventImported, contract.EventKindDigestComposed,
+		contract.EventKindAlertRaised, contract.EventKindAlertCleared, contract.EventKindBrokerEventImported, contract.EventKindDigestComposed, contract.EventKindQuotaProbed,
 		contract.EventKindTaskStateChanged, contract.EventKindStageRunCreated, contract.EventKindGateOpened,
 		contract.EventKindGateClosed, contract.EventKindEventRejected:
 		return Output{}, errors.New("task: event kind " + string(kind) + " is not a backlog input")

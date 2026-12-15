@@ -125,6 +125,9 @@ func seedRows(ctx context.Context, conn *sql.DB, fx *Fixture, ref contract.WorkT
 		if err := r.recent(fx); err != nil {
 			return fmt.Errorf("recent: %w", err)
 		}
+		if err := r.probes(); err != nil {
+			return fmt.Errorf("probes: %w", err)
+		}
 		if err := r.running(fx); err != nil {
 			return fmt.Errorf("running: %w", err)
 		}
@@ -239,6 +242,31 @@ var quota = []struct {
 	{"seven_day", "allowed_warning", "2026-12-05T09:00:00.000000000Z", 81},
 }
 
+// probed is what a usage probe of beta learned in two pools of its own: one blocked until its weekly reset with its
+// five-hour window not applying, one in use. It stresses the pool lines of the owner screen.
+var probed = []struct {
+	pool, name, status, resets string
+	used                       sql.NullFloat64
+}{
+	{"gemini", "weekly", "rejected", "2026-12-06T17:07:23.000000000Z", sql.NullFloat64{Float64: 100, Valid: true}},
+	{"gemini", "5h", "allowed", "", sql.NullFloat64{}},
+	{"3p", "weekly", "allowed", "2026-12-05T13:24:18.000000000Z", sql.NullFloat64{Float64: 17.3, Valid: true}},
+	{"3p", "5h", "allowed", "", sql.NullFloat64{Float64: 0, Valid: true}},
+}
+
+// probes stores the probed windows as beta's current quota, observed at the end of the fixture's last minute.
+func (r *rows) probes() error {
+	for _, w := range probed {
+		if err := r.q.UpsertQuotaWindow(r.ctx, store.UpsertQuotaWindowParams{
+			AccountID: "beta", Pool: w.pool, WindowName: w.name, Status: text(w.status), UsedPct: w.used,
+			ResetsAt: text(w.resets), ObservedAt: stamp(125), Source: "probe",
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // recent closes recentTasks tasks, each with a title and a delivery ref long enough to stress a table cell and one
 // succeeded run on one of the two accounts, each of which reports its limit windows.
 func (r *rows) recent(fx *Fixture) error {
@@ -266,7 +294,7 @@ func (r *rows) recent(fx *Fixture) error {
 			if err := r.q.UpsertQuotaWindow(r.ctx, store.UpsertQuotaWindowParams{
 				AccountID: account, Pool: "default", WindowName: w.name, Status: text(w.status),
 				UsedPct: sql.NullFloat64{Float64: w.used, Valid: true}, ResetsAt: text(w.resets),
-				ObservedAt: stamp(110 + i), StageRunID: string(run),
+				ObservedAt: stamp(110 + i), Source: "turn", StageRunID: text(string(run)),
 			}); err != nil {
 				return err
 			}

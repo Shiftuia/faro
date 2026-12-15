@@ -311,8 +311,8 @@ func TestAgyLimitNamesItsPool(t *testing.T) {
 	for _, tc := range []struct{ model, pool string }{
 		{geminiModel, "gemini"},
 		{"gemini-3.8-flash-medium", "gemini"},
-		{claudeModel, "claude_gpt"},
-		{"gpt-oss-120b-medium", "claude_gpt"},
+		{claudeModel, "3p"},
+		{"gpt-oss-120b-medium", "3p"},
 		{"custom-local-model", ""},
 	} {
 		t.Run(tc.model, func(t *testing.T) {
@@ -347,7 +347,7 @@ func TestAgyLimitNamesItsPool(t *testing.T) {
 			signatures[tc.pool] = append(signatures[tc.pool], got.Failure.Signature)
 		})
 	}
-	gemini, other := signatures["gemini"], signatures["claude_gpt"]
+	gemini, other := signatures["gemini"], signatures["3p"]
 	if len(gemini) != 2 || len(other) != 2 {
 		t.Fatalf("signatures %v, want two per pool", signatures)
 	}

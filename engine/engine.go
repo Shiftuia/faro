@@ -14,6 +14,7 @@ import (
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/core/node"
 	"github.com/Shiftuia/faro/core/queue"
+	"github.com/Shiftuia/faro/core/quota"
 	"github.com/Shiftuia/faro/store"
 )
 
@@ -82,6 +83,11 @@ type Engine struct {
 	nodeMu     sync.Mutex
 	nodes      node.Book
 	nodeProber node.Prober
+	// usageMu guards the usage probers and the schedule of attempts, which a restart forgets on purpose: the first
+	// tick then probes every eligible account at once.
+	usageMu       sync.Mutex
+	usageProbers  map[contract.CLI]quota.Prober
+	usageSchedule quota.Schedule
 }
 
 // New binds an engine to a migrated database, the applied configuration and the
