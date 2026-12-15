@@ -1228,6 +1228,15 @@ type ConfigServer struct {
 	// Short on-disk path; TMPDIR=<temp_root>/t<8 hex>. Absent: <state_dir>/tmp.
 	TempRoot AbsPath `json:"temp_root"`
 
+	// The transcript store: every ended run's agent transcripts (its native
+	// transcript and each invocation's stdout) as content-addressed zstd objects
+	// <sha256[:2]>/<sha256>.zst, named by the digest of the uncompressed bytes (0600
+	// files, 0700 directories). Kept for good: GC never removes them; the host backup
+	// names this directory. Absolute and clean like every server path; serve makes it
+	// (0700) and resolves it through its links at start. Absent:
+	// <state_dir>/transcripts.
+	TranscriptsDir AbsPath `json:"transcripts_dir"`
+
 	// Absent: <state_dir>/faro.sock.
 	UnixSocket AbsPath `json:"unix_socket"`
 
@@ -3546,6 +3555,7 @@ type MaintenanceKind string
 
 const MaintenanceKindBackup MaintenanceKind = "backup"
 const MaintenanceKindGC MaintenanceKind = "gc"
+const MaintenanceKindMigrateTranscripts MaintenanceKind = "migrate_transcripts"
 
 // POST /v1/maintenance, the operator's trigger (needs control). It carries no
 // idempotency key: while a command of that kind an operator queued is open, the
@@ -3565,6 +3575,12 @@ type MaintenanceResult struct {
 
 	// Kind corresponds to the JSON schema field "kind".
 	Kind MaintenanceKind `json:"kind"`
+
+	// The one-time move of the ended runs' transcripts still in their run dirs into
+	// the transcript store (server.transcripts_dir); idempotent, so a second run
+	// migrates nothing. Absent on every other kind; a run with failed above 0
+	// finishes unavailable and still carries it.
+	MigrateTranscripts *MaintenanceResultMigrateTranscripts `json:"migrate_transcripts,omitzero"`
 }
 
 type MaintenanceResultBackup struct {
@@ -3609,6 +3625,39 @@ type MaintenanceResultGC struct {
 
 	// WorkspacesRemoved corresponds to the JSON schema field "workspaces_removed".
 	WorkspacesRemoved int `json:"workspaces_removed"`
+}
+
+// The one-time move of the ended runs' transcripts still in their run dirs into
+// the transcript store (server.transcripts_dir); idempotent, so a second run
+// migrates nothing. Absent on every other kind; a run with failed above 0 finishes
+// unavailable and still carries it.
+type MaintenanceResultMigrateTranscripts struct {
+	// Transcript files already in the store before this run: the record names its
+	// object, or the object of the recorded digest is there and nothing of it is left
+	// in the run dir.
+	AlreadyInStore int `json:"already_in_store"`
+
+	// Bytes of the store objects this run wrote.
+	BytesAfter int `json:"bytes_after"`
+
+	// Uncompressed bytes of the files migrated in this run.
+	BytesBefore int `json:"bytes_before"`
+
+	// bytes_before minus bytes_after.
+	BytesSaved int `json:"bytes_saved"`
+
+	// Transcript files left where they are: their first recorded bytes no longer hash
+	// to the recorded digest, or the store could not be written; each is logged by
+	// path.
+	Failed int `json:"failed"`
+
+	// Transcript files (a run's native transcript or an invocation's stdout) whose
+	// recorded bytes went into the store in this run: moved out of the run dir, or
+	// copied from outside it (a CLI's shared home).
+	Migrated int `json:"migrated"`
+
+	// Recorded transcript files neither in the store nor on disk: nothing to move.
+	Missing int `json:"missing"`
 }
 
 // An MCP server's name, the key the agent CLI's MCP config names it by: ASCII
@@ -5621,8 +5670,11 @@ type ToolchainFactsCachesElem struct {
 	Env string `json:"env"`
 }
 
-// Pointer to the CLI's native transcript under the per-run CLI directory, never a
-// copy; offsets bound what this run appended (ADR 0029).
+// Pointer to the run's transcript: once the run ends, its zstd object
+// <server.transcripts_dir>/<sha256[:2]>/<sha256>.zst in the transcript store, kept
+// for good; before then, or for a run ended before the store and not yet migrated,
+// the CLI's native file. sha256 and bytes are always of the uncompressed
+// transcript; offsets bound what this run appended (ADR 0029).
 type TranscriptRef struct {
 	// Bytes corresponds to the JSON schema field "bytes".
 	Bytes int `json:"bytes"`

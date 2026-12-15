@@ -68,6 +68,20 @@ func (e *Engine) FailWorkspaceRelease(ctx context.Context, run contract.UUID, fa
 	})
 }
 
+// RepointTranscript points the run's recorded transcript at its store object, only while it still
+// records the path was, and reports whether it did. It records no event: the object holds the same
+// bytes the record's digest names (ADR 0035).
+func (e *Engine) RepointTranscript(ctx context.Context, run contract.UUID, was, object string) (bool, error) {
+	var repointed bool
+	err := e.writeTx(ctx, func(db store.DBTX) error {
+		var err error
+		repointed, err = store.New(db).SetStageRunTranscriptPath(ctx, store.SetStageRunTranscriptPathParams{
+			Path: sql.NullString{String: object, Valid: true}, ID: string(run), Was: sql.NullString{String: was, Valid: true}})
+		return err
+	})
+	return repointed, err
+}
+
 // OpenGateOn reports an open gate on the run: its owner may still inspect the run's workspace.
 func (e *Engine) OpenGateOn(ctx context.Context, run contract.UUID) (bool, error) {
 	var open bool

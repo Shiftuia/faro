@@ -172,6 +172,8 @@ func newLab(t *testing.T, mode string) *lab {
 	cfg.Server.RunRoot = contract.AbsPath(dir)
 	cfg.Server.TempRoot = contract.AbsPath(tempRoot)
 	cfg.Server.WorkspaceRoot = contract.AbsPath(filepath.Join(dir, "workspaces"))
+	// ResolveRoots makes every root; none may point at the host's state dir.
+	cfg.Server.TranscriptsDir = contract.AbsPath(filepath.Join(dir, "transcripts"))
 	cfg.WorkTypesDir = contract.AbsPath(filepath.Join(dir, "declarations"))
 	cfg.Routing.Accounts[0].MaxConcurrent = 2
 	cfg.Routing.Accounts[0].TokenFile = contract.AbsPath(filepath.Join(dir, "account.token"))

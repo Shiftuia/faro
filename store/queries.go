@@ -28,6 +28,7 @@ type (
 	InsertRefFailureClassParams      = sqlcgen.InsertRefFailureClassParams
 	InsertRefOutcomeCodeParams       = sqlcgen.InsertRefOutcomeCodeParams
 	InsertRefStageKindParams         = sqlcgen.InsertRefStageKindParams
+	SetStageRunTranscriptPathParams  = sqlcgen.SetStageRunTranscriptPathParams
 	InsertResultRoutingKeyParams     = sqlcgen.InsertResultRoutingKeyParams
 	InsertResultSchemaParams         = sqlcgen.InsertResultSchemaParams
 	ListTaskTextsParams              = sqlcgen.ListTaskTextsParams
@@ -529,6 +530,24 @@ func (q *Queries) TerminalRunsEndedBefore(ctx context.Context, before string) ([
 // naming its own raw CLI log pair inv-<n>.std{out,err}.
 func (q *Queries) StageRunInvocationNumbers(ctx context.Context, stageRunID string) ([]int64, error) {
 	return q.gen.StageRunInvocationNumbers(ctx, stageRunID)
+}
+
+// TranscriptRuns returns the ended runs with a run dir and where each records its transcript,
+// the transcript migration's candidates.
+func (q *Queries) TranscriptRuns(ctx context.Context) ([]sqlcgen.TranscriptRunsRow, error) {
+	return q.gen.TranscriptRuns(ctx)
+}
+
+// StageRunStdouts returns the digest and size of each recorded invocation's raw stdout of a run.
+func (q *Queries) StageRunStdouts(ctx context.Context, stageRunID string) ([]sqlcgen.StageRunStdoutsRow, error) {
+	return q.gen.StageRunStdouts(ctx, stageRunID)
+}
+
+// SetStageRunTranscriptPath repoints a run's recorded transcript at its store object, only while
+// it still records the path it was read at, and reports whether it did.
+func (q *Queries) SetStageRunTranscriptPath(ctx context.Context, arg SetStageRunTranscriptPathParams) (bool, error) {
+	n, err := q.gen.SetStageRunTranscriptPath(ctx, arg)
+	return n == 1, err
 }
 
 // RunsOfTasksClosedBefore returns the runs of a task that closed before the given time, for GC's

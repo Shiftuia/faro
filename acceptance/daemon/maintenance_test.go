@@ -179,12 +179,22 @@ type gcRun struct {
 	invocations              int // recorded CLI processes; 0 means 1
 	foreignTemp              bool
 	runDir, workspace, tempD string
+	// transcript, when set, is the run's native transcript, recorded whole: at
+	// transcriptPath if set (a CLI's shared home), else under <run dir>/cli.
+	transcript     []byte
+	transcriptPath string
+}
+
+// stdout is the raw stdout seeded for the run's nth invocation, distinct per run and invocation.
+func (r *gcRun) stdout(n int) []byte {
+	return []byte(strings.Repeat("raw stdout of "+r.id+" invocation "+strconv.Itoa(n)+"\n", 64))
 }
 
 // seedGCRun stores a failed run of task that ended days ago, with its recorded
 // invocations and a run dir holding its manifest and each invocation's raw CLI
-// logs, and a workspace and temp dir that carry its ownership marker (the temp
-// dir another run's, if foreignTemp).
+// logs (their digests and sizes recorded), its native transcript if it has one,
+// and a workspace and temp dir that carry its ownership marker (the temp dir
+// another run's, if foreignTemp).
 func (f *fixture) seedGCRun(t *testing.T, db *sql.DB, task contract.UUID, r *gcRun) {
 	t.Helper()
 	hex := strings.ReplaceAll(r.id, "-", "")
@@ -200,7 +210,7 @@ func (f *fixture) seedGCRun(t *testing.T, db *sql.DB, task contract.UUID, r *gcR
 	invocations := max(r.invocations, 1)
 	for n := 1; n <= invocations; n++ {
 		prefix := filepath.Join(r.runDir, "inv-"+strconv.Itoa(n))
-		put(t, prefix+".stdout", []byte(strings.Repeat("raw stdout\n", 64)))
+		put(t, prefix+".stdout", r.stdout(n))
 		put(t, prefix+".stderr", []byte("raw stderr\n"))
 	}
 	put(t, filepath.Join(r.workspace, "checkout", "README.md"), []byte("checked out\n"))
@@ -220,7 +230,7 @@ func (f *fixture) seedGCRun(t *testing.T, db *sql.DB, task contract.UUID, r *gcR
 		VALUES(?,?,'execute','execute',?,(SELECT seq FROM events WHERE id=?),'failed',?,?,'transient',
 		'research','subscription','pinned-model','high','routing_table','primary-account',?,?,?)`,
 		r.id, task, r.attempt, r.created, fixtureTime, ended, "runs/"+hex, r.workspace, r.tempD)
-	digest := strings.Repeat("a", 64)
+	stderr := []byte("raw stderr\n")
 	for n := 1; n <= invocations; n++ {
 		kind := "initial"
 		if n > 1 {
@@ -228,8 +238,18 @@ func (f *fixture) seedGCRun(t *testing.T, db *sql.DB, task contract.UUID, r *gcR
 		}
 		execSQL(t, db, `INSERT INTO invocations(stage_run_id,n,kind,started_at,ended_at,terminal_event,input_tokens,
 			output_tokens,cache_read_tokens,cache_write_tokens,usage_partial,stdout_sha256,stdout_bytes,stderr_sha256,
-			stderr_bytes,event_id) VALUES(?,?,?,?,?,1,0,0,0,0,0,?,0,?,0,?)`,
-			r.id, n, kind, fixtureTime, ended, digest, digest, r.created)
+			stderr_bytes,event_id) VALUES(?,?,?,?,?,1,0,0,0,0,0,?,?,?,?,?)`,
+			r.id, n, kind, fixtureTime, ended, digest(r.stdout(n)), len(r.stdout(n)), digest(stderr), len(stderr), r.created)
+	}
+	if r.transcript != nil {
+		if r.transcriptPath == "" {
+			r.transcriptPath = filepath.Join(r.runDir, "cli", "projects", "-work", r.id+".jsonl")
+		}
+		must(t, os.MkdirAll(filepath.Dir(r.transcriptPath), 0o700))
+		put(t, r.transcriptPath, r.transcript)
+		execSQL(t, db, `UPDATE stage_runs SET session_id=?, transcript_path=?, transcript_sha256=?, transcript_bytes=?,
+			transcript_offset_start=0, transcript_offset_end=? WHERE id=?`,
+			r.id, r.transcriptPath, digest(r.transcript), len(r.transcript), len(r.transcript), r.id)
 	}
 }
 
@@ -242,11 +262,12 @@ func exists(t *testing.T, path string) bool {
 	return err == nil
 }
 
-// TestGCFromTheCLI: `faro maintenance gc` removes the raw CLI logs of
+// TestGCFromTheCLI: `faro maintenance gc` removes the raw CLI stderr of
 // runs that ended more than cli_log_retention_days ago, and the workspace and
 // temp dir of runs that ended more than workspace_retention_days ago when their
-// .faro-owner names the run; manifests and every other path stay, and the result
-// counts what went.
+// .faro-owner names the run; an agent's stdout is its transcript and stays
+// (task 60599), as do manifests and every other path, and the result counts
+// what went.
 func TestGCFromTheCLI(t *testing.T) {
 	f := newFixture(t)
 	retention := f.cfg["maintenance"].(document)
@@ -269,12 +290,12 @@ func TestGCFromTheCLI(t *testing.T) {
 	p.awaitUnix(t, f.socket)
 
 	gc := finishedMaintenance(t, f.cliOK(t, nil, nil, "maintenance", "gc"), "gc").GC
-	if gc == nil || gc.CLILogsRemoved != 2 || gc.WorkspacesRemoved != 2 || gc.TempDirsRemoved != 1 ||
+	if gc == nil || gc.CLILogsRemoved != 1 || gc.WorkspacesRemoved != 2 || gc.TempDirsRemoved != 1 ||
 		gc.RunDirsTrimmed != 0 || gc.BytesFreed <= 0 {
-		t.Fatalf("gc result %+v, want 2 logs, 2 workspaces, 1 temp dir, no run dir and some bytes", gc)
+		t.Fatalf("gc result %+v, want 1 log, 2 workspaces, 1 temp dir, no run dir and some bytes", gc)
 	}
 	for path, kept := range map[string]bool{
-		filepath.Join(old.runDir, "inv-1.stdout"): false, filepath.Join(old.runDir, "inv-1.stderr"): false,
+		filepath.Join(old.runDir, "inv-1.stdout"): true, filepath.Join(old.runDir, "inv-1.stderr"): false,
 		filepath.Join(old.runDir, "manifest.json"): true, filepath.Join(old.runDir, "exit.json"): true,
 		old.workspace: false, old.tempD: true,
 		filepath.Join(mid.runDir, "inv-1.stdout"): true, filepath.Join(mid.runDir, "inv-1.stderr"): true,

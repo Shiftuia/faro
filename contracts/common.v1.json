@@ -637,7 +637,8 @@
     "maintenance_kind": {
       "enum": [
         "gc",
-        "backup"
+        "backup",
+        "migrate_transcripts"
       ]
     },
     "route_source": {
@@ -1284,7 +1285,7 @@
           "maximum": 9223372036854775807
         }
       },
-      "description": "Pointer to the CLI's native transcript under the per-run CLI directory, never a copy; offsets bound what this run appended (ADR 0029)."
+      "description": "Pointer to the run's transcript: once the run ends, its zstd object <server.transcripts_dir>/<sha256[:2]>/<sha256>.zst in the transcript store, kept for good; before then, or for a run ended before the store and not yet migrated, the CLI's native file. sha256 and bytes are always of the uncompressed transcript; offsets bound what this run appended (ADR 0029)."
     },
     "invocation": {
       "type": "object",

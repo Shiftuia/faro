@@ -24,6 +24,7 @@ import (
 	"github.com/Shiftuia/faro/engine"
 	"github.com/Shiftuia/faro/roles"
 	"github.com/Shiftuia/faro/store"
+	"github.com/Shiftuia/faro/transcripts"
 	"github.com/Shiftuia/faro/worker"
 	"github.com/Shiftuia/faro/worker/prepare"
 	"golang.org/x/sys/unix"
@@ -112,6 +113,7 @@ func serve(ctx context.Context) error {
 		Systemd: systemdPort, AgentRuntime: agentRuntime, Process: worker.HostProcess{}, Runners: runners,
 		Instructions: instructionsFor(reload.config(cfg), string(cfg.AgentSkills.Path)),
 		Now:          time.Now, Revision: revision(),
+		Transcripts: transcripts.New(string(cfg.Server.TranscriptsDir)),
 	}
 	deps.Executable = executable
 	bodies := make([]engine.WorkTypeBody, 0, len(types))

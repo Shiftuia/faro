@@ -415,6 +415,7 @@ func validatePaths(cfg contract.Config) error {
 		{"server.run_root", cfg.Server.RunRoot},
 		{"server.workspace_root", cfg.Server.WorkspaceRoot},
 		{"server.temp_root", cfg.Server.TempRoot},
+		{"server.transcripts_dir", cfg.Server.TranscriptsDir},
 		{"server.unix_socket", cfg.Server.UnixSocket},
 		{"server.lock_file", cfg.Server.LockFile},
 		{"work_types_dir", cfg.WorkTypesDir},

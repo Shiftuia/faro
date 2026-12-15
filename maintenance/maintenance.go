@@ -13,6 +13,7 @@ import (
 	"github.com/Shiftuia/faro/dispatch"
 	"github.com/Shiftuia/faro/gitx"
 	"github.com/Shiftuia/faro/store"
+	"github.com/Shiftuia/faro/transcripts"
 )
 
 // canonicalUTCLayout is the 30-char canonical timestamp form every bound
@@ -29,6 +30,12 @@ const canonicalUTCLayout = "2006-01-02T15:04:05.000000000Z"
 type AdmissionGate interface {
 	BeginCacheTrim(ctx context.Context) (bool, error)
 	EndCacheTrim()
+}
+
+// TranscriptRepointer is the engine's write of a migrated transcript's new path into its stage run
+// record (INV-9: only the engine writes the database). *engine.Engine satisfies it.
+type TranscriptRepointer interface {
+	RepointTranscript(ctx context.Context, run contract.UUID, was, object string) (bool, error)
 }
 
 // dbAdmissionGate is the AdmissionGate every Maintenance starts with: GC's own count of active
@@ -75,6 +82,11 @@ type Maintenance struct {
 	// cacheDirs is <cache_root>/<key> of every config [images.<key>] row declaring caches, by
 	// key (one directory holds all the row's caches): the only directories GC's cache sweep ever looks at.
 	cacheDirs map[string]string
+	// transcripts is the store migrate_transcripts fills (ADR 0035).
+	transcripts *transcripts.Store
+	// repointer records each migrated transcript's new path; migrate_transcripts needs it
+	// wired by WithTranscriptRepointer.
+	repointer TranscriptRepointer
 }
 
 // New builds Maintenance over db and the maintenance, repo and server paths of cfg. locks is the
@@ -95,6 +107,7 @@ func New(db *sql.DB, cfg contract.Config, now func() time.Time, locks *gitx.Clon
 		gitTimeout: time.Duration(cfg.Timeouts.GitS) * time.Second, locks: locks,
 		gate:                 dbAdmissionGate{db: db},
 		toolchainCacheMaxMiB: cfg.Maintenance.ToolchainCacheMaxMiB, cacheDirs: toolchainCacheDirs(cfg.Images, cfg.Server.CacheRoot),
+		transcripts: transcripts.New(string(cfg.Server.TranscriptsDir)),
 	}
 }
 
@@ -104,6 +117,13 @@ func New(db *sql.DB, cfg contract.Config, now func() time.Time, locks *gitx.Clon
 // construction.
 func (m *Maintenance) WithAdmissionGate(gate AdmissionGate) *Maintenance {
 	m.gate = gate
+	return m
+}
+
+// WithTranscriptRepointer gives migrate_transcripts the engine's write of a run's transcript path;
+// it returns m for chaining at construction.
+func (m *Maintenance) WithTranscriptRepointer(r TranscriptRepointer) *Maintenance {
+	m.repointer = r
 	return m
 }
 
@@ -143,6 +163,13 @@ func (m *Maintenance) Run(ctx context.Context, payload contract.CommandPayloadRu
 			return contract.MaintenanceResult{}, err
 		}
 		return contract.MaintenanceResult{Kind: contract.MaintenanceKindGC, GC: result}, err
+	case contract.MaintenanceKindMigrateTranscripts:
+		// As a gc: a failed migration still names what it moved.
+		result, err := m.migrateTranscripts(ctx)
+		if result == nil {
+			return contract.MaintenanceResult{}, err
+		}
+		return contract.MaintenanceResult{Kind: contract.MaintenanceKindMigrateTranscripts, MigrateTranscripts: result}, err
 	default:
 		return contract.MaintenanceResult{}, unavailable("unknown_kind")
 	}

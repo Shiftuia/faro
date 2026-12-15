@@ -14,13 +14,13 @@ import (
 
 // serverPaths are the settings of the config file that are read before, or
 // without, its semantic validation.
-type serverPaths struct{ lock, socket string }
+type serverPaths struct{ lock, socket, runRoot, transcripts string }
 
-// readServerPaths reads only server.state_dir, server.lock_file and server.unix_socket from
-// bytes the caller read once, so a second process with a faulty config still loses on the lock
-// and changes nothing, and a client finds the socket without loading the daemon's whole
-// configuration. An omitted lock_file or unix_socket defaults under state_dir, as config.Load
-// also fills them (config.DefaultStatePath). Malformed TOML and a missing, mistyped or relative
+// readServerPaths reads only server.state_dir, server.lock_file, server.unix_socket, server.run_root
+// and server.transcripts_dir from bytes the caller read once, so a second process with a faulty
+// config still loses on the lock and changes nothing, and a client finds the socket, and the files
+// a transcript read needs, without loading the daemon's whole configuration. An omitted one
+// defaults under state_dir, as config.Load also fills them (config.DefaultStatePath). Malformed TOML and a missing, mistyped or relative
 // path are schema_invalid.
 func readServerPaths(configFile string, data []byte) (serverPaths, error) {
 	var partial struct {
@@ -39,7 +39,10 @@ func readServerPaths(configFile string, data []byte) (serverPaths, error) {
 		key  string
 		leaf string
 		to   *string
-	}{{"lock_file", "faro.lock", &paths.lock}, {"unix_socket", "faro.sock", &paths.socket}} {
+	}{
+		{"lock_file", "faro.lock", &paths.lock}, {"unix_socket", "faro.sock", &paths.socket},
+		{"run_root", config.RunRootLeaf, &paths.runRoot}, {"transcripts_dir", config.TranscriptsLeaf, &paths.transcripts},
+	} {
 		value, present := partial.Server[field.key]
 		if !present {
 			*field.to = string(config.DefaultStatePath(contract.AbsPath(stateDir), field.leaf))

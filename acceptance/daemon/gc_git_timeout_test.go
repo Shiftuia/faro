@@ -58,8 +58,7 @@ func TestGCWarnsWhenACloneGitGCTimesOut(t *testing.T) {
 		attempt: 1, endedDaysAgo: 40}
 	f.seedGCRun(t, db, closed, expired)
 	put(t, filepath.Join(expired.workspace, "checkout", "build.bin"), []byte(strings.Repeat("b", 1<<20)))
-	want := regularBytes(t, expired.workspace, expired.tempD,
-		filepath.Join(expired.runDir, "inv-1.stdout"), filepath.Join(expired.runDir, "inv-1.stderr"))
+	want := regularBytes(t, expired.workspace, expired.tempD, filepath.Join(expired.runDir, "inv-1.stderr"))
 
 	clone := filepath.Join(f.dir, "inputs")
 	runGit(t, clone, "init", "-q", "--object-format=sha1")
@@ -82,10 +81,10 @@ func TestGCWarnsWhenACloneGitGCTimesOut(t *testing.T) {
 		t.Errorf("gc ok=%v, removals_failed %d, repo_gc_timeouts %d; want ok, nothing failed and one clone timed out",
 			ok, removalsFailed(gc), timeouts)
 	}
-	if gc.CLILogsRemoved != 2 || gc.WorkspacesRemoved != 1 || gc.TempDirsRemoved != 1 || gc.BytesFreed != want {
-		t.Errorf("gc result %+v, want 2 logs, 1 workspace, 1 temp dir and bytes_freed %d", gc, want)
+	if gc.CLILogsRemoved != 1 || gc.WorkspacesRemoved != 1 || gc.TempDirsRemoved != 1 || gc.BytesFreed != want {
+		t.Errorf("gc result %+v, want 1 log, 1 workspace, 1 temp dir and bytes_freed %d", gc, want)
 	}
-	for _, path := range []string{expired.workspace, expired.tempD, filepath.Join(expired.runDir, "inv-1.stdout")} {
+	for _, path := range []string{expired.workspace, expired.tempD, filepath.Join(expired.runDir, "inv-1.stderr")} {
 		if exists(t, path) {
 			t.Errorf("%s is still there after gc", path)
 		}

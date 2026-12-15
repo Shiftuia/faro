@@ -59,6 +59,25 @@ ORDER BY tasks.seq;
 -- run dir's raw logs may be removed.
 SELECT n FROM invocations WHERE stage_run_id = sqlc.arg(stage_run_id) ORDER BY n;
 
+-- name: TranscriptRuns :many
+-- Ended runs with a run dir, for the transcript migration: where each one's transcript
+-- is recorded now (NULL for a run without one).
+SELECT id, run_dir, transcript_path, transcript_sha256, transcript_bytes FROM stage_runs
+WHERE state IN ('succeeded', 'failed', 'stopped') -- enum: common.v1.json#/$defs/terminal_stage_run_state
+  AND ended_at IS NOT NULL AND run_dir IS NOT NULL
+ORDER BY created_seq;
+
+-- name: StageRunStdouts :many
+-- The digest and size of each recorded invocation's raw stdout of one run, by n: its
+-- object in the transcript store is named by that digest.
+SELECT n, stdout_sha256, stdout_bytes FROM invocations WHERE stage_run_id = sqlc.arg(stage_run_id) ORDER BY n;
+
+-- name: SetStageRunTranscriptPath :execrows
+-- Points a run's recorded transcript at its store object once the object is written: only
+-- while the run still records the path it was read at, and nothing else of it changes.
+UPDATE stage_runs SET transcript_path = sqlc.arg(path)
+WHERE id = sqlc.arg(id) AND transcript_path = sqlc.arg(was);
+
 -- name: ActiveStageRunCount :one
 -- Stage runs a toolchain cache must not be trimmed under: starting, running or stopping
 -- (active_stage_run_state minus waiting, which touches no container yet).

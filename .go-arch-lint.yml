@@ -19,6 +19,8 @@ vendors:
     in: gopkg.in/yaml.v3
   sqlite:
     in: modernc.org/sqlite
+  zstd:
+    in: github.com/klauspost/compress/zstd
   sysUnix:
     in: golang.org/x/sys/unix
   godbusDbus:
@@ -133,6 +135,9 @@ components:
   # on it.
   sshcmd:
     in: internal/sshcmd
+  # The transcript store (ADR 0035): zstd objects named by digest, a leaf below worker, maintenance and cli.
+  transcripts:
+    in: transcripts
 
 deps:
   contractDecode:
@@ -238,6 +243,7 @@ deps:
       - gitx
       - ownedfs
       - store
+      - transcripts
     canUse:
       - sqlite
       - sysUnix
@@ -335,6 +341,7 @@ deps:
       - ownedfs
       - coreOutcomerule
       - resultschema
+      - transcripts
       - workerPrepare
       - workerCheckresult
     canUse:
@@ -376,10 +383,16 @@ deps:
       - fakebin
       - worker
       - workerPrepare
+  transcripts:
+    mayDependOn:
+      - contract
+    canUse:
+      - zstd
   cli:
     mayDependOn:
       - contract
       - contractDecode
+      - transcripts
   ui:
     mayDependOn:
       - contract
@@ -429,6 +442,7 @@ deps:
       - maintenance
       - roles
       - store
+      - transcripts
       - ui
       - worker
       - workerDelivertest

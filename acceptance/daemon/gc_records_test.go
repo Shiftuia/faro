@@ -6,16 +6,17 @@ import (
 	"testing"
 )
 
-// GC takes what to remove from the store alone: the raw logs of the
+// GC takes what to remove from the store alone: the raw stderr of the
 // invocations it recorded, and recorded dirs that lie under their root as
 // resolved at load. A file name that merely looks like a raw log, or a
-// recorded path outside its root, removes nothing.
+// recorded path outside its root, removes nothing; an agent's stdout is its
+// transcript, never removed (task 60599).
 
 // TestGCRemovesOnlyTheLogsOfRecordedInvocations: an expired run with two
-// recorded invocations, one of whose logs is already gone, loses exactly the
-// three recorded logs still there; the owner's inv-01.stdout and the logs of an
-// invocation the store never recorded stay as they were. A second GC finds
-// nothing left to remove and nothing failed.
+// recorded invocations, one of whose stderr is already gone, loses exactly the
+// one recorded stderr still there; both recorded stdouts, the owner's
+// inv-01.stdout and the logs of an invocation the store never recorded stay as
+// they were. A second GC finds nothing left to remove and nothing failed.
 func TestGCRemovesOnlyTheLogsOfRecordedInvocations(t *testing.T) {
 	f, db, task := expiredGCSetup(t)
 	r := &gcRun{id: "0193a1b2-0000-7000-8000-000000000ba1", created: "0193a1b2-0000-7000-8000-000000000ca1",
@@ -26,7 +27,7 @@ func TestGCRemovesOnlyTheLogsOfRecordedInvocations(t *testing.T) {
 	for _, name := range kept {
 		put(t, filepath.Join(r.runDir, name), []byte("the owner's copy\n"))
 	}
-	kept = append(kept, "manifest.json", "exit.json")
+	kept = append(kept, "manifest.json", "exit.json", "inv-1.stdout", "inv-2.stdout")
 	before := map[string]pathState{}
 	for _, name := range kept {
 		before[name] = stateOf(t, filepath.Join(r.runDir, name))
@@ -34,18 +35,16 @@ func TestGCRemovesOnlyTheLogsOfRecordedInvocations(t *testing.T) {
 
 	p := start(t, faroBinary, f)
 	p.awaitUnix(t, f.socket)
-	if ok, gc := gcOutcome(t, f); !ok || gc.CLILogsRemoved != 3 || removalsFailed(gc) != 0 {
-		t.Errorf("gc ok=%v result %+v, want the 3 recorded logs still there removed and nothing failed", ok, gc)
+	if ok, gc := gcOutcome(t, f); !ok || gc.CLILogsRemoved != 1 || removalsFailed(gc) != 0 {
+		t.Errorf("gc ok=%v result %+v, want the 1 recorded stderr still there removed and nothing failed", ok, gc)
 	}
-	for _, name := range []string{"inv-1.stdout", "inv-1.stderr", "inv-2.stdout"} {
-		if exists(t, filepath.Join(r.runDir, name)) {
-			t.Errorf("gc kept %s, a recorded invocation's raw log", name)
-		}
+	if exists(t, filepath.Join(r.runDir, "inv-1.stderr")) {
+		t.Error("gc kept inv-1.stderr, a recorded invocation's raw stderr")
 	}
 	for name, was := range before {
 		path := filepath.Join(r.runDir, name)
 		if !exists(t, path) {
-			t.Errorf("gc removed %s, which no recorded invocation wrote", path)
+			t.Errorf("gc removed %s, a transcript or a file no recorded invocation wrote", path)
 		} else if got := stateOf(t, path); got != was {
 			t.Errorf("%s changed from %+v to %+v", path, was, got)
 		}
@@ -85,12 +84,12 @@ func TestGCRemovesThroughSymlinkedRoots(t *testing.T) {
 
 	p := start(t, faroBinary, f)
 	p.awaitUnix(t, f.socket)
-	if ok, gc := gcOutcome(t, f); !ok || gc.CLILogsRemoved != 2 || gc.WorkspacesRemoved != 1 || gc.TempDirsRemoved != 1 ||
+	if ok, gc := gcOutcome(t, f); !ok || gc.CLILogsRemoved != 1 || gc.WorkspacesRemoved != 1 || gc.TempDirsRemoved != 1 ||
 		removalsFailed(gc) != 0 {
-		t.Errorf("gc ok=%v result %+v, want 2 logs, the workspace and the temp dir removed and nothing failed", ok, gc)
+		t.Errorf("gc ok=%v result %+v, want 1 log, the workspace and the temp dir removed and nothing failed", ok, gc)
 	}
 	for path, kept := range map[string]bool{
-		filepath.Join(runDir, "inv-1.stdout"): false, filepath.Join(runDir, "inv-1.stderr"): false,
+		filepath.Join(runDir, "inv-1.stdout"): true, filepath.Join(runDir, "inv-1.stderr"): false,
 		filepath.Join(runDir, "manifest.json"): true, workspace: false, tempD: false,
 	} {
 		if got := exists(t, path); got != kept {
@@ -125,9 +124,9 @@ func TestGCLeavesAPathOutsideItsRoot(t *testing.T) {
 
 	p := start(t, faroBinary, f)
 	p.awaitUnix(t, f.socket)
-	if ok, gc := gcOutcome(t, f); !ok || gc.CLILogsRemoved != 2 || gc.WorkspacesRemoved != 0 || gc.TempDirsRemoved != 1 ||
+	if ok, gc := gcOutcome(t, f); !ok || gc.CLILogsRemoved != 1 || gc.WorkspacesRemoved != 0 || gc.TempDirsRemoved != 1 ||
 		removalsFailed(gc) != 0 {
-		t.Errorf("gc ok=%v result %+v, want 2 logs and the temp dir removed, the workspace left and nothing failed", ok, gc)
+		t.Errorf("gc ok=%v result %+v, want 1 log and the temp dir removed, the workspace left and nothing failed", ok, gc)
 	}
 	for path, was := range before {
 		if !exists(t, path) {

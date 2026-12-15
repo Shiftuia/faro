@@ -22,6 +22,7 @@ import (
 
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/store"
+	"github.com/Shiftuia/faro/transcripts"
 	"github.com/godbus/dbus/v5"
 )
 
@@ -205,13 +206,13 @@ func TestProductionServeSymlinkRepoAndToken(t *testing.T) {
 		t.Errorf("container CLAUDE_CODE_OAUTH_TOKEN = %q, want token from token_file (not poisoned host env)", got)
 	}
 
-	// 5. Transcript collected from <run dir>/cli/projects/<mangled workspace>/<session>.jsonl.
+	// 5. Transcript collected from <run dir>/cli/projects/<mangled workspace>/<session>.jsonl, kept as
+	// a store object under the state dir that the record points to, with the raw bytes' sha256.
 	if run.SessionID == nil || *run.SessionID == "" {
 		t.Fatalf("collected run has no confirmed session_id")
 	}
-	mangled := strings.NewReplacer("/", "-", ".", "-").Replace(workspace)
-	wantTranscript := filepath.Join(cliDir, "projects", mangled, *run.SessionID+".jsonl")
 	wantSum := fmt.Sprintf("%x", sha256.Sum256([]byte(transcriptBody)))
+	wantTranscript := string(transcripts.New(f.path("state/transcripts")).Path(contract.SHA256(wantSum)))
 	if run.Transcript == nil {
 		t.Fatalf("collected run has nil transcript; want %s", wantTranscript)
 	}

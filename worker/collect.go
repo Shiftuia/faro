@@ -119,7 +119,7 @@ func (h *handling) collect(ctx context.Context, job contract.Job, now view, unit
 		h.warn(ctx, "worker_container_close_failed", err)
 		return false, nil
 	}
-	end, refused, err := h.read(job, now.record, unit)
+	end, refused, err := h.read(ctx, job, now.record, unit)
 	if err != nil {
 		return false, err
 	}
@@ -141,6 +141,7 @@ func (h *handling) collect(ctx context.Context, job contract.Job, now view, unit
 // read concludes the end of a run from what its directory holds and its quiet
 // unit showed.
 func (h *handling) read(
+	ctx context.Context,
 	job contract.Job,
 	record contract.StageRunRecord,
 	unit Unit,
@@ -160,6 +161,7 @@ func (h *handling) read(
 	proof.rebaseConflict = h.rebaseConflict
 	proof.gitKilled = h.gitKilled
 	h.w.refreshTranscript(job, proof.exit)
+	h.keepTranscript(ctx, proof.exit)
 	end, refused, err = conclude(proof, record, unit, restarted)
 	if err == nil && !reportable(end) {
 		// The payload's records would make a report the writer cannot read.
@@ -255,6 +257,7 @@ func (h *handling) reportEnd(
 	}
 	// Nothing reads the workspace once the end is committed. A run that cannot be released is
 	// left to ReleaseWorkspaces and GC, never failed for it.
+	h.dropRaw(ctx, job, end)
 	if job.Dev != nil {
 		h.w.releaseWorkspace(ctx, contract.EndedWorkspace{
 			RunID: job.StageRunID, Workspace: job.Paths.Workspace,

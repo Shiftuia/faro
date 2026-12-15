@@ -138,7 +138,7 @@ func (h *handling) drainOnce(ctx context.Context) (bool, error) {
 			return false, err
 		}
 	}
-	end, _, err := h.read(job, now.record, unit)
+	end, _, err := h.read(ctx, job, now.record, unit)
 	if err != nil {
 		return false, err
 	}

@@ -17,6 +17,7 @@ Each entry: the decision, why, and a rejected alternative only where it keeps co
 - **Codex runner (ADR 0033).** An account is its CODEX_HOME, mounted read-write, shared, never copied; a limit moves to the next account or candidate.
 - **Agy runner (ADR 0034).** An account is its HOME, mounted read-write like a Codex home (ADR 0033), never copied; the model's family picks one of two limit pools (Gemini, Claude and GPT), named on a rejected limit window; effort is high by default, never max; routable only by explicit config.
 - **Read-only git credential in dev containers (owner, 2026-12-05).** A configured read-only token file is mounted into `rw-main` and check containers: the agent and any dependency can read every repository it reaches; pushing stays a host-side Faro step. Not a token in env, argv or the tree.
+- **Transcripts are kept for good (ADR 0035, owner 2026-12-15).** An ended run's native transcript and each stdout are zstd objects in one store under `server.transcripts_dir`, named by their uncompressed digest; GC removes only stderr. Why: later analysis needs them, and one path lets the backup name them. Not a column per object, nor retention.
 - **Ports, not tools (ADR 0030).** Faro owns the Broker, Runner, Deliverer and ExecutionHost ports; a new work type is data. Not branching on tools or work types in core.
 - **A deliver job has no worktree (ADR 0032).** The Deliverer commits and pushes in the target's clone.
 - **No regex.** An exception needs the owner's approval recorded here.

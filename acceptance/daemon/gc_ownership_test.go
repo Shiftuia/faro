@@ -46,9 +46,10 @@ func removalsFailed(gc contract.MaintenanceResultGC) int {
 }
 
 // TestGCCountsEachRawLogItCannotRemove: an expired run dir made read-only
-// keeps the four raw logs of its two recorded invocations and its mode; GC
-// counts each log as one failed removal, names each in the daemon log, and
-// still removes another expired run's logs and both runs' dirs.
+// keeps the raw stderr of its two recorded invocations and its mode; GC
+// counts each as one failed removal, names each in the daemon log, and
+// still removes another expired run's stderr and both runs' dirs. No stdout,
+// an agent's transcript, is ever tried.
 func TestGCCountsEachRawLogItCannotRemove(t *testing.T) {
 	f, db, task := expiredGCSetup(t)
 	stuck := &gcRun{id: "0193a1b2-0000-7000-8000-000000000b41", created: "0193a1b2-0000-7000-8000-000000000c41",
@@ -59,13 +60,13 @@ func TestGCCountsEachRawLogItCannotRemove(t *testing.T) {
 		f.seedGCRun(t, db, task, r)
 	}
 	must(t, os.Chmod(stuck.runDir, 0o555))
-	stuckLogs := []string{"inv-1.stdout", "inv-1.stderr", "inv-2.stdout", "inv-2.stderr"}
+	stuckLogs := []string{"inv-1.stderr", "inv-2.stderr"}
 
 	p := start(t, faroBinary, f)
 	p.awaitUnix(t, f.socket)
 	ok, gc := gcOutcome(t, f)
-	if ok || removalsFailed(gc) != len(stuckLogs) || gc.CLILogsRemoved != 2 || gc.WorkspacesRemoved != 2 || gc.TempDirsRemoved != 2 {
-		t.Errorf("gc ok=%v result %+v (removals_failed %d), want 4 failed removals and 2 logs, 2 workspaces and 2 temp dirs removed",
+	if ok || removalsFailed(gc) != len(stuckLogs) || gc.CLILogsRemoved != 1 || gc.WorkspacesRemoved != 2 || gc.TempDirsRemoved != 2 {
+		t.Errorf("gc ok=%v result %+v (removals_failed %d), want 2 failed removals and 1 log, 2 workspaces and 2 temp dirs removed",
 			ok, gc, removalsFailed(gc))
 	}
 	for _, name := range stuckLogs {
@@ -73,9 +74,12 @@ func TestGCCountsEachRawLogItCannotRemove(t *testing.T) {
 			t.Errorf("%s left its read-only run dir", name)
 		}
 	}
-	for _, name := range []string{"inv-1.stdout", "inv-1.stderr"} {
-		if exists(t, filepath.Join(fine.runDir, name)) {
-			t.Errorf("the writable run dir kept %s", name)
+	if exists(t, filepath.Join(fine.runDir, "inv-1.stderr")) {
+		t.Error("the writable run dir kept inv-1.stderr")
+	}
+	for _, path := range []string{filepath.Join(fine.runDir, "inv-1.stdout"), filepath.Join(stuck.runDir, "inv-2.stdout")} {
+		if !exists(t, path) {
+			t.Errorf("gc removed %s, an agent's transcript", path)
 		}
 	}
 	if mode := stateOf(t, stuck.runDir).mode; mode.Perm() != 0o555 {

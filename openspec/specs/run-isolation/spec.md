@@ -51,7 +51,7 @@ Each run SHALL get `<run dir>/cli` (`0700`) as the CLI's config directory, each 
 - **THEN** the home is mounted read-write at its own path and names HOME, no sign-in reaches a podman argument or a path the run owns, and a review's workspace stays read-only; each turn sees its own home alone
 
 ### Requirement: Faro-owned roots and private records (NFR-14, NFR-21)
-Faro SHALL delete only inside its own roots, never paths read from tool output, and mount a host CLI account home only as the turn's runner names it and never write one itself; transcripts and raw CLI logs SHALL be `0600` in `0700` directories and never served by the API, UI or notifications.
+Faro SHALL delete only inside its own roots, never paths read from tool output, and mount a host CLI account home only as the turn's runner names it and never write one itself; transcripts, store objects and raw CLI logs SHALL be `0600` in `0700` directories and never served by the API, UI or notifications.
 
 #### Scenario: Confined writes (worker: TestExecReportsATeardownOrCloseItCouldNotConfirm, TestCollectionWaitsForAConfirmedContainerClose; roles: TestInstallSkillsRefusesASymlinkedCLIDirWhateverItsTrailingSlashes)
 - **WHEN** a container is torn down; a skill would land outside the run dir; a run is read over `/v1`
@@ -244,11 +244,11 @@ Read-only stages SHALL mount their checkouts read-only, the only guard, and live
 - **THEN** its checkout is mounted `:ro` and no live checkout; on the host a write to it fails
 
 ### Requirement: Retention and GC from the records (FR-83, NFR-22)
-Events, runs, invocations and manifests SHALL be kept. From its records GC SHALL remove raw CLI logs of runs ended over `cli_log_retention_days` (≥ 30) ago, and each workspace and temp dir of a run ended over `workspace_retention_days` ago lexically under its resolved root whose `.faro-owner` names the run, read-only ones included; a failed removal SHALL NOT stop the others, and GC then fails `unavailable` with its counts.
+Events, runs, invocations and manifests SHALL be kept. From its records GC SHALL remove the raw CLI stderr of runs ended over `cli_log_retention_days` (≥ 30) ago, never a transcript, and each workspace and temp dir of a run ended over `workspace_retention_days` ago lexically under its resolved root whose `.faro-owner` names the run, read-only ones included; a failed removal SHALL NOT stop the others, and GC then fails `unavailable` with its counts.
 
 #### Scenario: GC (daemon: TestGCFromTheCLI)
 - **WHEN** runs ended inside and past each retention; another run's temp dir
-- **THEN** only expired logs and owned dirs go
+- **THEN** only expired stderr and owned dirs go
 
 #### Scenario: Read-only trees (daemon: TestGCRemovesReadOnlyTreesWithoutFollowingLinks)
 - **WHEN** an expired workspace and temp dir hold `0555` dirs, `0444` files and links to a dir and a file outside and to nothing
@@ -261,6 +261,24 @@ Events, runs, invocations and manifests SHALL be kept. From its records GC SHALL
 #### Scenario: Outside its root (daemon: TestGCLeavesAPathOutsideItsRoot)
 - **WHEN** a recorded workspace leaves its root through `..`
 - **THEN** it stays, counted neither removed nor failed
+
+### Requirement: Transcripts are kept for good
+When a run's end commits, Faro SHALL keep its native transcript and each invocation's stdout as zstd objects `<server.transcripts_dir>/<sha256[:2]>/<sha256>.zst` (default `<state_dir>/transcripts`), named by the digest of the uncompressed bytes the records keep: a file under the run dir moves, a CLI's shared one (ADR 0033) is copied and stays. GC SHALL never remove them. The host backup SHALL name this directory.
+
+#### Scenario: Stored at the end (step9: TestCollectionMovesTheNativeTranscriptIntoTheStore, TestCollectionStoresStdoutOfARunWithoutATranscript; codex: TestCodexCollectionCopiesTheRolloutIntoTheStore; transcripts: TestStoreMovesARunFileIntoAnObjectNamedByItsDigest, TestStoreRefusesBytesThatDoNotMatchTheirDigest)
+- **WHEN** a run ends with a native transcript under its run dir; a Codex one under its account's home; bytes that fail their digest
+- **THEN** the report points at the object, digest and offsets as they were, stdout moved and stderr left; the rollout copied; no object and the file left
+
+#### Scenario: GC keeps them (daemon: TestGCKeepsEveryTranscript)
+- **WHEN** GC runs past `cli_log_retention_days` over runs with transcripts, stdout and store objects
+- **THEN** only stderr goes
+
+### Requirement: Earlier transcripts move into the store
+`faro maintenance migrate-transcripts` SHALL move every ended run's recorded transcript and stdout into the store (one outside the run dir copied), point the run's `transcript_ref` at its object and count the files by outcome and the bytes saved; a file failing its digest SHALL stay and fail the command `unavailable`. `faro stage-run transcript <id> [--inv N]` SHALL print the run's transcript, or invocation N's stdout, never bytes failing their digest.
+
+#### Scenario: Migration and reading (daemon: TestMigrateTranscriptsMovesEndedRunsIntoTheStore, TestMigrateTranscriptsLeavesAFileThatNoLongerMatches, TestStageRunTranscriptRefusals)
+- **WHEN** runs ended before the store migrate, twice; a file was rewritten; a run has no transcript
+- **THEN** reads give the same bytes before and after and the second run moves nothing; each file counts as migrated, already stored, missing or failed, the rewritten one failed and named in the log; `not_found`
 
 ### Requirement: One rootless container per run on the default network
 Every agent run and its repair SHALL use one fresh rootless Podman container `faro-<run hex>` inside the lease unit: non-root, no capabilities, no new privileges, a read-only image the job names (its stage's `[images.<key>]` row, pinned by digest) and never pulled (`--pull=never`), bounded tmpfs and Podman's default rootless network, as the owner's own agents have; launch SHALL fail if isolation or placement is unverified.

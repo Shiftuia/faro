@@ -18,9 +18,10 @@ import (
 	"github.com/Shiftuia/faro/store"
 )
 
-// gc removes the raw CLI logs of runs ended before cli_log_retention_days,
+// gc removes the raw CLI stderr of runs ended before cli_log_retention_days,
 // and the workspace and temp dir of runs ended before
-// workspace_retention_days whose .faro-owner still names them.
+// workspace_retention_days whose .faro-owner still names them. An agent's stdout and native transcript
+// are its transcript (ADR 0035): GC never removes them, nor anything in the transcript store.
 // run_dirs_trimmed stays 0: trimming a run dir itself is later work. A path
 // GC cannot remove stops nothing else: it is counted and logged by name, and
 // the command then fails unavailable with the result it still built. A clone's git gc ended by
@@ -256,25 +257,24 @@ func (m *Maintenance) gitGC(ctx context.Context, clone, pruneBefore string) erro
 	return err
 }
 
-// recordedLogNames returns the raw CLI log filenames of runID's recorded
-// invocations: inv-<n>.stdout and inv-<n>.stderr for each invocations row,
-// GC's only source for what a run dir's raw logs may be removed. A file
-// merely named like a raw log but recording no invocation is never a
-// candidate.
+// recordedLogNames returns the raw CLI stderr filenames of runID's recorded
+// invocations: inv-<n>.stderr for each invocations row, GC's only source for
+// what a run dir's raw logs may be removed. A file merely named like a raw log
+// but recording no invocation is never a candidate, and inv-<n>.stdout is the
+// run's transcript, never one.
 func recordedLogNames(ctx context.Context, db *sql.DB, runID string) ([]string, error) {
 	ns, err := store.New(db).StageRunInvocationNumbers(ctx, runID)
 	if err != nil {
 		return nil, err
 	}
-	names := make([]string, 0, len(ns)*2)
+	names := make([]string, 0, len(ns))
 	for _, n := range ns {
-		prefix := "inv-" + strconv.FormatInt(n, 10)
-		names = append(names, prefix+".stdout", prefix+".stderr")
+		names = append(names, "inv-"+strconv.FormatInt(n, 10)+".stderr")
 	}
 	return names, nil
 }
 
-// removeRawLogs removes each of names, the regular files of dir's recorded
+// removeRawLogs removes each of names, the regular stderr files of dir's recorded
 // invocations, counting each removed file and its bytes freed. A named file
 // already gone, or not a regular file, is no failure. One file GC cannot
 // remove stops nothing else: every other raw log is still tried, each

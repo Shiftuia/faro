@@ -16,10 +16,16 @@ func finished(t *testing.T, seq int, commandID contract.UUID, kind contract.Main
 	p := contract.EventPayloadCommandFinished{CommandID: commandID, Kind: "run_maintenance", Ok: ok}
 	if ok {
 		result := contract.MaintenanceResult{Kind: kind}
-		if kind == "gc" {
+		switch kind {
+		case contract.MaintenanceKindGC:
 			result.GC = &contract.MaintenanceResultGC{BytesFreed: 42}
-		} else {
+		case contract.MaintenanceKindBackup:
 			result.Backup = &contract.MaintenanceResultBackup{Path: "/backups/faro.db", Bytes: 1024, EventCount: 20, IntegrityOk: true}
+		case contract.MaintenanceKindMigrateTranscripts:
+			result.MigrateTranscripts = &contract.MaintenanceResultMigrateTranscripts{Migrated: 3, Missing: 1,
+				BytesBefore: 4096, BytesAfter: 512, BytesSaved: 3584}
+		default:
+			t.Fatalf("no result fixture for maintenance kind %s", kind)
 		}
 		p.Result = result
 	} else {
@@ -45,7 +51,7 @@ func completionInput(t *testing.T, seq int, p contract.EventPayloadCommandFinish
 func TestNoMaintenanceWithoutAnOperator(t *testing.T) {
 	cfg := snapshot(t).Config
 	triggers := []contract.CommandPayloadRunMaintenanceTrigger{contract.CommandPayloadRunMaintenanceTriggerOperator}
-	for _, kind := range []contract.MaintenanceKind{"gc", "backup"} {
+	for _, kind := range []contract.MaintenanceKind{"gc", "backup", "migrate_transcripts"} {
 		for _, ok := range []bool{true, false} {
 			for _, trigger := range triggers {
 				t.Run(fmt.Sprintf("%s/%s/ok=%t", kind, trigger, ok), func(t *testing.T) {

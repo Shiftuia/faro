@@ -52,6 +52,7 @@ func commandTable() []command {
 		{name: "attention", args: "[--hours N]"},
 		{name: "gate answer", args: "<gate-id> <option> [--extend-budget-s seconds] [--reason text]", local: true},
 		{name: "stage-run show", args: "<id>"},
+		{name: "stage-run transcript", args: "<id> [--inv N]", local: true},
 		{name: "queue"},
 		{name: "quota"},
 		{name: "halt on", args: "--reason text", local: true},
@@ -70,6 +71,7 @@ func commandTable() []command {
 		{name: "work-type list"},
 		{name: "maintenance gc", args: "[--wait-s N]", local: true},
 		{name: "maintenance backup", args: "[--wait-s N]", local: true},
+		{name: "maintenance migrate-transcripts", args: "[--wait-s N]", local: true},
 	}
 }
 
@@ -175,11 +177,13 @@ func runClient(args []string, local bool) int {
 	if base := os.Getenv("FARO_URL"); base != "" && !local {
 		env.Base, env.Token = base, os.Getenv("FARO_TOKEN")
 	} else {
-		socket, err := localSocket()
+		paths, err := localPaths()
 		if err != nil {
 			_, _ = fmt.Fprintf(os.Stderr, "faro: %v\n", err)
 			return 1
 		}
+		socket := paths.socket
+		env.RunRoot, env.TranscriptsDir = paths.runRoot, paths.transcripts
 		env.Base = localBase
 		env.Transport = &http.Transport{
 			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
@@ -192,18 +196,14 @@ func runClient(args []string, local bool) int {
 	return cli.Run(context.Background(), args, env)
 }
 
-func localSocket() (string, error) {
+func localPaths() (serverPaths, error) {
 	path, err := configPath()
 	if err != nil {
-		return "", err
+		return serverPaths{}, err
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return "", fmt.Errorf("read %s: %w", path, err)
+		return serverPaths{}, fmt.Errorf("read %s: %w", path, err)
 	}
-	paths, err := readServerPaths(path, data)
-	if err != nil {
-		return "", err
-	}
-	return paths.socket, nil
+	return readServerPaths(path, data)
 }

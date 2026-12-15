@@ -1097,6 +1097,27 @@ func (q *Queries) SetStageRunProcess(ctx context.Context, arg SetStageRunProcess
 	return result.RowsAffected()
 }
 
+const setStageRunTranscriptPath = `-- name: SetStageRunTranscriptPath :execrows
+UPDATE stage_runs SET transcript_path = ?1
+WHERE id = ?2 AND transcript_path = ?3
+`
+
+type SetStageRunTranscriptPathParams struct {
+	Path sql.NullString
+	ID   string
+	Was  sql.NullString
+}
+
+// Points a run's recorded transcript at its store object once the object is written: only
+// while the run still records the path it was read at, and nothing else of it changes.
+func (q *Queries) SetStageRunTranscriptPath(ctx context.Context, arg SetStageRunTranscriptPathParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, setStageRunTranscriptPath, arg.Path, arg.ID, arg.Was)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const setStrandedSince = `-- name: SetStrandedSince :exec
 INSERT INTO stranded_since (id, since) VALUES (1, ?1) ON CONFLICT (id) DO NOTHING
 `
@@ -1142,6 +1163,41 @@ func (q *Queries) StageRunInvocationNumbers(ctx context.Context, stageRunID stri
 			return nil, err
 		}
 		items = append(items, n)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const stageRunStdouts = `-- name: StageRunStdouts :many
+SELECT n, stdout_sha256, stdout_bytes FROM invocations WHERE stage_run_id = ?1 ORDER BY n
+`
+
+type StageRunStdoutsRow struct {
+	N            int64
+	StdoutSha256 string
+	StdoutBytes  int64
+}
+
+// The digest and size of each recorded invocation's raw stdout of one run, by n: its
+// object in the transcript store is named by that digest.
+func (q *Queries) StageRunStdouts(ctx context.Context, stageRunID string) ([]StageRunStdoutsRow, error) {
+	rows, err := q.db.QueryContext(ctx, stageRunStdouts, stageRunID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []StageRunStdoutsRow{}
+	for rows.Next() {
+		var i StageRunStdoutsRow
+		if err := rows.Scan(&i.N, &i.StdoutSha256, &i.StdoutBytes); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
@@ -1316,6 +1372,52 @@ func (q *Queries) TerminalRunsEndedBefore(ctx context.Context, before string) ([
 			&i.WorkspacePath,
 			&i.TempDir,
 			&i.EndedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const transcriptRuns = `-- name: TranscriptRuns :many
+SELECT id, run_dir, transcript_path, transcript_sha256, transcript_bytes FROM stage_runs
+WHERE state IN ('succeeded', 'failed', 'stopped') -- enum: common.v1.json#/$defs/terminal_stage_run_state
+  AND ended_at IS NOT NULL AND run_dir IS NOT NULL
+ORDER BY created_seq
+`
+
+type TranscriptRunsRow struct {
+	ID               string
+	RunDir           sql.NullString
+	TranscriptPath   sql.NullString
+	TranscriptSha256 sql.NullString
+	TranscriptBytes  sql.NullInt64
+}
+
+// Ended runs with a run dir, for the transcript migration: where each one's transcript
+// is recorded now (NULL for a run without one).
+func (q *Queries) TranscriptRuns(ctx context.Context) ([]TranscriptRunsRow, error) {
+	rows, err := q.db.QueryContext(ctx, transcriptRuns)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []TranscriptRunsRow{}
+	for rows.Next() {
+		var i TranscriptRunsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.RunDir,
+			&i.TranscriptPath,
+			&i.TranscriptSha256,
+			&i.TranscriptBytes,
 		); err != nil {
 			return nil, err
 		}

@@ -18,6 +18,7 @@ import (
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/gitx"
 	"github.com/Shiftuia/faro/harvest"
+	"github.com/Shiftuia/faro/transcripts"
 	"github.com/Shiftuia/faro/worker/prepare"
 )
 
@@ -359,6 +360,9 @@ type Dependencies struct {
 	// CloneLocks serializes this worker's own fetches, checkouts and pin removals against
 	// maintenance's GC, one clone at a time: cmd/faro composes the same registry into both.
 	CloneLocks *gitx.CloneLocks
+	// Transcripts is the store an ended run's transcripts are kept in (ADR 0035); nil leaves them where
+	// the run wrote them.
+	Transcripts *transcripts.Store
 }
 
 // Worker executes job commands on this host.
@@ -439,6 +443,9 @@ type handling struct {
 	rebaseConflict   bool
 	// gitKilled marks a Prepare whose git was killed or timed out: the host's trouble, not the run's.
 	gitKilled bool
+	// native is where the CLI's own transcript was when the last read copied it into the store, for
+	// dropRaw; empty without one.
+	native string
 }
 
 // restarted reports a later attempt of a start, which only a restarted daemon

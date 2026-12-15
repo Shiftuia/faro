@@ -91,16 +91,10 @@ func (u *units) GetUnit(context.Context, string) (worker.Unit, error) { return u
 func (*units) CancelJob(context.Context, int) error                   { return errors.New("unexpected queued job") }
 func (*units) StopUnit(context.Context, string) error                 { return nil }
 
-// AC-1, AC-3: a stage routed {cli: codex} runs through the payload's registry entry for codex,
-// not the Claude runner beside it, and ends succeeded with the final message as its result; the
-// invocation records the thread, its tokens and a null cost, and the transcript, the thread's
-// rollout under the account's home, survives collection.
-func TestCodexRouteRunsAStageThroughTheWorker(t *testing.T) {
-	f := newFakeCodex(t)
-	a := newAccount(t, f.root)
-	job := codexJob(t, f.root, a)
-	f.plan(t, succeed(t, researchBody(t)))
-
+// runCodexStage runs job through a worker whose registry holds the Claude and Codex runners, to its
+// collection, and returns the end report; options complete the worker's dependencies.
+func runCodexStage(t *testing.T, f *fakeCodex, job contract.Job, options ...func(*worker.Dependencies)) *contract.EventPayloadStageRunEnded {
+	t.Helper()
 	launcher := broker.NewNone()
 	obs, err := launcher.Request(t.Context(), broker.Request{RunID: job.StageRunID})
 	must(t, err)
@@ -115,12 +109,16 @@ func TestCodexRouteRunsAStageThroughTheWorker(t *testing.T) {
 		run:    broker.Run{ID: job.StageRunID, TaskID: job.TaskID, Job: &job, State: record.State, Ref: obs.Ref, Capacity: &obs},
 	}
 	u := &units{}
-	w := worker.New(worker.Dependencies{
+	deps := worker.Dependencies{
 		State: state, Systemd: u, Launcher: launcher.(broker.Launcher), Process: worker.HostProcess{},
 		Runners: map[contract.CLI]worker.Runner{contract.CLISubscription: claudecli.New(), contract.CLICodex: codexcli.New()},
 		Now:     time.Now, Executable: filepath.Join(f.root, "faro"), Revision: contract.GitSHA(strings.Repeat("a", 40)),
 		Instructions: func(context.Context, contract.Job) (string, error) { return "Pinned role instruction.", nil },
-	})
+	}
+	for _, option := range options {
+		option(&deps)
+	}
+	w := worker.New(deps)
 	u.w = w
 	payload, err := json.Marshal(map[string]any{"job": job})
 	must(t, err)
@@ -134,11 +132,22 @@ func TestCodexRouteRunsAStageThroughTheWorker(t *testing.T) {
 	}
 	must(t, w.Handle(livewait.Context(t), cmd, 1))
 	must(t, u.err)
-
-	end := state.end
-	if end == nil {
+	if state.end == nil {
 		t.Fatal("no end report")
 	}
+	return state.end
+}
+
+// AC-1, AC-3: a stage routed {cli: codex} runs through the payload's registry entry for codex,
+// not the Claude runner beside it, and ends succeeded with the final message as its result; the
+// invocation records the thread, its tokens and a null cost, and the transcript, the thread's
+// rollout under the account's home, survives collection.
+func TestCodexRouteRunsAStageThroughTheWorker(t *testing.T) {
+	f := newFakeCodex(t)
+	a := newAccount(t, f.root)
+	job := codexJob(t, f.root, a)
+	f.plan(t, succeed(t, researchBody(t)))
+	end := runCodexStage(t, f, job)
 	if end.State != contract.TerminalStageRunStateSucceeded || end.Failure != nil || end.Result == nil {
 		t.Fatalf("end %s, failure %+v, result %v; want succeeded with the result", end.State, end.Failure, end.Result)
 	}

@@ -66,7 +66,7 @@ The CLI's spawner SHALL stop it after `stall_s` without a typed event (`stalled`
 - **AND** X-45 residual: a descendant leaving the process group outlives the CLI until the unit ends
 
 ### Requirement: Raw streams and transcript pointer (FR-95, FR-96)
-Each invocation's stdout and stderr SHALL be written byte for byte to `inv-<n>.std{out,err}` (`0600`) as they arrive; each run SHALL record a `transcript_ref` to the native transcript under `<run dir>/cli`, never a copy, re-read at collection and `null` when gone, shrunk, linked or another session's.
+Each invocation's stdout and stderr SHALL be written byte for byte to `inv-<n>.std{out,err}` (`0600`) as they arrive; each run SHALL record a `transcript_ref` to the native transcript under `<run dir>/cli`, re-read at collection and `null` when gone, shrunk, linked or another session's; once the run ends it points at the transcript's store object, its digest and size still those of the file.
 
 #### Scenario: Capture and provenance (step2: TestAC9Killed; worker: TestTurnStreamsReachTheRunFilesAsTheyArrive, TestCollectionReadsOnlyTheTranscriptOfTheAssignedConfirmedSession; claudecli: TestOnlyTheConfirmedSessionsOwnTranscriptIsRead, TestTheTranscriptIsHashedAtCollectionKeepingTheTurnsOffsets)
 - **WHEN** a payload is killed mid-stream; the transcript is linked or names another session

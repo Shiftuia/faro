@@ -28,7 +28,8 @@
           "unix_socket": "/run/user/1000/faro/faro.sock",
           "http_listen": null,
           "lock_file": "/home/shiftuia/.local/state/faro/faro.lock",
-          "cache_root": "/home/shiftuia/.local/state/faro/cache"
+          "cache_root": "/home/shiftuia/.local/state/faro/cache",
+          "transcripts_dir": "/home/shiftuia/.local/state/faro/transcripts"
         },
         "hostres": {
           "endpoint": "unix:///run/user/1000/hostres/hostres.sock",

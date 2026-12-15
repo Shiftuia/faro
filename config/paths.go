@@ -6,6 +6,12 @@ import (
 	"github.com/Shiftuia/faro/contract"
 )
 
+// The leaves under state_dir that a client names without loading the whole config.
+const (
+	RunRootLeaf     = "run"
+	TranscriptsLeaf = "transcripts"
+)
+
 // DefaultStatePath is the path Faro defaults a server, hostres or maintenance path to when a
 // config omits it: leaf under state_dir, as config.v1's descriptions say. cmd/faro's
 // readServerPaths uses it for lock_file and unix_socket before the rest of the config is read.
@@ -19,12 +25,13 @@ func DefaultStatePath(stateDir contract.AbsPath, leaf string) contract.AbsPath {
 func fillServerPathDefaults(cfg contract.Config) contract.Config {
 	stateDir := cfg.Server.StateDir
 	cfg.Server.DataDir = defaultedPath(cfg.Server.DataDir, stateDir, "data")
-	cfg.Server.RunRoot = defaultedPath(cfg.Server.RunRoot, stateDir, "run")
+	cfg.Server.RunRoot = defaultedPath(cfg.Server.RunRoot, stateDir, RunRootLeaf)
 	cfg.Server.WorkspaceRoot = defaultedPath(cfg.Server.WorkspaceRoot, stateDir, "workspace")
 	cfg.Server.TempRoot = defaultedPath(cfg.Server.TempRoot, stateDir, "tmp")
 	cfg.Server.UnixSocket = defaultedPath(cfg.Server.UnixSocket, stateDir, "faro.sock")
 	cfg.Server.LockFile = defaultedPath(cfg.Server.LockFile, stateDir, "faro.lock")
 	cfg.Server.CacheRoot = defaultedPath(cfg.Server.CacheRoot, stateDir, "cache")
+	cfg.Server.TranscriptsDir = defaultedPath(cfg.Server.TranscriptsDir, stateDir, TranscriptsLeaf)
 	if cfg.Hostres != nil {
 		hostres := *cfg.Hostres
 		hostres.SessionsFile = defaultedPath(hostres.SessionsFile, stateDir, "hostres-sessions.json")

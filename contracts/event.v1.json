@@ -2361,6 +2361,64 @@
               "type": "null"
             }
           ]
+        },
+        "migrate_transcripts": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "migrated",
+            "already_in_store",
+            "missing",
+            "failed",
+            "bytes_before",
+            "bytes_after",
+            "bytes_saved"
+          ],
+          "properties": {
+            "migrated": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9223372036854775807,
+              "description": "Transcript files (a run's native transcript or an invocation's stdout) whose recorded bytes went into the store in this run: moved out of the run dir, or copied from outside it (a CLI's shared home)."
+            },
+            "already_in_store": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9223372036854775807,
+              "description": "Transcript files already in the store before this run: the record names its object, or the object of the recorded digest is there and nothing of it is left in the run dir."
+            },
+            "missing": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9223372036854775807,
+              "description": "Recorded transcript files neither in the store nor on disk: nothing to move."
+            },
+            "failed": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9223372036854775807,
+              "description": "Transcript files left where they are: their first recorded bytes no longer hash to the recorded digest, or the store could not be written; each is logged by path."
+            },
+            "bytes_before": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9223372036854775807,
+              "description": "Uncompressed bytes of the files migrated in this run."
+            },
+            "bytes_after": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9223372036854775807,
+              "description": "Bytes of the store objects this run wrote."
+            },
+            "bytes_saved": {
+              "type": "integer",
+              "minimum": -9223372036854775808,
+              "maximum": 9223372036854775807,
+              "description": "bytes_before minus bytes_after."
+            }
+          },
+          "description": "The one-time move of the ended runs' transcripts still in their run dirs into the transcript store (server.transcripts_dir); idempotent, so a second run migrates nothing. Absent on every other kind; a run with failed above 0 finishes unavailable and still carries it."
         }
       }
     },

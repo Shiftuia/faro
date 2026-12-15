@@ -97,6 +97,10 @@
         "cache_root": {
           "$ref": "common.v1.json#/$defs/abs_path",
           "description": "<image key>/ per [images.<key>] row declaring caches: that toolchain's package caches, one <dir>/ each under it (0700), shared by every run on it and kept across restarts; GC trims it past maintenance.toolchain_cache_max_mib. Absolute and clean like every server path; serve makes it (0700) and resolves it through its links at start, with the run roots, so Prepare and GC name the same directory. Absent: <state_dir>/cache."
+        },
+        "transcripts_dir": {
+          "$ref": "common.v1.json#/$defs/abs_path",
+          "description": "The transcript store: every ended run's agent transcripts (its native transcript and each invocation's stdout) as content-addressed zstd objects <sha256[:2]>/<sha256>.zst, named by the digest of the uncompressed bytes (0600 files, 0700 directories). Kept for good: GC never removes them; the host backup names this directory. Absolute and clean like every server path; serve makes it (0700) and resolves it through its links at start. Absent: <state_dir>/transcripts."
         }
       }
     },

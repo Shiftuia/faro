@@ -29,3 +29,5 @@ Task 4331 adds `empty_results_test.go` with the derived `result-then-empty-resul
 The pre-implementation binding returns a missing-runner error. Once the adapter package exists, the suite uses a Go overlay for its constructor binding and runs the same assertions against the production port.
 
 Task 8796 adds `previous_failure_detail_test.go`: a job's `previous_failure_detail` appears in the prompt as written (quotes and line break unescaped), after the stage inputs that name `previous_failure`.
+
+Task 60599 adds `transcript_store_test.go`: a worker given a transcript store (`Dependencies.Transcripts`) moves the native transcript and each `inv-<n>.stdout` into it at collection, and the end report points at the object. The suite `acceptance/transcripts` pins the store.

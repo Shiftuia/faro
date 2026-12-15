@@ -8,6 +8,7 @@ require (
 	github.com/BurntSushi/toml v1.6.0
 	github.com/Shiftuia/hostres v0.9.0
 	github.com/godbus/dbus/v5 v5.2.2
+	github.com/klauspost/compress v1.21.0
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
 	golang.org/x/sys v0.50.0
 	gopkg.in/yaml.v3 v3.0.1

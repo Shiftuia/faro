@@ -178,14 +178,15 @@ func TestGCContinuesPastAFailedRemoval(t *testing.T) {
 		} `json:"gc"`
 	}
 	must(t, json.Unmarshal(jsonBytes(t, doc.Finished.Result), &result))
-	if result.Kind != "gc" || result.GC == nil || result.GC.CLILogsRemoved != 4 || result.GC.WorkspacesRemoved != 1 ||
+	if result.Kind != "gc" || result.GC == nil || result.GC.CLILogsRemoved != 2 || result.GC.WorkspacesRemoved != 1 ||
 		result.GC.TempDirsRemoved != 2 || result.GC.RemovalsFailed != 1 {
-		t.Errorf("failed gc result %s, want 4 logs, 1 workspace and 2 temp dirs removed and 1 removal failed",
+		t.Errorf("failed gc result %s, want 2 logs, 1 workspace and 2 temp dirs removed and 1 removal failed",
 			jsonBytes(t, doc.Finished.Result))
 	}
 	for path, kept := range map[string]bool{
 		stuck.workspace: true, fine.workspace: false, stuck.tempD: false, fine.tempD: false,
-		filepath.Join(stuck.runDir, "inv-1.stdout"): false, filepath.Join(fine.runDir, "inv-1.stderr"): false,
+		filepath.Join(stuck.runDir, "inv-1.stderr"): false, filepath.Join(fine.runDir, "inv-1.stderr"): false,
+		filepath.Join(stuck.runDir, "inv-1.stdout"): true, filepath.Join(fine.runDir, "inv-1.stdout"): true,
 		filepath.Join(stuck.runDir, "manifest.json"): true, filepath.Join(fine.runDir, "manifest.json"): true,
 	} {
 		if got := exists(t, path); got != kept {

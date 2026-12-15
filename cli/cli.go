@@ -1,7 +1,8 @@
 // Package cli is the client of the /v1 API: one request per command, with the
 // server's document printed unchanged (work-type list prints one line per type). Every command reads except task create,
-// which posts the task spec from standard input. It speaks HTTP only and imports no server
-// package, so a client build never carries the engine or the store.
+// which posts the task spec from standard input. It speaks HTTP only, apart from reading a
+// transcript off this host, and imports no server package, so a client build never carries the
+// engine or the store.
 package cli
 
 import (
@@ -37,6 +38,9 @@ type Env struct {
 	Stdout, Stderr io.Writer
 	// Base is the server's URL without a path; Token is the bearer token.
 	Base, Token string
+	// RunRoot and TranscriptsDir are the daemon's server.run_root and server.transcripts_dir, where
+	// `stage-run transcript` reads on this host.
+	RunRoot, TranscriptsDir string
 	// Transport carries the request; nil means the default transport.
 	Transport http.RoundTripper
 	// Usage is printed, after a diagnostic, on a usage error: the caller's own
@@ -77,6 +81,9 @@ func usageErr(format string, args ...any) error { return errUsage{fmt.Sprintf(fo
 func Run(ctx context.Context, args []string, env Env) int {
 	if len(args) > 0 && args[0] == "maintenance" {
 		return runMaintenance(ctx, args[1:], env)
+	}
+	if len(args) > 1 && args[0] == "stage-run" && args[1] == "transcript" {
+		return runTranscript(ctx, args[2:], env)
 	}
 	if status, handled := runBacklog(ctx, args, env); handled {
 		return status
@@ -795,12 +802,13 @@ func runMaintenance(ctx context.Context, args []string, env Env) int {
 }
 
 // parseMaintenance reads the kind and the --wait-s flag of one maintenance
-// command line: gc or backup, and a positive integer wait, 3600 by default.
+// command line: gc, backup or migrate-transcripts, and a positive integer wait, 3600 by default.
 func parseMaintenance(args []string) (kind string, waitS int, err error) {
-	if len(args) == 0 || (args[0] != "gc" && args[0] != "backup") {
-		return "", 0, usageErr("maintenance takes the subcommand gc or backup")
+	if len(args) == 0 || (args[0] != "gc" && args[0] != "backup" && args[0] != "migrate-transcripts") {
+		return "", 0, usageErr("maintenance takes the subcommand gc, backup or migrate-transcripts")
 	}
-	kind = args[0]
+	// The subcommand is spelled with a hyphen; the kind is its enum value.
+	kind = strings.ReplaceAll(args[0], "-", "_")
 	flags, err := parseFlags(args[1:], "wait-s")
 	if err != nil {
 		return "", 0, err

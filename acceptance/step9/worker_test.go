@@ -207,7 +207,7 @@ func startWorkerWithProcess(t *testing.T, f fakeCLI, cmd contract.CommandRecord,
 
 func startWorkerWith(
 	t *testing.T, f fakeCLI, cmd contract.CommandRecord, job contract.Job, units *unitFake,
-	process worker.Process, runners map[contract.CLI]worker.Runner,
+	process worker.Process, runners map[contract.CLI]worker.Runner, options ...func(*worker.Dependencies),
 ) (*worker.Worker, *stateFake, contract.CommandRecord) {
 	t.Helper()
 	launcher := broker.NewNone()
@@ -224,13 +224,17 @@ func startWorkerWith(
 		run:    broker.Run{ID: job.StageRunID, TaskID: job.TaskID, Job: &job, State: stage.State, Ref: obs.Ref, Capacity: &obs},
 	}
 	cmd.Payload = parseObject(t, encode(t, map[string]any{"job": job}))
-	w := worker.New(worker.Dependencies{
+	deps := worker.Dependencies{
 		State: state, Systemd: units, Launcher: launcher.(broker.Launcher), Process: process, Runners: runners,
 		Now: time.Now, Executable: filepath.Join(f.root, "faro"), Revision: contract.GitSHA(strings.Repeat("a", 40)),
 		Instructions: func(context.Context, contract.Job) (string, error) {
 			return "Pinned role instruction.", nil
 		},
-	})
+	}
+	for _, option := range options {
+		option(&deps)
+	}
+	w := worker.New(deps)
 	units.worker = w
 	return w, state, cmd
 }
