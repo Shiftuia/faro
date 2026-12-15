@@ -28,6 +28,9 @@ type reading struct {
 	confirmed, foreign bool
 	malformed          bool
 	results            []resultEvent
+	// explained is agy's AGY_ERROR line from stderr, which states a failure whose result event
+	// carries no error text; nil when there is none.
+	explained *agyError
 }
 
 // resultEvent is the stream's terminal event.

@@ -29,3 +29,15 @@ without `event`. The fake (`testdata/fake-agy`) replays them, names its own conv
 one it has a mark of under its HOME; `testdata/fake-podman` runs an exec'd command with only the exec's variables.
 
 Task 23752 (`limit_reset_test.go`): `quota-exhausted` now carries agy's own exhaustion text, "You have exhausted your quota on this model." (read from the agy 1.5.25 binary's strings), which states no reset and records none. `capacity-exhausted` carries the model service's text, "You have exhausted your capacity on this model. Your quota will reset after 3h12m5s." (the phrase agy's own quota pattern matches; not recorded from a real turn, so the first real limit re-records it with the command above): that span from the turn's end is the failure's and the pool window's `resets_at`.
+
+Task 61024 (`agy_error_test.go`): the changelog inside the host's agy binary (read with `strings`; agy was never run) says a turn ended by an
+agent or model API failure exits 3, gives its result `finished_reason: "error"` and prints one `AGY_ERROR: {json}`
+line on stderr (`short_error`, `status`, `error_code`, `code_kind`, `retryable`, `error_id`). `agy-error-3p-limit`
+and `agy-error-not-found` pair a `.stdout.jsonl` whose result has `status: ERROR`, `finished_reason: error` and no
+`error` with the `.stderr` line the task quotes from the host (2026-12-15: the third-party 5-hour 429 on
+claude-sonnet-5-5, and 404 NOT_FOUND on a review rerun); the elided members are this suite's `error_id`. The stdout
+was not kept, so the first real AGY_ERROR run re-records it with the command above, `2>` the `.stderr` file. Pinned:
+the last AGY_ERROR line of the run's own stderr types an error result that carries no text through the one
+classifier (429 a limit on the run model's pool, reset by its "Resets in"); a non-retryable one names its status in
+`error_code` and leaves the shared protocol-error signature; a missing, truncated or non-object line, or limit words
+outside it, keep today's protocol error; a success stays one whatever stderr warned.

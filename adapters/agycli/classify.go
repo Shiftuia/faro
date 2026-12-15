@@ -66,9 +66,17 @@ func (r *reading) outcome(
 	if ok && event.status == statusSuccess && r.confirmed {
 		return r.candidate(output, event), nil
 	}
+	// A failed result states its error as text, or states none and agy's stderr line does.
+	var code *string
+	var agyStatus []string
 	if ok && event.status != statusSuccess {
-		if failed := classify(event.err, at); failed != nil {
-			failed.ErrorCode = reason(event.err)
+		message := event.err
+		code = reason(message)
+		if message == "" && r.explained != nil {
+			message, code, agyStatus = r.explained.ShortError, reason(r.explained.Status), []string{r.explained.Status}
+		}
+		if failed := classify(message, at); failed != nil {
+			failed.ErrorCode = code
 			return nil, sign(failed, exit, string(failed.Class), status(failed), pool)
 		}
 	}
@@ -86,11 +94,9 @@ func (r *reading) outcome(
 			return nil, nil
 		}
 	}
-	failed := &contract.EventPayloadStageRunEndedFailure{Class: contract.FailureClassProtocolError}
-	if ok && event.status != statusSuccess {
-		failed.ErrorCode = reason(event.err)
-	}
-	return nil, sign(failed, exit, string(failed.Class))
+	failed := &contract.EventPayloadStageRunEndedFailure{Class: contract.FailureClassProtocolError, ErrorCode: code}
+	// agy's status names the failure in the signature, so that a repeat of it is the same incident.
+	return nil, sign(failed, exit, append([]string{string(failed.Class)}, agyStatus...)...)
 }
 
 // reason is a failed result's error text as the failure's error_code, whole where it fits the

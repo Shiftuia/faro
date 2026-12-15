@@ -1,0 +1,3 @@
+{"event":"init","conversation_id":"7d1c4e2a-90b3-4f5e-8a61-2c0b9e4f3a17","init":{"cwd":"/work","tools":["ask_permission","run_command","view_file","write_to_file"],"permission_mode":"always-proceed","model":"gemini-3.1-pro-high","json_schema":{"type":"object"}}}
+{"event":"step_update","step_update":{"conversation_id":"7d1c4e2a-90b3-4f5e-8a61-2c0b9e4f3a17","step_index":0,"state":"DONE","step_type":"user_input"}}
+{"event":"result","result":{"conversation_id":"7d1c4e2a-90b3-4f5e-8a61-2c0b9e4f3a17","status":"ERROR","finished_reason":"error","response":"","duration_seconds":1.37,"num_turns":1,"usage":{"input_tokens":0,"output_tokens":0,"thinking_tokens":0,"cache_read_tokens":0,"total_tokens":0}}}

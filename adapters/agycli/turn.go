@@ -1,6 +1,7 @@
 package agycli
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -148,11 +149,22 @@ func validConversation(id string) bool {
 // before Run is called.
 func (t *turn) Run(ctx context.Context, cmd *exec.Cmd) (worker.InvocationResult, error) {
 	read := &reading{want: t.conversation}
-	out, err := worker.RunCLI(ctx, cmd, worker.CLIRun{Stdin: t.stdin, Stdout: t.stdout, Stderr: t.stderr, Limits: t.limits},
+	// The result keeps stderr when the run names no destination, as RunCLI does.
+	var kept bytes.Buffer
+	keep := t.stderr
+	if keep == nil {
+		keep = &kept
+	}
+	tail := &errorTail{keep: keep}
+	out, err := worker.RunCLI(ctx, cmd, worker.CLIRun{Stdin: t.stdin, Stdout: t.stdout, Stderr: tail, Limits: t.limits},
 		func(keep io.Writer) worker.CLIStream { return worker.NewLineStream(keep, read.line) })
 	if err != nil {
 		return out, fmt.Errorf("adapters/agycli: %w", err)
 	}
+	if t.stderr == nil {
+		out.Stderr = kept.Bytes()
+	}
+	read.explained = tail.explained()
 	out.TerminalEvent = len(read.results) > 0
 	out.Usage = read.accounting()
 	pool := poolOf(t.model)

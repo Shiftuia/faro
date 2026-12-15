@@ -247,3 +247,10 @@ A limit message of agy that states a span after "reset after" or "resets in" SHA
 #### Scenario: A five-minute limit (agy: TestAgyLimitRecordsResetsInDuration; step12: TestAgyLimitResetsInBlocksUntilResetAndClearsOnSuccess)
 - **WHEN** an agy turn ends on "Individual quota reached. ... Resets in 4m44s."
 - **THEN** the pool's window `limit` is rejected with that reset, the pool is blocked until it, and a later success clears it
+
+### Requirement: An agy failure is typed from its stderr line
+A failed agy result that carries no error text SHALL be typed from the last line of the run's own stderr that starts with `AGY_ERROR: ` and holds a JSON object with a `status`: its `short_error` is classified as an error text is, and its `status` is the failure's `error_code` and part of a `protocol_error`'s signature. The line SHALL never override a success, and a malformed, over-long or absent line SHALL leave the failure a `protocol_error` with no `error_code`.
+
+#### Scenario: A third-party limit and a missing entity (agy: TestAgyErrorOnStderrTypesAThirdPartyLimit, TestAgyErrorIsTheLastLineOfTheRunsOwnStderr, TestAgyNonRetryableErrorNamesItsStatus, TestAgyErrorResultWithoutAReadableLineStaysAProtocolError, TestAgyErrorLineNeverOverridesASuccess)
+- **WHEN** an error result's stderr ends in a 429 `RESOURCE_EXHAUSTED` line stating "Resets in 4h34m55s", a 404 `NOT_FOUND` line, or an unreadable one
+- **THEN** the first is a `limit` on the pool of the route's model with that reset, the second a `protocol_error` whose `error_code` is `NOT_FOUND` and whose signature differs from the unexplained one, the third the unexplained `protocol_error`
