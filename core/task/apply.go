@@ -1386,23 +1386,19 @@ func buildAgentInputs(s State, rIdx int, inputFrom []contract.Key, reviewed, dis
 	var inputs contract.AgentSpecInputs
 	cur := s.Runs[rIdx].Record
 	if rIdx > 0 {
-		// The owner's answer outlives a halt of the run it went to; a failure does not (a halt starts fresh).
-		prev := s.Runs[rIdx-1].Record
-		if pIdx := beforeNoOutcome(s.Runs, rIdx); pIdx >= 0 && s.Runs[pIdx].Record.Stage == cur.Stage {
-			for i := len(s.Gates) - 1; i >= 0; i-- {
-				g := s.Gates[i]
-				if inheritsAnswer(g, s.Runs[pIdx].Record.ID) {
-					inputs.GateAnswer = &contract.AgentSpecInputsGateAnswer{
-						Option: g.Answer.Option,
-						Reason: copyPtr(g.Answer.Reason),
-					}
-					inputs.ExtendBudgetS = copyPtr(g.Answer.ExtendBudgetS)
-					inputs.SecretFindings = slices.Clone(g.Context.SecretFindings)
-					break
-				}
+		// The owner's answer outlives a halt and the failed retries of the run it went to; the failure that
+		// opened the gate is not repeated as previous_failure, but a ladder retry's own failure is.
+		g, answered := inheritedGate(s, rIdx, cur.Stage)
+		if g != nil {
+			inputs.GateAnswer = &contract.AgentSpecInputsGateAnswer{
+				Option: g.Answer.Option,
+				Reason: copyPtr(g.Answer.Reason),
 			}
+			inputs.ExtendBudgetS = copyPtr(g.Answer.ExtendBudgetS)
+			inputs.SecretFindings = slices.Clone(g.Context.SecretFindings)
 		}
-		if inputs.GateAnswer == nil && prev.Stage == cur.Stage && prev.FailureClass != nil {
+		prev := s.Runs[rIdx-1].Record
+		if (g == nil || answered != rIdx-1) && prev.Stage == cur.Stage && prev.FailureClass != nil {
 			inputs.PreviousFailure = copyPtr(prev.FailureClass)
 			inputs.PreviousFailureDetail = copyPtr(prev.FailureDetail)
 		}
@@ -1592,19 +1588,36 @@ func beforeNoOutcome(runs []Run, end int) int {
 	return i
 }
 
+// inheritedGate is the resolved gate whose answer the run of stage created at index end inherits, and the index
+// of the run it was answered for. It walks back over halted and not_placed stops and over failed runs of the same
+// stage that opened no gate (ladder retries); any other run ends the walk without an answer.
+func inheritedGate(s State, end int, stage contract.Key) (*contract.GateRecord, int) {
+	for p := beforeNoOutcome(s.Runs, end); p >= 0; p = beforeNoOutcome(s.Runs, p) {
+		rec := s.Runs[p].Record
+		if rec.Stage != stage {
+			return nil, -1
+		}
+		opened := false
+		for i := len(s.Gates) - 1; i >= 0; i-- {
+			if g := s.Gates[i]; g.StageRunID != nil && *g.StageRunID == rec.ID {
+				opened = true
+				if inheritsAnswer(g, rec.ID) {
+					return &g, p
+				}
+			}
+		}
+		if opened || rec.State != contract.StageRunStateFailed {
+			return nil, -1
+		}
+	}
+	return nil, -1
+}
+
 // gateResumeInputs is the owner's answer the run of stage inherits. An answer to a gate of another stage's run
 // is not its input, and one more traversal of an edge hands the target a fresh start (buildAgentInputs agrees).
 func gateResumeInputs(s State, stage contract.Key) contract.EventPayloadStageRunCreatedInputs {
-	if len(s.Gates) == 0 || len(s.Runs) == 0 {
-		return contract.EventPayloadStageRunCreatedInputs{}
-	}
-	g := s.Gates[len(s.Gates)-1]
-	last := beforeNoOutcome(s.Runs, len(s.Runs))
-	if last < 0 {
-		return contract.EventPayloadStageRunCreatedInputs{}
-	}
-	lastRun := s.Runs[last]
-	if lastRun.Record.Stage != stage || !inheritsAnswer(g, lastRun.Record.ID) {
+	g, _ := inheritedGate(s, len(s.Runs), stage)
+	if g == nil {
 		return contract.EventPayloadStageRunCreatedInputs{}
 	}
 	return contract.EventPayloadStageRunCreatedInputs{
