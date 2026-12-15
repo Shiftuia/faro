@@ -49,11 +49,15 @@ A stage's attempts SHALL be contiguous `1..N`, a ladder retry SHALL be created a
 - **AND** X-12 residual: a stale `resumed_from` to an older attempt of an intact sequence is followed
 
 ### Requirement: Retry ladder
-A failure SHALL follow its class: `limit` moves at once, fresh, to the next account or candidate not yet limited, else resumes on its route at `resets_at`; the n-th `transient` retry waits `retry.transient_backoff_s[n-1]`, then a gate; `stalled`, `lost`, `spawn_error`, `git_fetch_timeout` and `capacity_lost` resume the session `retry.resume_attempts` times, then run one fresh (one deliver attempt), then a `failure` gate; an agent-correctable class retries once; others SHALL gate at once.
+A failure SHALL follow its class: `limit` moves at once, new session, to the next account or candidate not yet limited, else resumes on its route at `resets_at`; the n-th `transient` retry waits `retry.transient_backoff_s[n-1]`, then a gate; `stalled`, `lost`, `spawn_error`, `git_fetch_timeout` and `capacity_lost` resume the session `retry.resume_attempts` times, then run one fresh (one deliver attempt), then a `failure` gate; an agent-correctable class retries once; others SHALL gate at once.
 
 #### Scenario: Ladder by class (step3: TestRetryLadder; core/task: TestALimitRetriesOnlyOnAResetAfterItsEnd)
 - **WHEN** each class fails repeatedly; a `limit` with no route left lacks `resets_at > ts`; a computed time leaves years 0001..9999
 - **THEN** `limit` with no route left and session resumes carry `resumed_from` = the failed run, `transient` and fresh-session retries none, then a gate; `protocol_error` with a null signature, gating at once; `invalid_output`, `permission_violation` and `harvest_refused` retried once fresh, the second gating whatever its signature; an error, never clamped
+
+#### Scenario: A limit keeps its work (step3: TestALimitedRunsNextAttemptContinuesFromItsPartial, TestALimitWithoutAPartialRetriesFresh)
+- **WHEN** a limit ends a run that left a partial; another that left none
+- **THEN** the retry's session is new and its checkout the partial (run-isolation: "A stage continues from its partial"); today's checkout
 
 #### Scenario: A limit moves on (step12: TestCodexLimitFallsThroughAccountsThenCandidates, TestCodexAuthFailureGatesWithoutFailover)
 - **WHEN** the first account of a route is limited with no reset, the next with a reset hours away, the candidate after them has an account; a login expires

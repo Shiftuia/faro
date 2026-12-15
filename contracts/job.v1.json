@@ -152,6 +152,34 @@
                   "rebase": {
                     "type": "boolean",
                     "description": "Check only, and only true: the run a failure gate's rebase_resume answer created. Prepare puts the change from diff_base to commit on top of the main branch's pin as one new commit whose parent is that pin, held by the run's own out ref, and checks it: the run records it as its output (base the pin) and its result's commit. A change that does not apply ends rebase_conflict before any container. The input commit and its run's output and out ref stay unchanged. Absent on every other job."
+                  },
+                  "continuation": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "base",
+                      "cli",
+                      "model"
+                    ],
+                    "properties": {
+                      "base": {
+                        "$ref": "common.v1.json#/$defs/git_sha",
+                        "description": "The stopped run's partial_output base, the stage's original base: Prepare publishes it as dev.base, so the harvest's commit and output keep it as their parent and base."
+                      },
+                      "start": {
+                        "$ref": "common.v1.json#/$defs/git_sha",
+                        "description": "The stopped run's partial_output start, when it had one: Prepare publishes it as dev.start. Absent otherwise."
+                      },
+                      "cli": {
+                        "$ref": "common.v1.json#/$defs/cli",
+                        "description": "The CLI of the stopped run's route, which the prompt names."
+                      },
+                      "model": {
+                        "$ref": "common.v1.json#/$defs/model_id",
+                        "description": "The model of the stopped run's route, which the prompt names."
+                      }
+                    },
+                    "description": "rw-main agent only: commit is the partial commit from_run left when its route hit its limit (the newest earlier run of the same stage, failed with a partial_output), and the run continues the stopped work from it. Excludes rebase and dev.rebase (semantic rule): Prepare refuses a job with both, protocol_error before any container. Absent on every other job."
                   }
                 }
               },
@@ -159,7 +187,7 @@
                 "type": "null"
               }
             ],
-            "description": "rw-main and ro-main: the output commit of the newest succeeded run of a stage the stage's input_from lists that recorded one; absent or null, the run starts at its pin. An ro-main checkout of it is a fresh clone mounted read-only. A check job needs it: without one the run ends protocol_error before any container. A check job whose input stage is an integrate stage takes that stage's recorded output, the merged commit of its newest unchecked result. An integrate job's is the commit of its input check's result (the newest succeeded run of a stage its input_from lists, passed), from_run that check run, with diff_base."
+            "description": "rw-main and ro-main: the output commit of the newest succeeded run of a stage the stage's input_from lists that recorded one; an rw-main agent job whose stage's newest earlier run failed with a partial_output instead checks out that partial commit, from_run that run, with continuation; absent or null, the run starts at its pin. An ro-main checkout of it is a fresh clone mounted read-only. A check job needs it: without one the run ends protocol_error before any container. A check job whose input stage is an integrate stage takes that stage's recorded output, the merged commit of its newest unchecked result. An integrate job's is the commit of its input check's result (the newest succeeded run of a stage its input_from lists, passed), from_run that check run, with diff_base."
           }
         }
       },
@@ -425,7 +453,7 @@
               "type": "null"
             }
           ],
-          "description": "null in the start job. Published: the commit Prepare checked out, or with a rebase its onto; the parent of the harvest's commit and its output's base, never read from the checkout's own .git, which the agent can rewrite."
+          "description": "null in the start job. Published: the commit Prepare checked out, with a rebase its onto, or with a checkout continuation its base; the parent of the harvest's commit and its output's base, never read from the checkout's own .git, which the agent can rewrite."
         },
         "rebase": {
           "$ref": "#/$defs/dev_rebase",
@@ -433,7 +461,7 @@
         },
         "start": {
           "$ref": "common.v1.json#/$defs/git_sha",
-          "description": "Absent in the start job, and published only with a rebase: the start commit the run's workspace holds, held by refs/faro/start/<run, 32 hex> in Faro's clone. The harvest checks protected paths and gitlinks against its tree (against base's without one)."
+          "description": "Absent in the start job, and published only with a rebase (the start commit the run's workspace holds, held by refs/faro/start/<run, 32 hex> in Faro's clone) or with a checkout continuation that names a start (that start, the stopped run's). The harvest checks protected paths and gitlinks against its tree (against base's without one)."
         },
         "protected_outputs": {
           "type": "array",

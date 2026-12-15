@@ -1494,6 +1494,17 @@
                       }
                     },
                     "description": "secret_in_output: one error per secret_finding the scan reported, ordered by file, start_line, rule_id."
+                  },
+                  "partial_output": {
+                    "anyOf": [
+                      {
+                        "$ref": "common.v1.json#/$defs/partial_output"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "Set by the worker on a limit end of an rw-main run whose changed tree it harvested; never an accepted output. Absent or null on every other end, so stored events still decode."
                   }
                 }
               },

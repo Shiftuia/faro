@@ -1,0 +1,32 @@
+{
+  "schema": "faro/command.v1",
+  "valid": true,
+  "base": "command.start-job.json",
+  "patch": {
+    "payload": {
+      "job": {
+        "attempt": 2,
+        "workspace_kind": "rw-main",
+        "repos": [
+          {
+            "repo_id": "hostres",
+            "kind": "primary",
+            "clone_path": "/home/shiftuia/faro-repos/hostres",
+            "main_branch": "main",
+            "live_path": null,
+            "checkout": {
+              "commit": "2222222222222222222222222222222222222222",
+              "from_run": "0193a1b2-c3d4-7e5f-8a9b-000000000002",
+              "continuation": {
+                "base": "1111111111111111111111111111111111111111",
+                "start": "3333333333333333333333333333333333333333",
+                "cli": "subscription",
+                "model": "primary-model"
+              }
+            }
+          }
+        ]
+      }
+    }
+  }
+}

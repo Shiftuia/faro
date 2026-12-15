@@ -142,6 +142,29 @@ func TestSeedWritesEveryRowTheShotsNeed(t *testing.T) {
 	reads := api.NewReadHandler(db, cfg)
 	wantAccountsWithWindows(t, reads, cfg)
 	wantPagesRender(t, reads, fx)
+	wantRunningShowsAPartial(t, reads, fx)
+}
+
+// wantRunningShowsAPartial reads the running task, whose page the script photographs (task 58970): one of its runs
+// ended failed(limit) holding a partial_output, and the page names that partial's short commit on the run's row.
+func wantRunningShowsAPartial(t *testing.T, reads http.Handler, fx uishots.Fixture) {
+	t.Helper()
+	var detail contract.TaskDetail
+	must(t, json.Unmarshal([]byte(get(t, reads, "/v1/tasks/"+string(fx.Running))), &detail))
+	var partial *contract.PartialOutput
+	for _, r := range detail.StageRuns {
+		if r.PartialOutput != nil && r.State == contract.StageRunStateFailed && r.FailureClass != nil &&
+			*r.FailureClass == contract.FailureClassLimit {
+			partial = r.PartialOutput
+		}
+	}
+	if partial == nil {
+		t.Fatal("the running task holds no failed(limit) run with a partial_output for the shots to show")
+	}
+	page := get(t, ui.New(reads), "/ui/tasks/"+string(fx.Running))
+	if short := "partial " + string(partial.Commit)[:7]; !strings.Contains(page, short) {
+		t.Errorf("the running task's page does not show %q", short)
+	}
 }
 
 // wantLongClosedTask checks one Recent task: closed, a title of at least minTitleChars characters and a delivery

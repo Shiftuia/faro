@@ -166,6 +166,16 @@ func cloneOutput(o *contract.StageOutput) *contract.StageOutput {
 	return &out
 }
 
+// clonePartial is p with its own start.
+func clonePartial(p *contract.PartialOutput) *contract.PartialOutput {
+	if p == nil {
+		return nil
+	}
+	out := *p
+	out.Start = copyPtr(p.Start)
+	return &out
+}
+
 func cloneOutcome(o *contract.Outcome) *contract.Outcome {
 	if o == nil {
 		return nil
@@ -189,6 +199,7 @@ func cloneRun(r Run) Run {
 	rec.Invocations = cloneInvocations(rec.Invocations)
 	rec.Capacity = cloneObservation(rec.Capacity)
 	rec.Output = cloneOutput(rec.Output)
+	rec.PartialOutput = clonePartial(rec.PartialOutput)
 	rec.PromptSHA256 = copyPtr(rec.PromptSHA256)
 	rec.RepoLeaseFencingToken = copyPtr(rec.RepoLeaseFencingToken)
 	if rec.Result != nil {

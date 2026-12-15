@@ -82,7 +82,7 @@ func buildTask(detail contract.TaskDetail) taskView {
 	v.Unavailable = unavailableReason(detail.PipelineUnavailable)
 	v.Gate = buildGate(open, now)
 	v.Log = lastFailedCheck(detail.StageRuns)
-	v.History = buildHistory(detail.Timeline, now, t.State == contract.TaskStateCancelled)
+	v.History = buildHistory(detail.Timeline, partialsOf(detail.StageRuns), now, t.State == contract.TaskStateCancelled)
 	for _, wt := range detail.Waits {
 		label := renderWait(wt)
 		line := waitLine{Prefix: label.Prefix}
@@ -177,10 +177,21 @@ func lastFailedCheck(runs []contract.StageRunRecord) *logView {
 	return nil
 }
 
+// partialsOf is the partial_output of each run that holds one, by run id.
+func partialsOf(runs []contract.StageRunRecord) map[contract.UUID]contract.PartialOutput {
+	out := map[contract.UUID]contract.PartialOutput{}
+	for _, r := range runs {
+		if r.PartialOutput != nil {
+			out[r.ID] = *r.PartialOutput
+		}
+	}
+	return out
+}
+
 // buildHistory reads only contract.TimelineRow, which carries no transcript
 // or stream path: the task page never can, whatever else a run's record
 // holds.
-func buildHistory(rows []contract.TimelineRow, now time.Time, taskCancelled bool) []historyRow {
+func buildHistory(rows []contract.TimelineRow, partials map[contract.UUID]contract.PartialOutput, now time.Time, taskCancelled bool) []historyRow {
 	latest := map[contract.Key]int{}
 	for _, r := range rows {
 		latest[r.Stage] = max(latest[r.Stage], r.Attempt)
@@ -192,6 +203,11 @@ func buildHistory(rows []contract.TimelineRow, now time.Time, taskCancelled bool
 		row.Verdict, row.VerdictClass = verdictOf(r, latest[r.Stage] > r.Attempt, taskCancelled)
 		if r.FailureClass != nil {
 			row.Detail = string(*r.FailureClass)
+		}
+		if p, ok := partials[r.StageRunID]; ok {
+			// The timeline row carries no partial: the run's record does. The whole commit and its ref stay in the title.
+			row.Detail += " \u00b7 partial " + string(p.Commit)[:7]
+			row.DetailTitle = string(p.Commit) + " on " + p.Ref
 		}
 		if r.Usage != nil && r.Usage.CostUSD != nil {
 			row.CostValue = string(*r.Usage.CostUSD)

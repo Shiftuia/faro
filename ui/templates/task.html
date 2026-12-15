@@ -49,7 +49,7 @@
 <tbody>{{range .History}}<tr>
 <td data-v="{{.Stage}}">{{.Stage}}</td>
 <td data-v="{{.Attempt}}">{{.Attempt}}</td>
-<td data-v="{{.Verdict}}"><span class="verdict {{.VerdictClass}}">{{.Verdict}}{{if .Detail}} &middot; {{.Detail}}{{end}}</span></td>
+<td data-v="{{.Verdict}}"><span class="verdict {{.VerdictClass}}"{{if .DetailTitle}} title="{{.DetailTitle}}"{{end}}>{{.Verdict}}{{if .Detail}} &middot; {{.Detail}}{{end}}</span></td>
 <td data-v="{{.StartedValue}}">{{template "when" .Started}}</td>
 <td data-v="{{.DurationValue}}">{{.Duration}}</td>
 <td data-v="{{.CostValue}}">{{.Cost}}</td>

@@ -119,8 +119,9 @@ func removeScratch(ctx context.Context, job contract.Job) {
 	}
 }
 
-// pendingHarvest is an rw-main job's done or blocked result, held by turns until its container
-// has closed: Exec harvests and writes it only then, never before.
+// pendingHarvest is an rw-main job's done or blocked result, or the end of a run whose tree is kept
+// as a partial (result nil, keepsPartialTree), held by turns until its container has closed: Exec
+// harvests and writes it only then, never before.
 type pendingHarvest struct {
 	result *contract.EventPayloadStageRunEndedResult
 	out    exitRecord
@@ -263,9 +264,10 @@ func (w *Worker) turnRunner(job contract.Job) (turnRunnerPort, func(context.Cont
 
 // turns runs the CLI processes of an entered payload, record naming the first, and writes what
 // they left: their raw streams, the result if one fits the stage's contract, and the exit record.
-// For an rw-main job (job.Dev != nil) whose last turn settles a result that fits the stage, it
-// writes nothing of that turn and returns it as a *pendingHarvest instead: Exec harvests and
-// writes it once the container has closed. Every other outcome, rw-main or not, is written here
+// For an rw-main job (job.Dev != nil) whose last turn settles a result that fits the stage, or
+// ends in a failure that keeps its tree (keepsPartialTree), it writes nothing of that turn and
+// returns it as a *pendingHarvest instead: Exec harvests and writes it once the container has
+// closed. Every other outcome, rw-main or not, is written here
 // as it always was, and this returns (nil, err).
 func (w *Worker) turns(
 	ctx context.Context,
@@ -378,9 +380,10 @@ func (w *Worker) turns(
 			}
 		}
 		out.Failure, out.Interrupted = cause, false
-		if result != nil && job.Dev != nil {
+		if job.Dev != nil && (result != nil || keepsPartialTree(cause)) {
 			// Held until the container closes (run-isolation): Exec harvests and
-			// writes result.json and exit.json only then.
+			// writes result.json and exit.json only then. A limit end holds no result
+			// and harvests its tree as a partial.
 			return &pendingHarvest{result: result, out: out}, nil
 		}
 		if result != nil {

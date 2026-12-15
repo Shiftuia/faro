@@ -1,0 +1,17 @@
+{
+  "schema": "faro/event.v1",
+  "valid": true,
+  "base": "event.stage-run-ended-failed-limit.json",
+  "patch": {
+    "payload": {
+      "failure": {
+        "partial_output": {
+          "repo_id": "hostres",
+          "base": "1111111111111111111111111111111111111111",
+          "commit": "2222222222222222222222222222222222222222",
+          "ref": "refs/faro/out/0193a1b2c3d47e5f8a9b000000000002"
+        }
+      }
+    }
+  }
+}

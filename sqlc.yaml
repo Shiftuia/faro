@@ -21,6 +21,7 @@ sql:
       - "db/migrations/0012_task_resume.sql"
       - "db/migrations/0013_last_success.sql"
       - "db/migrations/0014_quota_source.sql"
+      - "db/migrations/0015_partial_output.sql"
     gen:
       go:
         package: "sqlcgen"

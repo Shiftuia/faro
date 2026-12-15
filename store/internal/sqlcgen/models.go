@@ -243,6 +243,7 @@ type StageRun struct {
 	OutputJson            sql.NullString
 	FailureDetail         sql.NullString
 	ReleaseFailed         sql.NullString
+	PartialOutputJson     sql.NullString
 }
 
 type StrandedSince struct {

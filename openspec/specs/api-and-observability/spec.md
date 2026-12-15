@@ -56,6 +56,10 @@ The versioned `/v1` API SHALL serve seven read routes (tasks, a task, a stage ru
 - **WHEN** each route is read with and without a `read` bearer; pages are walked while tasks arrive; a query is malformed
 - **THEN** 401, 403 or a valid answer, health needing no credential; no gap or repeat; `422`
 
+#### Scenario: A run's partial (step12: TestLimitEndStoresItsPartialApartFromTheOutput, TestLimitEndWithoutAPartialRecordsNone)
+- **WHEN** a run ends `limit` with a `partial_output`; another without
+- **THEN** a task's detail and `/v1/stage-runs/{id}` serve it on the first, apart from `output`, and none on the other
+
 #### Scenario: Accounts (step12: TestQueueAccounts, TestEndedRunWindowsReachTheQueue, TestHugeExponentCost)
 - **WHEN** accounts ran inside and outside the last 24 h and 7 d and reported windows or none
 - **THEN** config order, holders, usage per window, the latest reported windows
@@ -193,9 +197,9 @@ The `/ui/` screen SHALL show a header, counts by state, Now (running and blocked
 ### Requirement: Task page
 `/ui/tasks/{id}` SHALL show, from its one task read, a header with the delivery, the pipeline as the screen's circles, the open gate with a copyable `faro gate answer` line per option, the newest failed check's log tail and a sortable run history with one verdict and a real duration per run; times SHALL read as short local times with the full timestamp in a `title`.
 
-#### Scenario: Task page blocks (step12: TestUITaskHeaderShowsDeliveryTimesAndTotals, TestUITaskPipelineShowsCirclesWithAttempts, TestUITaskOpenGateShowsAnswerLines, TestUITaskShowsLastFailedCheckLogTail, TestUITaskHistoryShowsOneVerdictPerRun, TestUITaskHistoryShowsRealDurations, TestUITaskHistoryIsSortableInTheLiveRegion, TestUITaskPageReadsOnceAndFitsAPhone)
+#### Scenario: Task page blocks (step12: TestUITaskHeaderShowsDeliveryTimesAndTotals, TestUITaskPipelineShowsCirclesWithAttempts, TestUITaskOpenGateShowsAnswerLines, TestUITaskShowsLastFailedCheckLogTail, TestUITaskHistoryShowsOneVerdictPerRun, TestUITaskHistoryNamesALimitedRunsPartial, TestUITaskHistoryShowsRealDurations, TestUITaskHistoryIsSortableInTheLiveRegion, TestUITaskPageReadsOnceAndFitsAPhone)
 - **WHEN** a delivered task, a looping one with a failed check, one waiting on a decision and one on a failure gate are shown; 5 and 40 runs
-- **THEN** the header holds title, work type, repos, state in words, created, updated and closed (the date when not today, a relative hint), cost, running time and the delivery; circles in graph order, a stage run more than once marked `<stage> ×<n>`, with the legend; the gate's kind, question and deadline, the default option marked recommended; the last 60 lines of the log in a bounded scrolling `<pre>`; per run the routing key, `retried`, `failed`, `cancelled`, `running` or `waiting` with a failure's class beside it; no answer line without an open gate, no `<pre>` without a failed check, exactly one `/v1/tasks/{id}` read per page or fragment, a device-width viewport
+- **THEN** the header holds title, work type, repos, state in words, created, updated and closed (the date when not today, a relative hint), cost, running time and the delivery; circles in graph order, a stage run more than once marked `<stage> ×<n>`, with the legend; the gate's kind, question and deadline, the default option marked recommended; the last 60 lines of the log in a bounded scrolling `<pre>`; per run the routing key, `retried`, `failed`, `cancelled`, `running` or `waiting` with a failure's class beside it and, for a run holding a `partial_output`, `partial <7 hex>` with the commit and ref in a `title`; no answer line without an open gate, no `<pre>` without a failed check, exactly one `/v1/tasks/{id}` read per page or fragment, a device-width viewport
 
 ### Requirement: Stage circles
 Each pipeline node SHALL be shown as one circle whose state is the first match of: the task's open decision or failure gate on its stage, a running or stopping run, a starting or waiting run, succeeded, failed, stopped or unrun on a closed task, else pending; its title SHALL name the stage and an attempt above 1, Now SHALL label each circle with its stage, and every page with circles SHALL carry a legend naming each state in words.

@@ -353,14 +353,16 @@ func TestFormatAndBoundViolationsRejected(t *testing.T) {
 // identity, such as CLI session ids
 // (minted by the CLI) and the kernel boot id (a generic uuid). Every other UUIDv7 value is an identity.
 var notFaroIdentities = map[string][]string{
-	"examples/command.start-job.json":                  {"/payload/job/spec/agent/session/session_id"},
-	"examples/event.stage-run-ended-failed-limit.json": {"/payload/invocations/0/session_id"},
-	"examples/event.stage-run-ended-pools.json":        {"/payload/invocations/0/session_id"},
-	"examples/event.stage-run-ended-succeeded.json":    {"/payload/invocations/0/session_id"},
-	"examples/event.stage-run-started-by-stop.json":    {"/payload/session_id"},
-	"examples/event.stage-run-started.json":            {"/payload/process/boot_id", "/payload/session_id"},
-	"examples/run-manifest.research.json":              {"/stage_run/invocations/0/session_id", "/stage_run/session_id"},
-	"examples/stage-run.research.json":                 {"/invocations/0/session_id", "/session_id"},
+	"examples/command.start-job.json":                   {"/payload/job/spec/agent/session/session_id"},
+	"examples/command.start-job-continuation.json":      {"/payload/job/spec/agent/session/session_id"},
+	"examples/event.stage-run-ended-failed-limit.json":  {"/payload/invocations/0/session_id"},
+	"examples/event.stage-run-ended-limit-partial.json": {"/payload/invocations/0/session_id"},
+	"examples/event.stage-run-ended-pools.json":         {"/payload/invocations/0/session_id"},
+	"examples/event.stage-run-ended-succeeded.json":     {"/payload/invocations/0/session_id"},
+	"examples/event.stage-run-started-by-stop.json":     {"/payload/session_id"},
+	"examples/event.stage-run-started.json":             {"/payload/process/boot_id", "/payload/session_id"},
+	"examples/run-manifest.research.json":               {"/stage_run/invocations/0/session_id", "/stage_run/session_id"},
+	"examples/stage-run.research.json":                  {"/invocations/0/session_id", "/session_id"},
 }
 
 func notFaroIdentity(doc, ptr string) bool { return slices.Contains(notFaroIdentities[doc], ptr) }

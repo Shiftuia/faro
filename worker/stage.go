@@ -243,7 +243,10 @@ func devPrompt(b *strings.Builder, job contract.Job, pins prepare.Pins) error {
 	repo := job.Repos[0]
 	commit := pins[repo.RepoID]
 	var source string
+	k := continuationOf(repo)
 	switch {
+	case k != nil:
+		source = "the partial commit run " + string(repo.Checkout.FromRun) + " left when its route hit its limit"
 	case repo.Checkout != nil:
 		source = "the run " + string(repo.Checkout.FromRun) + "'s recorded output"
 	case repo.BaseBranch != nil:
@@ -252,6 +255,10 @@ func devPrompt(b *strings.Builder, job contract.Job, pins prepare.Pins) error {
 		source = "the main branch " + string(repo.MainBranch)
 	}
 	fmt.Fprintf(b, "\n## Checkout\n\nYour checkout is at commit `%s`, from %s. The whole checkout, its own `.git` included, is writable.\n", commit, source)
+	if k != nil {
+		fmt.Fprintf(b, "\n## Continuation\n\nRun %s of this stage on %s/%s stopped at its route's limit before it finished. Your checkout holds its partial commit `%s`, cut from `%s` (`git diff %s HEAD` shows it). Continue the stopped work; check what is done before redoing it.\n",
+			repo.Checkout.FromRun, k.CLI, k.Model, commit, k.Base, k.Base)
+	}
 	b.WriteString("\n## Protected paths\n\nChanging any of these paths fails the run:\n\n")
 	for _, p := range job.Dev.Protected {
 		fmt.Fprintf(b, "- `%s`\n", p)

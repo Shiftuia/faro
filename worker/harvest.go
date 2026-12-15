@@ -35,13 +35,55 @@ func (w *Worker) deleteOutRefs(ctx context.Context, job contract.Job) {
 	}
 }
 
+// keepsPartialTree is whether a run's end keeps its tree as a partial commit: a quota limit stops the run
+// midway, and the stage's next attempt, on any route, continues from what it did (run-isolation: "A stage continues
+// from its partial"). Every other failure retries fresh. The one predicate that names the class.
+func keepsPartialTree(cause *contract.EventPayloadStageRunEndedFailure) bool {
+	return cause != nil && cause.Class == contract.FailureClassLimit
+}
+
+// finishPartial harvests the tree of a run that ended failed(limit) into a partial commit on its own out ref and
+// writes pending's exit.json with it as failure.partial_output. The tree is checked as any harvest's (tree policy any:
+// limits, gitlink, protected paths, secret scan); a refusal or a failed step keeps nothing, never replaces the class,
+// which the quota window and the failover read, and is logged without any secret match. An unchanged tree keeps
+// nothing either.
+func (w *Worker) finishPartial(ctx context.Context, job contract.Job, pending *pendingHarvest) error {
+	title := "Partial work of " + string(job.Stage) + ", stopped at a limit"
+	summary := "Faro kept this tree when the run's route hit its limit; the stage's next attempt continues from it."
+	req, err := w.harvestRequest(ctx, job, commitMessage(job, title, summary), contract.TreePolicyAny, false)
+	var out *harvest.Output
+	if err == nil {
+		out, err = harvest.Harvest(ctx, req)
+	}
+	var refusal *harvest.Refusal
+	var stepErr *harvest.StepError
+	switch {
+	case err == nil && out != nil:
+		pending.out.Failure.PartialOutput = &contract.PartialOutput{
+			RepoID: job.Repos[0].RepoID, Base: out.Base, Start: job.Dev.Start, Commit: out.Commit, Ref: out.Ref,
+		}
+	case errors.As(err, &refusal):
+		slog.WarnContext(ctx, "worker_partial_not_kept", "stage_run_id", string(job.StageRunID),
+			"class", string(refusal.Class), "reason", refusal.Reason, "path", refusal.Path)
+	case errors.As(err, &stepErr):
+		slog.WarnContext(ctx, "worker_partial_not_kept", "stage_run_id", string(job.StageRunID), "step", stepErr.Step, "error", err.Error())
+	case err != nil:
+		slog.WarnContext(ctx, "worker_partial_not_kept", "stage_run_id", string(job.StageRunID), "error", err.Error())
+	}
+	return writeJSON(filepath.Join(string(job.Paths.RunDir), exitFile), pending.out)
+}
+
 // finishHarvest harvests an rw-main job's done or blocked result, held by turns until its
 // container has closed, and writes what the harvest decided: result.json with output set (or
 // null for an unchanged blocked tree) and pending's own exit.json, or exit.json alone naming the
-// refusal's class and reason, or protocol_error for any other harvest failure.
+// refusal's class and reason, or protocol_error for any other harvest failure. A pending end
+// without a result is a limit's, kept as a partial (finishPartial).
 func (w *Worker) finishHarvest(ctx context.Context, job contract.Job, pending *pendingHarvest) error {
+	if pending.result == nil {
+		return w.finishPartial(ctx, job, pending)
+	}
 	runDir := string(job.Paths.RunDir)
-	req, err := w.harvestRequest(ctx, job, pending.result)
+	req, err := w.resultRequest(ctx, job, pending.result)
 	if err != nil {
 		warnHarvestFailed(ctx, job, err)
 		pending.out.Failure = failure(contract.FailureClassProtocolError, "harvest", nil)
@@ -125,32 +167,39 @@ func warnHarvestFailed(ctx context.Context, job contract.Job, err error) {
 	slog.WarnContext(ctx, "worker_harvest_failed", "stage_run_id", string(job.StageRunID), "error", err.Error())
 }
 
-// harvestRequest builds the harvest.Request of an rw-main job's result: Base is
-// job.Dev.Base, Prepare's own record of the checkout commit (run-isolation: "The base is Faro's
-// record, not the workspace's"), never read from the workspace's own HEAD, which an agent's commit
-// or moved HEAD there would change.
-func (w *Worker) harvestRequest(
+// resultRequest is the harvest.Request of an rw-main job's result: the job's rule for the result's outcome decides what
+// the harvest does with the tree and with a protected edit; the worker names no outcome.
+func (w *Worker) resultRequest(
 	ctx context.Context, job contract.Job, result *contract.EventPayloadStageRunEndedResult,
+) (harvest.Request, error) {
+	message, err := harvestMessage(job, result)
+	if err != nil {
+		return harvest.Request{}, err
+	}
+	rule, ok := job.Spec.Agent.Outcomes[string(result.RoutingKey)]
+	if !ok || rule.TreePolicy == nil {
+		return harvest.Request{}, errors.New("worker: harvest: job carries no tree policy for outcome " + string(result.RoutingKey))
+	}
+	// A protected edit a rule returns is never the run's landed change (finishDropped).
+	return w.harvestRequest(ctx, job, message, *rule.TreePolicy, rule.ProtectedEdit != nil)
+}
+
+// harvestRequest builds the harvest.Request of an rw-main job's tree, the one owner of its limits, protected and
+// sensitive paths and scanner: Base is job.Dev.Base, Prepare's own record of the checkout commit (run-isolation: "The
+// base is Faro's record, not the workspace's"), never read from the workspace's own HEAD, which an agent's commit or
+// moved HEAD there would change.
+func (w *Worker) harvestRequest(
+	ctx context.Context, job contract.Job, message string, policy contract.TreePolicy, dropProtected bool,
 ) (harvest.Request, error) {
 	if job.Dev.Base == nil {
 		return harvest.Request{}, errors.New("worker: harvest: job carries no dev.base")
 	}
 	repo := job.Repos[0]
-	message, err := harvestMessage(job, result)
-	if err != nil {
-		return harvest.Request{}, err
-	}
 	main, err := os.ReadFile(filepath.Join(string(job.Paths.RunDir), mainFile))
 	if err != nil {
 		return harvest.Request{}, fmt.Errorf("worker: harvest: main pin: %w", err)
 	}
 	h := job.Dev.Harvest
-	// The job's rule for the result's outcome decides what the harvest does with the tree and with a protected
-	// edit; the worker names no outcome.
-	rule, ok := job.Spec.Agent.Outcomes[string(result.RoutingKey)]
-	if !ok || rule.TreePolicy == nil {
-		return harvest.Request{}, errors.New("worker: harvest: job carries no tree policy for outcome " + string(result.RoutingKey))
-	}
 	return harvest.Request{
 		Clone: string(repo.ClonePath), Workspace: string(job.Paths.Workspace),
 		Scratch: filepath.Join(string(job.Paths.RunDir), "harvest"),
@@ -158,15 +207,13 @@ func (w *Worker) harvestRequest(
 		Protected: job.Dev.Protected, ProtectedExact: job.Dev.ProtectedExact, Sensitive: w.deps.SensitivePaths,
 		Limits: harvest.Limits{MaxChangedFiles: h.MaxChangedFiles, MaxChangedBytes: h.MaxChangedBytes, MaxFileBytes: h.MaxFileBytes},
 		Author: h.Author, When: w.deps.Now(), Message: message,
-		TreePolicy: *rule.TreePolicy,
-		// A protected edit a rule returns is never the run's landed change (finishDropped).
-		DropProtected: rule.ProtectedEdit != nil,
-		Scanner:       w.deps.SecretScanner, GitTimeout: w.deps.GitTimeout,
+		TreePolicy: policy, DropProtected: dropProtected,
+		Scanner: w.deps.SecretScanner, GitTimeout: w.deps.GitTimeout,
 	}, nil
 }
 
 // harvestMessage builds the commit message of an rw-main run's harvest from its result's title
-// and summary, with trailers naming the task, run and route so the commit alone identifies them.
+// and summary.
 func harvestMessage(job contract.Job, result *contract.EventPayloadStageRunEndedResult) (string, error) {
 	title, ok := result.Body["title"].(string)
 	if !ok {
@@ -176,9 +223,15 @@ func harvestMessage(job contract.Job, result *contract.EventPayloadStageRunEnded
 	if !ok {
 		return "", errors.New("worker: harvest: result carries no summary")
 	}
+	return commitMessage(job, title, summary), nil
+}
+
+// commitMessage is a harvest commit's message: title and summary with trailers naming the task, run and route so the
+// commit alone identifies them.
+func commitMessage(job contract.Job, title, summary string) string {
 	route := job.Spec.Agent.Route
 	return fmt.Sprintf("%s\n\n%s\n\nFaro-Task: %s\nFaro-Run: %s\nFaro-Code: %s/%s\n",
-		title, summary, job.TaskID, job.StageRunID, route.CLI, route.Model), nil
+		title, summary, job.TaskID, job.StageRunID, route.CLI, route.Model)
 }
 
 // startOf is the start commit Prepare published for a rebased run, else empty: the harvest checks against its tree.

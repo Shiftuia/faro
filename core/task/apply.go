@@ -930,11 +930,7 @@ func buildExecuteJob(
 	if len(repos) == 1 {
 		switch wsKind {
 		case contract.WorkspaceKindRwMain:
-			if src := latestOutputAmong(s.Runs, stageDef.InputFrom); src != nil {
-				repos[0].Checkout = &contract.JobReposElemCheckout{Commit: src.Output.Commit, FromRun: src.ID}
-			} else {
-				repos[0].Checkout = resumeCheckout(taskRec)
-			}
+			repos[0].Checkout = rwMainCheckout(s, rIdx, stageDef)
 		case contract.WorkspaceKindRoMain:
 			if src := roMainOutput(s.Runs, stageDef.InputFrom, taskRec.Resume != nil); src != nil {
 				repos[0].Checkout = &contract.JobReposElemCheckout{
@@ -1330,6 +1326,18 @@ func latestSucceededAmong(runs []Run, inputFrom []contract.Key) *contract.StageR
 		}
 	}
 	return nil
+}
+
+// rwMainCheckout is the checkout of a writable-tree run: the stopped run's partial (continuationOf), else the newest
+// output of the stage's inputs, else a resumed task's commit.
+func rwMainCheckout(s State, rIdx int, stageDef contract.WorkTypeStage) *contract.JobReposElemCheckout {
+	if c := continuationOf(s.Runs[:rIdx], stageDef.ID); c != nil {
+		return c
+	}
+	if src := latestOutputAmong(s.Runs, stageDef.InputFrom); src != nil {
+		return &contract.JobReposElemCheckout{Commit: src.Output.Commit, FromRun: src.ID}
+	}
+	return resumeCheckout(s.Task.Record)
 }
 
 // latestOutputAmong is latestSucceededAmong's counterpart for an rw-main checkout: the newest

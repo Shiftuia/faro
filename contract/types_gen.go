@@ -1540,10 +1540,10 @@ const DevSettingsIntegrateNone DevSettingsIntegrate = "none"
 // base, the rebased start commit as start, and the launch additions, and publishes
 // it in job.json.
 type DevSpec struct {
-
-	// null in the start job. Published: the commit Prepare checked out, or with a
-	// rebase its onto; the parent of the harvest's commit and its output's base,
-	// never read from the checkout's own .git, which the agent can rewrite.
+	// null in the start job. Published: the commit Prepare checked out, with a
+	// rebase its onto, or with a checkout continuation its base; the parent of the
+	// harvest's commit and its output's base, never read from the checkout's own
+	// .git, which the agent can rewrite.
 	Base *GitSHA `json:"base"`
 
 	// Empty in the start job. Published: the contract's [dev.check] argv, which the
@@ -1600,10 +1600,11 @@ type DevSpec struct {
 	// container's /scratch tmpfs.
 	ScratchMiB *int `json:"scratch_mib"`
 
-	// Absent in the start job, and published only with a rebase: the start commit the
-	// run's workspace holds, held by refs/faro/start/<run, 32 hex> in Faro's clone.
-	// The harvest checks protected paths and gitlinks against its tree (against
-	// base's without one).
+	// Absent in the start job, and published only with a rebase (the start commit the
+	// run's workspace holds, held by refs/faro/start/<run, 32 hex> in Faro's clone)
+	// or with a checkout continuation that names a start (that start, the stopped
+	// run's). The harvest checks protected paths and gitlinks against its tree
+	// (against base's without one).
 	Start *GitSHA `json:"start,omitzero"`
 
 	// Filled by core only for a declaration with a test_return edge, on the two jobs
@@ -2154,6 +2155,11 @@ type EventPayloadStageRunEndedFailure struct {
 	ExitCode *Int64 `json:"exit_code"`
 
 	HTTPStatus *int `json:"http_status"`
+
+	// Set by the worker on a limit end of an rw-main run whose changed tree it
+	// harvested; never an accepted output. Absent or null on every other end, so
+	// stored events still decode.
+	PartialOutput *PartialOutput `json:"partial_output,omitzero"`
 
 	// limit: becomes the next run's retry_after.
 	ResetsAt *Timestamp `json:"resets_at"`
@@ -3307,10 +3313,12 @@ type JobReposElem struct {
 	BaseBranch *Key `json:"base_branch,omitzero"`
 
 	// rw-main and ro-main: the output commit of the newest succeeded run of a stage
-	// the stage's input_from lists that recorded one; absent or null, the run starts
-	// at its pin. An ro-main checkout of it is a fresh clone mounted read-only. A
-	// check job needs it: without one the run ends protocol_error before any
-	// container. A check job whose input stage is an integrate stage takes that
+	// the stage's input_from lists that recorded one; an rw-main agent job whose
+	// stage's newest earlier run failed with a partial_output instead checks out that
+	// partial commit, from_run that run, with continuation; absent or null, the run
+	// starts at its pin. An ro-main checkout of it is a fresh clone mounted
+	// read-only. A check job needs it: without one the run ends protocol_error before
+	// any container. A check job whose input stage is an integrate stage takes that
 	// stage's recorded output, the merged commit of its newest unchecked result. An
 	// integrate job's is the commit of its input check's result (the newest succeeded
 	// run of a stage its input_from lists, passed), from_run that check run, with
@@ -3333,9 +3341,11 @@ type JobReposElem struct {
 }
 
 // rw-main and ro-main: the output commit of the newest succeeded run of a stage
-// the stage's input_from lists that recorded one; absent or null, the run starts
-// at its pin. An ro-main checkout of it is a fresh clone mounted read-only. A
-// check job needs it: without one the run ends protocol_error before any
+// the stage's input_from lists that recorded one; an rw-main agent job whose
+// stage's newest earlier run failed with a partial_output instead checks out that
+// partial commit, from_run that run, with continuation; absent or null, the run
+// starts at its pin. An ro-main checkout of it is a fresh clone mounted read-only.
+// A check job needs it: without one the run ends protocol_error before any
 // container. A check job whose input stage is an integrate stage takes that
 // stage's recorded output, the merged commit of its newest unchecked result. An
 // integrate job's is the commit of its input check's result (the newest succeeded
@@ -3344,6 +3354,13 @@ type JobReposElem struct {
 type JobReposElemCheckout struct {
 	// Commit corresponds to the JSON schema field "commit".
 	Commit GitSHA `json:"commit"`
+
+	// rw-main agent only: commit is the partial commit from_run left when its route
+	// hit its limit (the newest earlier run of the same stage, failed with a
+	// partial_output), and the run continues the stopped work from it. Excludes
+	// rebase and dev.rebase (semantic rule): Prepare refuses a job with both,
+	// protocol_error before any container. Absent on every other job.
+	Continuation *JobReposElemCheckoutContinuation `json:"continuation,omitzero"`
 
 	// ro-main only, a later round: the checkout commit of the newest earlier
 	// succeeded run of the same stage, the run inputs.previous_review carries, so the
@@ -3372,6 +3389,28 @@ type JobReposElemCheckout struct {
 	// container. The input commit and its run's output and out ref stay unchanged.
 	// Absent on every other job.
 	Rebase *bool `json:"rebase,omitzero"`
+}
+
+// rw-main agent only: commit is the partial commit from_run left when its route
+// hit its limit (the newest earlier run of the same stage, failed with a
+// partial_output), and the run continues the stopped work from it. Excludes rebase
+// and dev.rebase (semantic rule): Prepare refuses a job with both, protocol_error
+// before any container. Absent on every other job.
+type JobReposElemCheckoutContinuation struct {
+	// The stopped run's partial_output base, the stage's original base: Prepare
+	// publishes it as dev.base, so the harvest's commit and output keep it as their
+	// parent and base.
+	Base GitSHA `json:"base"`
+
+	// The CLI of the stopped run's route, which the prompt names.
+	CLI CLI `json:"cli"`
+
+	// The model of the stopped run's route, which the prompt names.
+	Model Key `json:"model"`
+
+	// The stopped run's partial_output start, when it had one: Prepare publishes it
+	// as dev.start. Absent otherwise.
+	Start *GitSHA `json:"start,omitzero"`
 }
 
 // Tagged object: exactly the field named by type is non-null (semantic rule).
@@ -3848,6 +3887,28 @@ type OutputMode string
 
 const OutputModeFile OutputMode = "file"
 const OutputModeNative OutputMode = "native"
+
+// What an rw-main run that ended failed(limit) with a changed tree left behind:
+// never the stage's accepted output, never delivered or reviewed. The stage's next
+// attempt checks out commit and continues from it, keeping base and start.
+type PartialOutput struct {
+	// The stage's original base: the run's published dev.base, the parent of commit.
+	Base GitSHA `json:"base"`
+
+	// The commit Faro built from the stopped run's tree, in the repo's clone, after
+	// the same checks as any harvest.
+	Commit GitSHA `json:"commit"`
+
+	// The clone's ref holding commit: the run's own out ref.
+	Ref string `json:"ref"`
+
+	// RepoID corresponds to the JSON schema field "repo_id".
+	RepoID Key `json:"repo_id"`
+
+	// The run's published dev.start, when it had one (a rebase's start commit);
+	// absent otherwise.
+	Start *GitSHA `json:"start,omitzero"`
+}
 
 type PendingIntent string
 
@@ -4700,6 +4761,12 @@ type StageRunRecord struct {
 	// The output its stage_run.ended result recorded (rw-main runs); absent or null
 	// for every other run.
 	Output *StageOutput `json:"output,omitzero"`
+
+	// The partial commit a failed run's end carried (an rw-main run stopped at its
+	// route's limit with a changed tree): the stage's next attempt continues from it.
+	// Never the stage's output; absent or null for every other run, so stored records
+	// still decode.
+	PartialOutput *PartialOutput `json:"partial_output,omitzero"`
 
 	PromptSHA256 *SHA256 `json:"prompt_sha256"`
 

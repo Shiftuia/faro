@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"strings"
 
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/store"
@@ -93,16 +94,16 @@ func (r *rows) task(n, minute int, title, state, stage string) (contract.UUID, i
 }
 
 // run creates one stage run of a task and returns its identity; the caller fills in what makes it running or ended.
-func (r *rows) run(minute int, task contract.UUID, stage string) (contract.UUID, error) {
+func (r *rows) run(minute int, task contract.UUID, stage string, attempt int) (contract.UUID, error) {
 	r.runs++
 	id := uid(runBase + r.runs)
-	payload := contract.EventPayloadStageRunCreated{Stage: contract.Key(stage), Kind: "execute", Attempt: 1}
+	payload := contract.EventPayloadStageRunCreated{Stage: contract.Key(stage), Kind: "execute", Attempt: attempt}
 	_, seq, err := r.event(minute, contract.EventKindStageRunCreated, &task, &id, "", payload)
 	if err != nil {
 		return "", err
 	}
 	return id, r.q.InsertStageRun(r.ctx, store.InsertStageRunParams{
-		ID: string(id), TaskID: string(task), Stage: stage, Kind: "execute", Attempt: 1, State: "waiting",
+		ID: string(id), TaskID: string(task), Stage: stage, Kind: "execute", Attempt: int64(attempt), State: "waiting",
 		CreatedSeq: seq, Role: text("dev"), CreatedAt: stamp(minute),
 	})
 }
@@ -144,17 +145,21 @@ func (r *rows) queued(fx *Fixture) error {
 	return err
 }
 
-// running is a task in its implement stage whose run reported usage, so Now shows model, account and cost.
+// running is a task in its implement stage whose run reported usage, so Now shows model, account and cost. Its first
+// attempt stopped at its account's limit and left a partial commit, which the run now running continues from.
 func (r *rows) running(fx *Fixture) error {
 	id, _, err := r.task(1, 20, "Running: lay out the owner screen so long task titles wrap instead of widening the tables", "running", "implement")
 	if err != nil {
 		return err
 	}
-	run, err := r.run(21, id, "implement")
+	if err := r.limited(id); err != nil {
+		return err
+	}
+	run, err := r.run(23, id, "implement", 2)
 	if err != nil {
 		return err
 	}
-	if _, err := r.q.UpdateStageRun(r.ctx, startedRun(run, "alpha", 22)); err != nil {
+	if _, err := r.q.UpdateStageRun(r.ctx, startedRun(run, "alpha", 24)); err != nil {
 		return err
 	}
 	evt := uid(eventBase + r.events)
@@ -164,6 +169,27 @@ func (r *rows) running(fx *Fixture) error {
 		OutputTokens: 3400, CacheReadTokens: 80000, CacheWriteTokens: 9000, CostUsd: text("0.91"),
 		StdoutSha256: string(digest("out")), StderrSha256: string(digest("err")), EventID: string(evt),
 	})
+}
+
+// limited is the task's first implement attempt: failed(limit) on account beta with a partial commit on its own out ref.
+func (r *rows) limited(task contract.UUID) error {
+	run, err := r.run(21, task, "implement", 1)
+	if err != nil {
+		return err
+	}
+	partial, err := json.Marshal(contract.PartialOutput{
+		RepoID: "faro", Base: "0a1b2c3d4e5f60718293a4b5c6d7e8f901234567", Commit: "5e1f0c2d3a4b5c6d7e8f90a1b2c3d4e5f6a7b8c9",
+		Ref: "refs/faro/out/" + strings.ReplaceAll(string(run), "-", ""),
+	})
+	if err != nil {
+		return err
+	}
+	ended := startedRun(run, "beta", 22)
+	ended.State, ended.EndedAt = "failed", text(stamp(23))
+	ended.FailureClass, ended.FailureSignature = text("limit"), text(string(digest("limit")))
+	ended.PartialOutputJson = text(string(partial))
+	_, err = r.q.UpdateStageRun(r.ctx, ended)
+	return err
 }
 
 func digest(s string) contract.SHA256 {
@@ -177,7 +203,7 @@ func (r *rows) gated(fx *Fixture) error {
 	if err != nil {
 		return err
 	}
-	run, err := r.run(31, id, "implement")
+	run, err := r.run(31, id, "implement", 1)
 	if err != nil {
 		return err
 	}
@@ -278,7 +304,7 @@ func (r *rows) recent(fx *Fixture) error {
 			return err
 		}
 		account := []string{"alpha", "beta"}[i%2]
-		run, err := r.run(100+i, id, "implement")
+		run, err := r.run(100+i, id, "implement", 1)
 		if err != nil {
 			return err
 		}

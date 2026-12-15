@@ -371,6 +371,11 @@ func recordRunFailed(
 	rec.FailureClass = ptr(class)
 	rec.FailureSignature = copyPtr(sig)
 	rec.FailureDetail = nil
+	// The worker sets it on a limit end only; the class this run ends as may differ (a limit with no route or reset
+	// left counts as protocol_error), and the stage's work is still its partial.
+	if p.Failure != nil {
+		rec.PartialOutput = clonePartial(p.Failure.PartialOutput)
+	}
 	if agentCorrectable(class) && p.Failure != nil {
 		rec.FailureDetail = failureDetail(p.Failure.ValidatorErrors)
 	}

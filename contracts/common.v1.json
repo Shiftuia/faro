@@ -867,6 +867,40 @@
       },
       "description": "What an rw-main run recorded; a later run of a stage listing it in input_from starts from commit."
     },
+    "partial_output": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "repo_id",
+        "base",
+        "commit",
+        "ref"
+      ],
+      "properties": {
+        "repo_id": {
+          "$ref": "#/$defs/repo_id"
+        },
+        "base": {
+          "$ref": "#/$defs/git_sha",
+          "description": "The stage's original base: the run's published dev.base, the parent of commit."
+        },
+        "start": {
+          "$ref": "#/$defs/git_sha",
+          "description": "The run's published dev.start, when it had one (a rebase's start commit); absent otherwise."
+        },
+        "commit": {
+          "$ref": "#/$defs/git_sha",
+          "description": "The commit Faro built from the stopped run's tree, in the repo's clone, after the same checks as any harvest."
+        },
+        "ref": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255,
+          "description": "The clone's ref holding commit: the run's own out ref."
+        }
+      },
+      "description": "What an rw-main run that ended failed(limit) with a changed tree left behind: never the stage's accepted output, never delivered or reviewed. The stage's next attempt checks out commit and continues from it, keeping base and start."
+    },
     "outcome": {
       "type": "object",
       "additionalProperties": false,

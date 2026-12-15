@@ -97,7 +97,7 @@ After an `rw-main` run's last valid turn (`done` or `blocked`, its question as i
 - **AND** the start job's `decision_keys` name the stage's keys whose edge opens a decision gate
 
 ### Requirement: Out refs go with their run
-A run's `refs/faro/out/<run hex>` SHALL be deleted from its clone once the writer commits its end `failed` or `stopped`, whatever the worker reported, and at GC once its task closed over `workspace_retention_days` ago; startup SHALL never sweep out refs. GC SHALL then, holding the clone's fetch lock, prune each clone of unreachable objects older than every wall budget allows; a clone it cannot inspect SHALL count as a failed removal.
+A run's `refs/faro/out/<run hex>` SHALL be deleted from its clone once the writer commits its end `failed` or `stopped`, whatever the worker reported, unless the run records a `partial_output`, and at GC once its task closed over `workspace_retention_days` ago; startup SHALL never sweep out refs. GC SHALL then, holding the clone's fetch lock, prune each clone of unreachable objects older than every wall budget allows; a clone it cannot inspect SHALL count as a failed removal.
 
 #### Scenario: A failed end (step10: TestRwOutRefGoesWithAFailedEnd)
 - **WHEN** a payload left its run's out ref and the run then ends failed
@@ -118,6 +118,20 @@ A run's `refs/faro/out/<run hex>` SHALL be deleted from its clone once the write
 #### Scenario: A clone GC cannot read (daemon: TestGCCountsAClonesItCannotRead)
 - **WHEN** a configured clone's directory denies GC every access
 - **THEN** GC counts a failed removal and fails, never reporting a clean sweep
+
+### Requirement: A limit end keeps its tree
+After the container of an `rw-main` agent run that ended `failed(limit)` is removed, the payload SHALL harvest its tree like any harvest (tree policy `any`) into a partial commit on the run's own out ref and report it as the end's `partial_output {repo_id, base, start?, commit, ref}`, never as its output; the end's class and reset SHALL stay as reported.
+
+#### Scenario: A partial is kept or not (step10: TestALimitedRunsPartialIsContinuedByTheNextCandidate, TestALimitWithAnUnchangedTreeRetriesFresh, TestALimitedPartialHoldingASecretIsRefused)
+- **WHEN** a run ends `limit` with a changed tree; with its tree as checked out; with a secret in its tree
+- **THEN** the first records a `partial_output` on its out ref and no `output`; the others keep no ref and no partial, the third still ending `limit`
+
+### Requirement: A stage continues from its partial
+When the newest earlier run of a stage failed holding a `partial_output`, the stage's next `rw-main` agent attempt, on any route, SHALL check out that commit with a `continuation` naming its base, start, cli and model and no rebase; Prepare SHALL publish that base and start as `dev.base` and `dev.start`, so its harvest holds the whole stage change from the original base, and SHALL refuse a continuation that also rebases. Any other end of the newest run starts fresh.
+
+#### Scenario: Continue or start fresh (step3: TestALimitedRunsNextAttemptContinuesFromItsPartial, TestLimitAfterLimitContinuesFromTheNewestPartial, TestANonLimitFailureAfterAPartialRetriesFresh; step10: TestANonLimitFailureRetriesFresh, TestAContinuationPublishesTheStoppedRunsBaseAndStart, TestAContinuationThatAlsoRebasesStartsNoContainer)
+- **WHEN** a limited run left a partial and another account takes the stage; it limits again; a non-limit failure follows; a continuation also rebases
+- **THEN** the next attempt starts at the partial with the original base; then at the newest partial; the attempt after the failure starts fresh; `protocol_error` before any container
 
 ### Requirement: One container per check run
 A check run SHALL use one fresh rootless container under the agent run's naming and placement check, removed by name, best effort, and swept at startup, Podman's default network, its toolchain image never pulled and Faro's own init as entrypoint, with no model socket, proxy or model token, its checkout writable whole, `/tmp` and `/scratch` tmpfs and its `dev.launch`, and run `argv` by one `podman exec` given only a scratch-aware `TMPDIR` and the contract's `env`, literally.

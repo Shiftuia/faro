@@ -448,6 +448,13 @@ func (w *writer) loadRuns(ctx context.Context, taskID string) ([]task.Run, error
 			}
 			rec.Output = &output
 		}
+		if r.PartialOutputJson.Valid {
+			var partial contract.PartialOutput
+			if err := json.Unmarshal([]byte(r.PartialOutputJson.String), &partial); err != nil {
+				return nil, fmt.Errorf("engine: run %s partial output: %w", r.ID, err)
+			}
+			rec.PartialOutput = &partial
+		}
 		for _, i := range invocations {
 			if i.StageRunID != r.ID {
 				continue

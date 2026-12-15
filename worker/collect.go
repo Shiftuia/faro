@@ -247,8 +247,10 @@ func (h *handling) reportEnd(
 	}
 	// The writer's own committed state, reread here, decides this: it can downgrade what the
 	// worker reported (an invalid result ending invalid_output, for one), and only the state that
-	// actually landed may ever cost the run its out ref.
-	if now.record.State == contract.StageRunStateFailed || now.record.State == contract.StageRunStateStopped {
+	// actually landed may ever cost the run its out ref. A partial_output holds the run's ref until the task's out
+	// refs go (GC): the stage's next attempt continues from it.
+	if (now.record.State == contract.StageRunStateFailed || now.record.State == contract.StageRunStateStopped) &&
+		now.record.PartialOutput == nil {
 		h.w.deleteOutRefs(ctx, job)
 	}
 	// Nothing reads the workspace once the end is committed. A run that cannot be released is

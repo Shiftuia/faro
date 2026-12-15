@@ -187,6 +187,14 @@ func (h *handling) reviewPrepPatch(ctx context.Context, job contract.Job) (*revi
 	return d, err
 }
 
+// continuationOf is the continuation the repo's checkout carries (job.v1 checkout.continuation), nil without one.
+func continuationOf(repo contract.JobReposElem) *contract.JobReposElemCheckoutContinuation {
+	if repo.Checkout == nil {
+		return nil
+	}
+	return repo.Checkout.Continuation
+}
+
 // prepareRwMainAgent fetches the main branch's contract, resolves it as the agent's dev settings
 // and clones the task's or the newest output's commit, writable whole (work-types-and-roles:
 // "Writable checkout only").
@@ -221,6 +229,14 @@ func (h *handling) prepareRwMainAgent(ctx context.Context, job contract.Job, rep
 	}
 	job.Dev.ProtectedExact = exact
 	job.Dev.Base = &checkoutCommit
+	if k := continuationOf(repo); k != nil {
+		// The checkout is a stopped run's partial commit; the harvest still measures from the stage's original base
+		// and start, so the final commit holds the whole stage change.
+		if rebasing(repo) || job.Dev.Rebase != nil {
+			return nil, fmt.Errorf("worker: continuation of repo %s also rebases: %w", repo.RepoID, prepare.ErrDevSettings)
+		}
+		job.Dev.Base, job.Dev.Start = &k.Base, k.Start
+	}
 	if rebasing(repo) {
 		// A resumed task's first run: the ended task's change goes onto main's pin as an integrate conflict's goes
 		// onto the main it names, through the same start commit.

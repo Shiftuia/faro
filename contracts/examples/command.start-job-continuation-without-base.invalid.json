@@ -1,0 +1,27 @@
+{
+  "schema": "faro/command.v1",
+  "valid": false,
+  "why": "a checkout continuation names the stopped run's base, which Prepare publishes as dev.base",
+  "base": "command.start-job.json",
+  "patch": {
+    "payload": {
+      "job": {
+        "workspace_kind": "rw-main",
+        "repos": [
+          {
+            "repo_id": "hostres",
+            "kind": "primary",
+            "clone_path": "/home/shiftuia/faro-repos/hostres",
+            "main_branch": "main",
+            "live_path": null,
+            "checkout": {
+              "commit": "2222222222222222222222222222222222222222",
+              "from_run": "0193a1b2-c3d4-7e5f-8a9b-000000000002",
+              "continuation": {"cli": "subscription", "model": "primary-model"}
+            }
+          }
+        ]
+      }
+    }
+  }
+}

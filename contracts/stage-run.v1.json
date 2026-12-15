@@ -365,6 +365,17 @@
       ],
       "description": "The output its stage_run.ended result recorded (rw-main runs); absent or null for every other run."
     },
+    "partial_output": {
+      "anyOf": [
+        {
+          "$ref": "common.v1.json#/$defs/partial_output"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "The partial commit a failed run's end carried (an rw-main run stopped at its route's limit with a changed tree): the stage's next attempt continues from it. Never the stage's output; absent or null for every other run, so stored records still decode."
+    },
     "resumed_from": {
       "anyOf": [
         {

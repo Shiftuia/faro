@@ -121,11 +121,15 @@ A turn of an `rw` run SHALL run the CLI non-interactively with `Bash`, `Edit` an
 - **AND** X-59 residual: the replayed capture is `tool-use-ok` (`--allowedTools Read`); the `rw` flags meet the installed CLI first in the first real run
 
 ### Requirement: What the writable prompt names
-An `rw-main` run's prompt SHALL name its checkout's commit and source (the base branch, or the run whose output it continues), its protected entries and protected output paths as paths whose change fails the run, and its contract's check argv as one compact JSON array, stating no outcome the check should reach: the stage's guidance states it.
+An `rw-main` run's prompt SHALL name its checkout's commit and source (the base branch, or the run whose output it continues, or the run whose partial commit it continues, with that run's cli and model and its base), its protected entries and protected output paths as paths whose change fails the run, and its contract's check argv as one compact JSON array, stating no outcome the check should reach: the stage's guidance states it.
 
 #### Scenario: Prompt names the rules (step10: TestRwTurnMountsTheWholeCheckoutWritable, TestRwCheckoutClonesTheJobCheckoutElseTheBasePin)
 - **WHEN** an `rw-main` run is prepared from a run's output; from a base branch; with a check argument holding a space
 - **THEN** its prompt names every protected entry and the argv as one JSON array; the commit and that run; the commit and that branch
+
+#### Scenario: Continuation named (step10: TestALimitedRunsPartialIsContinuedByTheNextCandidate)
+- **WHEN** an `rw-main` run is prepared from a stopped run's partial commit
+- **THEN** its prompt names that run, the partial commit, the base, the cli and model, and says to continue the stopped work
 
 #### Scenario: Protected output paths named (step10: TestRwRunRefusesAChangeToAProtectedOutput)
 - **WHEN** an `rw-main` run is prepared with a protected output

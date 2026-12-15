@@ -248,6 +248,13 @@ func (w *writer) updateRun(ctx context.Context, rec contract.StageRunRecord, in 
 		}
 		arg.OutputJson = sql.NullString{String: string(raw), Valid: true}
 	}
+	if rec.PartialOutput != nil {
+		raw, err := json.Marshal(rec.PartialOutput)
+		if err != nil {
+			return fmt.Errorf("engine: encode partial output: %w", err)
+		}
+		arg.PartialOutputJson = sql.NullString{String: string(raw), Valid: true}
+	}
 	if route := rec.Route; route != nil {
 		arg.ResolvedCli = nullable(&route.CLI)
 		arg.ResolvedModel = nullable(&route.Model)
