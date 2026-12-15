@@ -207,10 +207,12 @@ func nowUnderContention(t *testing.T) {
 }
 
 // TestUINodeStatePerCondition pins AC-3: each node's circle is the first
-// match of gate, failure gate, active, waiting, succeeded, failed, skipped
-// and pending, in pipeline order, in Now and Recent; titles name the stage
-// and a later attempt; a Now lane labels its circles with their stages in
-// order; the legend shows every state, each named in words.
+// match of gate, failure gate, running, waiting for resources (a waiting or
+// starting run: no lease granted yet), waiting to retry (a waiting run after
+// a failed attempt), succeeded, failed, skipped and pending, in pipeline
+// order, in Now and Recent; titles name the stage and a later attempt; a Now
+// lane labels its circles with their stages in order; the legend shows every
+// state, each named in words (task 28898: 'wait' is waiting for resources).
 func TestUINodeStatePerCondition(t *testing.T) {
 	f := pipelineFixture(t)
 	f.seedTask(t, 30, "research", "running", stage{id: "execute", kind: "execute", attempt: 1, state: "succeeded"})
@@ -227,6 +229,12 @@ func TestUINodeStatePerCondition(t *testing.T) {
 		stage{id: "implement", kind: "execute", attempt: 1, state: "succeeded"},
 		stage{id: "check", kind: "check", attempt: 1, state: "stopping"})
 	f.seedTask(t, 35, "dev.repo-lite", "running", stage{id: "implement", kind: "execute", attempt: 1, state: "failed", failure: "limit"})
+	f.seedTask(t, 36, "dev.repo-lite", "running",
+		stage{id: "implement", kind: "execute", attempt: 1, state: "succeeded"},
+		stage{id: "check", kind: "check", attempt: 1, state: "waiting"})
+	f.seedTask(t, 37, "dev.repo-lite", "running",
+		stage{id: "implement", kind: "execute", attempt: 1, state: "succeeded"},
+		stage{id: "check", kind: "check", attempt: 1, state: "starting"})
 	f.seedTask(t, 40, "dev.repo-lite", "cancelled",
 		stage{id: "implement", kind: "execute", attempt: 1, state: "succeeded"},
 		stage{id: "check", kind: "check", attempt: 1, state: "failed", failure: "transient"})
@@ -253,6 +261,8 @@ func TestUINodeStatePerCondition(t *testing.T) {
 		{33, now, []string{"retry", "pending", "pending"}},
 		{34, now, []string{"done", "run", "pending"}},
 		{35, now, []string{"fail", "pending", "pending"}},
+		{36, now, []string{"done", "wait", "pending"}},
+		{37, now, []string{"done", "wait", "pending"}},
 		{40, recent, []string{"done", "fail", "skip"}},
 		{41, recent, []string{"skip", "skip"}},
 		{42, recent, []string{"skip", "skip"}},
@@ -275,12 +285,13 @@ func TestUINodeStatePerCondition(t *testing.T) {
 	lane := visible(laneOrRow(t, now, taskLink(33)))
 	before(t, lane, devStages...)
 	legend := nodeStates(byID(t, body, "legend"))
-	for _, state := range []string{"gate", "gatefail", "run", "retry", "done", "fail", "skip", "pending"} {
+	for _, state := range []string{"gate", "gatefail", "run", "wait", "retry", "done", "fail", "skip", "pending"} {
 		if !slices.Contains(legend, state) {
 			t.Errorf("the legend lacks %s: %q", state, legend)
 		}
 	}
-	shows(t, visible(byID(t, body, "legend")), "pending", "running", "retry", "done", "waiting on you", "failed", "skipped")
+	shows(t, visible(byID(t, body, "legend")), "pending", "running", "waiting for resources", "retry", "done",
+		"waiting on you", "failed", "skipped")
 }
 
 // laneOrRow is the table row of block holding text: Now, Queue and Recent

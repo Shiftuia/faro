@@ -349,13 +349,17 @@ func TestUITaskHeaderShowsDeliveryTimesAndTotals(t *testing.T) {
 
 // TestUITaskPipelineShowsCirclesWithAttempts pins AC-1's pipeline: the
 // screen's circles, one per stage in graph order with the screen's state
-// classes, a stage run more than once marked with its attempt count, and the
-// screen's legend.
+// classes (a check waiting for its lease is 'wait', as on Now; task 28898),
+// a stage run more than once marked with its attempt count, and the screen's
+// legend.
 func TestUITaskPipelineShowsCirclesWithAttempts(t *testing.T) {
 	f := pipelineFixture(t)
 	loop, delivered := f.loopTask(t), f.deliveredTask(t)
 	f.devTask(t, 72, "running", devRun{stage: "implement", attempt: 1, state: "succeeded", outcome: "blocked", end: time.Minute})
 	f.openGate(t, 72, "decision", 720, nil)
+	f.devTask(t, 76, "running",
+		devRun{stage: "implement", attempt: 1, state: "succeeded", outcome: "done", end: time.Minute},
+		devRun{stage: "check", attempt: 1, state: "waiting"})
 	h := f.screen(at(plus(loopNow)))
 	for _, c := range []struct {
 		task   contract.UUID
@@ -365,6 +369,7 @@ func TestUITaskPipelineShowsCirclesWithAttempts(t *testing.T) {
 		{loop, []string{"done", "run", "pending"}, []string{"implement ×3", "check ×2"}},
 		{delivered, []string{"done", "done", "done"}, nil},
 		{contract.UUID(id(72)), []string{"gate", "pending", "pending"}, nil},
+		{contract.UUID(id(76)), []string{"done", "wait", "pending"}, nil},
 	} {
 		body := page(t, h, "/ui/tasks/"+string(c.task), http.StatusOK)
 		pipeline := byID(t, body, "pipeline")

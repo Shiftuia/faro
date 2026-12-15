@@ -198,11 +198,11 @@ The `/ui/` screen SHALL show a header, counts by state, Now (running and blocked
 - **THEN** the header holds title, work type, repos, state in words, created, updated and closed (the date when not today, a relative hint), cost, running time and the delivery; circles in graph order, a stage run more than once marked `<stage> ×<n>`, with the legend; the gate's kind, question and deadline, the default option marked recommended; the last 60 lines of the log in a bounded scrolling `<pre>`; per run the routing key, `retried`, `failed`, `cancelled`, `running` or `waiting` with a failure's class beside it; no answer line without an open gate, no `<pre>` without a failed check, exactly one `/v1/tasks/{id}` read per page or fragment, a device-width viewport
 
 ### Requirement: Stage circles
-Each pipeline node SHALL be shown as one circle whose state is the first match of: the task's open decision or failure gate on its stage, a starting, running or stopping run, a waiting run, succeeded, failed, stopped or unrun on a closed task, else pending; its title SHALL name the stage and an attempt above 1, Now SHALL label each circle with its stage, and every page with circles SHALL carry a legend naming each state in words.
+Each pipeline node SHALL be shown as one circle whose state is the first match of: the task's open decision or failure gate on its stage, a running or stopping run, a starting or waiting run, succeeded, failed, stopped or unrun on a closed task, else pending; its title SHALL name the stage and an attempt above 1, Now SHALL label each circle with its stage, and every page with circles SHALL carry a legend naming each state in words.
 
 #### Scenario: Node states (step12: TestUINodeStatePerCondition)
 - **WHEN** nodes under each condition in Now and Recent
-- **THEN** `gate`, `gatefail`, `run`, `retry`, `done`, `fail`, `skip` or `pending`, in pipeline order, each Now circle labelled by its stage
+- **THEN** `gate`, `gatefail`, `run`, `wait`, `retry`, `done`, `fail`, `skip` or `pending`, in pipeline order, each Now circle labelled by its stage; a starting run, or a waiting run with no failed attempt, is `wait` (waiting for resources); a waiting run after a failed attempt is `retry`
 
 ### Requirement: Live region
 Except the Pipelines page, each page's live content SHALL be one `<main id="live">` element whose relative `data-src` names its fragment (`/ui/live`, `/ui/tasks/{id}/live`), which SHALL answer exactly that element from the same template and reads; `static/faro.js` SHALL refetch it every 10 s while visible and on becoming visible, keep each table's sort across refreshes and show the stale or signed-out banner while a refresh fails; without script a `<noscript>` refresh reloads the page.

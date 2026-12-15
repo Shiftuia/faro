@@ -193,7 +193,8 @@ th[data-key=seq] { width: 3.5rem; }
 
 .node-gate { --node: #6B3FD4; background: var(--node); border-color: var(--node); border-radius: 2px; transform: rotate(45deg) scale(0.85); }
 .node-gatefail { --node: #D1213F; background: var(--node); border: 2px solid var(--ink); border-radius: 2px; transform: rotate(45deg) scale(0.85); }
-.node-run { --node: #C6F433; background: var(--node); border-color: var(--ink); animation: node-run-pulse 1.6s ease-in-out infinite; }
+.node-run { --node: #C6F433; background: transparent; border: 0.22em solid var(--node); border-top-color: var(--ink); animation: node-run-spin 1s linear infinite; }
+.node-wait { --node: #1E88E5; background: transparent; border: 0.2em dashed var(--node); }
 .node-retry { --node: #B07C00; background: transparent; border: 0.22em solid var(--node); }
 .node-done { --node: #146F46; background: var(--node); border-color: var(--node); }
 .node-fail { --node: #6E1423; background: var(--node); border-color: var(--node); border-radius: 2px; }
@@ -231,9 +232,8 @@ th[data-key=seq] { width: 3.5rem; }
 
 #legend .step { margin-right: 1rem; }
 
-@keyframes node-run-pulse {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.45; }
+@keyframes node-run-spin {
+  to { transform: rotate(360deg); }
 }
 
 @media (prefers-reduced-motion: reduce) {

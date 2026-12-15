@@ -4,14 +4,14 @@ import "github.com/Shiftuia/faro/contract"
 
 // circleStates lists every circle state once, in the order the legend shows
 // them.
-var circleStates = []string{"gate", "gatefail", "run", "retry", "done", "fail", "skip", "pending"}
+var circleStates = []string{"gate", "gatefail", "run", "wait", "retry", "done", "fail", "skip", "pending"}
 
 // stateWords is the legend's label of each state, unique per state: both
 // gate states block the task on the owner, so both say "waiting on you",
 // each led by what the owner is asked for.
 var stateWords = map[string]string{
 	"gate": "decision needed · waiting on you", "gatefail": "failed · waiting on you",
-	"run": "running", "retry": "waiting to retry", "done": "done",
+	"run": "running", "wait": "waiting for resources", "retry": "waiting to retry", "done": "done",
 	"fail": "failed", "skip": "skipped", "pending": "pending",
 }
 
@@ -27,8 +27,9 @@ func legendCircles() []circleView {
 
 // pipelineCircles renders a task's pipeline as one circle per node, the
 // state of the first match of: the node is the task's open gate's stage,
-// then the node's own run state, then, with no run at all, whether the task
-// has already ended.
+// then the node's own run state (a run with no lease yet waits for
+// resources, unless it follows a failed attempt: then it waits to retry),
+// then, with no run at all, whether the task has already ended.
 func pipelineCircles(pipeline []contract.PipelineNode, gate *contract.TaskSummaryOpenGate, gateKind contract.GateKind, terminal bool) []circleView {
 	out := make([]circleView, len(pipeline))
 	for i, n := range pipeline {
@@ -59,10 +60,15 @@ func circleState(n contract.PipelineNode, gate *contract.TaskSummaryOpenGate, ga
 		return "pending"
 	}
 	switch *n.State {
-	case contract.StageRunStateRunning, contract.StageRunStateStarting, contract.StageRunStateStopping:
+	case contract.StageRunStateRunning, contract.StageRunStateStopping:
 		return "run"
+	case contract.StageRunStateStarting:
+		return "wait" // the broker has not granted the lease yet.
 	case contract.StageRunStateWaiting:
-		return "retry"
+		if n.Attempt > 1 && n.LastFailureClass != nil {
+			return "retry"
+		}
+		return "wait"
 	case contract.StageRunStateSucceeded:
 		return "done"
 	case contract.StageRunStateFailed:
