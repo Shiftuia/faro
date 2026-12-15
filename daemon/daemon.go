@@ -62,6 +62,7 @@ func Run(
 	capacity := &port{broker.Local(cfg.Broker)}
 	writer := engine.NewWithBroker(db, cfg, roles, deps.Now, nil, capacity)
 	writer.SetProbedCLIs(worker.UsageReportingCLIs(deps.Runners))
+	writer.SetMCPCLIs(worker.MCPCLIs(deps.Runners))
 	// The worker and GC share one clone-lock registry: a prune never runs while the worker is
 	// still fetching, checking out or removing a pin of the same clone.
 	deps.CloneLocks = gitx.NewCloneLocks()

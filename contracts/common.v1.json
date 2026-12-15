@@ -214,6 +214,18 @@
       "maxLength": 128,
       "description": "An input file's name, its path under the workspace's inputs/: ASCII letters, digits, '.', '-' and '_' only, not starting with '.' (byte loop, semantic rule)."
     },
+    "mcp_server_name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "description": "An MCP server's name, the key the agent CLI's MCP config names it by: ASCII letters, digits, '-' and '_' only (byte loop, semantic rule)."
+    },
+    "mcp_server_url": {
+      "type": "string",
+      "minLength": 8,
+      "maxLength": 2048,
+      "description": "An MCP server's streamable HTTP endpoint: an absolute http or https URL with a host (semantic rule). The agent's container reaches it over Podman's default rootless network, the host itself as host.containers.internal."
+    },
     "task_input": {
       "type": "object",
       "additionalProperties": false,

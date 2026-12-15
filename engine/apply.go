@@ -253,6 +253,10 @@ func (w *writer) applyTask(ctx context.Context, ev contract.EventRecord, payload
 	if err := w.watchClientFailures(ctx, agg, out.State); err != nil {
 		return outcome{}, err
 	}
+	if rec := out.State.Task.Record; len(rec.Spec.McpServers) > 0 &&
+		(rec.State == contract.TaskStateDone || rec.State == contract.TaskStateCancelled) {
+		w.e.endedMCP = append(w.e.endedMCP, rec.ID)
+	}
 	if run := out.CloseRun; run != nil {
 		w.releasable = true
 		var reporting string

@@ -57,6 +57,9 @@ func (r *Runner) Turn(in worker.Invocation) (worker.Turn, error) {
 	if agent == nil {
 		return nil, fmt.Errorf("adapters/codexcli: %w: a %s job has no agent", worker.ErrRefused, in.Job.Kind)
 	}
+	if len(agent.McpServers) > 0 {
+		return nil, fmt.Errorf("adapters/codexcli: %w: this CLI gives a turn no MCP servers", worker.ErrRefused)
+	}
 	if agent.OutputMode != contract.OutputModeNative {
 		return nil, fmt.Errorf("adapters/codexcli: %w: unsupported output mode %q", worker.ErrRefused, agent.OutputMode)
 	}

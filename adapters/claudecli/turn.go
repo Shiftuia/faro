@@ -33,6 +33,9 @@ type turn struct {
 	transcriptBefore int64
 	stdin            []byte
 	stdout, stderr   io.Writer
+	// mcp is the --mcp-config file Run writes for the process's life and removes after it; zero for a job with no
+	// MCP servers.
+	mcp mcpConfig
 }
 
 var _ worker.Turn = (*turn)(nil)
@@ -110,9 +113,20 @@ func (r *Runner) Turn(in worker.Invocation) (worker.Turn, error) {
 	// declaring permission web pre-approves the CLI's own web tools the same way, beside rw's when
 	// both apply. No turn denies a tool.
 	var allowed []string
-	if in.Job.WorkspaceKind == contract.WorkspaceKindRwMain {
+	rw := in.Job.WorkspaceKind == contract.WorkspaceKindRwMain
+	if rw {
 		allowed = append(allowed, writableTools)
+	}
+	// Strict, so the CLI reads no MCP server beyond the ones the job names (--mcp-config) or, for an rw turn
+	// that names none, no server at all.
+	if rw || len(agent.McpServers) > 0 {
 		t.args = append(t.args, "--strict-mcp-config")
+	}
+	if len(agent.McpServers) > 0 {
+		if t.mcp, err = planMCP(t.home, agent.McpServers); err != nil {
+			return nil, err
+		}
+		t.args = append(t.args, "--mcp-config", t.mcp.path)
 	}
 	if slices.Contains(agent.Permissions, contract.PermissionWeb) {
 		allowed = append(allowed, webTools)
@@ -132,6 +146,10 @@ func (r *Runner) Turn(in worker.Invocation) (worker.Turn, error) {
 // stream-json protocol into a typed result. cmd's path, args, env and dir are the host's to set,
 // before Run is called.
 func (t *turn) Run(ctx context.Context, cmd *exec.Cmd) (worker.InvocationResult, error) {
+	if err := t.mcp.write(); err != nil {
+		return worker.InvocationResult{}, fmt.Errorf("adapters/claudecli: %w", err)
+	}
+	defer t.mcp.remove()
 	read := newReading(t.session)
 	out, err := worker.RunCLI(ctx, cmd, worker.CLIRun{Stdin: t.stdin, Stdout: t.stdout, Stderr: t.stderr, Limits: t.limits},
 		func(keep io.Writer) worker.CLIStream { return worker.NewLineStream(keep, read.line) })

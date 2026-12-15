@@ -995,13 +995,26 @@ func buildExecuteJob(
 				Acceptance: append([]contract.AcceptanceItem{}, taskRec.Spec.Acceptance...),
 				Inputs:     slices.Clone(taskRec.Spec.Inputs),
 			},
-			Inputs:   inputs,
-			Outcomes: resolveOutcomes(env.Graph, stageDef, s.Runs),
+			McpServers: mcpServersOf(env.Config.Server.RunRoot, taskRec),
+			Inputs:     inputs,
+			Outcomes:   resolveOutcomes(env.Graph, stageDef, s.Runs),
 
 			DecisionAutoDefault: ptr(env.Graph.DecisionAutoDefault()),
 		},
 	}
 	return repos, wsKind, spec, dev, nil
+}
+
+// mcpServersOf is the job's view of the task's MCP servers: each one's name and url and the file holding its
+// token, never the token. Nil when the task names none, so the job's member is absent.
+func mcpServersOf(runRoot contract.AbsPath, rec contract.TaskRecord) []contract.AgentSpecMcpServersElem {
+	var out []contract.AgentSpecMcpServersElem
+	for _, s := range rec.Spec.McpServers {
+		out = append(out, contract.AgentSpecMcpServersElem{
+			Name: s.Name, URL: s.URL, TokenFile: MCPTokenFile(runRoot, rec.ID, s.Name),
+		})
+	}
+	return out
 }
 
 // decisionKeysOf is stage's own routing keys, among keys, whose edge opens a decision gate: the
@@ -1131,6 +1144,17 @@ func rebasingCheck(s State, rIdx int) bool {
 		}
 		j = p
 	}
+}
+
+// MCPTokenDir is the directory holding the bearer-token files of a task's MCP servers: intake writes them and
+// removes the directory when the task ends, and the job names each file (agent_spec.mcp_servers token_file).
+func MCPTokenDir(runRoot contract.AbsPath, id contract.UUID) contract.AbsPath {
+	return joinAbsPath(runRoot, "mcp/"+hex32(id))
+}
+
+// MCPTokenFile is the token file of the task's MCP server name; a server name holds no '/'.
+func MCPTokenFile(runRoot contract.AbsPath, id contract.UUID, name contract.McpServerName) contract.AbsPath {
+	return joinAbsPath(MCPTokenDir(runRoot, id), string(name))
 }
 
 func hex32(id contract.UUID) string {

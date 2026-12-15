@@ -59,6 +59,8 @@ type agentRun struct {
 	declined map[string]any
 	// afterIntake runs once intake stored the files, before the run is dispatched.
 	afterIntake func(t *testing.T, cfg contract.Config, task contract.UUID)
+	// mcpServers is the spec's mcp_servers; nil leaves the member out.
+	mcpServers []map[string]any
 }
 
 type agentRunOutcome struct {
@@ -76,8 +78,9 @@ func agentRunSchema() map[string]any {
 		}}
 }
 
-// postAgentRun submits the agent.run spec with files as multipart through the write API and returns the task.
-func postAgentRun(t *testing.T, handler http.Handler, files []inputFile) contract.UUID {
+// postAgentRun submits the agent.run spec with files and MCP servers as multipart through the write API and returns
+// the task.
+func postAgentRun(t *testing.T, handler http.Handler, files []inputFile, mcpServers []map[string]any) contract.UUID {
 	t.Helper()
 	entries := []any{}
 	for _, f := range files {
@@ -87,6 +90,9 @@ func postAgentRun(t *testing.T, handler http.Handler, files []inputFile) contrac
 	spec := map[string]any{"schema": "faro.task-spec.v1", "idempotency_key": "agent-run-step10", "title": "Title the frame",
 		"brief_md": agentRunBrief, "work_type": "agent.run", "acceptance": []any{}, "repos": []any{},
 		"priority_class": "p2", "tier": "S", "result_schema": agentRunSchema(), "inputs": entries}
+	if mcpServers != nil {
+		spec["mcp_servers"] = mcpServers
+	}
 	var body bytes.Buffer
 	w := multipart.NewWriter(&body)
 	h := textproto.MIMEHeader{}
@@ -172,12 +178,13 @@ func runAgentRun(t *testing.T, f runFixture, run agentRun) agentRunOutcome {
 	rev := contract.GitSHA(strings.Repeat("a", 40))
 	local := broker.NewNone()
 	writer := engine.NewWithBroker(db, cfg, suiteRoles(), fixtureClock, nil, local)
+	writer.SetMCPCLIs([]contract.CLI{contract.CLISubscription})
 	files := map[string][]byte{"agent.run.json": shipped.WorkType(t, "agent.run"),
 		"schemas/result.agent-run.v1.json": shipped.Read(t, "config/work-types/schemas/result.agent-run.v1.json")}
 	decls, err := worktype.Load(files)
 	must(t, err)
 	must(t, writer.ApplyConfig(ctx, rev, []engine.WorkTypeBody{{Ref: decls[0].Ref, JSON: files["agent.run.json"], Schemas: decls[0].Schemas}}))
-	task := postAgentRun(t, api.NewWriteHandler(writer, cfg), run.files)
+	task := postAgentRun(t, api.NewWriteHandler(writer, cfg), run.files, run.mcpServers)
 	if run.afterIntake != nil {
 		run.afterIntake(t, cfg, task)
 	}

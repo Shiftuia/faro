@@ -126,6 +126,7 @@ func (e *Engine) createTask(
 	place func(contract.UUID) error,
 ) (contract.IntakeResponse, error) {
 	var reply contract.IntakeResponse
+	var tokenDir string
 	guarded, err := e.guardRepos(ctx, in.spec)
 	if err != nil {
 		return contract.IntakeResponse{}, err
@@ -188,10 +189,20 @@ func (e *Engine) createTask(
 				return fmt.Errorf("engine: place input files of task %s: %w", taskID, err)
 			}
 		}
+		if len(in.spec.McpServers) > 0 {
+			tokenDir = string(task.MCPTokenDir(w.cfg.Server.RunRoot, taskID))
+			if err := placeMCPTokens(w.cfg.Server.RunRoot, taskID, in.spec.McpServers); err != nil {
+				return fmt.Errorf("engine: place MCP tokens of task %s: %w", taskID, err)
+			}
+		}
 		reply = intakeResponse(taskID, result.seq, task.InitialState(payload.Spec), payload, true)
 		return nil
 	})
 	if err != nil {
+		if tokenDir != "" {
+			// Nothing names the files of a task whose transaction did not commit.
+			_ = os.RemoveAll(tokenDir)
+		}
 		return contract.IntakeResponse{}, err
 	}
 	return reply, nil
@@ -293,7 +304,7 @@ func (w *writer) admitIntake(
 	if refusal, err := w.refuseIfPaused(ctx, spec); err != nil || refusal != nil {
 		return none, decl, refusal, err
 	}
-	return contract.EventPayloadTaskSubmitted{Spec: spec, WorkType: ref, SubmitSHA256: submit}, decl, nil, nil
+	return contract.EventPayloadTaskSubmitted{Spec: withRedactedMCP(spec), WorkType: ref, SubmitSHA256: submit}, decl, nil, nil
 }
 
 // refuseIfPaused is the paused refusal of a spec that asks for it (reject_if_paused) while the pause switch is on:
@@ -363,7 +374,10 @@ func (w *writer) checkSpec(
 	if spec.Options != nil && spec.Options.Web != nil && *spec.Options.Web && !declHasWebStage(decl.decl) {
 		return refuse(contract.ErrorCodeOptionNotAllowed, "no agent stage of this work type declares web")
 	}
-	return w.refuseRoles(spec, workType, decl.decl)
+	if refusal := w.refuseRoles(spec, workType, decl.decl); refusal != nil {
+		return refusal
+	}
+	return w.refuseMCPRoutes(spec, decl.decl)
 }
 
 // refuseRoles judges every role the spec's stages would run in against agent-skills as read for this

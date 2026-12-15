@@ -101,6 +101,17 @@ Each turn SHALL run through the Runner its route's `cli` selects from one regist
 - **WHEN** both runners meet success, typed failures, a warning, a broken stream, silence and a missing session; a container runs another runner; a `cli` has no runner
 - **THEN** the same typed results; that runner's command; startup fails, a job naming it ends `protocol_error` with no process
 
+### Requirement: MCP servers of a task
+A job naming `agent.mcp_servers` SHALL give every turn of its run those servers and no other, as `--mcp-config` with `--strict-mcp-config`, a token never in an argv; a runner whose CLI gives a turn no MCP servers SHALL refuse such a job before any process starts. A job naming none SHALL get no `--mcp-config`.
+
+#### Scenario: The turn's servers (step10: TestAgentRunTurnGetsTheTasksMCPServersAndNoOther; agentrun: TestAgentRunMCPServersReachTheJobByTokenFile)
+- **WHEN** an `agent.run` task names a server and its Claude turn runs
+- **THEN** its job names the server's `token_file`, never the token; the runner writes a streamable HTTP config naming that server alone, with its bearer header, to a `0600` file under the run's CLI directory for the life of the process; no argv holds the token
+
+#### Scenario: A runner without MCP (agy: TestAgyGivesNoMCPServersAndRefusesAJobNamingOne)
+- **WHEN** an agy job names a server
+- **THEN** the turn is refused before any process starts, and the runner registry's MCP CLIs hold Claude's alone
+
 ### Requirement: Writable turns
 A turn of an `rw` run SHALL run the CLI non-interactively with `Bash`, `Edit` and `Write` pre-approved and no MCP server it was not given, never bypassing permissions: the container is the boundary (ADR 0026). An `ro` turn SHALL keep its arguments.
 

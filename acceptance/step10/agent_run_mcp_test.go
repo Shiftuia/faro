@@ -1,0 +1,143 @@
+package step10_test
+
+// An agent.run task's MCP servers reach its Claude turn as the CLI's own MCP config and nothing else, the token
+// never in an argv, and nothing of faro's keeps the token once the task has ended.
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"io/fs"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/Shiftuia/faro/contract"
+)
+
+const (
+	mcpURL   = "http://host.containers.internal:8790/mcp"
+	mcpToken = "studio-run-step10-5d2e9b71-bearer"
+)
+
+// claudeMCPConfig is the part of Claude's --mcp-config file a turn's servers live in.
+type claudeMCPConfig struct {
+	MCPServers map[string]struct {
+		Type    string            `json:"type"`
+		URL     string            `json:"url"`
+		Headers map[string]string `json:"headers"`
+	} `json:"mcpServers"`
+}
+
+// turnCalls are the fake Podman's agent turn calls: the execs that run the CLI with a JSON schema.
+func turnCalls(t *testing.T, f runFixture) [][]string {
+	t.Helper()
+	var out [][]string
+	for _, call := range f.fake.calls(t) {
+		if len(call) > 0 && call[0] == "exec" && slices.Contains(call, "--json-schema") {
+			out = append(out, call)
+		}
+	}
+	return out
+}
+
+// filesHolding lists every regular file under root that holds secret.
+func filesHolding(t *testing.T, root, secret string) []string {
+	t.Helper()
+	var out []string
+	must(t, filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || !d.Type().IsRegular() {
+			return err
+		}
+		if raw, err := os.ReadFile(path); err == nil && bytes.Contains(raw, []byte(secret)) {
+			out = append(out, path)
+		}
+		return nil
+	}))
+	return out
+}
+
+// AC-1, AC-2, AC-3: the turn of an agent.run task naming an MCP server runs Claude with --mcp-config and
+// --strict-mcp-config; while it runs, that config is an owner-only file holding the task's server alone, as a
+// streamable HTTP server with its token as a bearer Authorization header. No podman argv names the token, and
+// once the run and its task have ended no file under faro's roots holds it, the config included. A task naming
+// none gets no --mcp-config.
+func TestAgentRunTurnGetsTheTasksMCPServersAndNoOther(t *testing.T) {
+	t.Parallel()
+	withAdapter(t, func(t *testing.T) {
+		t.Run("given", func(t *testing.T) {
+			t.Parallel()
+			f := preparedRun(t)
+			out := runAgentRun(t, f, agentRun{output: validAgentRunOutput(),
+				mcpServers: []map[string]any{{"name": "studio", "url": mcpURL, "bearer_token": mcpToken}}})
+			if r := onlyRun(t, out.detail); r.State != contract.StageRunStateSucceeded {
+				t.Fatalf("run %v, want succeeded", ended(out.detail.StageRuns))
+			}
+			turns := turnCalls(t, f)
+			if len(turns) == 0 {
+				t.Fatal("no agent turn ran")
+			}
+			for _, call := range turns {
+				if option(call, "--mcp-config") == "" || !slices.Contains(call, "--strict-mcp-config") {
+					t.Errorf("turn %q, want --mcp-config with --strict-mcp-config", call)
+				}
+			}
+			for _, call := range f.fake.calls(t) {
+				if strings.Contains(strings.Join(call, "\x00"), mcpToken) {
+					t.Errorf("podman argv %q holds the token", call)
+				}
+			}
+			snaps := f.fake.mcpConfigs(t)
+			if len(snaps) != len(turns) {
+				t.Fatalf("%d MCP config snapshots for %d turns", len(snaps), len(turns))
+			}
+			for _, snap := range snaps {
+				if snap.Error != "" || !snap.Mode.IsRegular() || snap.Mode.Perm() != 0o600 {
+					t.Fatalf("the turn's --mcp-config %s: mode %v, error %q; want a 0600 regular file", snap.Path, snap.Mode, snap.Error)
+				}
+				var cfg claudeMCPConfig
+				must(t, json.Unmarshal([]byte(snap.Body), &cfg))
+				if names := slices.Sorted(maps.Keys(cfg.MCPServers)); !slices.Equal(names, []string{"studio"}) {
+					t.Fatalf("the config names servers %v, want studio alone", names)
+				}
+				s := cfg.MCPServers["studio"]
+				if s.Type != "http" || s.URL != mcpURL || s.Headers["Authorization"] != "Bearer "+mcpToken {
+					t.Errorf("studio config %+v, want type http, the task's url and its bearer token", s)
+				}
+				if _, err := os.Lstat(snap.Path); !errors.Is(err, fs.ErrNotExist) {
+					t.Errorf("the MCP config %s outlived its run (%v)", snap.Path, err)
+				}
+			}
+			if task := out.detail.Task; task.State != contract.TaskStateDone {
+				t.Fatalf("task %s, want done", task.State)
+			}
+			root := filepath.Dir(string(out.published.Paths.TempRoot))
+			if held := filesHolding(t, root, mcpToken); len(held) != 0 {
+				t.Errorf("after the task's end the token is held by %v", held)
+			}
+		})
+		t.Run("absent", func(t *testing.T) {
+			t.Parallel()
+			f := preparedRun(t)
+			out := runAgentRun(t, f, agentRun{output: validAgentRunOutput()})
+			if r := onlyRun(t, out.detail); r.State != contract.StageRunStateSucceeded {
+				t.Fatalf("run %v, want succeeded", ended(out.detail.StageRuns))
+			}
+			turns := turnCalls(t, f)
+			if len(turns) == 0 {
+				t.Fatal("no agent turn ran")
+			}
+			for _, call := range turns {
+				if slices.ContainsFunc(call, func(arg string) bool { return strings.HasPrefix(arg, "--mcp-config") }) {
+					t.Errorf("turn %q of a task naming no MCP server has --mcp-config", call)
+				}
+			}
+			if out.published.Spec.Agent.McpServers != nil {
+				t.Errorf("job mcp_servers %+v, want none", out.published.Spec.Agent.McpServers)
+			}
+		})
+	})
+}

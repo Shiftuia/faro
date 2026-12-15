@@ -274,6 +274,8 @@ Every agent run and its repair SHALL use one fresh rootless Podman container `fa
 - **WHEN** a run's container is created
 - **THEN** its `create` or `run` passes `--pull=never`
 
+An MCP server of an `agent.run` task SHALL be reached over that same network: a server on the host by the name `host.containers.internal`, which Podman's rootless default network resolves, and Faro adds no route or proxy for it.
+
 #### Scenario: Default network (step10: TestAgentAndCheckContainersUseTheDefaultNetwork)
 - **WHEN** an `implement` run and its `check` run create their containers and run
 - **THEN** neither passes `--network`, mounts a socket or sets a proxy variable, and the agent's turn names no proxy

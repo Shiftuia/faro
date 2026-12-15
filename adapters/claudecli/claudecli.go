@@ -43,5 +43,8 @@ func (*Runner) NamesOwnSessions() bool { return false }
 // ReportsUsage is true: its stream names the account's usage windows on every run.
 func (*Runner) ReportsUsage() bool { return true }
 
+// GivesMCPServers is true: --mcp-config hands a turn the servers its job names.
+func (*Runner) GivesMCPServers() bool { return true }
+
 // New returns the runner.
 func New() *Runner { return &Runner{} }

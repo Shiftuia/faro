@@ -244,6 +244,23 @@ func UsageReportingCLIs(runners map[contract.CLI]Runner) []contract.CLI {
 	return out
 }
 
+// MCPRunner is implemented by a Runner whose CLI gives a turn the MCP servers its job names (agent_spec.mcp_servers).
+// A Runner without it refuses a job that names any, and intake refuses a task whose route could reach it.
+type MCPRunner interface {
+	GivesMCPServers() bool
+}
+
+// MCPCLIs are the CLIs of runners that give a turn the MCP servers its job names.
+func MCPCLIs(runners map[contract.CLI]Runner) []contract.CLI {
+	var out []contract.CLI
+	for cli, r := range runners {
+		if m, ok := r.(MCPRunner); ok && m.GivesMCPServers() {
+			out = append(out, cli)
+		}
+	}
+	return out
+}
+
 // Turn is one CLI process a Runner has planned, framed by whatever host its
 // invocation runs on.
 type Turn interface {

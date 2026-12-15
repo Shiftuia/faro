@@ -126,6 +126,14 @@ type AgentSpec struct {
 	// Inputs corresponds to the JSON schema field "inputs".
 	Inputs AgentSpecInputs `json:"inputs"`
 
+	// The task's MCP servers, copied by core from its spec. The runner gives every
+	// turn of the run these servers and no other (through a 0600 config file under
+	// the run's CLI directory that the adapter writes and that names only these
+	// servers), each token read from its token_file and never in argv; the config is
+	// gone once the run ends. A runner that gives a turn no MCP servers refuses the
+	// job. Absent when the task has none.
+	McpServers []AgentSpecMcpServersElem `json:"mcp_servers,omitzero"`
+
 	// Filled by core from the stage's pinned outcome rules (work-type outcomes),
 	// resolved for this run: one entry per outcome of the result schema. The worker
 	// judges the result by them alone, before any harvest write, and never reads a
@@ -218,6 +226,18 @@ type AgentSpecInputsGateAnswer struct {
 	Option Key `json:"option"`
 
 	Reason *ReasonText `json:"reason"`
+}
+
+type AgentSpecMcpServersElem struct {
+	// Name corresponds to the JSON schema field "name".
+	Name McpServerName `json:"name"`
+
+	// The owner-only 0600 file intake wrote, holding the server's bearer token alone;
+	// never the token value.
+	TokenFile AbsPath `json:"token_file"`
+
+	// URL corresponds to the JSON schema field "url".
+	URL McpServerURL `json:"url"`
 }
 
 // Filled by core from the stage's pinned outcome rules (work-type outcomes),
@@ -3505,6 +3525,15 @@ type MaintenanceResultGC struct {
 	WorkspacesRemoved int `json:"workspaces_removed"`
 }
 
+// An MCP server's name, the key the agent CLI's MCP config names it by: ASCII
+// letters, digits, '-' and '_' only (byte loop, semantic rule).
+type McpServerName string
+
+// An MCP server's streamable HTTP endpoint: an absolute http or https URL with a
+// host (semantic rule). The agent's container reaches it over Podman's default
+// rootless network, the host itself as host.containers.internal.
+type McpServerURL string
+
 // The check's verdict on the merged tree, with the members and rules of
 // faro/result.check.v1 but its status and commit, and the failing test lines
 // beyond its tail.
@@ -5124,6 +5153,15 @@ type TaskSpec struct {
 	// task record carries the current set.
 	Labels []TaskLabel `json:"labels,omitzero"`
 
+	// MCP servers the client provides for this task's agent turns, opaque to faro:
+	// only for a work type whose intake takes a client result (option_not_allowed
+	// elsewhere); names unique, each name, url and token by its rule (semantic rules,
+	// schema_invalid at the entry); and every candidate route of the execute stage
+	// must run on a CLI whose runner gives a turn MCP servers, else
+	// option_not_allowed at /mcp_servers naming the CLI. Absent or empty, the turns
+	// get no MCP server.
+	McpServers []TaskSpecMcpServersElem `json:"mcp_servers,omitzero"`
+
 	// Does this task notify when it ends; absent or null, its work type's
 	// notify_on_end. Intake records the effective value on the task.
 	NotifyOnEnd *bool `json:"notify_on_end,omitzero"`
@@ -5170,6 +5208,20 @@ type TaskSpec struct {
 
 	// A declaration name or an intake alias; intake pins name, version and sha256.
 	WorkType Key `json:"work_type"`
+}
+
+type TaskSpecMcpServersElem struct {
+	// A secret the agent CLI sends the server as Authorization: Bearer <token>;
+	// visible ASCII only (byte loop, semantic rule). Intake keeps it only in an
+	// owner-only file for the task's life, removed when the task ends; the stored
+	// spec, its reads and its events carry the literal redacted in its place.
+	BearerToken string `json:"bearer_token"`
+
+	// Name corresponds to the JSON schema field "name".
+	Name McpServerName `json:"name"`
+
+	// URL corresponds to the JSON schema field "url".
+	URL McpServerURL `json:"url"`
 }
 
 type TaskSpecOptions struct {

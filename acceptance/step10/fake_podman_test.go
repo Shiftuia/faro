@@ -350,6 +350,9 @@ func fakeAgentTurn(root string, args []string) error {
 	if err := fakeTranscript(root); err != nil {
 		return err
 	}
+	if err := snapshotMCPConfig(root, args); err != nil {
+		return err
+	}
 	if _, err := os.Stat(filepath.Join(root, "detach-turn")); err == nil {
 		// Like a real Podman exec client, this process can die without
 		// changing the lifecycle of the process the container started.
@@ -502,6 +505,50 @@ func fakeOutput(root, name string) error {
 	}
 	_, err = os.Stdout.Write(raw)
 	return err
+}
+
+// mcpSnapshot is what a turn's --mcp-config named while the turn ran: the file's mode and bytes, read from the host
+// at the path the turn names (the run's CLI directory is mounted at its own path), or why it could not be read.
+type mcpSnapshot struct {
+	Path  string      `json:"path"`
+	Mode  os.FileMode `json:"mode"`
+	Body  string      `json:"body"`
+	Error string      `json:"error,omitempty"`
+}
+
+// snapshotMCPConfig appends to mcp-configs one snapshot per agent turn whose argv names --mcp-config, as the CLI
+// would read it at that moment.
+func snapshotMCPConfig(root string, args []string) error {
+	path := option(args, "--mcp-config")
+	if path == "" {
+		return nil
+	}
+	snap := mcpSnapshot{Path: path}
+	if info, err := os.Lstat(path); err != nil {
+		snap.Error = err.Error()
+	} else if body, err := os.ReadFile(path); err != nil {
+		snap.Error = err.Error()
+	} else {
+		snap.Mode, snap.Body = info.Mode(), string(body)
+	}
+	return appendJSONLine(filepath.Join(root, "mcp-configs"), snap)
+}
+
+// mcpConfigs are the snapshots of every turn that named --mcp-config, in turn order.
+func (f fakePodman) mcpConfigs(t *testing.T) []mcpSnapshot {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(f.root, "mcp-configs"))
+	if os.IsNotExist(err) {
+		return nil
+	}
+	must(t, err)
+	var out []mcpSnapshot
+	for line := range strings.SplitSeq(strings.TrimSpace(string(raw)), "\n") {
+		var snap mcpSnapshot
+		must(t, json.Unmarshal([]byte(line), &snap))
+		out = append(out, snap)
+	}
+	return out
 }
 
 func option(argv []string, key string) string {

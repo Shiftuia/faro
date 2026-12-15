@@ -50,6 +50,11 @@ type Engine struct {
 	afterRead func()
 	// probedCLIs are the CLIs whose accounts get a quota probe; see SetProbedCLIs.
 	probedCLIs []contract.CLI
+	// mcpCLIs are the CLIs whose runner gives a turn MCP servers; see SetMCPCLIs.
+	mcpCLIs []contract.CLI
+	// endedMCP are the tasks with MCP servers that the transaction in flight ended: their token files go once
+	// it commits. Only the writer's turn touches it.
+	endedMCP []contract.UUID
 	// intakeGuard, when set, names why a task's repos cannot take work; see SetIntakeGuard.
 	intakeGuard IntakeGuard
 	// broker serves ReconcileCapacity; nil when the configured broker needs an
@@ -418,9 +423,12 @@ func (e *Engine) writeTxThen(ctx context.Context, write func(store.DBTX) error, 
 		return ctx.Err()
 	}
 	defer func() { <-e.turn }()
+	e.endedMCP = nil
 	if err := store.WriteTx(ctx, e.db, write); err != nil {
+		e.endedMCP = nil
 		return err
 	}
+	e.dropMCPTokens(e.endedMCP)
 	if then != nil {
 		then()
 	}

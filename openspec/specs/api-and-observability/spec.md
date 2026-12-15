@@ -315,6 +315,22 @@ The screen and its live fragment SHALL show backlog tasks in a collapsed `detail
 - **WHEN** `api.v1.yaml` is walked
 - **THEN** it holds `getTaskResult` among 20 operations, `createTask` takes `application/json` and `multipart/form-data` with the `spec` and `input` parts, and every `$ref` resolves
 
+### Requirement: MCP servers at intake
+A spec of a work type that takes a client result MAY name at most 8 `mcp_servers` of `{name, url, bearer_token}`, which Faro never interprets; any other work type SHALL refuse them `option_not_allowed`. The bearer token SHALL live only in an owner-only file under `<run_root>/mcp/<task hex>/`, removed once the task is done or cancelled, and the stored spec, reads, events and logs SHALL carry the literal `redacted` in its place.
+
+#### Scenario: Checked (agentrun: TestMCPServersAreCheckedAtIntake)
+- **WHEN** a research task names a server; a name is repeated or holds anything but ASCII letters, digits, `-` and `_`; a url has no scheme, another scheme than http or https or no host; a token has a line break
+- **THEN** `option_not_allowed` for the first, else `422 schema_invalid` at `/mcp_servers/<i>/<member>`, with no task, event or file kept and the key free
+
+#### Scenario: A route without MCP (agentrun: TestMCPServersOnARouteWithoutMCPAreRefusedAtSubmit)
+- **WHEN** servers are named by a task whose role's default model is on agy, or whose routing row fails over to agy
+- **THEN** `422 option_not_allowed` at `/mcp_servers` names the CLI and nothing is kept; without servers the same task is admitted
+
+#### Scenario: The token stays secret (agentrun: TestMCPTokenIsRedactedEverywhereAndGoneWhenTheTaskEnds)
+- **WHEN** a task with a server ends succeeded, failed or cancelled
+- **THEN** until then one `0600` file holds the token and no database file, log, read or event does; afterwards no file does
+- **AND** a task with MCP servers cannot be resumed: its token is gone and its stored spec holds only the redaction
+
 ### Requirement: Input files at intake
 `POST /v1/tasks` SHALL take `multipart/form-data`: the `spec` part, then one `input` part per manifest entry in its order, named as the entry. Intake SHALL stream each part to disk while hashing it, refuse a part that disagrees with its entry or a missing or extra part with `schema_invalid` at `/inputs/<i>`, keep no file on a refusal or repeat, and store a created task's files under `<run_root>/inputs/<task hex>/`, never in the database.
 
