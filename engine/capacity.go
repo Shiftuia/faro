@@ -153,7 +153,12 @@ func storedObservation(
 
 // validObservation refuses an observation the stored schemas would not read back.
 func validObservation(observation contract.BrokerObservation) error {
-	return validPayload[contract.BrokerObservation]("faro/common.v1#/$defs/broker_observation", observation)
+	raw, err := json.Marshal(observation)
+	if err != nil {
+		return fmt.Errorf("engine: encode broker observation: %w", err)
+	}
+	_, err = decodeStored[contract.BrokerObservation]("faro/common.v1#/$defs/broker_observation", raw)
+	return err
 }
 
 // observeCapacity applies one observation of a run's reservation. The reference
@@ -167,10 +172,6 @@ func (w *writer) observeCapacity(
 	observed contract.BrokerObservation,
 ) error {
 	payload := contract.EventPayloadStageRunCapacityObserved{Generation: generation, Capacity: observed}
-	if err := validPayload[contract.EventPayloadStageRunCapacityObserved](
-		"faro/event.v1#/$defs/payload/stage_run_capacity_observed", payload); err != nil {
-		return err
-	}
 	return w.applyRun(ctx, run, contract.EventRecord{
 		Kind: contract.EventKindStageRunCapacityObserved, IdempotencyKey: &key,
 	}, payload, &observed.Ref)
@@ -546,14 +547,4 @@ func canonicalRef(ref contract.BrokerRef) (string, error) {
 		return "", fmt.Errorf("engine: broker reference: %w", err)
 	}
 	return string(raw), nil
-}
-
-// validPayload refuses a document the stored schema would not read back.
-func validPayload[T any](schema string, payload any) error {
-	raw, err := json.Marshal(payload)
-	if err != nil {
-		return fmt.Errorf("engine: encode %s: %w", schema, err)
-	}
-	_, err = decodeStored[T](schema, raw)
-	return err
 }

@@ -111,7 +111,10 @@ func (e *Engine) startJobs(t *testing.T) string {
 func skillsStamp(c contract.GitSHA) string { return `"agent_skills_commit":"` + string(c) + `"` }
 
 func TestReloadRoutesToAnAddedAccountAndStampsNewJobsWithTheCommitThePortNames(t *testing.T) {
-	e := reloadEngine(t, reloadConfig(t), nil)
+	// config.v1 needs an account; the one before the reload takes no work.
+	before := reloadConfig(t, "retired")
+	before.Routing.Accounts[0].Enabled = false
+	e := reloadEngine(t, before, nil)
 	e.roles.(*fakeRoles).push(reloadNew)
 	if _, err := e.Reload(t.Context(), reloadConfig(t, "spare"), reloadRev, nil); err != nil {
 		t.Fatal(err)

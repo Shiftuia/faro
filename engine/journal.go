@@ -200,13 +200,6 @@ func (e *Engine) AdvanceBrokerCursor(
 	seq contract.Seq,
 	imported *contract.BrokerEventRef,
 ) (bool, error) {
-	if imported != nil {
-		payload := contract.EventPayloadBrokerEventImported{Event: *imported}
-		if err := validPayload[contract.EventPayloadBrokerEventImported](
-			"faro/event.v1#/$defs/payload/broker_event_imported", payload); err != nil {
-			return false, err
-		}
-	}
 	err := e.commit(ctx, func(w *writer) error {
 		e.observe()
 		if err := w.moveCursor(ctx, from, instance, seq); err != nil || imported == nil {

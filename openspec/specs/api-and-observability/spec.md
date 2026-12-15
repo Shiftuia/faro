@@ -379,3 +379,10 @@ The `task_ended` notice of an end whose `delivery_ref` names an out ref SHALL na
 #### Scenario: The end notice (step10: TestResumeAfterTestReturnExhaustedStartsAtWriteTestsOnTheOldOutputRebasedOnMain)
 - **WHEN** a task ends `test_return_exhausted` with a notice asked for
 - **THEN** the chat notice names `faro task resume #<seq>`
+
+### Requirement: A refused event does not stop a stream reader
+`faro events` SHALL check the answer's envelope as the page contract has it, failing the whole answer when it is not an events page, then decode each item as `faro/event.v1`: an item it refuses SHALL be one standard-error line naming `event <seq>` and the reason and SHALL be left out of the printed page, which keeps the server's `last_seq`; the exit status SHALL be 0.
+
+#### Scenario: One refused item (step12: TestEventsReportsANonConformingItemAndPrintsTheRest, TestEventsRefusesAnAnswerThatIsNoEventsPage)
+- **WHEN** a page holds a kind a newer daemon emits among conforming events; a page whose envelope is not an events page is answered
+- **THEN** the conforming items print unchanged and in order with the server's `last_seq`, one stderr line names each refused seq, exit 0; the second answer prints nothing and exits 1

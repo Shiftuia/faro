@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -8,6 +9,7 @@ import (
 	"slices"
 
 	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/contract/decode"
 	"github.com/Shiftuia/faro/core/ops"
 	"github.com/Shiftuia/faro/core/task"
 	"github.com/Shiftuia/faro/notify"
@@ -47,6 +49,9 @@ func (w *writer) insertEvent(ctx context.Context, ev contract.EventRecord, paylo
 	if err != nil {
 		return 0, fmt.Errorf("engine: encode %s: %w", ev.Kind, err)
 	}
+	if err := appendable(ev, raw); err != nil {
+		return 0, err
+	}
 	seq, err := w.q.InsertEvent(ctx, store.InsertEventParams{
 		ID:               string(ev.ID),
 		Ts:               string(ev.Ts),
@@ -65,6 +70,27 @@ func (w *writer) insertEvent(ctx context.Context, ev contract.EventRecord, paylo
 		return 0, fmt.Errorf("engine: append %s: %w", ev.Kind, err)
 	}
 	return contract.Seq(seq), nil
+}
+
+// appendable is the one conformance rule of the log: an event is appended only when the published contract
+// (faro/event.v1, which the CLI decodes with) accepts it. The transaction fails and nothing is written, so a new
+// kind or field without its schema fails where it is first emitted.
+func appendable(ev contract.EventRecord, payload []byte) error {
+	ev.Schema, ev.Seq = "faro.event.v1", 1 // the seq is the store's to assign; any valid one lets the envelope be read
+	// Numbers stay as written: a float64 would turn a large integer into one the contract refuses.
+	dec := json.NewDecoder(bytes.NewReader(payload))
+	dec.UseNumber()
+	if err := dec.Decode(&ev.Payload); err != nil {
+		return fmt.Errorf("engine: append %s: payload is not an object: %w", ev.Kind, err)
+	}
+	record, err := json.Marshal(ev)
+	if err != nil {
+		return fmt.Errorf("engine: encode %s: %w", ev.Kind, err)
+	}
+	if _, err := decode.Decode("faro/event.v1", record); err != nil {
+		return fmt.Errorf("engine: append %s: the event contract refuses it: %w", ev.Kind, err)
+	}
+	return nil
 }
 
 // appendDerived appends the derived events in order and returns their records.

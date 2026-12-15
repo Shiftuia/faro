@@ -486,7 +486,7 @@ func (b *lab) redispatch(run contract.UUID) contract.Job {
 func (b *lab) cancel(task contract.UUID) {
 	b.t.Helper()
 	_, err := b.e.CancelTask(b.t.Context(), b.cfg.Clients[0].Actor, task,
-		contract.CancelRequest{IdempotencyKey: contract.IdempotencyKey("cancel:" + string(task))})
+		contract.CancelRequest{IdempotencyKey: contract.IdempotencyKey("cancel:" + string(task)), Reason: "operator request"})
 	must(b.t, err)
 	b.pump()
 }

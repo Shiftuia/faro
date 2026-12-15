@@ -107,3 +107,10 @@ A work type's name and aliases, its delivery targets and the repos it leases by 
 #### Scenario: Outcome vocabulary (boundary: TestExecuteOutcomeNamesStayData)
 - **WHEN** the production Go of `core/graph`, the worker with its subpackages (the conformance kits aside) and `harvest` is scanned for string literals equal to a shipped execute stage's outcome name but `done` and `blocked`
 - **THEN** none appears
+
+### Requirement: One conformance rule for appended events
+The writer SHALL append an event only when `faro/event.v1`, decoded as the CLI decodes it, accepts it; otherwise its transaction SHALL fail with an error naming the kind and write nothing. A reader of the log SHALL read a `config.applied` refused only inside its `config` snapshot as history, because the log is append-only and `config.v1` changes between releases.
+
+#### Scenario: Every kind is readable (step6: TestEveryEventKindTheWriterAppendsReadsThroughTheCLIsContract, TestTheWriterAppendsNoEventItsContractRefuses; step12: TestEventsReadsTheLogEarlierReleasesWrote)
+- **WHEN** inputs of every kind of the event registry are applied, including each admission variant, and the log is read with `faro events`; a cancel with an empty reason and a reload whose config breaks `config.v1` are applied; the log holds a `config.applied` an earlier release recorded
+- **THEN** every item decodes as `faro/event.v1`, the kinds seen equal the registry; the two inputs fail naming `task.cancelled` and `config.applied`, appending and changing nothing; the earlier snapshot is printed as recorded

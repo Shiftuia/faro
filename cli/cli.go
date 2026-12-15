@@ -57,6 +57,9 @@ type request struct {
 	body   []byte
 	// render, when set, prints the answer through it instead of as the document.
 	render func([]byte) ([]byte, error)
+	// perItem checks the answer's items one by one: an item the contract refuses is reported on standard error and
+	// left out of the printed page, so one event does not stop a reader of a stream.
+	perItem bool
 	// taskSeq, when set, is a task seq resolved to the task's id, sent as the task query parameter.
 	taskSeq string
 }
@@ -468,7 +471,7 @@ func parseEvents(args []string) (request, error) {
 	if err := numberFlag(flags, query, "limit", "limit"); err != nil {
 		return request{}, err
 	}
-	req := request{path: "/v1/events", query: query, schema: readSchema + "events_page"}
+	req := request{path: "/v1/events", query: query, schema: readSchema + "events_page", perItem: true}
 	if arg, ok := flags["task"]; ok {
 		ref, err := taskRef(arg)
 		switch {
@@ -662,6 +665,16 @@ func fetch(ctx context.Context, req request, env Env) ([]byte, error) {
 	}
 	if resp.StatusCode != http.StatusOK && (!req.post || resp.StatusCode != http.StatusCreated) {
 		return nil, serverError(resp.StatusCode, body)
+	}
+	if req.perItem {
+		page, refused, err := decode.DecodeEventsPage(body)
+		if err != nil {
+			return nil, fmt.Errorf("the answer is not a faro document: %w", err)
+		}
+		for _, r := range refused {
+			_, _ = fmt.Fprintf(env.Stderr, "faro: %v\n", r)
+		}
+		return page, nil
 	}
 	decoded := decode.DecodeReadAnswer
 	if req.post {
