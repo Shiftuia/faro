@@ -1,0 +1,23 @@
+version: 2
+services:
+  - name: faro
+    path: /home/shiftuia/dev/faro
+    status: active
+    type: systemd-user
+    port: 8740
+    description: >-
+      Deterministic executor for AI-agent work: typed tasks run through declared stage graphs
+      on subscription CLIs, with its own SQLite state and capacity from the hostres broker.
+    owner: dima
+    last_reviewed: 2026-12-14
+    runs_as: shiftuia
+    health_path: /v1/health
+    systemd_units: [faro.service]
+    interface:
+      kind: rest-openapi
+      base_url: http://127.0.0.1:8740
+      spec_url: contracts/api.v1.yaml
+      audience: lan
+    state:
+      - /home/shiftuia/.local/state/faro
+    callers: [hq, video-studio]
