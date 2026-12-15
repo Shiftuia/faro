@@ -122,10 +122,8 @@ func TestStartJobCarriesTheResolvedOutcomeRules(t *testing.T) {
 	t.Run("a red merged check", func(t *testing.T) {
 		d := newDevWorldV8(t)
 		_, _, _, integ := toIntegrate(t, d)
-		d.admit(integ)
-		d.finish(integ, integrateSchema, contract.StageOutcomeFailed, integrateBody("failed", sha("e"), sha("c")), nil)
-		wantRules(t, "implement after a red merged check", d.admit(d.next(integ, "implement")),
-			implRules(contract.TreePolicyChanged, true))
+		_, impl := d.redMergedCheck(integ, sha("e"), sha("c"))
+		wantRules(t, "implement after a red merged check", d.admit(impl), implRules(contract.TreePolicyChanged, true))
 	})
 }
 
@@ -144,7 +142,7 @@ func TestARerunAfterAQuestionThatRecordedAnOutputIsInvalidOutput(t *testing.T) {
 			_, _, _, _, again := toRedMergedCheck(t, d)
 			var out *contract.StageOutput
 			if recorded {
-				out = output(again, sha("2"), sha("6"))
+				out = output(again, sha("c"), sha("6"))
 			}
 			d.finish(again, implSchema, contract.StageOutcomeBlocked, implBody("blocked"), out)
 			asked := d.answerAndResume("implement")
@@ -159,7 +157,7 @@ func TestARerunAfterAQuestionThatRecordedAnOutputIsInvalidOutput(t *testing.T) {
 			if g := d.openGate(); g != nil {
 				t.Fatalf("the rerun after a question without an output opened gate %+v", *g)
 			}
-			d.next(asked, "integrate")
+			d.next(asked, "merged_check")
 		})
 	}
 }
@@ -175,7 +173,10 @@ func TestALandingAfterAQuestionAndARerunKeepsTheChangesSummary(t *testing.T) {
 	asked := d.answerAndResume("implement")
 	d.admit(asked)
 	d.finish(asked, implSchema, "rerun", implRerun(), nil)
-	second := d.next(asked, "integrate")
+	recheck := d.next(asked, "merged_check")
+	d.admit(recheck)
+	d.finish(recheck, checkSchema, contract.StageOutcomePassed, checkBody("passed", sha("c")), nil)
+	second := d.next(recheck, "integrate")
 	job := d.admit(second)
 	if job.Spec.Integrate == nil {
 		t.Fatalf("spec %+v, want the integrate part", job.Spec)
@@ -235,7 +236,7 @@ func renamedDevRepo(t *testing.T) ([]byte, map[string][]byte) {
 			"blocked":    map[string]any{"tree_policy": "any"},
 			"test_wrong": map[string]any{"tree_policy": "any", "required_members": []any{"test_wrong"}},
 			"rerun": map[string]any{"tree_policy": "unchanged", "required_members": []any{"rerun"},
-				"only_after": prec("integrate", "failed")},
+				"only_after": prec("merged_check", "failed")},
 		},
 		"review": {"approve": map[string]any{}, "changes": map[string]any{}, "blocked": map[string]any{}},
 	}

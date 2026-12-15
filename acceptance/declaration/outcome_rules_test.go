@@ -53,7 +53,7 @@ func shippedRules() map[string]map[string]map[string]any {
 				"blocked":    map[string]any{"tree_policy": "any"},
 				"test_wrong": map[string]any{"tree_policy": "any", "required_members": []any{"test_wrong"}},
 				"rerun": map[string]any{"tree_policy": "unchanged", "required_members": []any{"rerun"},
-					"only_after": after("integrate", "failed")},
+					"only_after": after("merged_check", "failed")},
 				"recheck": map[string]any{"tree_policy": "unchanged", "required_members": []any{"recheck"},
 					"only_after": after("check", "failed")},
 			},
@@ -166,8 +166,8 @@ func TestOutcomeRulesNameOnlyDeclaredMembersAndOutcomes(t *testing.T) {
 			ruleOf(t, d, "write_tests", "done")["required_members"] = []any{"status"}
 		}, []string{"write_tests", "status"}},
 		{"only_after an outcome its stage cannot produce", func(t *testing.T, d map[string]any) {
-			ruleOf(t, d, "implement", "rerun")["only_after"] = after("integrate", "rejected")
-		}, []string{"implement", "rejected"}},
+			ruleOf(t, d, "implement", "rerun")["only_after"] = after("integrate", "failed")
+		}, []string{"implement", "failed"}},
 		{"only_after a stage the declaration lacks", func(t *testing.T, d map[string]any) {
 			ruleOf(t, d, "implement", "rerun")["only_after"] = after("merge", "failed")
 		}, []string{"implement", "merge"}},

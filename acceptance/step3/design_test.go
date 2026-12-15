@@ -138,7 +138,7 @@ func approveAndLand(t *testing.T, d *devWorld, review contract.UUID, commit cont
 	d.finish(deliver, contract.OutputContractFaroDeliveryV2, contract.StageOutcomeDelivered, localBranchBody(commit), nil)
 	integ := d.next(deliver, "integrate")
 	d.admit(integ)
-	d.finish(integ, integrateSchema, contract.StageOutcomeLanded, integrateBody("landed", sha("e"), sha("f")), nil)
+	d.land(integ, sha("e"), sha("f"))
 	d.mustTask(contract.TaskStateDone)
 	outcomeIs(t, d.world, "landed")
 }

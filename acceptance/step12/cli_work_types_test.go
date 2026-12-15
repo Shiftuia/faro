@@ -43,9 +43,10 @@ func TestCLIWorkTypeListPrintsOneLinePerType(t *testing.T) {
 	// One line per loaded declaration in name order; the lines of the four declarations this test shapes are exact.
 	checked := map[string]string{
 		"agent.run": typeLine(f, "agent.run", "active", []string{"execute"}),
-		"dev.repo": typeLine(f, "dev.repo", "active", []string{"write_tests", "implement", "check", "review", "deliver", "integrate"},
+		"dev.repo": typeLine(f, "dev.repo", "active", []string{"write_tests", "implement", "check", "review", "deliver", "integrate",
+			"merged_check"},
 			"implement→write_tests ×1", "check→implement ×2", "review→implement ×2", "integrate→implement ×1",
-			"integrate→implement ×1"),
+			"integrate→merged_check ×3", "merged_check→implement ×1"),
 		"dev.repo-lite": typeLine(f, "dev.repo-lite", "preview", []string{"implement", "check", "deliver"}, "check→implement ×2"),
 		"research":      typeLine(f, "research", "active", []string{"execute", "deliver"}),
 	}

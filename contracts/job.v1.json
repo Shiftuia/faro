@@ -159,7 +159,7 @@
                 "type": "null"
               }
             ],
-            "description": "rw-main and ro-main: the output commit of the newest succeeded run of a stage the stage's input_from lists that recorded one; absent or null, the run starts at its pin. An ro-main checkout of it is a fresh clone mounted read-only. A check job needs it: without one the run ends protocol_error before any container. An integrate job's is the commit of its input check's result (the newest succeeded run of a stage its input_from lists, passed), from_run that check run, with diff_base."
+            "description": "rw-main and ro-main: the output commit of the newest succeeded run of a stage the stage's input_from lists that recorded one; absent or null, the run starts at its pin. An ro-main checkout of it is a fresh clone mounted read-only. A check job needs it: without one the run ends protocol_error before any container. A check job whose input stage is an integrate stage takes that stage's recorded output, the merged commit of its newest unchecked result. An integrate job's is the commit of its input check's result (the newest succeeded run of a stage its input_from lists, passed), from_run that check run, with diff_base."
           }
         }
       },
@@ -840,9 +840,9 @@
       "type": "object",
       "additionalProperties": false,
       "required": [
-        "check",
         "message",
         "task_branch",
+        "task_branch_commit",
         "remote"
       ],
       "properties": {
@@ -852,9 +852,9 @@
           "maxLength": 512,
           "description": "The registry's declared remote of repos[0] (ADR 0031): the run fetches its main there and pushes the landing there; the unit payload reads no config."
         },
-        "check": {
-          "$ref": "#/$defs/check_spec",
-          "description": "The check the merged tree must pass, as a check job's own part: the stage's integrate.image in the start job (repo-toolchain resolved by Prepare), env, timeout_s and output_bytes published by Prepare from the main branch's contract."
+        "opted_out": {
+          "type": "boolean",
+          "description": "Filled by Prepare from the main branch's repo contract: true when its [dev] integrate is none, so the run fetches, merges and pushes nothing and ends skipped; absent means false."
         },
         "message": {
           "type": "string",
@@ -878,9 +878,20 @@
             }
           ],
           "description": "The ref of the task's newest delivered delivery.v2 result, the task's branch in the live_path (local-branch: faro/<seq>-<tail>); a landing deletes it once main holds the change. null when the task delivered none."
+        },
+        "task_branch_commit": {
+          "anyOf": [
+            {
+              "$ref": "common.v1.json#/$defs/git_sha"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The commit that delivery.v2 result delivered as task_branch: a landing deletes the branch only while it still names this commit, so a branch someone moved on stays theirs. null exactly when task_branch is null."
         }
       },
-      "description": "An integrate job's own part. The commit to land and its diff base are repos[0].checkout; main is the main_branch of the repo's declared remote, fetched by the run itself, which pushes the landing there and then fast-forwards the live_path's main to it; the author is dev.harvest.author."
+      "description": "An integrate job's own part. The commit to land and its diff base are repos[0].checkout, the commit the passed check checkout.from_run names; main is the main_branch of the repo's declared remote, fetched by the run itself, which squashes the change from diff_base to commit onto it and, when that tree is exactly the commit's tree, pushes the landing there and then fast-forwards the live_path's main to it, else ends unchecked with the merged commit; the author is dev.harvest.author. It runs no check and no container."
     },
     "check_spec": {
       "type": "object",
@@ -949,7 +960,7 @@
           "description": "null in the start job. Published: the contract's [dev.check] output_bytes, 16777216 when absent."
         }
       },
-      "description": "A check job's own part. The argv is dev.check_argv; the commit is repos[0].checkout.commit, which a check job always carries."
+      "description": "A check job's own part. The argv is dev.check_argv; the commit is repos[0].checkout.commit, which a check job always carries. Before the argv the run archives every OpenSpec change (a changes/<id> folder of the repo's OpenSpec directory, the archive folder excepted) that commit adds or edits over the main branch's pin, `openspec archive <id> -y` in byte order, each in a fresh container of the check's image; when any was archived it records the archived tree, without the changes archive folder, as one commit whose parent is the checkout commit, held by the run's out ref and recorded as its output (base the checkout commit) and its result's commit, and the argv checks that tree, so the checked tree is the tree that lands. A failed archive is the check's failed verdict on its output."
     },
     "harvest_spec": {
       "type": "object",

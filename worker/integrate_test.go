@@ -2,6 +2,8 @@ package worker
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -13,10 +15,9 @@ import (
 
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/gitx"
-	"github.com/Shiftuia/faro/worker/prepare"
 )
 
-// archivingSandbox stands in for the integrate container over workspace: `openspec archive <id> -y` moves the change
+// archivingSandbox stands in for the check container over workspace: `openspec archive <id> -y` moves the change
 // into the changes archive folder and applies its spec, as the real command does; any other argv is a repo check
 // that refuses that folder, as doccheck's R6 does.
 type archivingSandbox struct {
@@ -60,7 +61,9 @@ func writeTree(t *testing.T, dir string, files map[string]string) {
 	}
 }
 
-func TestAnIntegrateThatArchivesAChangeChecksTheTreeThatLands(t *testing.T) {
+// A check run archives the change its commit adds over main's pin before its command, records the archived tree (no
+// archive folder) as its output and its result's commit, and runs the command on that tree.
+func TestACheckThatArchivesAChangeChecksAndRecordsTheTreeThatLands(t *testing.T) {
 	ctx := t.Context()
 	root := t.TempDir()
 	clone, workspace, runDir := filepath.Join(root, "clone"), filepath.Join(root, "ws"), filepath.Join(root, "run")
@@ -87,40 +90,53 @@ func TestAnIntegrateThatArchivesAChangeChecksTheTreeThatLands(t *testing.T) {
 	writeTree(t, clone, base)
 	git("add", "-A")
 	git("commit", "-q", "-m", "base")
-	head := contract.GitSHA(git("rev-parse", "HEAD"))
+	pin := git("rev-parse", "HEAD")
 	writeTree(t, clone, change)
 	git("add", "-A")
 	git("commit", "-q", "-m", "change")
-	merged := contract.GitSHA(git("rev-parse", "HEAD"))
+	task := contract.GitSHA(git("rev-parse", "HEAD"))
+	writeTree(t, workspace, base)
+	writeTree(t, workspace, change)
+	archives, err := New(Dependencies{GitTimeout: time.Minute}).changesToArchive(ctx, contract.JobReposElem{ClonePath: contract.AbsPath(clone)},
+		contract.GitSHA(pin), task)
+	if err != nil || !slices.Equal(archives, []contract.Key{"demo"}) {
+		t.Fatalf("changes to archive %q, %v; want [demo]", archives, err)
+	}
+	writeTree(t, runDir, map[string]string{archiveFile: `["demo"]`})
 
 	sandbox := &archivingSandbox{workspace: workspace}
-	w := New(Dependencies{Sandbox: sandbox, GitTimeout: time.Minute, Now: func() time.Time { return time.Unix(1_800_000_000, 0) },
-		Checkout: func(context.Context, contract.Job, prepare.Pins) error {
-			writeTree(t, workspace, base)
-			writeTree(t, workspace, change)
-			return nil
-		}})
-	outputBytes := 4096
-	repo := contract.JobReposElem{RepoID: "faro", ClonePath: contract.AbsPath(clone), MainBranch: "main"}
-	job := contract.Job{StageRunID: "00000000-0000-4000-8000-000000000001",
+	w := New(Dependencies{Sandbox: sandbox, GitTimeout: time.Minute, Now: func() time.Time { return time.Unix(1_800_000_000, 0) }})
+	outputBytes, timeoutS := 4096, 600
+	repo := contract.JobReposElem{RepoID: "faro", ClonePath: contract.AbsPath(clone), MainBranch: "main",
+		Checkout: &contract.JobReposElemCheckout{Commit: task}}
+	job := contract.Job{StageRunID: "00000000-0000-4000-8000-000000000001", Kind: contract.StageKindCheck,
 		Paths: contract.JobPaths{RunDir: contract.AbsPath(runDir), Workspace: contract.AbsPath(workspace)},
-		Spec: contract.JobSpec{Integrate: &contract.IntegrateSpec{Message: "land",
-			Check: contract.CheckSpec{Image: "toolchain", OutputBytes: &outputBytes}}},
+		Spec:  contract.JobSpec{Check: &contract.CheckSpec{Image: "toolchain", OutputBytes: &outputBytes, TimeoutS: &timeoutS}},
 		Dev:   &contract.DevSpec{CheckArgv: []string{"make", "check"}, Harvest: contract.HarvestSpec{Author: who}},
 		Repos: []contract.JobReposElem{repo}}
-	run := &integration{w: w, job: job, repo: repo, clone: clone, archives: []contract.Key{"demo"}}
 
-	commit, verdict, archived, err := run.prepareTree(ctx, merged, head)
+	if err := w.execCheck(ctx, job); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(sandbox.ran, []string{"openspec archive demo -y", "make check"}) {
+		t.Fatalf("ran %q, want demo archived, then the check", sandbox.ran)
+	}
+	raw, err := os.ReadFile(filepath.Join(runDir, resultFile))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if verdict == nil || verdict.ExitCode == nil || *verdict.ExitCode != 0 {
-		t.Fatalf("check verdict %+v, want exit 0 on the archived tree", verdict)
+	var stored contract.EventPayloadStageRunEndedResult
+	if err := json.Unmarshal(raw, &stored); err != nil {
+		t.Fatal(err)
 	}
-	if !slices.Equal(archived, []contract.Key{"demo"}) || !slices.Equal(sandbox.ran, []string{"openspec archive demo -y", "make check"}) {
-		t.Fatalf("archived %q and ran %q, want demo archived, then the check", archived, sandbox.ran)
+	if stored.RoutingKey != contract.StageOutcomePassed || stored.Output == nil {
+		t.Fatalf("stored %+v, want a passed check recording the archived commit", stored)
 	}
-	landed := strings.Fields(git("ls-tree", "-r", "--name-only", string(commit)))
+	archived := stored.Output.Commit
+	if stored.Body["commit"] != string(archived) || stored.Output.Base != task || archived == task {
+		t.Fatalf("result commit %v, output %+v, want the archived commit on %s", stored.Body["commit"], stored.Output, task)
+	}
+	landed := strings.Fields(git("ls-tree", "-r", "--name-only", string(archived)))
 	var checked []string
 	err = filepath.WalkDir(workspace, func(path string, d fs.DirEntry, err error) error {
 		if err == nil && !d.IsDir() {
@@ -134,11 +150,14 @@ func TestAnIntegrateThatArchivesAChangeChecksTheTreeThatLands(t *testing.T) {
 	}
 	want := []string{"README.md", "openspec/specs/widgets/spec.md"}
 	if !slices.Equal(landed, want) || !slices.Equal(checked, want) {
-		t.Fatalf("landed %q and checked %q, want both %q", landed, checked, want)
+		t.Fatalf("recorded %q and checked %q, want both %q", landed, checked, want)
+	}
+	if got := git("rev-parse", outRefOf(job.StageRunID)); got != string(archived) {
+		t.Fatalf("out ref %s, want the archived commit %s", got, archived)
 	}
 }
 
-func TestAnIntegrateContainerStartsOnAnEmptyDiskScratch(t *testing.T) {
+func TestACommandContainerStartsOnAnEmptyDiskScratch(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "scratch")
 	if err := os.Mkdir(dir, 0o700); err != nil {
 		t.Fatal(err)
@@ -158,7 +177,9 @@ func TestAnIntegrateContainerStartsOnAnEmptyDiskScratch(t *testing.T) {
 	}
 }
 
-func TestARetryOnAnAlreadyLandedCommitStillReportsTheChangesItArchived(t *testing.T) {
+// A retry on a landing main already holds finishes it when that landing's tree is the checked one, and refuses it
+// (a transient failure) when it is another tree: nothing lands that no check passed.
+func TestARetryOnAnAlreadyLandedCommitReusesTheCheckOnlyForTheCheckedTree(t *testing.T) {
 	ctx := t.Context()
 	root := t.TempDir()
 	clone, live, workspace, runDir := filepath.Join(root, "clone"), filepath.Join(root, "live.git"),
@@ -180,40 +201,41 @@ func TestARetryOnAnAlreadyLandedCommitStillReportsTheChangesItArchived(t *testin
 		}
 		return strings.TrimSpace(string(out))
 	}
+	commit := func(files map[string]string, message string) contract.GitSHA {
+		writeTree(t, clone, files)
+		git(clone, "add", "-A")
+		git(clone, "commit", "-q", "-m", message)
+		return contract.GitSHA(git(clone, "rev-parse", "HEAD"))
+	}
 	git(root, "init", "-q", "--bare", "-b", "main", live)
 	git(clone, "init", "-q", "-b", "main")
-	writeTree(t, clone, map[string]string{"README.md": "readme\n"})
-	git(clone, "add", "-A")
-	git(clone, "commit", "-q", "-m", "base")
-	base := git(clone, "rev-parse", "HEAD")
-	writeTree(t, clone, map[string]string{"openspec/changes/demo/proposal.md": "## Why\n"})
-	git(clone, "add", "-A")
-	git(clone, "commit", "-q", "-m", "change")
-	task := contract.GitSHA(git(clone, "rev-parse", "HEAD"))
-	// The landing a crashed run pushed: the archived tree on base, with the task's message.
-	git(clone, "checkout", "-q", "--detach", base)
-	git(clone, "commit", "-q", "--allow-empty", "-m", "land")
-	landed := contract.GitSHA(git(clone, "rev-parse", "HEAD"))
+	base := commit(map[string]string{"README.md": "readme\n"}, "base")
+	checked := commit(map[string]string{"notes.txt": "the change\n"}, "change")
+	// The landing a crashed run pushed: the checked tree on base with the task's message; and one of another tree.
+	git(clone, "checkout", "-q", "--detach", string(base))
+	landed := commit(map[string]string{"notes.txt": "the change\n"}, "land")
+	git(clone, "checkout", "-q", "--detach", string(base))
+	different := commit(map[string]string{"notes.txt": "another change\n"}, "land")
 
-	sandbox := &archivingSandbox{workspace: workspace}
-	w := New(Dependencies{Sandbox: sandbox, GitTimeout: time.Minute, Now: time.Now,
-		Checkout: func(context.Context, contract.Job, prepare.Pins) error { return nil }})
-	outputBytes := 4096
+	w := New(Dependencies{GitTimeout: time.Minute, Now: time.Now})
 	repo := contract.JobReposElem{RepoID: "faro", ClonePath: contract.AbsPath(clone), MainBranch: "main",
-		Checkout: &contract.JobReposElemCheckout{Commit: task}}
+		Checkout: &contract.JobReposElemCheckout{Commit: checked, FromRun: "00000000-0000-4000-8000-000000000002"}}
 	job := contract.Job{StageRunID: "00000000-0000-4000-8000-000000000001",
 		Paths: contract.JobPaths{RunDir: contract.AbsPath(runDir), Workspace: contract.AbsPath(workspace)},
-		Spec: contract.JobSpec{Integrate: &contract.IntegrateSpec{Message: "land",
-			Check: contract.CheckSpec{Image: "toolchain", OutputBytes: &outputBytes}}},
-		Dev:   &contract.DevSpec{CheckArgv: []string{"make", "check"}, Harvest: contract.HarvestSpec{Author: who}},
-		Repos: []contract.JobReposElem{repo}}
+		Spec:  contract.JobSpec{Integrate: &contract.IntegrateSpec{Message: "land"}},
+		Dev:   &contract.DevSpec{Harvest: contract.HarvestSpec{Author: who}}, Repos: []contract.JobReposElem{repo}}
 	run := &integration{w: w, job: job, repo: repo, clone: clone, live: live}
 
-	result, err := run.finishLanded(ctx, contract.IntegrateResult{Archived: []contract.Key{}}, landed)
+	result, err := run.finishLanded(ctx, contract.IntegrateResult{}, landed)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(result.Archived, []contract.Key{"demo"}) {
-		t.Fatalf("archived %q, want [demo]: the landing's change is reported on a retry too", result.Archived)
+	if result.Status != contract.IntegrateStatusLanded || result.CheckedBy == nil || *result.CheckedBy != repo.Checkout.FromRun ||
+		result.Commit == nil || *result.Commit != landed {
+		t.Fatalf("result %+v, want landed reusing the check run its job names", result)
+	}
+	var step *integrateFailure
+	if _, err := run.finishLanded(ctx, contract.IntegrateResult{}, different); !errors.As(err, &step) || step.class != contract.FailureClassTransient {
+		t.Fatalf("a landing of another tree: %v, want a transient failure", err)
 	}
 }

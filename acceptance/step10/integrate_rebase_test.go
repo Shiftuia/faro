@@ -112,7 +112,7 @@ func TestAConflictReturnStartsOnMainWithTheChangeApplied(t *testing.T) {
 		equal(t, "the output's base", string(rebased.Output.Base), m1)
 		equal(t, "the output's parents", parentsOf(t, clone, string(rebased.Output.Commit)), m1)
 		equal(t, "the output's change", git(t, clone, "diff", "--name-only", m1, string(rebased.Output.Commit)), "notes/change.txt")
-		commit := wantLanded(t, integrateOutcome(t, runs[7], contract.IntegrateStatusLanded), 1)
+		commit := wantLanded(t, integrateOutcome(t, runs[7], contract.IntegrateStatusLanded), 1, runs[5].ID)
 		equal(t, "landed parents", parentsOf(t, live, commit), m1)
 		equal(t, "the landing's change", git(t, live, "diff", "--name-only", m1, commit), "notes/change.txt")
 		if o := out.details[0].Task.Outcome; o == nil || o.Code != "landed" {

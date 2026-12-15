@@ -54,15 +54,16 @@ func wantDocsConflict(t *testing.T, integ contract.StageRunRecord, main string) 
 	t.Helper()
 	conflict := integrateOutcome(t, integ, contract.IntegrateStatusConflict)
 	equal(t, "conflict main", string(conflict.Main), main)
-	if !slices.Equal(conflict.Paths, []contract.RelPath{"docs/guide.md"}) || conflict.Commit != nil || conflict.Check != nil {
+	if !slices.Equal(conflict.Paths, []contract.RelPath{"docs/guide.md"}) || conflict.Commit != nil || conflict.CheckedBy != nil {
 		t.Fatalf("conflict %+v, want the path docs/guide.md alone, no commit and no check", conflict)
 	}
 }
 
 // The task and main each add an entry at the end of the guide: the first integrate conflicts on it naming main's
-// commit, the returned implement run resolves it keeping both entries, and the second integrate lands that resolution
-// as one commit on the newer main the owner pushed meanwhile, on the remote and in the live_path, holding both the
-// resolution and the owner's later edit, instead of conflicting on the commit the return named.
+// commit, the returned implement run resolves it keeping both entries, and the second integrate merges that resolution
+// onto the newer main the owner pushed meanwhile instead of conflicting on the commit the return named; that merged
+// tree was never checked, so it ends unchecked, the merged check passes it and the third integrate lands it as one
+// commit on that main, on the remote and in the live_path, holding both the resolution and the owner's later edit.
 func TestAConflictReturnThatResolvesADocsLineLandsOnTheNextIntegrate(t *testing.T) {
 	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
@@ -72,17 +73,21 @@ func TestAConflictReturnThatResolvesADocsLineLandsOnTheNextIntegrate(t *testing.
 		out := runLandingFlow(t, f, landingFlow{repo: repo,
 			tasks:           []landingTask{{title: "Add a status entry", steps: resolvingSteps()}},
 			beforeIntegrate: mainAddsAnEntryThenMovesOn(t, repo, &m1, &m2)})
-		runs := wantStages(t, out.details[0], "implement", "check", "deliver", "integrate", "implement", "check", "deliver", "integrate")
-		wantDocsConflict(t, runs[3], m1)
-		wantReturnedInput(t, out, runs[4], runs[3])
-
-		if k := runs[7].RoutingKey; k != nil && string(*k) == string(contract.IntegrateStatusConflict) {
+		if runs, _ := runsOf(out.details[0]); len(runs) == 8 && runs[7].RoutingKey != nil &&
+			string(*runs[7].RoutingKey) == string(contract.IntegrateStatusConflict) {
 			t.Fatalf("the second integrate conflicted again (%v): the returned run's resolution against main's commit %s "+
 				"must land on it", *runs[7].Result, m2)
 		}
-		landed := integrateOutcome(t, runs[7], contract.IntegrateStatusLanded)
+		runs := wantStages(t, out.details[0], "implement", "check", "deliver", "integrate", "implement", "check", "deliver",
+			"integrate", "merged_check", "integrate")
+		wantDocsConflict(t, runs[3], m1)
+		wantReturnedInput(t, out, runs[4], runs[3])
+
+		merged := wantUnchecked(t, repo, runs[7], m2)
+		landed := integrateOutcome(t, runs[9], contract.IntegrateStatusLanded)
 		equal(t, "landed main, the one the owner pushed after the return", string(landed.Main), m2)
-		commit := wantLanded(t, landed, 1)
+		commit := wantLanded(t, landed, 1, runs[8].ID)
+		equal(t, "the landed tree, the merged check's", treeOf(t, live, commit), treeOf(t, string(repo.Path), merged))
 		equal(t, "the newer main's parents", parentsOf(t, repo.Remote, m2), m1)
 		equal(t, "landed parents", parentsOf(t, live, commit), m2)
 		equal(t, "the landing's change", git(t, live, "diff", "--name-only", m2, commit), "docs/guide.md\nnotes/change.txt")

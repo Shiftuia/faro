@@ -552,7 +552,16 @@ type CheckResult struct {
 }
 
 // A check job's own part. The argv is dev.check_argv; the commit is
-// repos[0].checkout.commit, which a check job always carries.
+// repos[0].checkout.commit, which a check job always carries. Before the argv the
+// run archives every OpenSpec change (a changes/<id> folder of the repo's OpenSpec
+// directory, the archive folder excepted) that commit adds or edits over the main
+// branch's pin, `openspec archive <id> -y` in byte order, each in a fresh
+// container of the check's image; when any was archived it records the archived
+// tree, without the changes archive folder, as one commit whose parent is the
+// checkout commit, held by the run's out ref and recorded as its output (base the
+// checkout commit) and its result's commit, and the argv checks that tree, so the
+// checked tree is the tree that lands. A failed archive is the check's failed
+// verdict on its output.
 type CheckSpec struct {
 	// Empty in the start job. Published: the contract's [dev.check] env, each given
 	// to the command literally.
@@ -3010,44 +3019,43 @@ type IntakeResponse struct {
 }
 
 // An integrate run's verdict, stored by the worker as the run's result; produced
-// by faro, never by an agent. Routing key: status. landed: main now names commit,
-// one squash commit whose only parent is main, checked green; skipped: the repo
-// contract's [dev] integrate is none, nothing fetched, merged, run or pushed;
-// conflict: the change from the checkout's diff_base to its commit does not apply
-// on main, nothing run or pushed; conflict_protected: a conflict at least one of
-// whose paths the job's dev.protected or dev.protected_exact protects (the rule
-// Prepare's rebase refuses a conflicted path by), ended only when the job's
-// integrate.conflict_protected is true, else such a conflict is conflict; failed:
-// the check failed on the merged tree, nothing pushed; its go test FAIL lines are
-// kept from the whole output, not only the tail. A run that could not decide (a
-// fetch, a container or a push that failed) is no result: it ends with a failure
-// class. Core reads status; a stage listing integrate in input_from takes the
-// whole result as its input.
+// by faro, never by an agent. The run runs no check and no container: it lands
+// only a tree a check passed. Routing key: status. landed: main now names commit,
+// one squash commit whose only parent is main, whose tree is exactly the tree of
+// the commit the passed check checked_by names checked; skipped: the repo
+// contract's [dev] integrate is none, nothing fetched, merged or pushed; conflict:
+// the change from the checkout's diff_base to its commit does not apply on main,
+// nothing pushed; conflict_protected: a conflict at least one of whose paths the
+// job's dev.protected or dev.protected_exact protects (the rule Prepare's rebase
+// refuses a conflicted path by), ended only when the job's
+// integrate.conflict_protected is true, else such a conflict is conflict;
+// unchecked: the change applies on main but the squashed tree differs from the
+// tree the input check passed (main moved), nothing pushed: commit is the merged
+// commit, recorded as the run's output for a check stage to check. A run that
+// could not decide (a fetch or a push that failed) is no result: it ends with a
+// failure class. Core reads status; a stage listing integrate in input_from takes
+// the whole result as its input.
 type IntegrateResult struct {
-	// The OpenSpec changes the task's change adds (each a changes/<id> folder of the
-	// repo's OpenSpec directory, the archive folder excepted) that `openspec archive
-	// <id> -y` archived into commit before the check, in byte order; the commit holds
-	// neither those folders nor the archive folder. Empty on skipped, conflict and
-	// conflict_protected.
-	Archived []Key `json:"archived"`
-
 	// Fetches of main the run made: one, plus one each time main moved between the
 	// fetch and the push, which starts the run over from a new fetch. A third move
 	// ends the run failed(transient) with main untouched.
 	Attempts int `json:"attempts"`
 
-	// landed and failed: the repo contract's check on commit; null on skipped,
-	// conflict and conflict_protected.
-	Check *MergedCheck `json:"check"`
+	// landed: the check run the landing reuses, the job's checkout.from_run, whose
+	// passed result's commit has exactly the landed commit's tree; null on skipped,
+	// conflict, conflict_protected and unchecked.
+	CheckedBy *UUID `json:"checked_by"`
 
-	// landed: the commit main now names; failed: the merged commit the check failed
-	// on, kept in Faro's clone; null on skipped, conflict and conflict_protected.
+	// landed: the commit main now names; unchecked: the merged commit no check has
+	// passed, one commit on main with the task's message, kept by the run's out ref
+	// in Faro's clone and recorded as the run's output (base main); null on
+	// skipped, conflict and conflict_protected.
 	Commit *GitSHA `json:"commit"`
 
-	// The main branch head of the repo's live_path the run last fetched: landed, the
-	// commit's only parent; conflict and conflict_protected, the head the change does
-	// not apply on; failed, the head the merged tree was built on; skipped, the main
-	// branch's pin.
+	// The main branch head of the repo's declared remote the run last fetched:
+	// landed, the commit's only parent; conflict and conflict_protected, the head the
+	// change does not apply on; unchecked, the head the merged commit is built on,
+	// its only parent; skipped, the main branch's pin.
 	Main GitSHA `json:"main"`
 
 	// conflict and conflict_protected: every path the merge left conflicted, in byte
@@ -3059,16 +3067,13 @@ type IntegrateResult struct {
 }
 
 // An integrate job's own part. The commit to land and its diff base are
-// repos[0].checkout; main is the main_branch of the repo's declared remote,
-// fetched by the run itself, which pushes the landing there and then fast-forwards
-// the live_path's main to it; the author is dev.harvest.author.
+// repos[0].checkout, the commit the passed check checkout.from_run names; main is
+// the main_branch of the repo's declared remote, fetched by the run itself, which
+// squashes the change from diff_base to commit onto it and, when that tree is
+// exactly the commit's tree, pushes the landing there and then fast-forwards the
+// live_path's main to it, else ends unchecked with the merged commit; the author
+// is dev.harvest.author. It runs no check and no container.
 type IntegrateSpec struct {
-	// The check the merged tree must pass, as a check job's own part: the stage's
-	// integrate.image in the start job (repo-toolchain resolved by Prepare), env,
-	// timeout_s and output_bytes published by Prepare from the main branch's
-	// contract.
-	Check CheckSpec `json:"check"`
-
 	// Filled by core: true when the declaration routes the stage's conflict_protected
 	// (an edge declaring protected_return leaves it on conflict_protected); absent
 	// means false. True: a conflict one of whose paths dev.protected or
@@ -3082,6 +3087,11 @@ type IntegrateSpec struct {
 	// newlines with no trailing newline.
 	Message string `json:"message"`
 
+	// Filled by Prepare from the main branch's repo contract: true when its [dev]
+	// integrate is none, so the run fetches, merges and pushes nothing and ends
+	// skipped; absent means false.
+	OptedOut *bool `json:"opted_out,omitzero"`
+
 	// The registry's declared remote of repos[0] (ADR 0031): the run fetches its main
 	// there and pushes the landing there; the unit payload reads no config.
 	Remote string `json:"remote"`
@@ -3090,15 +3100,20 @@ type IntegrateSpec struct {
 	// in the live_path (local-branch: faro/<seq>-<tail>); a landing deletes it once
 	// main holds the change. null when the task delivered none.
 	TaskBranch *string `json:"task_branch"`
+
+	// The commit that delivery.v2 result delivered as task_branch: a landing
+	// deletes the branch only while it still names this commit, so a branch someone
+	// moved on stays theirs. null exactly when task_branch is null.
+	TaskBranchCommit *GitSHA `json:"task_branch_commit"`
 }
 
 type IntegrateStatus string
 
 const IntegrateStatusConflict IntegrateStatus = "conflict"
 const IntegrateStatusConflictProtected IntegrateStatus = "conflict_protected"
-const IntegrateStatusFailed IntegrateStatus = "failed"
 const IntegrateStatusLanded IntegrateStatus = "landed"
 const IntegrateStatusSkipped IntegrateStatus = "skipped"
+const IntegrateStatusUnchecked IntegrateStatus = "unchecked"
 
 // One CLI process; the only usage record. stdout/stderr are the raw bytes.
 type Invocation struct {
@@ -3281,9 +3296,11 @@ type JobReposElem struct {
 	// the stage's input_from lists that recorded one; absent or null, the run starts
 	// at its pin. An ro-main checkout of it is a fresh clone mounted read-only. A
 	// check job needs it: without one the run ends protocol_error before any
-	// container. An integrate job's is the commit of its input check's result (the
-	// newest succeeded run of a stage its input_from lists, passed), from_run that
-	// check run, with diff_base.
+	// container. A check job whose input stage is an integrate stage takes that
+	// stage's recorded output, the merged commit of its newest unchecked result. An
+	// integrate job's is the commit of its input check's result (the newest succeeded
+	// run of a stage its input_from lists, passed), from_run that check run, with
+	// diff_base.
 	Checkout *JobReposElemCheckout `json:"checkout,omitzero"`
 
 	// ClonePath corresponds to the JSON schema field "clone_path".
@@ -3305,9 +3322,11 @@ type JobReposElem struct {
 // the stage's input_from lists that recorded one; absent or null, the run starts
 // at its pin. An ro-main checkout of it is a fresh clone mounted read-only. A
 // check job needs it: without one the run ends protocol_error before any
-// container. An integrate job's is the commit of its input check's result (the
-// newest succeeded run of a stage its input_from lists, passed), from_run that
-// check run, with diff_base.
+// container. A check job whose input stage is an integrate stage takes that
+// stage's recorded output, the merged commit of its newest unchecked result. An
+// integrate job's is the commit of its input check's result (the newest succeeded
+// run of a stage its input_from lists, passed), from_run that check run, with
+// diff_base.
 type JobReposElemCheckout struct {
 	// Commit corresponds to the JSON schema field "commit".
 	Commit GitSHA `json:"commit"`
@@ -3547,43 +3566,6 @@ type McpServerName string
 // host (semantic rule). The agent's container reaches it over Podman's default
 // rootless network, the host itself as host.containers.internal.
 type McpServerURL string
-
-// The check's verdict on the merged tree, with the members and rules of
-// faro/result.check.v1 but its status and commit, and the failing test lines
-// beyond its tail.
-type MergedCheck struct {
-	// The repo contract's [dev.check] argv as run, never a shell string.
-	Argv []string `json:"argv"`
-
-	// As faro/result.check.v1: null when a signal or the timeout ended the command.
-	ExitCode *Int64 `json:"exit_code"`
-
-	// The go test FAIL lines of the whole output, every byte the command wrote
-	// counted, past the cap and before the tail included: each line that, without its
-	// leading spaces and tabs, starts with --- FAIL or FAIL, in output order, without
-	// its line ending (a newline and a carriage return before it), sanitised as
-	// log_tail and cut to its first 1024 characters; the first 200 such lines. Empty
-	// when there is none.
-	FailLines []string `json:"fail_lines"`
-
-	// The digest-pinned image reference the container ran.
-	Image string `json:"image"`
-
-	// As faro/result.check.v1's log_tail: the sanitised last bytes of the whole
-	// output.
-	LogTail string `json:"log_tail"`
-
-	// OutputBytes corresponds to the JSON schema field "output_bytes".
-	OutputBytes int `json:"output_bytes"`
-
-	Signal *string `json:"signal"`
-
-	// TimedOut corresponds to the JSON schema field "timed_out".
-	TimedOut bool `json:"timed_out"`
-
-	// Truncated corresponds to the JSON schema field "truncated".
-	Truncated bool `json:"truncated"`
-}
 
 // The test author's reasons that the task needs no new or changed test, so a later
 // stage, the review above all, can judge them.
@@ -3845,7 +3827,7 @@ type OutputContract string
 
 const OutputContractFaroDeliveryV2 OutputContract = "faro/delivery.v2"
 const OutputContractFaroResultCheckV1 OutputContract = "faro/result.check.v1"
-const OutputContractFaroResultIntegrateV3 OutputContract = "faro/result.integrate.v3"
+const OutputContractFaroResultIntegrateV4 OutputContract = "faro/result.integrate.v4"
 const OutputContractFaroResultProtectedEditV1 OutputContract = "faro/result.protected-edit.v1"
 
 type OutputMode string
@@ -4554,12 +4536,11 @@ type StageDeliverParams map[string]interface{}
 
 // An integrate stage lands its input check's commit on the main branch of the
 // task's primary repo's declared remote and then fast-forwards the live_path's
-// main to it, unless the repo contract's [dev] integrate is none.
+// main to it, unless the repo contract's [dev] integrate is none. It runs no check
+// and no container: it lands only when the squashed tree is exactly the tree its
+// input check passed, else it ends unchecked with the merged commit for a check
+// stage to check.
 type StageIntegrate struct {
-	// As stage_check.image: the [images.<key>] row the merged tree's check runs in;
-	// repo-toolchain is the repo contract's toolchain.
-	Image Key `json:"image"`
-
 	// Opaque to core; the integrate kind takes none: serve startup refuses a
 	// non-empty object on an active declaration.
 	Params StageIntegrateParams `json:"params"`
@@ -4589,6 +4570,7 @@ const StageOutcomePassed StageOutcome = "passed"
 const StageOutcomeProtectedEdit StageOutcome = "protected_edit"
 const StageOutcomeRejected StageOutcome = "rejected"
 const StageOutcomeSkipped StageOutcome = "skipped"
+const StageOutcomeUnchecked StageOutcome = "unchecked"
 
 // What an rw-main run recorded; a later run of a stage listing it in input_from
 // starts from commit.

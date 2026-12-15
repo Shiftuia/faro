@@ -265,6 +265,14 @@ func (h *handling) prepareRwMainCheck(ctx context.Context, job contract.Job, rep
 		}
 	}
 	job.Dev.Base = &checkoutCommit
+	// The run archives the OpenSpec changes its commit adds over main's pin before it checks (task 48775).
+	archives, err := h.w.changesToArchive(ctx, repo, mainPin, checkoutCommit)
+	if err != nil {
+		return nil, fmt.Errorf("worker: archive list: %w", err)
+	}
+	if err := writeJSON(filepath.Join(string(job.Paths.RunDir), archiveFile), archives); err != nil {
+		return nil, err
+	}
 	declared, err := prepare.ReadRepoContract(ctx, h.w.deps.GitTimeout, repo, mainPin)
 	if err != nil {
 		return nil, err
@@ -288,10 +296,10 @@ func (h *handling) prepareRwMainCheck(ctx context.Context, job contract.Job, rep
 	return pins, prepare.OwnsWorkspace(job)
 }
 
-// prepareRwMainIntegrate resolves an integrate run's check from the main branch's contract, as a check's, and
-// publishes the main branch's pin as dev.base. It checks nothing out: the merged tree does not exist until the run
-// fetches the remote's main (execIntegrate). A repo contract with [dev] integrate = "none" publishes no check
-// argv, which is how the run knows to end skipped.
+// prepareRwMainIntegrate publishes the main branch's pin as dev.base, whether its repo contract opts out of
+// integrating ([dev] integrate = "none"), which ends the run skipped, and its protected paths. It checks nothing out and resolves no check:
+// the merged tree does not exist until the run fetches the remote's main (execIntegrate), and integrate runs no
+// container.
 func (h *handling) prepareRwMainIntegrate(ctx context.Context, job contract.Job, repo contract.JobReposElem) (prepare.Pins, error) {
 	if repo.Checkout == nil || repo.Checkout.DiffBase == nil || repo.LivePath == nil {
 		return nil, fmt.Errorf("worker: integrate of repo %s names no checked commit, diff base or live_path: %w",
@@ -307,18 +315,11 @@ func (h *handling) prepareRwMainIntegrate(ctx context.Context, job contract.Job,
 	if err != nil {
 		return nil, err
 	}
-	pins := prepare.Pins{repo.RepoID: mainPin}
 	if declared != nil && declared.Dev != nil && declared.Dev.Integrate != nil && *declared.Dev.Integrate == contract.DevSettingsIntegrateNone {
-		return pins, prepare.OwnsWorkspace(job)
-	}
-	check := &job.Spec.Integrate.Check
-	image, spec, err := prepare.ResolveCheck(repo.RepoID, job.Dev, declared, job.Capacity.MemMiB, check.Image)
-	if err != nil {
+		optedOut := true
+		job.Spec.Integrate.OptedOut = &optedOut
+	} else if err := prepare.ResolveProtected(repo.RepoID, job.Dev, declared); err != nil {
 		return nil, err
 	}
-	check.Image, check.Env, check.TimeoutS, check.OutputBytes = image, spec.Env, spec.TimeoutS, spec.OutputBytes
-	if err := prepare.PublishLaunch(job.Dev, job.Capacity.CPUTokens); err != nil {
-		return nil, err
-	}
-	return pins, prepare.OwnsWorkspace(job)
+	return prepare.Pins{repo.RepoID: mainPin}, prepare.OwnsWorkspace(job)
 }

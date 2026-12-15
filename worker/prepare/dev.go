@@ -113,6 +113,18 @@ func protectedPaths(dev *contract.DevSpec, declared []contract.RelPath) []contra
 	return slices.Clone(declared)
 }
 
+// ResolveProtected fills dev.Protected from declared's [dev] table, the one part of it an integrate run reads: it runs no
+// container, so no toolchain, scratch or check applies, but a conflict on a protected path ends conflict_protected. It
+// fails closed as ResolveCheck does on a repo with no [dev] table, ErrDevSettings.
+func ResolveProtected(repoID contract.Key, dev *contract.DevSpec, declared *contract.RepoContract) error {
+	settings, err := requireDevTable(declared, repoID)
+	if err != nil {
+		return err
+	}
+	dev.Protected = protectedPaths(dev, settings.ProtectedPaths)
+	return nil
+}
+
 // checkToolchainImageKey is work-type.v2's reserved image key: worker/prepare cannot import
 // core/graph (ADR layering), so it names the same reserved word graph.ReservedToolchainImageKey
 // does, literally.

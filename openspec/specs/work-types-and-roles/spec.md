@@ -5,17 +5,6 @@ What a work type, a role and a repo contract define, how each is validated and p
 
 ## Requirements
 
-### Requirement: A task pins its declaration (FR-12)
-A task SHALL pin its work type's name, version and bundle hash at intake, unaffected by later declaration or schema changes: the SHA-256 of the RFC 8785 canonical JSON of `{"declaration": D, "result_schemas": {id: sha256}}`, each id a result schema its stages name and each sha256 that schema's canonical digest.
-
-#### Scenario: Pinned declaration (declaration: TestAFrozenDeclarationKeepsItsReleasedDigest; step6: TestQueuedPinnedExecuteRole)
-- **WHEN** a declaration reloads with reordered keys; it changes after intake
-- **THEN** the same hash; the queued task keeps its pinned version and execute role
-
-#### Scenario: Bundle hash (results: TestBundleHashCoversItsResultSchemas)
-- **WHEN** only a declaration's result schema changes
-- **THEN** its hash changes, and equals the bundle formula
-
 ### Requirement: A new work type is data (FR-13)
 A new work type SHALL need only a declaration, its result schema file, a role, config rows for any new capacity or image key, and tests, with no Go, contract or DDL change: its outcomes and schema ids become reference rows at the next start, and each stage declares its own needs and guidance; a type needing a capability Faro has not built ships as a preview naming its gaps.
 
@@ -208,11 +197,11 @@ A `check` stage SHALL take no agent, route or slot and run its repo contract's `
 - **THEN** it loads; the load fails naming the check stage
 
 ### Requirement: Check settings from the repo contract
-A check run SHALL read its toolchain and `[dev.check]` from `faro-contract.toml` at its pin of the main branch: `argv`, `timeout_s` (1..14400, default 1800), `output_bytes` (1024..64 MiB, default 16 MiB) and `env` (unique names of ASCII letters, digits and underscore, values given literally). A check run's wall budget, like integrate's, SHALL be the repo's, never the task tier's, and intake and release SHALL refuse a repo contract that cannot be applied or serve the work type.
+A check run SHALL read its toolchain and `[dev.check]` from `faro-contract.toml` at its pin of the main branch: `argv`, `timeout_s` (1..14400, default 1800), `output_bytes` (1024..64 MiB, default 16 MiB) and `env` (unique names of ASCII letters, digits and underscore, values given literally). A check run's wall budget (the merged check's too) SHALL be the repo's, never the task tier's, and intake and release SHALL refuse a repo contract that cannot be applied or serve the work type.
 
 #### Scenario: A check as long as the S budget (core/task: TestACheckRunsWallBudgetOutlastsAnyRepoCheckTimeoutInEveryTier; prepare: TestTheLargestCheckTimeoutIsPublishedAndOnePastItIsRefused; step10: TestAnSTaskLandsThroughARepoCheckAsLongAsTheSBudget, TestCheckRunOnTheImplementOutputRoutesPassed)
 - **WHEN** an S task's repo declares `timeout_s` 3600 under an S budget of 3600
-- **THEN** the check passes and the task ends `checked`; a check run's wall budget, and that of integrate's check of the merged tree, is the largest `timeout_s` plus a fixed margin whatever the tier, which bounds only agent turns
+- **THEN** the check passes and the task ends `checked`; a check run's wall budget is the largest `timeout_s` plus a fixed margin whatever the tier, which bounds only agent turns
 
 #### Scenario: A nonsense check timeout (daemon: TestServeRefusesATaskWhoseRepoCheckTimeoutIsNonsense)
 - **WHEN** a spec's repo declares `timeout_s` 0 or 1000000 at its main branch
@@ -281,49 +270,6 @@ An agent stage MAY declare permission `web`, within its role's ceiling like any 
 #### Scenario: Released versions stay (declaration: TestShippedDeclarationsKeepTheirReleasedDigests; daemon: TestServeAppliesTheShippedDevRepoLiteOverItsReleasedVersion)
 - **WHEN** a shipped declaration has a released name and version; a database applied the released `dev.repo-lite` v1 and `faro serve` restarts on the shipped one with its bindings and a local clone per repo
 - **THEN** its bundle digest is the released one; startup succeeds and health lists the shipped version active
-
-### Requirement: The integrate stage
-`dev.repo` v3 SHALL end with an `integrate` stage after `deliver`, holding the task's repo lease. It SHALL squash the checked change onto the remote's main, archive the task's OpenSpec changes, check the tree, push it fast-forward only, fast-forward the `live_path`, delete the task's branch, storing `faro/result.integrate.v3`: `landed`, `skipped` (`[dev] integrate = none`), `conflict`, `conflict_protected` (where routed) or `failed`; `conflict` and `failed` return to `implement` once, then gate.
-
-#### Scenario: Two tasks land in sequence (step10: TestTwoTasksOnOneRepoLandOnMainInSequence)
-- **WHEN** two tasks of one repo run in parallel and both pass check, review and delivery
-- **THEN** their integrate runs are never admitted together; the second squashes onto the first's commit, the remote's main and the `live_path`'s only move fast-forward and no task branch is left
-
-#### Scenario: The repo's merge attributes apply (step10: TestTwoAppendsToOneSectionLandWithAUnionAttribute)
-- **WHEN** the repo's committed `.gitattributes` gives a path `merge=union` and two tasks append to it
-- **THEN** every merge Faro makes in its bare clones (integrate, the conflict return, the rebase retry) reads the attributes at the commit it merges onto, so both appends land; only git's built-in drivers (union, binary, text) apply, as a custom driver needs git config the clones never have
-
-#### Scenario: Archive and a moving main (step10: TestALandingArchivesTheTasksOpenSpecChange, TestMainMovingDuringTheCheckStartsTheLandingOver)
-- **WHEN** the task adds an OpenSpec change; main moves while the check runs
-- **THEN** the change is archived before the check and neither it nor the archive folder lands; the landing starts over from a new fetch of the remote's main, at most three
-
-#### Scenario: Returns (step10: TestAConflictReturnsToImplementAndTheRebasedChangeLands, TestASecondConflictOpensAFailureGate, TestARedCheckAfterTheMergeReturnsToImplementWithItsOutput)
-- **WHEN** the change conflicts with main, or the merged tree's check is red
-- **THEN** no container runs for a conflict, nothing lands, `implement` takes the result as its input and its rework lands; a second conflict opens a failure gate
-
-#### Scenario: Rerun after a red merged check (step3: TestARerunAfterARedMergedCheckRunsIntegrateAgain, TestASecondRedMergedCheckAfterARerunOpensTheGate; step10: TestARerunAfterARedMergedCheckLandsTheCheckedChange, TestNoTestsWithAChangedTreeIsRefused)
-- **WHEN** the merged tree's check is red for a reason that is not the change's and `implement` re-runs it green on the unchanged tree
-- **THEN** it ends `rerun` with the evidence (`dev.repo` v6), integrate runs again once on the checked commit with the change's own summary in its message, and a second red check opens the failure gate; a `done` with no change is still refused, a `rerun` anywhere else, with an output or without its evidence is `invalid_output`, and a `failed` result's `merged_check.fail_lines` holds the go test FAIL lines of the whole output
-
-#### Scenario: Opting out (step10: TestARepoThatOptsOutKeepsItsBranchAndEndsChecked; step3: TestDevRepoV2TasksEndCheckedAtTheirDelivery)
-- **WHEN** the repo contract says `integrate = "none"`; a task is pinned to `dev.repo` v2
-- **THEN** the first ends `checked` with no container and its branch kept; the second ends `checked` at its delivery
-
-#### Scenario: Integrate rules (declaration: TestIntegrateStageLoaderRules)
-- **WHEN** an integrate stage lacks the task's repo lease, takes a stage but a check, sets another sub-object, or a read-only stage takes its result
-- **THEN** the load fails naming the stage
-
-#### Scenario: Retry after a push (step10: TestARetryAfterALandedPushFinishesOnTheLandedCommit, TestARetryAfterTheRemotePushMovesTheLiveCheckoutToTheLanding)
-- **WHEN** an integrate run that archived the task's OpenSpec change dies after its push to the remote, before its result and before deleting the task's branch
-- **THEN** its run ends `lost`; the retry ends `landed` on the pushed commit with no new commit and no second archive, the `live_path` follows and the branch is deleted
-
-#### Scenario: Conflict commit kept (step10: TestAConflictKeepsMainsCommitReadableWhileTheReturnedImplementRuns)
-- **WHEN** main's head conflicts with the change and exists only on the remote
-- **THEN** from the start to the end of the returned implement run a ref of Faro's clone holds that commit and the run's workspace reads it
-
-#### Scenario: Remote first (step10: TestALandingBuildsOnTheRemotesMainAndTheLiveCheckoutFollows, TestADirtyLiveCheckoutFailsTransientAfterTheRemoteHoldsTheLanding)
-- **WHEN** the owner pushed to the remote and the `live_path` lags; or the `live_path` has uncommitted edits
-- **THEN** the landing's parent is the remote's head and the `live_path` fast-forwards to it; with a dirty `live_path` the remote holds the landing, the run ends `failed(transient)` and the owner's edits stay
 
 ### Requirement: Task-end notification by declaration
 A declaration MAY set `notify_on_end` (default false) and a task spec MAY override it with a boolean; intake SHALL record the effective value on the task, which alone decides whether its end notifies. Every shipped work type but `agent.run` SHALL declare `true`.
@@ -470,7 +416,6 @@ A read-only job SHALL carry in `inputs.test_weakening` the `test_weakening` item
 - **WHEN** an output records a deleted test, the review answers `changes`, a fixed output records none and a later review runs; another change weakens nothing
 - **THEN** the first review job names the run and its items, `changes` goes back to `implement`, the later review reads the earlier items too, and the other job carries none
 
-
 ### Requirement: A later review round judges the delta
 A read-only job whose stage has an earlier succeeded run on another output SHALL carry that run's result as `inputs.previous_review` and the commit it read as `repos[0].checkout.delta_base`. Its prompt SHALL put the delta before the whole patch, labelled context only, and ask whether the earlier blocking findings are fixed and the delta breaks a criterion; test_weakening and symptom-patch rules apply. Every review prompt SHALL call an input beyond realistic shipped sizes `non_blocking`.
 
@@ -563,15 +508,8 @@ Core SHALL carry each rule of an execute run's stage in its start job: `allowed`
 
 #### Scenario: Shipped rules (declaration: TestShippedDeclarationsDeclareTodaysOutcomeRules, TestShippedDeclarationsKeepTheirReleasedDigests)
 - **WHEN** the shipped declarations load
-- **THEN** `write_tests`: `done` changed, `blocked` any, `test_right` unchanged requiring `test_right` only after `implement` `test_wrong`, `no_tests` unchanged requiring `no_tests` not after it; `implement`: `done` changed but `empty_commit` after `write_tests` `done` or `test_right`, `blocked` any, `test_wrong` any requiring `test_wrong`, `rerun` unchanged requiring `rerun` only after `integrate` `failed`, `recheck` unchanged requiring `recheck` only after `check` `failed`; none returns protected edits; `dev.repo-lite`: `done` changed, `blocked` any; `agent.run`: `done` requiring `output`, `declined` requiring `declined`; the rest empty
+- **THEN** `write_tests`: `done` changed, `blocked` any, `test_right` unchanged requiring `test_right` only after `implement` `test_wrong`, `no_tests` unchanged requiring `no_tests` not after it; `implement`: `done` changed but `empty_commit` after `write_tests` `done` or `test_right`, `blocked` any, `test_wrong` any requiring `test_wrong`, `rerun` unchanged requiring `rerun` only after `merged_check` `failed` (v14; earlier versions: `integrate` `failed`), `recheck` unchanged requiring `recheck` only after `check` `failed`; none returns protected edits; `dev.repo-lite`: `done` changed, `blocked` any; `agent.run`: `done` requiring `output`, `declined` requiring `declined`; the rest empty
 - **AND** each released version keeps its digest
-
-### Requirement: The landing takes the change's summary
-The integrate message's summary SHALL be that of the newest run of the change's stage that recorded an output, never a run that recorded none (a `rerun`, a question).
-
-#### Scenario: After a question and a rerun (step3: TestALandingAfterAQuestionAndARerunKeepsTheChangesSummary, TestARerunAfterARedMergedCheckRunsIntegrateAgain)
-- **WHEN** after a red merged check `implement` asks a question with no output, then ends `rerun`
-- **THEN** the second integrate's message carries the change's own summary, neither the question's nor the rerun's
 
 ### Requirement: A role may declare its toolchain image
 A role's role.yaml MAY declare `image`, the key of a configured `[images.<key>]` row (never `repo-toolchain`), checked at intake; an `agent.run` execute run in that role, whose stage does not declare `repo-toolchain`, SHALL start on that row's ref instead of the stage's declared image, with the stage's permissions, workspace and network unchanged.
@@ -611,3 +549,82 @@ From v13 an M or L `dev.repo` task SHALL start at `design`, a read-only `archite
 #### Scenario: Redesign bound (step3: TestDevRepoReviewRedesignReturnsToDesignOnceThenOpensAFailureGate)
 - **WHEN** a review answers `redesign` twice
 - **THEN** the first reruns design, whose new note reaches the next tests, implement and review; the second opens a failure gate on that review run with no new run
+
+### Requirement: A task pins its declaration and its bundle (FR-12)
+A task SHALL pin its work type's name, version and bundle hash at intake, unaffected by later declaration or schema changes: the SHA-256 of the RFC 8785 canonical JSON of `{"declaration": D, "result_schemas": {id: sha256}}`, each id a result schema its stages name and each sha256 that schema's canonical digest.
+
+#### Scenario: Pinned declaration (step6: TestQueuedPinnedExecuteRole)
+- **WHEN** a declaration changes after intake
+- **THEN** the queued task keeps its pinned version and execute role
+
+#### Scenario: Bundle hash (results: TestBundleHashCoversItsResultSchemas)
+- **WHEN** only a declaration's result schema changes
+- **THEN** its hash changes, and equals the bundle formula
+
+### Requirement: The integrate stage lands a checked tree
+`dev.repo` v15 SHALL end with an `integrate` stage after `deliver`, on the `light` capacity with no container and the task's repo lease. It SHALL squash the checked change onto the remote's main and push it, the `live_path` and the branch deletion only when that tree is exactly the passed check's, storing `faro/result.integrate.v4`: `landed` naming that check as `checked_by`, `skipped`, `conflict`, `conflict_protected` (where routed) or `unchecked`.
+
+#### Scenario: Two tasks land in sequence (step10: TestTwoTasksOnOneRepoLandOnMainInSequence)
+- **WHEN** two tasks of one repo run in parallel and both pass check, review and delivery
+- **THEN** their integrate runs are never admitted together; the second squashes onto the first's commit and lands through a merged check, the remote's main and the `live_path`'s only move fast-forward and no task branch is left
+
+#### Scenario: An unmoved main lands the checked tree (step3: TestIntegrateOnAnUnmovedMainLandsReusingTheCheck; step10: TestTheCheckArchivesTheTasksOpenSpecChangeAndIntegrateLandsThatTree)
+- **WHEN** the task adds an OpenSpec change and main did not move since its check ran
+- **THEN** the check archived the change before its command, so the landed commit's tree is exactly the checked one, with the archived spec and neither the change nor the archive folder; the landing names that check as `checked_by` and no integrate container, archive or second check ran
+
+#### Scenario: A moved main sends the merged commit to a check (step3: TestAMovedMainSendsTheMergedCommitToTheMergedCheckThenLands, TestALandingAfterAMergedCheckNamingTheEarlierCheckIsInvalidOutput, TestMainMovingAFourthTimeEndsTheTaskUncheckedExhausted; step10: TestMainMovingAfterEachCheckSendsTheNewerMergedCommitToAnotherMergedCheck)
+- **WHEN** main moves after the check passed, and again while the merged check runs
+- **THEN** each integrate ends `unchecked` with the merged commit as its output and nothing pushed, `merged_check` checks that commit, and the integrate after it lands only the tree that check passed, naming it; a landing naming any other check is `invalid_output`; a fourth `unchecked` ends the task `unchecked_exhausted` with no gate
+
+#### Scenario: Returns (step10: TestAConflictReturnsToImplementAndTheRebasedChangeLands, TestASecondConflictOpensAFailureGate, TestARedMergedCheckReturnsToImplementOnTheMergedCommitAndItsFixLands)
+- **WHEN** the change conflicts with main, or the merged commit's check is red
+- **THEN** nothing lands, `implement` takes the result as its input (a red merged check on the merged commit) and its rework lands; a second conflict opens a failure gate, a second red merged check ends the task `integrate_failed`
+
+#### Scenario: Rerun after a red merged check (step3: TestARerunAfterARedMergedCheckRunsTheMergedCheckAgain, TestASecondRedMergedCheckAfterARerunOpensTheGate; step10: TestARerunAfterARedMergedCheckLandsTheMergedTree, TestNoTestsWithAChangedTreeIsRefused)
+- **WHEN** the merged check is red for a reason that is not the change's and `implement` re-runs it green on the unchanged tree
+- **THEN** it ends `rerun` with the evidence, the merged check runs once more on the same commit and then integrate lands it with the change's own summary in its message, and a second red merged check ends the task `integrate_failed`; a `done` with no change is still refused, a `rerun` anywhere else, with an output or without its evidence is `invalid_output`
+
+#### Scenario: Opting out (step10: TestARepoThatOptsOutKeepsItsBranchAndEndsChecked; step3: TestDevRepoV2TasksEndCheckedAtTheirDelivery)
+- **WHEN** the repo contract says `integrate = "none"`; a task is pinned to `dev.repo` v2
+- **THEN** the first ends `checked` with no container and its branch kept; the second ends `checked` at its delivery
+
+#### Scenario: Integrate rules (declaration: TestIntegrateStageLoaderRules)
+- **WHEN** an integrate stage lacks the task's repo lease, names an image, takes a stage but a check, sets another sub-object, or a read-only stage takes its result
+- **THEN** the load fails naming the stage
+
+#### Scenario: Retry after a push (step10: TestARetryAfterALandedPushFinishesOnTheLandedCommit, TestARetryAfterTheRemotePushMovesTheLiveCheckoutToTheLanding)
+- **WHEN** an integrate run dies after its push to the remote, before its result and before deleting the task's branch
+- **THEN** its run ends `lost`; the retry ends `landed` on the pushed commit, whose tree is the checked one, with no new commit, the `live_path` follows and the branch is deleted
+
+#### Scenario: Conflict commit kept (step10: TestAConflictKeepsMainsCommitReadableWhileTheReturnedImplementRuns)
+- **WHEN** main's head conflicts with the change and exists only on the remote
+- **THEN** from the start to the end of the returned implement run a ref of Faro's clone holds that commit and the run's workspace reads it
+
+#### Scenario: Remote first (step10: TestALandingBuildsOnTheRemotesMainAndTheLiveCheckoutFollows, TestADirtyLiveCheckoutFailsTransientAfterTheRemoteHoldsTheLanding)
+- **WHEN** the owner pushed to the remote and the `live_path` lags; or the `live_path` has uncommitted edits
+- **THEN** the landing's parent is the remote's head and the `live_path` fast-forwards to it; with a dirty `live_path` the remote holds the landing, the run ends `failed(transient)` and the owner's edits stay
+
+### Requirement: The landing takes the change's own summary
+The integrate message's summary SHALL be that of the newest run of the change's stage that recorded an output, never a run that recorded none (a `rerun`, a question).
+
+#### Scenario: After a question and a rerun (step3: TestALandingAfterAQuestionAndARerunKeepsTheChangesSummary, TestAMovedMainSendsTheMergedCommitToTheMergedCheckThenLands)
+- **WHEN** after a red merged check `implement` asks a question with no output, then ends `rerun`
+- **THEN** the second integrate's message carries the change's own summary, neither the question's nor the rerun's
+
+### Requirement: The merged check stage
+`dev.repo` v15 SHALL declare `merged_check`, a check-kind stage on the `check` capacity reading integrate: `unchecked` goes to it at most three times, `passed` back to `integrate`, `failed` to `implement` once. Its run SHALL check out the merged commit integrate recorded and be placed like the check stage.
+
+#### Scenario: The merged check is a placed check (step6: TestAMergedCheckIsPlacedOnTheFirstNodeThatFits, TestAMergedCheckNoNodeFitsWaitsInTheHostQueueOnOneRun)
+- **WHEN** an integrate ends `unchecked` and the merged check is admitted with a node that fits, and with none
+- **THEN** the first runs on that node and the second waits as one run of the host queue; every integrate job and broker request carries `light` and no placement
+
+#### Scenario: A red merged check (step3: TestARedMergedCheckReturnsToImplementOnTheMergedCommit, TestASecondRedMergedCheckEndsTheTaskIntegrateFailed)
+- **WHEN** the merged check fails
+- **THEN** `implement` starts on the merged commit with the check's verdict as its input and may end `rerun` there; a second red merged check ends the task `integrate_failed` with no gate
+
+### Requirement: A check run archives the OpenSpec changes it checks
+A check run SHALL, before its argv, archive every OpenSpec change its commit adds or edits over the main branch's pin (`openspec archive <id> -y`, in byte order, each on the host in a fresh container), and when any was archived record the archived tree, without the changes archive folder, as one commit on its checkout commit: held by the run's out ref, its output and its result's commit, and the tree its argv checks. A failed archive SHALL be the check's failed verdict.
+
+#### Scenario: The check archives (step10: TestTheCheckArchivesTheTasksOpenSpecChangeAndIntegrateLandsThatTree, TestATaskOnABaseBranchArchivesTheBaseBranchsOpenSpecChange)
+- **WHEN** the task, or its base branch, adds an OpenSpec change
+- **THEN** the check ran `openspec archive` once and then its argv, on the archived tree, which is the delivered and landed one

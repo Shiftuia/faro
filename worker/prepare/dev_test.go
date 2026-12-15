@@ -28,3 +28,20 @@ func TestServesDevNamesWhatTheRepoContractLacks(t *testing.T) {
 		}
 	}
 }
+
+// An integrate run reads only the protected paths of the repo contract, and none when the stage writes them.
+func TestResolveProtectedPublishesTheContractsProtectedPaths(t *testing.T) {
+	declared := &contract.RepoContract{Dev: &contract.DevSettings{ProtectedPaths: []contract.RelPath{"contracts/"}}}
+	dev := &contract.DevSpec{}
+	if err := ResolveProtected("automation", dev, declared); err != nil || len(dev.Protected) != 1 || dev.Protected[0] != "contracts/" {
+		t.Fatalf("protected %v, err %v; want [contracts/]", dev.Protected, err)
+	}
+	writes := true
+	dev = &contract.DevSpec{WritesProtectedPaths: &writes}
+	if err := ResolveProtected("automation", dev, declared); err != nil || len(dev.Protected) != 0 {
+		t.Fatalf("protected %v, err %v; want none for a stage that writes them", dev.Protected, err)
+	}
+	if err := ResolveProtected("automation", &contract.DevSpec{}, &contract.RepoContract{}); !errors.Is(err, ErrDevSettings) {
+		t.Fatalf("a repo with no [dev] table: %v, want ErrDevSettings", err)
+	}
+}

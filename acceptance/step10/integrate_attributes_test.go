@@ -62,8 +62,8 @@ func mainAppendsBeforeTheFirstIntegrate(t *testing.T, repo contract.ConfigReposE
 }
 
 // With the union attribute on main, the task and main each append an entry to the Entries section of
-// the notes page: the landing merges them with git's union driver, main's entry first, and lands on its first fetch
-// with no return to implement.
+// the notes page: the landing merges them with git's union driver, main's entry first, with no return to implement;
+// that merged tree was never checked, so it lands after its merged check passes, as one commit on main.
 func TestTwoAppendsToOneSectionLandWithAUnionAttribute(t *testing.T) {
 	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
@@ -75,8 +75,10 @@ func TestTwoAppendsToOneSectionLandWithAUnionAttribute(t *testing.T) {
 		}}},
 			beforeIntegrate: mainAppendsBeforeTheFirstIntegrate(t, repo,
 				map[string]string{notesPath: withEntry("main's entry")}, &m1)})
-		runs := wantStages(t, out.details[0], "implement", "check", "deliver", "integrate")
-		commit := wantLanded(t, integrateOutcome(t, runs[3], contract.IntegrateStatusLanded), 1)
+		runs := wantStages(t, out.details[0], "implement", "check", "deliver", "integrate", "merged_check", "integrate")
+		merged := wantUnchecked(t, repo, runs[3], m1)
+		commit := wantLanded(t, integrateOutcome(t, runs[5], contract.IntegrateStatusLanded), 1, runs[4].ID)
+		equal(t, "the landed tree, the merged check's", treeOf(t, live, commit), treeOf(t, string(repo.Path), merged))
 		equal(t, "landed parents", parentsOf(t, live, commit), m1)
 		equal(t, "the landing's change", git(t, live, "diff", "--name-only", m1, commit), notesPath)
 		equal(t, "the landed notes page", git(t, live, "show", commit+":"+notesPath),
@@ -108,7 +110,7 @@ func TestTwoAppendsToOneSectionConflictWithoutTheAttribute(t *testing.T) {
 		conflict := integrateOutcome(t, runs[3], contract.IntegrateStatusConflict)
 		equal(t, "conflict main", string(conflict.Main), m1)
 		equal(t, "conflicted paths", relPaths(conflict.Paths), notesPath)
-		commit := wantLanded(t, integrateOutcome(t, runs[7], contract.IntegrateStatusLanded), 1)
+		commit := wantLanded(t, integrateOutcome(t, runs[7], contract.IntegrateStatusLanded), 1, runs[5].ID)
 		equal(t, "the landed notes page", git(t, string(*repo.LivePath), "show", commit+":"+notesPath), strings.TrimSpace(both))
 	})
 }
@@ -141,7 +143,7 @@ func TestAConflictElsewhereStillConflictsAndTheReturnStartsWithTheNotesMerged(t 
 		if _, ok := conflictMarkers(program); !ok {
 			t.Fatalf("the returned run's program %q, want one conflict", program)
 		}
-		commit := wantLanded(t, integrateOutcome(t, runs[7], contract.IntegrateStatusLanded), 1)
+		commit := wantLanded(t, integrateOutcome(t, runs[7], contract.IntegrateStatusLanded), 1, runs[5].ID)
 		equal(t, "landed parents", parentsOf(t, live, commit), m1)
 		equal(t, "the landing's change", git(t, live, "diff", "--name-only", m1, commit), notesPath)
 		equal(t, "the landed notes page", git(t, live, "show", commit+":"+notesPath),

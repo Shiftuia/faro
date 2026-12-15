@@ -251,14 +251,16 @@ func TestUIWorkTypesStripShowsEveryStageWithWhatRunsIt(t *testing.T) {
 		stages []string
 		boxes  []boxCase
 	}{
-		{"dev.repo", []string{"write_tests", "implement", "check", "review", "deliver", "integrate"}, []boxCase{
+		{"dev.repo", []string{"write_tests", "implement", "check", "review", "deliver", "integrate", "merged_check"}, []boxCase{
 			{role: "test-author", permission: "rw", routes: primary("tests-model")},
 			{role: "dev", permission: "rw", routes: primary("implement-model")},
 			{runs: "repo check", cpu: "6 cpu"},
 			{role: "reviewer", permission: "ro", routes: []string{"review-model agy-1", "fallback-model codex-a",
 				"fallback-model codex-b", "last-model primary-account"}},
 			{runs: "local-branch", cpu: "1 cpu"},
-			{runs: "merge", cpu: "6 cpu"},
+			// Integrate runs no check (task 48775): it holds the light row; the merged check is a check stage.
+			{runs: "merge", cpu: "1 cpu"},
+			{runs: "repo check", cpu: "6 cpu"},
 		}},
 		{"dev.repo-lite", []string{"implement", "check", "deliver"}, []boxCase{
 			{role: "dev", permission: "rw"},
@@ -389,7 +391,7 @@ func TestUIWorkTypesLoopsAreOneLineUnderTheStrip(t *testing.T) {
 		loops []string
 	}{
 		{"dev.repo", []string{"implement → write_tests ≤1", "check → implement ≤2", "review → implement ≤2",
-			"integrate → implement ≤1", "integrate → implement ≤1"}},
+			"integrate → implement ≤1", "integrate → merged_check ≤3", "merged_check → implement ≤1"}},
 		{"dev.repo-lite", []string{"check → implement ≤2"}},
 		{"copy-01", []string{"check → implement ≤2"}},
 		{"research", nil},

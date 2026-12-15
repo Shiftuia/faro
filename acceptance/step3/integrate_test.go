@@ -1,17 +1,18 @@
 package step3_test
 
-// The integrate stage through the pure core (task 2260): the shipped dev.repo v3 runs integrate after its delivery,
-// holding the task's repo lease, on the commit the newest check passed with the task's diff base. landed ends the
-// task landed and skipped (a repo contract that opts out) ends it checked; a conflict or a red check after the merge
-// goes back to implement once with the integrate result as its input, and the second time opens a failure gate. A
-// task pinned to v2 ends checked at its delivery.
+// The integrate stage through the pure core (task 2260; reuse and the merged check, task 48775): dev.repo runs
+// integrate after its delivery, holding the task's repo lease and only the light capacity, on the commit the newest
+// check passed with the task's diff base. Integrate runs no check: landed reuses the passed check its job named
+// (checked_by) and ends the task landed, skipped (a repo contract that opts out) ends it checked, a conflict goes back
+// to implement with the integrate result as its input, and unchecked (main moved, so the merged tree differs from the
+// checked one) goes to the merged_check stage on the merged commit integrate recorded. A task pinned to v2 ends
+// checked at its delivery.
 
 import (
 	"encoding/json"
 	"os"
 	"slices"
 	"strconv"
-	"strings"
 	"testing"
 	"time"
 
@@ -19,38 +20,54 @@ import (
 	"github.com/Shiftuia/faro/contract"
 )
 
-const integrateSchema = contract.OutputContractFaroResultIntegrateV3
+const integrateSchema = contract.OutputContractFaroResultIntegrateV4
 
 // implSummary is the summary of the walk's implement results: the integrate job's commit message carries it, never
 // the tests' or the review's.
 const implSummary = "Implemented the landing in one squash."
 
-// mergedCheck is the check verdict of an integrate result, exiting exit with tail as its log and failLines as the go
-// test FAIL lines of its whole output.
-func mergedCheck(exit int, tail string, failLines ...any) map[string]any {
-	return map[string]any{"image": "localhost/faro-toolchain@sha256:" + strings.Repeat("7", 64), "argv": []any{"make", "check"},
-		"exit_code": exit, "signal": nil, "timed_out": false, "output_bytes": len(tail), "truncated": false, "log_tail": tail,
-		"fail_lines": append([]any{}, failLines...)}
-}
-
-// conflictPaths and redTail are the typed evidence of a conflict and of a red check after the merge.
+// conflictPaths is the typed evidence of a conflict.
 var conflictPaths = []any{"core/task/apply.go", "db/migrations/0006_integrate.sql"}
 
-const redTail = "--- FAIL: TestMergedTree (0.01s)\n    merged_test.go:12: migration 0006 is taken twice\nFAIL\n"
-
-// integrateBody is a faro/result.integrate.v3 body of status on main; commit is the landed or merged commit.
+// integrateBody is a faro/result.integrate.v4 body of status on main that reuses no check: commit is the merged commit
+// of unchecked and null otherwise, a conflict names conflictPaths. A landing is landedBody.
 func integrateBody(status string, main contract.GitSHA, commit contract.GitSHA) map[string]any {
 	body := map[string]any{"status": status, "main": string(main), "commit": nil, "attempts": 1,
-		"paths": []any{}, "archived": []any{}, "check": nil}
+		"paths": []any{}, "checked_by": nil}
 	switch status {
-	case "landed":
-		body["commit"], body["check"] = string(commit), mergedCheck(0, "ok  \tfixture\t0.010s\n")
-	case "failed":
-		body["commit"], body["check"] = string(commit), mergedCheck(3, redTail, "--- FAIL: TestMergedTree (0.01s)", "FAIL")
+	case "unchecked":
+		body["commit"] = string(commit)
 	case "conflict":
 		body["paths"] = conflictPaths
 	}
 	return body
+}
+
+// landedBody is a faro/result.integrate.v4 landing of commit on main reusing check run checkedBy.
+func landedBody(main, commit contract.GitSHA, checkedBy contract.UUID) map[string]any {
+	body := integrateBody("landed", main, "")
+	body["commit"], body["checked_by"] = string(commit), string(checkedBy)
+	return body
+}
+
+// passedCheck is the newest succeeded run of a check-kind stage that passed: the check an integrate job names.
+func (d *devWorld) passedCheck() contract.UUID {
+	d.t.Helper()
+	for i := len(d.state.Runs) - 1; i >= 0; i-- {
+		rec := d.state.Runs[i].Record
+		if rec.Kind == contract.StageKindCheck && rec.State == contract.StageRunStateSucceeded && rec.RoutingKey != nil &&
+			*rec.RoutingKey == contract.StageOutcomePassed {
+			return rec.ID
+		}
+	}
+	d.t.Fatal("no check run passed")
+	return ""
+}
+
+// land ends integrate run integ, admitted, landed on main as commit, reusing the newest passed check.
+func (d *devWorld) land(integ contract.UUID, main, commit contract.GitSHA) result {
+	d.t.Helper()
+	return d.finish(integ, integrateSchema, contract.StageOutcomeLanded, landedBody(main, commit, d.passedCheck()), nil)
 }
 
 // implDone is a done implement result carrying implSummary.
@@ -99,46 +116,56 @@ func stagesOf(d *devWorld) []contract.Key {
 	return stages
 }
 
-// The shipped dev.repo is version 8 (version 7 plus declared outcome rules): integrate follows deliver, kind integrate with the check's capacity, holding the
-// task's repo lease, its input the check; implement takes integrate's result as input; landed ends landed, skipped
-// ends checked, and conflict and failed each go back to implement once, then open a failure gate; implement's rerun
-// goes to integrate again, unbounded itself since the integrate return it answers is bounded.
+// The shipped dev.repo is v15 (task 48775): integrate follows deliver, kind integrate with only the light capacity,
+// holding the task's repo lease, its input the check or the merged check; merged_check is a check stage on the check
+// capacity whose input is integrate; implement takes integrate's and merged_check's results as input. landed ends
+// landed, skipped ends checked, unchecked goes to merged_check at most three times, then ends unchecked_exhausted; a
+// passed merged check goes back to integrate and a failed one to implement once, then ends integrate_failed;
+// implement's rerun runs the merged check again. No edge leaves integrate on failed: integrate runs no check.
 func TestShippedDevRepoIntegratesAfterItsDelivery(t *testing.T) {
 	var decl contract.WorkType
-	if err := json.Unmarshal(shipped.Released(t, "dev.repo", 8), &decl); err != nil {
+	if err := json.Unmarshal(shipped.WorkType(t, "dev.repo"), &decl); err != nil {
 		t.Fatal(err)
 	}
-	equal(t, "dev.repo version", decl.Version, 8)
-	var ids []contract.Key
+	equal(t, "dev.repo version", decl.Version, 15)
 	stages := map[contract.Key]contract.WorkTypeStage{}
 	for _, s := range decl.Stages {
-		ids = append(ids, s.ID)
 		stages[s.ID] = s
-	}
-	if want := []contract.Key{"write_tests", "implement", "check", "review", "deliver", "integrate"}; !slices.Equal(ids, want) {
-		t.Fatalf("stages %v, want %v", ids, want)
 	}
 	integ := stages["integrate"]
 	equal(t, "integrate kind", integ.Kind, contract.StageKindIntegrate)
-	equal(t, "integrate capacity", integ.Capacity, contract.Key("check"))
+	equal(t, "integrate capacity", integ.Capacity, contract.Key("light"))
 	if l := integ.RepoLease; l == nil || l.From != "task_primary" || l.RepoID != nil {
 		t.Fatalf("integrate repo lease %+v, want the task's primary repo", l)
 	}
-	if !slices.Equal(integ.InputFrom, []contract.Key{"check"}) {
-		t.Fatalf("integrate input_from %v, want [check]", integ.InputFrom)
+	if !slices.Equal(integ.InputFrom, []contract.Key{"check", "merged_check"}) {
+		t.Fatalf("integrate input_from %v, want [check merged_check]", integ.InputFrom)
 	}
-	if integ.Integrate == nil || integ.Integrate.Image != "repo-toolchain" || len(integ.Integrate.Params) != 0 ||
-		integ.Agent != nil || integ.Deliver != nil || integ.Check != nil {
-		t.Fatalf("integrate stage %+v, want the integrate sub-object alone on repo-toolchain with no params", integ)
+	if integ.Integrate == nil || len(integ.Integrate.Params) != 0 || integ.Agent != nil || integ.Deliver != nil || integ.Check != nil {
+		t.Fatalf("integrate stage %+v, want the integrate sub-object alone with no params", integ)
 	}
-	if !slices.Contains(stages["implement"].InputFrom, "integrate") {
-		t.Fatalf("implement input_from %v, want integrate among them: its result is the evidence", stages["implement"].InputFrom)
+	merged, ok := stages["merged_check"]
+	if !ok || merged.Kind != contract.StageKindCheck || merged.Capacity != "check" || merged.RepoLease != nil ||
+		!slices.Equal(merged.InputFrom, []contract.Key{"integrate"}) || merged.Check == nil || merged.Check.Image != "repo-toolchain" ||
+		merged.Agent != nil || merged.Deliver != nil || merged.Integrate != nil {
+		t.Fatalf("merged_check stage %+v (declared %v), want a check stage on the check capacity and the toolchain image, "+
+			"no repo lease, its input integrate", merged, ok)
+	}
+	for _, from := range []contract.Key{"integrate", "merged_check"} {
+		if !slices.Contains(stages["implement"].InputFrom, from) {
+			t.Fatalf("implement input_from %v, want %s among them: its result is the evidence", stages["implement"].InputFrom, from)
+		}
+	}
+	rerun := stages["implement"].Agent.Outcomes["rerun"]
+	if rerun.OnlyAfter == nil || rerun.OnlyAfter.Stage != "merged_check" || rerun.OnlyAfter.Outcome != contract.StageOutcomeFailed {
+		t.Fatalf("implement's rerun rule %+v, want it only after a failed merged check", rerun)
 	}
 
 	type route struct {
 		stage, gate, end string
 		bound            int
 		exhaustedGate    string
+		exhaustedEnd     string
 	}
 	edges := map[[2]string]route{}
 	for _, e := range decl.Edges {
@@ -147,30 +174,34 @@ func TestShippedDevRepoIntegratesAfterItsDelivery(t *testing.T) {
 			r.bound = *e.MaxTraversals
 		}
 		if e.Exhausted != nil {
-			r.exhaustedGate = optional(e.Exhausted.Gate)
+			r.exhaustedGate, r.exhaustedEnd = optional(e.Exhausted.Gate), optional(e.Exhausted.End)
 		}
 		edges[[2]string{string(e.From), string(e.On)}] = r
 	}
 	for on, want := range map[[2]string]route{
-		{"deliver", "delivered"}:  {stage: "integrate"},
-		{"deliver", "rejected"}:   {gate: "failure"},
-		{"integrate", "landed"}:   {end: "landed"},
-		{"integrate", "skipped"}:  {end: "checked"},
-		{"integrate", "conflict"}: {stage: "implement", bound: 1, exhaustedGate: "failure"},
-		{"integrate", "failed"}:   {stage: "implement", bound: 1, exhaustedGate: "failure"},
-		{"implement", "rerun"}:    {stage: "integrate"},
+		{"deliver", "delivered"}:            {stage: "integrate"},
+		{"deliver", "rejected"}:             {gate: "failure"},
+		{"integrate", "landed"}:             {end: "landed"},
+		{"integrate", "skipped"}:            {end: "checked"},
+		{"integrate", "conflict"}:           {stage: "implement", bound: 2, exhaustedEnd: "conflict_exhausted"},
+		{"integrate", "conflict_protected"}: {stage: "write_tests", bound: 2, exhaustedGate: "failure"},
+		{"integrate", "unchecked"}:          {stage: "merged_check", bound: 3, exhaustedEnd: "unchecked_exhausted"},
+		{"merged_check", "passed"}:          {stage: "integrate"},
+		{"merged_check", "failed"}:          {stage: "implement", bound: 1, exhaustedEnd: "integrate_failed"},
+		{"implement", "rerun"}:              {stage: "merged_check"},
 	} {
 		if got, ok := edges[on]; !ok || got != want {
 			t.Errorf("edge %s on %s = %+v (declared %v), want %+v", on[0], on[1], got, ok, want)
 		}
 	}
-	outcomes := slices.Clone(decl.TerminalOutcomes)
-	slices.Sort(outcomes)
-	if !slices.Equal(outcomes, []contract.OutcomeCode{"checked", "landed"}) {
-		t.Fatalf("terminal outcomes %v, want checked and landed", decl.TerminalOutcomes)
+	if _, ok := edges[[2]string{"integrate", "failed"}]; ok {
+		t.Error("an edge leaves integrate on failed: integrate runs no check, so it never fails one")
+	}
+	if !slices.Contains(decl.TerminalOutcomes, "unchecked_exhausted") || !slices.Contains(decl.TerminalOutcomes, "integrate_failed") {
+		t.Fatalf("terminal outcomes %v, want unchecked_exhausted and integrate_failed among them", decl.TerminalOutcomes)
 	}
 	// The declaration loads with every shipped result schema it names.
-	newDevWorldV8(t)
+	newDevWorldV9(t)
 }
 
 func optional[T ~string](v *T) string {
@@ -180,9 +211,10 @@ func optional[T ~string](v *T) string {
 	return string(*v)
 }
 
-// After the delivery the task runs integrate, admitted only holding the task's repo lease; its job lands the commit the
-// newest check passed, diffed from the task's oldest base, with the check's own part, Faro's author, a message of the
-// task title, implement's summary and the task's seq, and the delivered branch to delete.
+// After the delivery the task runs integrate, admitted only holding the task's repo lease, on the light capacity; its
+// job lands the commit the newest check passed (from_run that check), diffed from the task's oldest base, with no check
+// of its own, Faro's author, a message of the task title, implement's summary and the task's seq, and the delivered
+// branch to delete with the commit it was delivered at.
 func TestIntegrateJobLandsTheCheckedCommitHoldingTheRepoLease(t *testing.T) {
 	d := newDevWorldV8(t)
 	_, _, check, integ := toIntegrate(t, d)
@@ -195,7 +227,7 @@ func TestIntegrateJobLandsTheCheckedCommitHoldingTheRepoLease(t *testing.T) {
 	equal(t, "kind", job.Kind, contract.StageKindIntegrate)
 	equal(t, "workspace", job.WorkspaceKind, contract.WorkspaceKindRwMain)
 	equal(t, "interruptible", job.Interruptible, false)
-	equal(t, "capacity", job.Capacity.Key, contract.Key("check"))
+	equal(t, "capacity", job.Capacity.Key, contract.Key("light"))
 	if len(job.Repos) != 1 || job.Repos[0].RepoID != "hostres" {
 		t.Fatalf("repos %+v, want the task's one repo", job.Repos)
 	}
@@ -207,25 +239,34 @@ func TestIntegrateJobLandsTheCheckedCommitHoldingTheRepoLease(t *testing.T) {
 	if spec.Type != contract.JobSpecTypeIntegrate || spec.Integrate == nil || spec.Agent != nil || spec.Deliver != nil || spec.Check != nil {
 		t.Fatalf("spec %+v, want the integrate part alone", spec)
 	}
-	equal(t, "check image", spec.Integrate.Check.Image, "repo-toolchain")
 	task := d.task()
 	want := task.Spec.Title + "\n\n" + implSummary + "\n\nfaro task #" + strconv.FormatInt(int64(task.Seq), 10)
 	equal(t, "commit message", spec.Integrate.Message, want)
 	if b := spec.Integrate.TaskBranch; b == nil || *b != "faro/7-fixture-change" {
 		t.Fatalf("task branch %v, want the delivered ref faro/7-fixture-change", b)
 	}
+	if c := spec.Integrate.TaskBranchCommit; c == nil || *c != sha("2") {
+		t.Fatalf("task branch commit %v, want the delivered commit %s", c, sha("2"))
+	}
+	if spec.Integrate.OptedOut != nil && *spec.Integrate.OptedOut {
+		t.Fatal("core filled opted_out: only Prepare reads the repo contract")
+	}
 	if job.Dev == nil || job.Dev.Harvest.Author != *d.env.Config.Git.Author {
 		t.Fatalf("job dev %+v, want Faro's commit author", job.Dev)
 	}
 }
 
-// A landing ends the task landed after six runs, one of each stage.
+// A landing that reuses the check its job named ends the task landed after six runs, one of each stage, keeping
+// that check run as checked_by.
 func TestALandingEndsTheTaskLanded(t *testing.T) {
 	d := newDevWorldV8(t)
-	_, _, _, integ := toIntegrate(t, d)
+	_, _, check, integ := toIntegrate(t, d)
 	d.admit(integ)
-	d.finish(integ, integrateSchema, contract.StageOutcomeLanded, integrateBody("landed", sha("e"), sha("f")), nil)
+	d.land(integ, sha("e"), sha("f"))
 	d.mustTask(contract.TaskStateDone)
+	if rec := d.run(integ); rec.Result == nil || (*rec.Result)["checked_by"] != string(check) {
+		t.Fatalf("stored landing %v, want checked_by the check run %s", rec.Result, check)
+	}
 	outcomeIs(t, d.world, "landed")
 	if len(d.state.Gates) != 0 {
 		t.Fatalf("gates %+v, want none", d.state.Gates)
@@ -300,57 +341,66 @@ func TestAConflictReturnsToImplementOnceThenOpensAGate(t *testing.T) {
 	edgeBoundGate(t, d.world, second, "integrate", "conflict", "1")
 }
 
-// A red check on the merged tree goes back to implement with the check's output and the merged commit as its input;
-// the second red check after a merge opens a failure gate.
-func TestARedCheckAfterTheMergeReturnsToImplementOnceThenOpensAGate(t *testing.T) {
-	d := newDevWorldV8(t)
-	tests, impl, _, integ := toIntegrate(t, d)
-	d.admit(integ)
-	body := integrateBody("failed", sha("e"), sha("c"))
-	d.finish(integ, integrateSchema, contract.StageOutcomeFailed, body, nil)
-	// The whole result, the merged tree's log tail (redTail) and commit included, is implement's input.
-	again := returnsToImplement(t, d, tests, integ, impl, sha("2"), contract.StageOutcomeFailed, body)
-
-	d.finish(again, implSchema, contract.StageOutcomeDone, implDone(), output(again, sha("2"), sha("3")))
-	c2 := d.next(again, "check")
-	d.admit(c2)
-	d.finish(c2, checkSchema, contract.StageOutcomePassed, checkBody("passed", sha("3")), nil)
-	review := d.next(c2, "review")
-	d.admit(review)
-	d.finish(review, reviewSchemaOf(d), "approve", reviewBody("approve"), nil)
-	deliver := d.next(review, "deliver")
-	d.admit(deliver)
-	d.finish(deliver, contract.OutputContractFaroDeliveryV2, contract.StageOutcomeDelivered, localBranchBody(sha("3")), nil)
-	second := d.next(deliver, "integrate")
-	d.admit(second)
-	d.finish(second, integrateSchema, contract.StageOutcomeFailed, integrateBody("failed", sha("e"), sha("4")), nil)
-	edgeBoundGate(t, d.world, second, "integrate", "failed", "1")
-}
-
-// An integrate run whose result is not a fitting faro/result.integrate.v3 is unfit: failed(invalid_output), no result
-// kept, a failure gate and nothing landed.
+// An integrate run whose result is not a fitting faro/result.integrate.v4 is unfit: failed(invalid_output), no result
+// kept, no merged check and nothing landed. A landing must name the passed check its job named as checked_by (the
+// guarantee that the landed tree passed a check), and an unchecked result its merged commit, recorded as its output.
 func TestAnUnfitIntegrateResultFailsInvalidOutput(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		schema contract.OutputContract
 		key    contract.StageOutcome
-		body   map[string]any
+		body   func(d *devWorld, integ contract.UUID) map[string]any
+		out    bool
 	}{
-		{"a check verdict", checkSchema, contract.StageOutcomePassed, checkBody("passed", sha("2"))},
-		{"a conflict naming no path", integrateSchema, contract.StageOutcomeConflict, func() map[string]any {
+		{"a check verdict", checkSchema, contract.StageOutcomePassed,
+			func(*devWorld, contract.UUID) map[string]any { return checkBody("passed", sha("2")) }, false},
+		{"a v3 result failed by its own check", "faro/result.integrate.v3", contract.StageOutcomeFailed,
+			func(*devWorld, contract.UUID) map[string]any {
+				b := integrateBody("unchecked", sha("e"), sha("c"))
+				b["status"] = "failed"
+				return b
+			}, false},
+		{"a conflict naming no path", integrateSchema, contract.StageOutcomeConflict, func(*devWorld, contract.UUID) map[string]any {
 			b := integrateBody("conflict", sha("e"), "")
 			b["paths"] = []any{}
 			return b
-		}()},
+		}, false},
 		{"a status its routing key disagrees with", integrateSchema, contract.StageOutcomeLanded,
-			integrateBody("skipped", sha("e"), "")},
+			func(*devWorld, contract.UUID) map[string]any { return integrateBody("skipped", sha("e"), "") }, false},
+		{"a landing naming no check", integrateSchema, contract.StageOutcomeLanded,
+			func(*devWorld, contract.UUID) map[string]any {
+				b := integrateBody("landed", sha("e"), "")
+				b["commit"] = string(sha("f"))
+				return b
+			}, false},
+		{"a landing naming a run that is not its job's check", integrateSchema, contract.StageOutcomeLanded,
+			func(d *devWorld, integ contract.UUID) map[string]any { return landedBody(sha("e"), sha("f"), integ) }, false},
+		{"a landing naming no commit", integrateSchema, contract.StageOutcomeLanded,
+			func(d *devWorld, _ contract.UUID) map[string]any {
+				b := landedBody(sha("e"), sha("f"), d.passedCheck())
+				b["commit"] = nil
+				return b
+			}, false},
+		{"unchecked naming no merged commit", integrateSchema, "unchecked",
+			func(*devWorld, contract.UUID) map[string]any { return integrateBody("unchecked", sha("e"), "") }, true},
+		{"unchecked recording no output", integrateSchema, "unchecked",
+			func(*devWorld, contract.UUID) map[string]any { return integrateBody("unchecked", sha("e"), sha("c")) }, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			d := newDevWorldV8(t)
 			_, _, _, integ := toIntegrate(t, d)
 			d.admit(integ)
-			d.finish(integ, tc.schema, tc.key, tc.body, nil)
+			var out *contract.StageOutput
+			if tc.out {
+				out = output(integ, sha("e"), sha("c"))
+			}
+			d.finish(integ, tc.schema, tc.key, tc.body(d, integ), out)
 			wantInvalidOutput(t, d, integ)
+			for _, r := range d.state.Runs {
+				if r.Record.Stage == "merged_check" {
+					t.Fatalf("an unfit integrate result created merged check run %s", r.Record.ID)
+				}
+			}
 		})
 	}
 }

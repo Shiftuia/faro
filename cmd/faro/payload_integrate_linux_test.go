@@ -25,10 +25,13 @@ import (
 	"github.com/Shiftuia/faro/worker/prepare"
 )
 
+// An integrate run runs no container and no check (task 48775): it lands a tree a check passed, and one whose main
+// moved ends unchecked with the merged commit.
+
 // landingHelper is the configured credential helper the unit environment carries.
 const landingHelper = "/fixture/bin/git-credential-fixture"
 
-// passingSandbox is the payload's placement-verified container runtime: the integrate check passes in it, and no
+// passingSandbox is the payload's placement-verified container runtime: an integrate run never calls it, and no
 // agent turn ever runs.
 type passingSandbox struct{ ran [][]string }
 
@@ -47,10 +50,11 @@ func (s *passingSandbox) Sweep(context.Context, func(context.Context, contract.U
 }
 
 // landingRepos is a bare origin whose main the owner moved on from another machine (base, then laptop), the owner's
-// live checkout of origin still at base, and Faro's clone holding the task's commit on base.
+// live checkout of origin still at base, and Faro's clone holding the task's commit on base (task) and the same change
+// on the owner's push (checked), the tree a check passed once main had moved.
 type landingRepos struct {
-	origin, clone, live string
-	base, laptop, task  string
+	origin, clone, live         string
+	base, laptop, task, checked string
 }
 
 func newLandingRepos(t *testing.T, root string) landingRepos {
@@ -65,6 +69,8 @@ func newLandingRepos(t *testing.T, root string) landingRepos {
 	fixtureGit(t, r.clone, "push", "-q", r.origin, "main")
 	fixtureGit(t, r.clone, "checkout", "-q", "--detach", r.base)
 	r.task = fixtureCommit(t, r.clone, "src/change.txt", "the task's change\n", "the task")
+	fixtureGit(t, r.clone, "checkout", "-q", "--detach", r.laptop)
+	r.checked = fixtureCommit(t, r.clone, "src/change.txt", "the task's change\n", "the task on the owner's push")
 	return r
 }
 
@@ -96,16 +102,17 @@ func fixtureCommit(t *testing.T, dir, name, body, message string) string {
 	return fixtureGit(t, dir, "rev-parse", "HEAD")
 }
 
-// integrateRunDir is the run directory Prepare leaves an integrate run of r: its job (as JSON, edited by edit when
-// given), its claimed workspace, and the unit environment's git settings. It returns the run dir.
-func integrateRunDir(t *testing.T, root string, r landingRepos, edit func(job map[string]any)) string {
+// integrateRunDir is the run directory Prepare leaves an integrate run of r landing commit, diffed from base: its job
+// (as JSON, edited by edit when given), its claimed workspace, and the unit environment's git settings. It returns
+// the run dir.
+func integrateRunDir(t *testing.T, root string, r landingRepos, commit, base string, edit func(job map[string]any)) string {
 	t.Helper()
 	runDir, workspace := filepath.Join(root, "run"), filepath.Join(root, "ws")
 	if err := os.Mkdir(runDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	live, base, task := contract.AbsPath(r.live), contract.GitSHA(r.base), contract.GitSHA(r.task)
-	fencing, outputBytes, timeoutS := contract.Seq(7), 4096, 600
+	live, diffBase, task := contract.AbsPath(r.live), contract.GitSHA(base), contract.GitSHA(commit)
+	mainPin, fencing := contract.GitSHA(r.laptop), contract.Seq(7)
 	job := contract.Job{
 		Schema: "faro.job.v1", StageRunID: "01a22ee6-b000-7000-8000-000000003157", TaskID: "01a22ee6-b000-7000-8000-000000000001",
 		Stage: "integrate", Kind: contract.StageKindIntegrate, Attempt: 1, FencingToken: &fencing,
@@ -113,18 +120,16 @@ func integrateRunDir(t *testing.T, root string, r landingRepos, edit func(job ma
 			TempRoot: contract.AbsPath(filepath.Join(root, "tmp"))},
 		Repos: []contract.JobReposElem{{RepoID: "faro", Kind: contract.RepoKindPrimary, ClonePath: contract.AbsPath(r.clone),
 			MainBranch: "main", LivePath: &live, Checkout: &contract.JobReposElemCheckout{
-				Commit: task, FromRun: "01a22ee6-b000-7000-8000-000000000002", DiffBase: &base}}},
+				Commit: task, FromRun: "01a22ee6-b000-7000-8000-000000000002", DiffBase: &diffBase}}},
 		WorkspaceKind: contract.WorkspaceKindRwMain,
-		Capacity:      contract.JobCapacity{Key: "check", CPUTokens: 1, MemMiB: 1024},
+		Capacity:      contract.JobCapacity{Key: "light", CPUTokens: 1, MemMiB: 1024},
 		Timeouts:      contract.JobTimeouts{WallS: 3600, StallS: 900, ExitGraceS: 30, StopGraceS: 60, ResumeMinS: 60},
 		Spec: contract.JobSpec{Type: contract.JobSpecTypeIntegrate, Integrate: &contract.IntegrateSpec{
 			Remote:  r.origin,
 			Message: "Add a change\n\nfaro task #3157",
-			Check: contract.CheckSpec{Image: "toolchain", Env: []contract.CheckSpecEnvElem{},
-				TimeoutS: &timeoutS, OutputBytes: &outputBytes},
 		}},
 		Dev: &contract.DevSpec{Images: map[string]string{}, Protected: []contract.RelPath{}, ReadOnly: []contract.RelPath{},
-			CheckArgv: []string{"make", "check"}, Base: &base, Harvest: contract.HarvestSpec{
+			CheckArgv: []string{}, Base: &mainPin, Harvest: contract.HarvestSpec{
 				MaxChangedFiles: 100, MaxChangedBytes: 1 << 20, MaxFileBytes: 1 << 20, MinFreeMiB: 1,
 				Author: contract.GitIdentity{Name: "Faro", Email: "faro@example.invalid"}}},
 	}
@@ -186,12 +191,13 @@ func execPayload(t *testing.T, runDir string, sandbox *passingSandbox) error {
 	return worker.New(deps).Exec(t.Context(), runDir)
 }
 
-// The payload, given only its run directory and unit environment, lands the task on origin's main as one commit on
-// the owner's push, moves the live checkout's main to it, and pushes to origin with the configured credential helper.
+// The payload, given only its run directory and unit environment, lands the checked tree on origin's main as one commit
+// on the owner's push, moves the live checkout's main to it, and pushes to origin with the configured credential
+// helper; the run names the check it reuses and starts no container.
 func TestThePayloadLandsAnIntegrateRunOnTheJobsRemote(t *testing.T) {
 	root := t.TempDir()
 	r := newLandingRepos(t, root)
-	runDir := integrateRunDir(t, root, r, nil)
+	runDir := integrateRunDir(t, root, r, r.checked, r.laptop, nil)
 	log := loggedGit(t, root)
 	sandbox := &passingSandbox{}
 	if err := execPayload(t, runDir, sandbox); err != nil {
@@ -209,6 +215,9 @@ func TestThePayloadLandsAnIntegrateRunOnTheJobsRemote(t *testing.T) {
 	if stored.RoutingKey != contract.StageOutcome(contract.IntegrateStatusLanded) {
 		t.Fatalf("the run ended %s (%v), want landed", stored.RoutingKey, stored.Body)
 	}
+	if by := stored.Body["checked_by"]; by != "01a22ee6-b000-7000-8000-000000000002" {
+		t.Errorf("the landing's checked_by %v, want the check run its job named", by)
+	}
 	landed := fixtureGit(t, root, "--git-dir="+r.origin, "rev-parse", "refs/heads/main")
 	if parent := fixtureGit(t, root, "--git-dir="+r.origin, "rev-parse", landed+"^"); parent != r.laptop {
 		t.Errorf("origin's main %s has parent %s, want one commit on the owner's push %s", landed, parent, r.laptop)
@@ -222,8 +231,8 @@ func TestThePayloadLandsAnIntegrateRunOnTheJobsRemote(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(r.live, "src", "change.txt")); err != nil {
 		t.Errorf("the live work tree lacks the task's file: %v", err)
 	}
-	if !slices.ContainsFunc(sandbox.ran, func(argv []string) bool { return slices.Equal(argv, []string{"make", "check"}) }) {
-		t.Errorf("the sandbox ran %q, want the repo check", sandbox.ran)
+	if len(sandbox.ran) != 0 {
+		t.Errorf("the sandbox ran %q, want no container for an integrate run", sandbox.ran)
 	}
 	calls, err := os.ReadFile(log)
 	if err != nil {
@@ -243,12 +252,49 @@ func TestThePayloadLandsAnIntegrateRunOnTheJobsRemote(t *testing.T) {
 	}
 }
 
+// Main moved after the check passed: the squashed tree is not the checked one, so nothing is pushed anywhere and the run
+// ends unchecked with the merged commit, one commit on the owner's push, recorded as its output.
+func TestThePayloadEndsUncheckedWhenMainMovedAfterTheCheck(t *testing.T) {
+	root := t.TempDir()
+	r := newLandingRepos(t, root)
+	runDir := integrateRunDir(t, root, r, r.task, r.base, nil)
+	sandbox := &passingSandbox{}
+	if err := execPayload(t, runDir, sandbox); err != nil {
+		t.Fatalf("the payload failed: %v", err)
+	}
+	raw, err := os.ReadFile(filepath.Join(runDir, "result.json"))
+	if err != nil {
+		exit, _ := os.ReadFile(filepath.Join(runDir, "exit.json"))
+		t.Fatalf("the payload wrote no result (%v); exit.json: %s", err, exit)
+	}
+	var stored contract.EventPayloadStageRunEndedResult
+	if err := json.Unmarshal(raw, &stored); err != nil {
+		t.Fatal(err)
+	}
+	if stored.RoutingKey != contract.StageOutcome(contract.IntegrateStatusUnchecked) || stored.Output == nil {
+		t.Fatalf("the run ended %s with output %+v (%v), want unchecked recording the merged commit", stored.RoutingKey, stored.Output, stored.Body)
+	}
+	merged := string(stored.Output.Commit)
+	if parent := fixtureGit(t, r.clone, "rev-parse", merged+"^"); parent != r.laptop || string(stored.Output.Base) != r.laptop {
+		t.Errorf("merged commit %s has parent %s and output base %s, want the owner's push %s", merged, parent, stored.Output.Base, r.laptop)
+	}
+	if got := fixtureGit(t, root, "--git-dir="+r.origin, "rev-parse", "refs/heads/main"); got != r.laptop {
+		t.Errorf("origin's main moved to %s, want it still at %s", got, r.laptop)
+	}
+	if got := fixtureGit(t, r.live, "rev-parse", "refs/heads/main"); got != r.base {
+		t.Errorf("the live checkout's main moved to %s, want it still at %s", got, r.base)
+	}
+	if len(sandbox.ran) != 0 {
+		t.Errorf("the sandbox ran %q, want no container for an integrate run", sandbox.ran)
+	}
+}
+
 // A job that names no remote is refused before any git call, and the refusal is the run's recorded end: a
 // protocol_error naming where the job breaks its contract, nothing landed anywhere.
 func TestAPayloadWithoutTheRemoteFailsWithItsReasonRecorded(t *testing.T) {
 	root := t.TempDir()
 	r := newLandingRepos(t, root)
-	runDir := integrateRunDir(t, root, r, func(job map[string]any) {
+	runDir := integrateRunDir(t, root, r, r.checked, r.laptop, func(job map[string]any) {
 		delete(job["spec"].(map[string]any)["integrate"].(map[string]any), "remote")
 	})
 	log := loggedGit(t, root)

@@ -44,7 +44,7 @@ var rootTypeNames = map[string]string{
 	"job.v1.json":                   "Job",
 	"repo-contract.v1.json":         "RepoContract",
 	"result.check.v1.json":          "CheckResult",
-	"result.integrate.v3.json":      "IntegrateResult",
+	"result.integrate.v4.json":      "IntegrateResult",
 	"result.protected-edit.v1.json": "ProtectedEditResult",
 	"run-manifest.v1.json":          "RunManifest",
 	"stage-run.v1.json":             "StageRunRecord",
@@ -288,15 +288,16 @@ func loadFaroSchemas(dir string) (map[string]map[string]any, error) {
 		out[e.Name()] = doc
 	}
 	if len(out) == 0 {
-		return nil, errors.New("no *.v1.json, *.v2.json or *.v3.json schemas found in contracts/")
+		return nil, errors.New("no *.v1.json to *.v4.json schemas found in contracts/")
 	}
 	return out, nil
 }
 
-// isFaroSchemaFile reports whether name is a versioned faro contract schema (*.v1.json, *.v2.json or
-// *.v3.json); one contract may move to a new version while every other keeps its own.
+// isFaroSchemaFile reports whether name is a versioned faro contract schema (*.v1.json to *.v4.json); one
+// contract may move to a new version while every other keeps its own.
 func isFaroSchemaFile(name string) bool {
-	return strings.HasSuffix(name, ".v1.json") || strings.HasSuffix(name, ".v2.json") || strings.HasSuffix(name, ".v3.json")
+	return strings.HasSuffix(name, ".v1.json") || strings.HasSuffix(name, ".v2.json") || strings.HasSuffix(name, ".v3.json") ||
+		strings.HasSuffix(name, ".v4.json")
 }
 
 // parseStrictJSONObject decodes one JSON object with UseNumber while rejecting duplicate

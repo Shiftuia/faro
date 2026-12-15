@@ -500,7 +500,7 @@ func TestDevRepoWalksTestsImplementCheckReviewDeliver(t *testing.T) {
 	d.mustTask(contract.TaskStateRunning)
 	integ := d.next(deliver, "integrate")
 	wantCheckout(t, d.admit(integ), sha("3"), check)
-	d.finish(integ, integrateSchema, contract.StageOutcomeLanded, integrateBody("landed", sha("e"), sha("f")), nil)
+	d.land(integ, sha("e"), sha("f"))
 	d.mustTask(contract.TaskStateDone)
 	outcomeIs(t, d.world, "landed")
 	var stages []contract.Key

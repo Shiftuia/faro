@@ -116,7 +116,7 @@ func newHostRig(t *testing.T, nodes ...contract.NodeRow) *hostRig {
 	shipped.SeedAllResultSchemas(t, f.db)
 	seedFrozenSchemas(t, f, files)
 	for _, code := range []string{"checked", "landed", "failed", "review_exhausted", "check_exhausted", "test_return_exhausted",
-		"conflict_exhausted", "integrate_failed"} {
+		"conflict_exhausted", "integrate_failed", "unchecked_exhausted"} {
 		write(t, f.db, `INSERT INTO ref_outcome_codes (value, origin, added_seq) VALUES (?, 'declaration', 1)
 			ON CONFLICT DO NOTHING`, code)
 	}

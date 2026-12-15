@@ -565,7 +565,8 @@ func option(argv []string, key string) string {
 
 // fakeCheckSideEffects is what a check does besides its output: with check-writes it leaves that slash path in its
 // working directory, as a build artifact; with check-moves-main (a clone of the repo's remote, one shot) the owner
-// commits racer.txt on the remote's current main in that clone and pushes it to the remote while the check runs.
+// appends a line to racer.txt on the remote's current main in that clone, so each shot is a new commit, and pushes it
+// to the remote while the check runs.
 func fakeCheckSideEffects(root, workdir string) error {
 	if rel, err := os.ReadFile(filepath.Join(root, "check-writes")); err == nil {
 		path := filepath.Join(workdir, filepath.FromSlash(string(rel)))
@@ -603,7 +604,15 @@ func fakeCheckSideEffects(root, workdir string) error {
 			return err
 		}
 	}
-	if err := os.WriteFile(filepath.Join(dir, "racer.txt"), []byte("landed while the check ran\n"), 0o644); err != nil {
+	racer, err := os.OpenFile(filepath.Join(dir, "racer.txt"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		return err
+	}
+	_, err = racer.WriteString("landed while the check ran\n")
+	if cerr := racer.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
 		return err
 	}
 	for _, args := range [][]string{{"add", "racer.txt"}, {"commit", "-qm", "another landing"}, {"push", "-q", "origin", "HEAD:refs/heads/main"}} {

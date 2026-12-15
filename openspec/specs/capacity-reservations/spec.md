@@ -64,9 +64,9 @@ In `starting` or `running`, an observation `lost` for any reason but `released` 
 - **THEN** one stop, `ended(failed: capacity_lost)` only after unit inactivity, then attempt 2; one terminal event; settled, no stop
 
 ### Requirement: A repo sizes its check
-A stage on the `check` capacity row (a check, an integrate's merged check) SHALL take its need from the task's primary repo's `check_cpu_tokens` and `check_mem_mib` where set, else from the row; placement and the broker request SHALL use it, and a reload SHALL change only the next admission.
+A stage on the `check` capacity row (a check, a merged check) SHALL take its need from the task's primary repo's `check_cpu_tokens` and `check_mem_mib` where set, else from the row; placement and the broker request SHALL use it, and a reload SHALL change only the next admission.
 
-#### Scenario: Repo check size (step3: TestCheckJobCapacityUsesRepoCheckSizeOrFallsBackToCheckRow, TestIntegrateJobCapacityUsesRepoCheckSizeOrFallsBackToCheckRow; step6: TestTwoFourTokenRepoChecksFitOneEightTokenNodeTogether, TestAbsentRepoCheckSizeFallsBackToCheckRowInPlacementAndBroker, TestIntegrateMergedCheckUsesRepoCheckSizeOrFallsBack, TestReloadChangesNextCheckAdmissionWhileRunningCheckKeepsItsNeed)
+#### Scenario: Repo check size (step3: TestCheckJobCapacityUsesRepoCheckSizeOrFallsBackToCheckRow, TestMergedCheckCapacityUsesRepoCheckSizeOrFallsBackToCheckRow; step6: TestTwoFourTokenRepoChecksFitOneEightTokenNodeTogether, TestAbsentRepoCheckSizeFallsBackToCheckRowInPlacementAndBroker, TestMergedCheckUsesRepoCheckSizeOrFallsBack, TestReloadChangesNextCheckAdmissionWhileRunningCheckKeepsItsNeed)
 - **WHEN** repos set a check size, one sets none, two 4-token checks meet an 8-token node, then a reload changes the size
 - **THEN** each takes its repo's value or the `check` row; both fit the node and the broker is asked for the repo's need; the next admission uses the new size and a running check keeps its own
 

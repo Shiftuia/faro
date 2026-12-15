@@ -6,8 +6,8 @@ import (
 	"github.com/Shiftuia/faro/contract"
 )
 
-// A check's wall budget is the repo's, not the task's (task 7548): a run that executes the repo's check (check,
-// integrate) outlasts the largest [dev.check] timeout_s a contract may declare in every tier, whatever the tier
+// A check's wall budget is the repo's, not the task's (task 7548): a run that executes the repo's check (a check
+// stage's, the merged check too) outlasts the largest [dev.check] timeout_s a contract may declare in every tier, whatever the tier
 // budgets, while an agent's run keeps its tier's budget. The step10 suite keeps one end-to-end check and landing.
 func TestACheckRunsWallBudgetOutlastsAnyRepoCheckTimeoutInEveryTier(t *testing.T) {
 	for _, tc := range []struct {
@@ -23,7 +23,7 @@ func TestACheckRunsWallBudgetOutlastsAnyRepoCheckTimeoutInEveryTier(t *testing.T
 				WallBudgetS: tc.budgets, StallS: 300, ExitGraceS: 10, StopGraceS: 10, ResumeMinS: 60,
 			}}}
 			tiers := map[contract.Tier]int{contract.TierS: tc.budgets.S, contract.TierM: tc.budgets.M, contract.TierL: tc.budgets.L}
-			for _, kind := range []contract.StageKind{contract.StageKindCheck, contract.StageKindIntegrate} {
+			for _, kind := range []contract.StageKind{contract.StageKindCheck} {
 				walls := map[int]bool{}
 				for tier := range tiers {
 					got, err := startJobTimeouts(env, tier, kind)

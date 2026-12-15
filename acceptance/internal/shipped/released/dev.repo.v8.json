@@ -44,7 +44,7 @@
       "kind": "execute",
       "capacity": "agent-build",
       "repo_lease": null,
-      "input_from": ["write_tests", "check", "review", "implement", "integrate"],
+      "input_from": ["write_tests", "check", "review", "implement", "integrate", "merged_check"],
       "agent": {
         "role": "dev",
         "role_override": false,
@@ -59,7 +59,7 @@
             {"stage": "write_tests", "outcome": "test_right", "tree_policy": "empty_commit"}]},
           "blocked": {"tree_policy": "any"},
           "test_wrong": {"tree_policy": "any", "required_members": ["test_wrong"]},
-          "rerun": {"tree_policy": "unchanged", "required_members": ["rerun"], "only_after": {"stage": "integrate", "outcome": "failed"}}
+          "rerun": {"tree_policy": "unchanged", "required_members": ["rerun"], "only_after": {"stage": "merged_check", "outcome": "failed"}}
         },
         "params": {},
         "protect_outputs_of": ["write_tests"]
@@ -110,13 +110,23 @@
     {
       "id": "integrate",
       "kind": "integrate",
-      "capacity": "check",
+      "capacity": "light",
       "repo_lease": {"from": "task_primary", "repo_id": null},
-      "input_from": ["check"],
+      "input_from": ["check", "merged_check"],
       "agent": null,
       "deliver": null,
       "check": null,
-      "integrate": {"image": "repo-toolchain", "params": {}}
+      "integrate": {"params": {}}
+    },
+    {
+      "id": "merged_check",
+      "kind": "check",
+      "capacity": "check",
+      "repo_lease": null,
+      "input_from": ["integrate"],
+      "agent": null,
+      "deliver": null,
+      "check": {"image": "repo-toolchain", "params": {}}
     }
   ],
   "entry": "write_tests",
@@ -129,7 +139,7 @@
     {"from": "implement", "on": "blocked", "to": {"stage": null, "gate": "decision", "end": null}},
     {"from": "implement", "on": "test_wrong", "to": {"stage": "write_tests", "gate": null, "end": null},
       "max_traversals": 1, "exhausted": {"gate": "failure", "end": null}, "test_return": true},
-    {"from": "implement", "on": "rerun", "to": {"stage": "integrate", "gate": null, "end": null}},
+    {"from": "implement", "on": "rerun", "to": {"stage": "merged_check", "gate": null, "end": null}},
     {"from": "check", "on": "passed", "to": {"stage": "review", "gate": null, "end": null}},
     {"from": "check", "on": "failed", "to": {"stage": "implement", "gate": null, "end": null},
       "max_traversals": 2, "exhausted": {"gate": "failure", "end": null}},
@@ -143,7 +153,10 @@
     {"from": "integrate", "on": "skipped", "to": {"stage": null, "gate": null, "end": "checked"}},
     {"from": "integrate", "on": "conflict", "to": {"stage": "implement", "gate": null, "end": null},
       "max_traversals": 1, "exhausted": {"gate": "failure", "end": null}},
-    {"from": "integrate", "on": "failed", "to": {"stage": "implement", "gate": null, "end": null},
+    {"from": "integrate", "on": "unchecked", "to": {"stage": "merged_check", "gate": null, "end": null},
+      "max_traversals": 3, "exhausted": {"gate": "failure", "end": null}},
+    {"from": "merged_check", "on": "passed", "to": {"stage": "integrate", "gate": null, "end": null}},
+    {"from": "merged_check", "on": "failed", "to": {"stage": "implement", "gate": null, "end": null},
       "max_traversals": 1, "exhausted": {"gate": "failure", "end": null}}
   ],
   "terminal_outcomes": ["checked", "landed"]

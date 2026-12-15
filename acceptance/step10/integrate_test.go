@@ -2,15 +2,16 @@ package step10_test
 
 // Integrate through the writer, the dispatcher and the container worker on local Git (task 2260): once a task's
 // checked change is delivered as its branch in the repo's live_path (the owner's own clone, main checked out), the
-// integrate run fetches the main of the repo's declared remote, squashes the change onto it as one commit, archives
-// the OpenSpec change the task adds, runs the repo contract's check on that tree in the run's container, pushes the
+// integrate run fetches the main of the repo's declared remote, squashes the change onto it as one commit, pushes the
 // commit to the remote's main fast-forward only and then moves the live_path's main fast-forward to it, its work tree
-// following, and deletes the task's branch (task 2922: a landing that stopped at the live_path left the remote, where
-// the owner also pushes, behind). The job names that remote: the unit payload that runs the landing reads no config
-// (task 3157). One integrate run per repo at a time, while other stages of other tasks run in
-// parallel; a remote main that moves during the check starts the landing over. A conflict or a red check lands nothing
-// and returns the task to implement with the evidence as its input; a repo contract with [dev] integrate = "none"
-// ends the task checked as before, its branch kept.
+// following, and deletes the task's branch (task 2922). The job names that remote: the unit payload that runs the
+// landing reads no config (task 3157). One integrate run per repo at a time, while other stages of other tasks run in
+// parallel. Since task 48775 integrate runs no container and no check: the check stage archives the task's OpenSpec
+// change before its own check, so the checked tree is the landing tree; integrate lands only when its squashed tree is
+// exactly the tree the passed check checked (its result names that check as checked_by), and otherwise (main moved)
+// ends unchecked with the merged commit, which the merged_check stage checks before integrate runs again. A conflict
+// lands nothing and returns the task to implement; a red merged check returns it to implement with that check's
+// verdict; a repo contract with [dev] integrate = "none" ends the task checked as before, its branch kept.
 
 import (
 	"context"
@@ -42,10 +43,12 @@ const (
 	tasksLine = "package main\n\n// the task's line\n"
 )
 
-// landingDeclaration is dev.repo-lite's implement (its input_from adding integrate) and check, then dev.repo's deliver
-// and integrate stages as released in v8 (v9 keeps them), active and named devProbe: a passed check delivers, a
-// delivery integrates, landed ends landed, skipped ends checked, conflict and failed go back to implement once, then a
-// failure gate; a failed check or a rejected delivery opens a failure gate.
+// landingDeclaration is dev.repo-lite's implement (its input_from adding integrate and merged_check) and check, then
+// dev.repo's deliver, integrate and merged_check stages as v8's fixture carries them (v15's landing), active and named
+// devProbe: a passed check delivers, a delivery integrates, landed ends landed, skipped ends checked, conflict goes back
+// to implement once, unchecked goes to the merged check at most three times, a passed merged check goes back to
+// integrate and a failed one to implement once, each bound then a failure gate; a failed check or a rejected delivery
+// opens a failure gate.
 func landingDeclaration(t *testing.T) []byte {
 	t.Helper()
 	var lite, dev map[string]any
@@ -61,7 +64,7 @@ func landingDeclaration(t *testing.T) []byte {
 		return nil
 	}
 	impl := find(lite, "implement")
-	impl["input_from"] = []any{"implement", "check", "integrate"}
+	impl["input_from"] = []any{"implement", "check", "integrate", "merged_check"}
 	to := func(stage, gate, end any) map[string]any {
 		return map[string]any{"stage": stage, "gate": gate, "end": end}
 	}
@@ -71,7 +74,7 @@ func landingDeclaration(t *testing.T) []byte {
 	}
 	lite["name"], lite["status"] = devProbe, "active"
 	delete(lite, "gaps")
-	lite["stages"] = []any{impl, find(lite, "check"), find(dev, "deliver"), find(dev, "integrate")}
+	lite["stages"] = []any{impl, find(lite, "check"), find(dev, "deliver"), find(dev, "integrate"), find(dev, "merged_check")}
 	lite["edges"] = []any{
 		map[string]any{"from": "implement", "on": "done", "to": to("check", nil, nil)},
 		map[string]any{"from": "implement", "on": "blocked", "to": to(nil, "decision", nil)},
@@ -82,7 +85,10 @@ func landingDeclaration(t *testing.T) []byte {
 		map[string]any{"from": "integrate", "on": "landed", "to": to(nil, nil, "landed")},
 		map[string]any{"from": "integrate", "on": "skipped", "to": to(nil, nil, "checked")},
 		once("integrate", "conflict"),
-		once("integrate", "failed"),
+		map[string]any{"from": "integrate", "on": "unchecked", "to": to("merged_check", nil, nil),
+			"max_traversals": 3, "exhausted": map[string]any{"gate": "failure", "end": nil}},
+		map[string]any{"from": "merged_check", "on": "passed", "to": to("integrate", nil, nil)},
+		once("merged_check", "failed"),
 	}
 	lite["terminal_outcomes"] = []any{"checked", "landed"}
 	raw, err := json.Marshal(lite)
@@ -159,17 +165,19 @@ type landingTask struct {
 }
 
 // landingFlow runs its tasks, all submitted on repo before the first dispatch, through the writer, the dispatcher
-// and the container worker with the local-branch Deliverer, on declaration (landingDeclaration when nil). A check run exits 0; integrate run n (in the order their
-// units start) runs its check exiting integrateExits[n], 0 past them, after beforeIntegrate. beforeRun and afterRun,
-// when set, see every run's job just before and just after the worker executes it. testAuthor configures the role
-// a declaration's write_tests stage names, as the dev role.
+// and the container worker with the local-branch Deliverer, on declaration (landingDeclaration when nil). A check run
+// of the check stage exits 0; merged check run n (the merged_check stage, in the order their units start) exits
+// mergedExits[n], 0 past them, after beforeMergedCheck; integrate run n runs no container, after beforeIntegrate.
+// beforeRun and afterRun, when set, see every run's job just before and just after the worker executes it. testAuthor
+// configures the role a declaration's write_tests stage names, as the dev role.
 type landingFlow struct {
 	repo                contract.ConfigReposElem
 	declaration         []byte
 	testAuthor          bool
 	tasks               []landingTask
-	integrateExits      []string
+	mergedExits         []string
 	beforeIntegrate     func(t *testing.T, fake fakePodman, n int, job contract.Job)
+	beforeMergedCheck   func(t *testing.T, fake fakePodman, n int, job contract.Job)
 	beforeRun, afterRun func(t *testing.T, job contract.Job)
 	// waitOutBackoff moves the flow's clock past the earliest waiting retry whenever a round starts nothing, so the
 	// ladder's backoff retries run; without it the clock stays at fixtureClock.
@@ -253,7 +261,7 @@ func runLandingFlow(t *testing.T, f runFixture, flow landingFlow) landingOutcome
 	payloadDeps.State, payloadDeps.Systemd, payloadDeps.Launcher = nil, nil, nil
 	payloadDeps.Repos, payloadDeps.Clones, payloadDeps.GitCredentialHelper = nil, nil, ""
 	payload := containerWorker(f.settings, payloadDeps)
-	integrations := 0
+	integrations, mergedChecks := 0, 0
 	units.start = func(ctx context.Context, spec worker.UnitSpec) {
 		var job contract.Job
 		must(t, json.Unmarshal(read(t, filepath.Join(spec.Launch.Argv[len(spec.Launch.Argv)-1], "job.json")), &job))
@@ -285,13 +293,20 @@ func runLandingFlow(t *testing.T, f runFixture, flow landingFlow) landingOutcome
 			step.edit(t, string(job.Paths.Workspace))
 		case contract.StageKindDeliver:
 		case contract.StageKindCheck:
-			f.fake.put(t, "check-exit", "0")
-		case contract.StageKindIntegrate:
 			exit := "0"
-			if integrations < len(flow.integrateExits) {
-				exit = flow.integrateExits[integrations]
+			if job.Stage == "merged_check" {
+				if mergedChecks < len(flow.mergedExits) {
+					exit = flow.mergedExits[mergedChecks]
+				}
+				f.fake.put(t, "check-exit", exit)
+				if flow.beforeMergedCheck != nil {
+					flow.beforeMergedCheck(t, f.fake, mergedChecks, job)
+				}
+				mergedChecks++
+				break
 			}
 			f.fake.put(t, "check-exit", exit)
+		case contract.StageKindIntegrate:
 			if flow.beforeIntegrate != nil {
 				flow.beforeIntegrate(t, f.fake, integrations, job)
 			}
@@ -378,7 +393,7 @@ func submitLanding(t *testing.T, writer *engine.Engine, repo contract.Key, title
 	return reply.TaskID
 }
 
-// integrateOutcome requires run to be a succeeded integrate run storing a faro/result.integrate.v3 result routed by
+// integrateOutcome requires run to be a succeeded integrate run storing a faro/result.integrate.v4 result routed by
 // its status, and returns that result.
 func integrateOutcome(t *testing.T, run contract.StageRunRecord, status contract.IntegrateStatus) contract.IntegrateResult {
 	t.Helper()
@@ -386,8 +401,8 @@ func integrateOutcome(t *testing.T, run contract.StageRunRecord, status contract
 		t.Fatalf("%s run %s(%s) with result %v, want a succeeded integrate run with a result", run.Stage, run.State,
 			optional(run.FailureClass), run.Result)
 	}
-	if run.ResultSchema == nil || *run.ResultSchema != contract.OutputContractFaroResultIntegrateV3 {
-		t.Fatalf("result schema %v, want faro/result.integrate.v3", run.ResultSchema)
+	if run.ResultSchema == nil || *run.ResultSchema != contract.OutputContractFaroResultIntegrateV4 {
+		t.Fatalf("result schema %v, want faro/result.integrate.v4", run.ResultSchema)
 	}
 	raw, err := json.Marshal(*run.Result)
 	must(t, err)
@@ -399,24 +414,48 @@ func integrateOutcome(t *testing.T, run contract.StageRunRecord, status contract
 	return result
 }
 
-// wantLanded requires a landed result whose commit is main's only child at the head it fetched, checked green with no
-// FAIL line, with attempts fetches and the archived changes, and returns the commit.
-func wantLanded(t *testing.T, r contract.IntegrateResult, attempts int, archived ...contract.Key) string {
+// wantLanded requires a landed result whose commit is set, naming check run checkedBy as the check it reuses, with
+// attempts fetches and no path, and returns the commit.
+func wantLanded(t *testing.T, r contract.IntegrateResult, attempts int, checkedBy contract.UUID) string {
 	t.Helper()
-	if r.Commit == nil || r.Check == nil || r.Check.ExitCode == nil || *r.Check.ExitCode != 0 || r.Check.TimedOut {
-		t.Fatalf("landed result %+v, want its commit and a green check", r)
-	}
-	if !slices.Equal(r.Check.Argv, checkArgv) || r.Check.Image != toolchainImage {
-		t.Errorf("landed check ran %q in %s, want the contract's %q in the toolchain image", r.Check.Argv, r.Check.Image, checkArgv)
-	}
-	if r.Check.FailLines == nil || len(r.Check.FailLines) != 0 {
-		t.Errorf("landed check fail lines %q, want an empty list", r.Check.FailLines)
+	if r.Commit == nil || r.CheckedBy == nil || *r.CheckedBy != checkedBy {
+		t.Fatalf("landed result %+v, want its commit and checked_by the check run %s", r, checkedBy)
 	}
 	equal(t, "landing attempts", r.Attempts, attempts)
-	if len(r.Paths) != 0 || !slices.Equal(r.Archived, archived) {
-		t.Errorf("landed paths %q and archived %q, want none and %q", r.Paths, r.Archived, archived)
+	if len(r.Paths) != 0 {
+		t.Errorf("landed paths %q, want none", r.Paths)
 	}
 	return string(*r.Commit)
+}
+
+// wantUnchecked requires an unchecked result on main whose merged commit, recorded as the run's output in Faro's clone,
+// is one commit on main, and returns that commit.
+func wantUnchecked(t *testing.T, repo contract.ConfigReposElem, run contract.StageRunRecord, main string) string {
+	t.Helper()
+	r := integrateOutcome(t, run, contract.IntegrateStatusUnchecked)
+	equal(t, "unchecked main", string(r.Main), main)
+	if r.Commit == nil || r.CheckedBy != nil || len(r.Paths) != 0 {
+		t.Fatalf("unchecked result %+v, want the merged commit alone", r)
+	}
+	if run.Output == nil || run.Output.Commit != *r.Commit || string(run.Output.Base) != main {
+		t.Fatalf("unchecked run output %+v, want the merged commit %s on %s", run.Output, *r.Commit, main)
+	}
+	equal(t, "the merged commit's parents", parentsOf(t, string(repo.Path), string(*r.Commit)), main)
+	return string(*r.Commit)
+}
+
+// wantNoIntegrateContainer requires no integrate run of detail to have created a container or run a command: integrate
+// runs no check (task 48775).
+func wantNoIntegrateContainer(t *testing.T, f runFixture, detail contract.TaskDetail) {
+	t.Helper()
+	for _, r := range detail.StageRuns {
+		if r.Stage != "integrate" {
+			continue
+		}
+		if create, execs := checkContainer(t, f, r.ID); create != nil || len(execs) != 0 {
+			t.Errorf("integrate run %s created container %q with %d commands, want none", r.ID, create, len(execs))
+		}
+	}
 }
 
 // parentsOf is commit's parents as git lists them.
@@ -513,10 +552,18 @@ func note(name, summary string) agentStep {
 		result: map[string]any{"summary": summary}}
 }
 
+// treeOf is the tree commit holds in the git repository at dir.
+func treeOf(t *testing.T, dir, commit string) string {
+	t.Helper()
+	return git(t, dir, "rev-parse", commit+"^{tree}")
+}
+
 // Two tasks on one repo: their implement runs are admitted together, their integrate runs never are, and both land on
 // main in turn, each one squash commit of its own change on top of the other's, with the task's title, summary and
-// seq, by Faro's author. The remote's main holds both landings, the live_path's main follows it, main only moves
-// fast-forward in both, the owner's checkout follows it clean, and no task branch is left.
+// seq, by Faro's author. The first lands reusing its own check; main moved under the second, so its integrate ends
+// unchecked, the merged check checks the merged commit and the next integrate lands exactly that tree, reusing the
+// merged check. The remote's main holds both landings, the live_path's main follows it, main only moves fast-forward
+// in both, the owner's checkout follows it clean, no integrate run ran a container and no task branch is left.
 func TestTwoTasksOnOneRepoLandOnMainInSequence(t *testing.T) {
 	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
@@ -530,41 +577,57 @@ func TestTwoTasksOnOneRepoLandOnMainInSequence(t *testing.T) {
 			t.Error("no implement run started while the other task's was admitted: the tasks did not run in parallel")
 		}
 		type landing struct {
-			task    contract.TaskRecord
-			result  contract.IntegrateResult
-			file    string
-			summary string
+			task          contract.TaskRecord
+			result        contract.IntegrateResult
+			checkedBy     contract.UUID
+			merged        string
+			file, summary string
 		}
-		var landings []landing
+		var first, second *landing
+		live := string(*repo.LivePath)
 		for i, d := range out.details {
-			runs := wantStages(t, d, "implement", "check", "deliver", "integrate")
 			if o := d.Task.Outcome; o == nil || o.Code != "landed" {
 				t.Fatalf("task %d outcome %+v, want landed", i, o)
 			}
-			integ := runs[3]
-			if others := out.alongside[integ.ID]; len(others) != 0 {
-				t.Errorf("integrate run %s started while integrate runs %v were admitted", integ.ID, others)
-			}
-			file, summary := "notes/a.txt", "Adds note A."
+			wantNoIntegrateContainer(t, f, d)
+			l := &landing{task: d.Task, file: "notes/a.txt", summary: "Adds note A."}
 			if i == 1 {
-				file, summary = "notes/b.txt", "Adds note B."
+				l.file, l.summary = "notes/b.txt", "Adds note B."
 			}
-			landings = append(landings, landing{d.Task, integrateOutcome(t, integ, contract.IntegrateStatusLanded), file, summary})
+			runs, stages := runsOf(d)
+			switch {
+			case slices.Equal(stages, []contract.Key{"implement", "check", "deliver", "integrate"}):
+				l.result, l.checkedBy = integrateOutcome(t, runs[3], contract.IntegrateStatusLanded), runs[1].ID
+				first = l
+			case slices.Equal(stages, []contract.Key{"implement", "check", "deliver", "integrate", "merged_check", "integrate"}):
+				l.merged = string(*integrateOutcome(t, runs[3], contract.IntegrateStatusUnchecked).Commit)
+				equal(t, "the merged check's commit", string(checkVerdict(t, runs[4], contract.CheckStatusPassed).Commit), l.merged)
+				l.result, l.checkedBy = integrateOutcome(t, runs[5], contract.IntegrateStatusLanded), runs[4].ID
+				second = l
+			default:
+				t.Fatalf("task %d ran %v (%q), want the first lander's four runs or the second's merged check", i, stages, ended(runs))
+			}
+			for _, integ := range runs {
+				if integ.Stage == "integrate" {
+					if others := out.alongside[integ.ID]; len(others) != 0 {
+						t.Errorf("integrate run %s started while integrate runs %v were admitted", integ.ID, others)
+					}
+				}
+			}
 		}
-		if landings[0].result.Main != contract.GitSHA(m0) {
-			landings[0], landings[1] = landings[1], landings[0]
+		if first == nil || second == nil {
+			t.Fatalf("landings %+v and %+v, want one task landing on an unmoved main and one after a merged check", first, second)
 		}
-		first, second := landings[0], landings[1]
-		live := string(*repo.LivePath)
-		c1, c2 := wantLanded(t, first.result, 1), wantLanded(t, second.result, 1)
+		c1, c2 := wantLanded(t, first.result, 1, first.checkedBy), wantLanded(t, second.result, 1, second.checkedBy)
 		equal(t, "the first landing's main", string(first.result.Main), m0)
 		equal(t, "the second landing's main", string(second.result.Main), c1)
 		equal(t, "the first landing's parents", parentsOf(t, live, c1), m0)
 		equal(t, "the second landing's parents", parentsOf(t, live, c2), c1)
+		equal(t, "the second landing's tree, the merged check's", treeOf(t, string(repo.Path), c2), treeOf(t, string(repo.Path), second.merged))
 		equal(t, "the first landing's change", git(t, live, "diff", "--name-only", m0, c1), first.file)
 		equal(t, "the second landing's change", git(t, live, "diff", "--name-only", c1, c2), second.file)
 		equal(t, "live main", liveMain(t, repo), c2)
-		for _, l := range landings {
+		for _, l := range []*landing{first, second} {
 			commit := string(*l.result.Commit)
 			equal(t, "landing message", strings.TrimSpace(git(t, live, "log", "-1", "--format=%B", commit)), commitMessage(l.task, l.summary))
 			equal(t, "landing author", git(t, live, "log", "-1", "--format=%an <%ae>", commit), faroAuthor.Name+" <"+faroAuthor.Email+">")
@@ -577,9 +640,11 @@ func TestTwoTasksOnOneRepoLandOnMainInSequence(t *testing.T) {
 	})
 }
 
-// The owner pushed to the remote from another machine after the task started and the live_path never pulled it: the
-// landing is built on the remote's main, not the live_path's older one, lands there as one commit on that head, and
-// the live_path's main fast-forwards to it, the owner's pushed file and the task's both in its work tree.
+// The owner pushed to the remote from another machine after the task's check and the live_path never pulled it: the
+// integrate run builds on the remote's main, not the live_path's older one, and, that tree never checked, ends
+// unchecked with the merged commit; the merged check passes it and the next integrate lands exactly that tree there as
+// one commit on that head, and the live_path's main fast-forwards to it, the owner's pushed file and the task's both
+// in its work tree.
 func TestALandingBuildsOnTheRemotesMainAndTheLiveCheckoutFollows(t *testing.T) {
 	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
@@ -594,15 +659,21 @@ func TestALandingBuildsOnTheRemotesMainAndTheLiveCheckoutFollows(t *testing.T) {
 					pushed = laptopPush(t, repo, map[string]string{"laptop.txt": "pushed from the laptop\n"}, "the owner's push")
 				}
 			}})
-		runs := wantStages(t, out.details[0], "implement", "check", "deliver", "integrate")
+		runs := wantStages(t, out.details[0], "implement", "check", "deliver", "integrate", "merged_check", "integrate")
 		if job := out.jobs[runs[3].ID]; job.Spec.Integrate == nil || job.Spec.Integrate.Remote != repo.Remote {
 			t.Fatalf("the integrate job's spec %+v, want it to name the repo's declared remote %s", job.Spec.Integrate, repo.Remote)
 		}
-		result := integrateOutcome(t, runs[3], contract.IntegrateStatusLanded)
-		commit := wantLanded(t, result, 1)
+		merged := wantUnchecked(t, repo, runs[3], pushed)
+		if job := out.jobs[runs[4].ID]; job.Repos[0].Checkout == nil || string(job.Repos[0].Checkout.Commit) != merged {
+			t.Fatalf("the merged check's checkout %+v, want the merged commit %s", job.Repos[0].Checkout, merged)
+		}
+		equal(t, "the merged check's commit", string(checkVerdict(t, runs[4], contract.CheckStatusPassed).Commit), merged)
+		result := integrateOutcome(t, runs[5], contract.IntegrateStatusLanded)
+		commit := wantLanded(t, result, 1, runs[4].ID)
 		equal(t, "the landing's main", string(result.Main), pushed)
 		equal(t, "the owner's push's parents", parentsOf(t, live, pushed), m0)
 		equal(t, "landed parents", parentsOf(t, live, commit), pushed)
+		equal(t, "the landed tree, the merged check's", treeOf(t, live, commit), treeOf(t, string(repo.Path), merged))
 		equal(t, "the landing's change", git(t, live, "diff", "--name-only", pushed, commit), "notes/change.txt")
 		equal(t, "the remote's main", mainHead(t, repo), commit)
 		equal(t, "live main", liveMain(t, repo), commit)
@@ -610,6 +681,7 @@ func TestALandingBuildsOnTheRemotesMainAndTheLiveCheckoutFollows(t *testing.T) {
 		if o := out.details[0].Task.Outcome; o == nil || o.Code != "landed" {
 			t.Fatalf("outcome %+v, want landed", o)
 		}
+		wantNoIntegrateContainer(t, f, out.details[0])
 		wantOnlyFastForwards(t, repo)
 		wantOwnersCheckoutFollows(t, repo)
 		equal(t, "task branches left", taskBranches(t, repo), "")
@@ -663,10 +735,13 @@ func TestADirtyLiveCheckoutFailsTransientAfterTheRemoteHoldsTheLanding(t *testin
 	})
 }
 
-// The task adds an OpenSpec change: the landing archives it with `openspec archive <id> -y` in the run's container
-// before the check, so the landed commit holds the archived spec and neither the change folder nor the changes
-// archive folder; what the check writes into its tree never lands.
-func TestALandingArchivesTheTasksOpenSpecChange(t *testing.T) {
+// AC-1: the task adds an OpenSpec change. The check stage archives it with `openspec archive <id> -y` in its own
+// container before the repo check, records the archived tree as one commit on implement's output (its result's
+// commit, the run's output) and checks that tree; what the check writes into its tree is never recorded. The delivery
+// takes that commit, and on an unmoved main integrate lands exactly its tree reusing the check, with no container of
+// its own, no archive and no check: the landed commit holds the archived spec and neither the change folder nor the
+// changes archive folder.
+func TestTheCheckArchivesTheTasksOpenSpecChangeAndIntegrateLandsThatTree(t *testing.T) {
 	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
 		f, repo := landingFixture(t, integrating())
@@ -678,30 +753,40 @@ func TestALandingArchivesTheTasksOpenSpecChange(t *testing.T) {
 		}
 		out := runLandingFlow(t, f, landingFlow{repo: repo,
 			tasks: []landingTask{{title: "Change widgets", steps: []agentStep{{stage: "implement", edit: editFiles(change)}}}},
-			beforeIntegrate: func(t *testing.T, fake fakePodman, _ int, _ contract.Job) {
-				fake.put(t, "check-writes", ".tmpchk/artifact.txt")
+			beforeRun: func(t *testing.T, job contract.Job) {
+				if job.Kind == contract.StageKindCheck {
+					f.fake.put(t, "check-writes", ".tmpchk/artifact.txt")
+				}
 			}})
-		runs := wantStages(t, out.details[0], "implement", "check", "deliver", "integrate")
-		integ := runs[3]
-		commit := wantLanded(t, integrateOutcome(t, integ, contract.IntegrateStatusLanded), 1, "demo-change")
-		live := string(*repo.LivePath)
-		equal(t, "landed parents", parentsOf(t, live, commit), m0)
-		files := strings.Fields(git(t, live, "ls-tree", "-r", "--name-only", commit))
-		want := []string{"docs/guide.md", "faro-contract.toml", "notes/change.txt", "openspec/specs/widgets/spec.md", "src/main.go"}
-		if !slices.Equal(files, want) {
-			t.Fatalf("landed tree %q, want %q: the change archived, no archive folder and no check artifact", files, want)
+		d := out.details[0]
+		runs := wantStages(t, d, "implement", "check", "deliver", "integrate")
+		impl, check, deliver, integ := runs[0], runs[1], runs[2], runs[3]
+		if impl.Output == nil {
+			t.Fatalf("implement run %s recorded no output", impl.ID)
 		}
-		equal(t, "the archived spec", git(t, live, "show", commit+":openspec/specs/widgets/spec.md"), "# widgets\n\nNew.")
-		equal(t, "the remote's main", mainHead(t, repo), commit)
+		clone := string(repo.Path)
+		checked := string(checkVerdict(t, check, contract.CheckStatusPassed).Commit)
+		if checked == string(impl.Output.Commit) {
+			t.Fatalf("the check checked implement's commit %s, want the archived tree recorded on top of it", checked)
+		}
+		equal(t, "the archived commit's parents", parentsOf(t, clone, checked), string(impl.Output.Commit))
+		if check.Output == nil || string(check.Output.Commit) != checked || check.Output.Base != impl.Output.Commit {
+			t.Fatalf("check output %+v, want the archived commit %s on implement's %s", check.Output, checked, impl.Output.Commit)
+		}
+		want := []string{"docs/guide.md", "faro-contract.toml", "notes/change.txt", "openspec/specs/widgets/spec.md", "src/main.go"}
+		if files := strings.Fields(git(t, clone, "ls-tree", "-r", "--name-only", checked)); !slices.Equal(files, want) {
+			t.Fatalf("checked tree %q, want %q: the change archived, no archive folder and no check artifact", files, want)
+		}
+		equal(t, "the archived spec", git(t, clone, "show", checked+":openspec/specs/widgets/spec.md"), "# widgets\n\nNew.")
 
-		archives, checks := commandsIn(t, f, integ.ID, "openspec"), commandsIn(t, f, integ.ID, checkArgv[0])
+		archives, checks := commandsIn(t, f, check.ID, "openspec"), commandsIn(t, f, check.ID, checkArgv[0])
 		if archives != 1 || checks != 1 {
-			t.Fatalf("integrate container ran openspec %d and the check %d times, want once each", archives, checks)
+			t.Fatalf("the check run ran openspec %d and the check %d times, want once each", archives, checks)
 		}
 		var order []string
 		for _, call := range f.fake.calls(t) {
 			args := normalizeArgs(call)
-			if args[0] != "exec" || !slices.ContainsFunc(args, func(a string) bool { return matchesFakeContainer(runName(integ.ID), a) }) {
+			if args[0] != "exec" || !slices.ContainsFunc(args, func(a string) bool { return matchesFakeContainer(runName(check.ID), a) }) {
 				continue
 			}
 			if i := slices.Index(args, "openspec"); i >= 0 {
@@ -714,16 +799,29 @@ func TestALandingArchivesTheTasksOpenSpecChange(t *testing.T) {
 			}
 		}
 		if !slices.Equal(order, []string{"archive", "check"}) {
-			t.Errorf("integrate commands %v, want the archive before the check", order)
+			t.Errorf("check commands %v, want the archive before the check", order)
 		}
+
+		if deliver.Result == nil || (*deliver.Result)["commit"] != checked {
+			t.Fatalf("delivery %v, want the archived commit %s the check passed", deliver.Result, checked)
+		}
+		commit := wantLanded(t, integrateOutcome(t, integ, contract.IntegrateStatusLanded), 1, check.ID)
+		live := string(*repo.LivePath)
+		equal(t, "landed parents", parentsOf(t, live, commit), m0)
+		equal(t, "the landed tree, the checked one", treeOf(t, live, commit), treeOf(t, clone, checked))
+		equal(t, "the remote's main", mainHead(t, repo), commit)
+		wantNoIntegrateContainer(t, f, d)
 		wantOwnersCheckoutFollows(t, repo)
+		equal(t, "task branches left", taskBranches(t, repo), "")
 	})
 }
 
-// The remote's main moves while the merged tree's check runs (the owner pushes from another machine): the landing
-// refetches the remote and starts over, squashing the change onto the moved head, checks again and lands there on the
-// remote and in the live_path; main only ever moved fast-forward in both.
-func TestMainMovingDuringTheCheckStartsTheLandingOver(t *testing.T) {
+// Main moves while the task's check runs, and again while the merged check runs (the owner pushes from another
+// machine): the first integrate ends unchecked on the first racing head, the merged check passes that merged commit,
+// the second integrate finds main moved again and ends unchecked on the newer head, the second merged check passes
+// that, and the third integrate lands exactly that tree there, reusing the second merged check; main only ever moved
+// fast-forward on the remote and in the live_path.
+func TestMainMovingAfterEachCheckSendsTheNewerMergedCommitToAnotherMergedCheck(t *testing.T) {
 	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
 		f, repo := landingFixture(t, integrating())
@@ -732,25 +830,35 @@ func TestMainMovingDuringTheCheckStartsTheLandingOver(t *testing.T) {
 		laptop := laptopClone(t, repo)
 		out := runLandingFlow(t, f, landingFlow{repo: repo,
 			tasks: []landingTask{{title: "Add a note", steps: []agentStep{{stage: "implement", edit: addNote}}}},
-			beforeIntegrate: func(t *testing.T, fake fakePodman, _ int, _ contract.Job) {
-				fake.put(t, "check-moves-main", laptop)
+			beforeRun: func(t *testing.T, job contract.Job) {
+				if job.Stage == "check" {
+					f.fake.put(t, "check-moves-main", laptop)
+				}
+			},
+			beforeMergedCheck: func(t *testing.T, fake fakePodman, n int, _ contract.Job) {
+				if n == 0 {
+					fake.put(t, "check-moves-main", laptop)
+				}
 			}})
-		runs := wantStages(t, out.details[0], "implement", "check", "deliver", "integrate")
-		result := integrateOutcome(t, runs[3], contract.IntegrateStatusLanded)
-		commit := wantLanded(t, result, 2)
-		racer := string(result.Main)
-		if racer == m0 {
-			t.Fatalf("landed on %s, the head fetched before main moved", m0)
-		}
-		equal(t, "the racing commit's parents", parentsOf(t, live, racer), m0)
-		equal(t, "the racing commit's change", git(t, live, "diff", "--name-only", m0, racer), "racer.txt")
-		equal(t, "landed parents", parentsOf(t, live, commit), racer)
-		equal(t, "the landing's change", git(t, live, "diff", "--name-only", racer, commit), "notes/change.txt")
+		runs := wantStages(t, out.details[0], "implement", "check", "deliver", "integrate", "merged_check", "integrate",
+			"merged_check", "integrate")
+		r1 := integrateOutcome(t, runs[3], contract.IntegrateStatusUnchecked).Main
+		equal(t, "the first racing commit's parents", parentsOf(t, live, string(r1)), m0)
+		merged1 := wantUnchecked(t, repo, runs[3], string(r1))
+		equal(t, "the first merged check's commit", string(checkVerdict(t, runs[4], contract.CheckStatusPassed).Commit), merged1)
+		r2 := integrateOutcome(t, runs[5], contract.IntegrateStatusUnchecked).Main
+		equal(t, "the second racing commit's parents", parentsOf(t, live, string(r2)), string(r1))
+		merged2 := wantUnchecked(t, repo, runs[5], string(r2))
+		equal(t, "the second merged check's commit", string(checkVerdict(t, runs[6], contract.CheckStatusPassed).Commit), merged2)
+		result := integrateOutcome(t, runs[7], contract.IntegrateStatusLanded)
+		commit := wantLanded(t, result, 1, runs[6].ID)
+		equal(t, "landed main", string(result.Main), string(r2))
+		equal(t, "landed parents", parentsOf(t, live, commit), string(r2))
+		equal(t, "the landed tree, the second merged check's", treeOf(t, live, commit), treeOf(t, string(repo.Path), merged2))
+		equal(t, "the landing's change", git(t, live, "diff", "--name-only", string(r2), commit), "notes/change.txt")
 		equal(t, "the remote's main", mainHead(t, repo), commit)
 		equal(t, "live main", liveMain(t, repo), commit)
-		if checks := commandsIn(t, f, runs[3].ID, checkArgv[0]); checks != 2 {
-			t.Errorf("the check ran %d times, want twice: once per fetch", checks)
-		}
+		wantNoIntegrateContainer(t, f, out.details[0])
 		wantOnlyFastForwards(t, repo)
 		wantOwnersCheckoutFollows(t, repo)
 		equal(t, "task branches left", taskBranches(t, repo), "")
@@ -806,19 +914,21 @@ func TestAConflictReturnsToImplementAndTheRebasedChangeLands(t *testing.T) {
 		runs := wantStages(t, out.details[0], "implement", "check", "deliver", "integrate", "implement", "check", "deliver", "integrate")
 		conflict := integrateOutcome(t, runs[3], contract.IntegrateStatusConflict)
 		equal(t, "conflict main", string(conflict.Main), m1)
-		if !slices.Equal(conflict.Paths, []contract.RelPath{"src/main.go"}) || conflict.Commit != nil || conflict.Check != nil ||
-			len(conflict.Archived) != 0 || conflict.Attempts != 1 {
-			t.Fatalf("conflict %+v, want the path src/main.go alone, no commit, no check, nothing archived, one fetch", conflict)
+		if !slices.Equal(conflict.Paths, []contract.RelPath{"src/main.go"}) || conflict.Commit != nil || conflict.CheckedBy != nil ||
+			conflict.Attempts != 1 {
+			t.Fatalf("conflict %+v, want the path src/main.go alone, no commit, no check reused, one fetch", conflict)
 		}
 		if create, execs := checkContainer(t, f, runs[3].ID); create != nil || len(execs) != 0 {
 			t.Errorf("the conflicting landing created container %q with %d commands, want none", create, len(execs))
 		}
 		wantReturnedInput(t, out, runs[4], runs[3])
 
-		commit := wantLanded(t, integrateOutcome(t, runs[7], contract.IntegrateStatusLanded), 1)
+		// The rebased change was checked on m1 and main stayed there: the landing reuses that check.
+		commit := wantLanded(t, integrateOutcome(t, runs[7], contract.IntegrateStatusLanded), 1, runs[5].ID)
 		equal(t, "landed parents", parentsOf(t, live, commit), m1)
 		equal(t, "the landing's change", git(t, live, "diff", "--name-only", m1, commit), "notes/change.txt")
 		equal(t, "landed program", git(t, live, "show", commit+":src/main.go"), strings.TrimSpace(mainsLine))
+		wantNoIntegrateContainer(t, f, out.details[0])
 		if o := out.details[0].Task.Outcome; o == nil || o.Code != "landed" {
 			t.Fatalf("outcome %+v, want landed", o)
 		}
@@ -863,46 +973,55 @@ func TestASecondConflictOpensAFailureGate(t *testing.T) {
 	})
 }
 
-// The merged tree's check fails: nothing lands and the result names main's head, the merged commit (kept in Faro's
-// clone, its parent that head) and the check's output; implement takes that result as its input, and its fix lands.
-func TestARedCheckAfterTheMergeReturnsToImplementWithItsOutput(t *testing.T) {
+// AC-3: main moved, and the merged check of the merged commit fails: nothing lands; implement takes that check's
+// verdict as its input and starts from the merged commit (the change on the moved main), and its fix is checked,
+// delivered and, main not having moved again, landed reusing that check, as one commit on the moved main.
+func TestARedMergedCheckReturnsToImplementOnTheMergedCommitAndItsFixLands(t *testing.T) {
 	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
 		f, repo := landingFixture(t, integrating())
-		m0 := liveMain(t, repo)
 		red := "--- FAIL: TestMergedTree (0.01s)\nmerged tree broken\n"
-		out := runLandingFlow(t, f, landingFlow{repo: repo, integrateExits: []string{"3"},
+		var m1 string
+		out := runLandingFlow(t, f, landingFlow{repo: repo, mergedExits: []string{"3"},
 			tasks: []landingTask{{title: "Add a note", steps: []agentStep{
 				{stage: "implement", edit: addNote},
 				{stage: "implement", edit: editFiles(map[string]string{"notes/fix.txt": "the fix\n"})},
 			}}},
-			beforeIntegrate: func(t *testing.T, fake fakePodman, n int, _ contract.Job) {
+			beforeIntegrate: func(t *testing.T, _ fakePodman, n int, _ contract.Job) {
 				if n == 0 {
-					fake.put(t, "check-stdout", red)
-					return
+					m1 = laptopPush(t, repo, map[string]string{"laptop.txt": "pushed from the laptop\n"}, "the owner's push")
 				}
-				fake.put(t, "check-stdout", "ok\n")
-			}})
-		runs := wantStages(t, out.details[0], "implement", "check", "deliver", "integrate", "implement", "check", "deliver", "integrate")
-		failed := integrateOutcome(t, runs[3], contract.IntegrateStatusFailed)
-		equal(t, "failed main", string(failed.Main), m0)
-		if failed.Commit == nil || failed.Check == nil || failed.Check.ExitCode == nil || *failed.Check.ExitCode != 3 ||
-			failed.Check.LogTail != red || len(failed.Paths) != 0 || failed.Attempts != 1 ||
-			!slices.Equal(failed.Check.FailLines, []string{"--- FAIL: TestMergedTree (0.01s)"}) {
-			t.Fatalf("failed result %+v check %+v, want the merged commit and the check's exit 3 with its output and FAIL line",
-				failed, failed.Check)
+			},
+			beforeMergedCheck: func(t *testing.T, fake fakePodman, _ int, _ contract.Job) { fake.put(t, "check-stdout", red) }})
+		runs := wantStages(t, out.details[0], "implement", "check", "deliver", "integrate", "merged_check", "implement", "check",
+			"deliver", "integrate")
+		merged := wantUnchecked(t, repo, runs[3], m1)
+		verdict := checkVerdict(t, runs[4], contract.CheckStatusFailed)
+		equal(t, "the red merged check's commit", string(verdict.Commit), merged)
+		if verdict.ExitCode == nil || *verdict.ExitCode != 3 || verdict.LogTail != red {
+			t.Fatalf("red merged check %+v, want exit 3 with its output", verdict)
 		}
-		merged := string(*failed.Commit)
-		clone := string(repo.Path)
-		equal(t, "the merged commit's parents", parentsOf(t, clone, merged), m0)
-		equal(t, "the merged commit's change", git(t, clone, "diff", "--name-only", m0, merged), "notes/change.txt")
-		wantReturnedInput(t, out, runs[4], runs[3])
+		job, ok := out.jobs[runs[5].ID]
+		if !ok || job.Spec.Agent == nil {
+			t.Fatalf("no published agent job for implement run %s", runs[5].ID)
+		}
+		if in := job.Spec.Agent.Inputs.StageResult; in == nil || in.StageRunID != runs[4].ID || in.Stage != "merged_check" ||
+			in.RoutingKey != contract.StageOutcomeFailed {
+			t.Fatalf("implement input %+v, want the red merged check %s", in, runs[4].ID)
+		}
+		if c := job.Repos[0].Checkout; c == nil || string(c.Commit) != merged || c.FromRun != runs[3].ID {
+			t.Fatalf("implement checkout %+v, want the merged commit %s from integrate run %s", c, merged, runs[3].ID)
+		}
 
-		commit := wantLanded(t, integrateOutcome(t, runs[7], contract.IntegrateStatusLanded), 1)
-		equal(t, "landed parents", parentsOf(t, string(*repo.LivePath), commit), m0)
-		equal(t, "the landing's change", git(t, string(*repo.LivePath), "diff", "--name-only", m0, commit), "notes/change.txt\nnotes/fix.txt")
+		commit := wantLanded(t, integrateOutcome(t, runs[8], contract.IntegrateStatusLanded), 1, runs[6].ID)
+		live := string(*repo.LivePath)
+		equal(t, "landed parents", parentsOf(t, live, commit), m1)
+		equal(t, "the landing's change", git(t, live, "diff", "--name-only", m1, commit), "notes/change.txt\nnotes/fix.txt")
+		equal(t, "the landed tree, the fix's check's", treeOf(t, live, commit),
+			treeOf(t, string(repo.Path), string(checkVerdict(t, runs[6], contract.CheckStatusPassed).Commit)))
 		equal(t, "the remote's main", mainHead(t, repo), commit)
 		equal(t, "live main", liveMain(t, repo), commit)
+		wantNoIntegrateContainer(t, f, out.details[0])
 		wantOnlyFastForwards(t, repo)
 		equal(t, "task branches left", taskBranches(t, repo), "")
 	})
@@ -921,8 +1040,8 @@ func TestARepoThatOptsOutKeepsItsBranchAndEndsChecked(t *testing.T) {
 		runs := wantStages(t, d, "implement", "check", "deliver", "integrate")
 		skipped := integrateOutcome(t, runs[3], contract.IntegrateStatusSkipped)
 		equal(t, "skipped main", string(skipped.Main), m0)
-		if skipped.Commit != nil || skipped.Check != nil || len(skipped.Paths) != 0 || len(skipped.Archived) != 0 {
-			t.Fatalf("skipped result %+v, want no commit, check, path or archive", skipped)
+		if skipped.Commit != nil || skipped.CheckedBy != nil || len(skipped.Paths) != 0 {
+			t.Fatalf("skipped result %+v, want no commit, check or path", skipped)
 		}
 		if create, execs := checkContainer(t, f, runs[3].ID); create != nil || len(execs) != 0 {
 			t.Errorf("the skipped landing created container %q with %d commands, want none", create, len(execs))

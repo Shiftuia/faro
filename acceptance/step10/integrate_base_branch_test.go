@@ -61,8 +61,8 @@ func wantNoConflictMarkers(t *testing.T, dir string) {
 }
 
 // AC-1. The task starts on a base branch holding a feature file and adds its note; main takes an unrelated commit
-// before the landing. The landing is one commit on that main carrying both the base branch's feature and the task's
-// note.
+// before the landing. That merged tree goes through the merged check, and the landing is one commit on that main
+// carrying both the base branch's feature and the task's note.
 func TestATaskOnABaseBranchLandsTheBaseBranchsWorkWithItsOwn(t *testing.T) {
 	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
@@ -74,11 +74,12 @@ func TestATaskOnABaseBranchLandsTheBaseBranchsWorkWithItsOwn(t *testing.T) {
 			tasks: []landingTask{{title: "Finish the feature", base: onBase(), steps: []agentStep{{stage: "implement", edit: addNote}}}},
 			beforeIntegrate: mainAppendsBeforeTheFirstIntegrate(t, repo,
 				map[string]string{"laptop.txt": "pushed from the laptop\n"}, &m1)})
-		runs := wantStages(t, out.details[0], "implement", "check", "deliver", "integrate")
+		runs := wantStages(t, out.details[0], "implement", "check", "deliver", "integrate", "merged_check", "integrate")
 		if impl := runs[0]; impl.Output == nil || string(impl.Output.Base) != baseHead {
 			t.Fatalf("implement output %+v, want one based on the base branch's head %s", impl.Output, baseHead)
 		}
-		commit := wantLanded(t, integrateOutcome(t, runs[3], contract.IntegrateStatusLanded), 1)
+		wantUnchecked(t, repo, runs[3], m1)
+		commit := wantLanded(t, integrateOutcome(t, runs[5], contract.IntegrateStatusLanded), 1, runs[4].ID)
 		equal(t, "landed parents", parentsOf(t, live, commit), m1)
 		equal(t, "the landing's change", git(t, live, "diff", "--name-only", m1, commit), "notes/change.txt\n"+featureFile)
 		equal(t, "the landed feature", git(t, live, "show", commit+":"+featureFile), strings.TrimSpace(featureText))
@@ -92,8 +93,9 @@ func TestATaskOnABaseBranchLandsTheBaseBranchsWorkWithItsOwn(t *testing.T) {
 	})
 }
 
-// AC-1. The base branch adds an OpenSpec change and the task adds its note: the landing archives the base branch's
-// change as it would the task's own, so the landed tree holds the archived spec and no change folder.
+// AC-1. The base branch adds an OpenSpec change and the task adds its note: the check archives the base branch's
+// change as it would the task's own (task 48775), so the checked and landed tree holds the archived spec and no change
+// folder.
 func TestATaskOnABaseBranchArchivesTheBaseBranchsOpenSpecChange(t *testing.T) {
 	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
@@ -107,7 +109,10 @@ func TestATaskOnABaseBranchArchivesTheBaseBranchsOpenSpecChange(t *testing.T) {
 		out := runLandingFlow(t, f, landingFlow{repo: repo,
 			tasks: []landingTask{{title: "Finish widgets", base: onBase(), steps: []agentStep{{stage: "implement", edit: addNote}}}}})
 		runs := wantStages(t, out.details[0], "implement", "check", "deliver", "integrate")
-		commit := wantLanded(t, integrateOutcome(t, runs[3], contract.IntegrateStatusLanded), 1, "demo-change")
+		commit := wantLanded(t, integrateOutcome(t, runs[3], contract.IntegrateStatusLanded), 1, runs[1].ID)
+		if archives := commandsIn(t, f, runs[1].ID, "openspec"); archives != 1 {
+			t.Fatalf("the check ran openspec %d times, want the base branch's change archived once", archives)
+		}
 		equal(t, "landed parents", parentsOf(t, live, commit), m0)
 		files := strings.Fields(git(t, live, "ls-tree", "-r", "--name-only", commit))
 		want := []string{"docs/guide.md", "faro-contract.toml", "notes/change.txt", "openspec/specs/widgets/spec.md", "src/main.go"}
@@ -153,7 +158,7 @@ func TestABaseBranchEditThatConflictsWithMainIsNeverCommitted(t *testing.T) {
 		runs := wantStages(t, out.details[0], "implement", "check", "deliver", "integrate", "implement", "check", "deliver", "integrate")
 		conflict := integrateOutcome(t, runs[3], contract.IntegrateStatusConflict)
 		equal(t, "conflict main", string(conflict.Main), m1)
-		if !slices.Equal(conflict.Paths, []contract.RelPath{"src/main.go"}) || conflict.Commit != nil || conflict.Check != nil {
+		if !slices.Equal(conflict.Paths, []contract.RelPath{"src/main.go"}) || conflict.Commit != nil || conflict.CheckedBy != nil {
 			t.Fatalf("conflict %+v, want the path src/main.go alone, no commit and no check", conflict)
 		}
 		if create, execs := checkContainer(t, f, runs[3].ID); create != nil || len(execs) != 0 {
@@ -171,7 +176,7 @@ func TestABaseBranchEditThatConflictsWithMainIsNeverCommitted(t *testing.T) {
 		equal(t, "the base branch's feature in the start", feature, featureText)
 		equal(t, "the task's note in the start", note, "the agent's work\n")
 
-		commit := wantLanded(t, integrateOutcome(t, runs[7], contract.IntegrateStatusLanded), 1)
+		commit := wantLanded(t, integrateOutcome(t, runs[7], contract.IntegrateStatusLanded), 1, runs[5].ID)
 		equal(t, "landed parents", parentsOf(t, live, commit), m1)
 		equal(t, "the landing's change", git(t, live, "diff", "--name-only", m1, commit),
 			"notes/change.txt\n"+featureFile+"\nsrc/main.go")

@@ -82,7 +82,7 @@ func TestDevRepoV13DesignsFirstAndHandsItsNoteOn(t *testing.T) {
 				id, st.InputFrom)
 		}
 	}
-	for _, id := range []contract.Key{"check", "deliver", "integrate"} {
+	for _, id := range []contract.Key{"check", "deliver", "integrate", "merged_check"} {
 		if st, _ := dev.Graph.Stage(id); len(st.ContextFrom) != 0 {
 			t.Errorf("%s context_from %v, want none on a stage that is not an agent's", id, st.ContextFrom)
 		}

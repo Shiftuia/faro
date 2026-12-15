@@ -19,7 +19,7 @@ func TestAnIntegrateRunWhoseFetchFailsRecordsTheStep(t *testing.T) {
 	root := t.TempDir()
 	r := newLandingRepos(t, root)
 	missing := filepath.Join(root, "no-such-origin.git")
-	runDir := integrateRunDir(t, root, r, func(job map[string]any) {
+	runDir := integrateRunDir(t, root, r, r.checked, r.laptop, func(job map[string]any) {
 		job["spec"].(map[string]any)["integrate"].(map[string]any)["remote"] = missing
 	})
 	_ = execPayload(t, runDir, &passingSandbox{})

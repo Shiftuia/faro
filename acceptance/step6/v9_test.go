@@ -21,7 +21,7 @@ const (
 	flakyEvidence = "--- FAIL: TestLeaseReclaim (229.01s) under host load; go test -count=5 ./acceptance/step4/ passes 5 of 5."
 )
 
-// implementV9 is a faro/result.implement.v6 result (the shipped v11's, v12's, v13's and v14's) of key: done recording commit,
+// implementV9 is a faro/result.implement.v6 result (the shipped v11's, v12's, v13's, v14's and v15's) of key: done recording commit,
 // or recheck naming flaky with no output.
 func implementV9(key, commit string) func(contract.UUID) object {
 	return func(run contract.UUID) object {
@@ -43,25 +43,23 @@ func delivered(commit string) func(contract.UUID) object {
 	}
 }
 
-// landed is integrate's landing of the checked change on main.
-func landed(commit string) func(contract.UUID) object {
+// landed is integrate's landing of the checked change on main, reusing check run checkedBy (task 48775).
+func landed(commit string, checkedBy contract.UUID) func(contract.UUID) object {
 	return func(contract.UUID) object {
-		return object{"schema": "faro/result.integrate.v3", "routing_key": "landed", "body": object{"status": "landed",
-			"main": commitOf("main"), "commit": commit, "attempts": 1, "paths": []object{}, "archived": []object{},
-			"check": object{"image": "localhost/faro-toolchain@sha256:" + strings.Repeat("7", 64), "argv": []string{"make", "check"},
-				"exit_code": 0, "signal": nil, "timed_out": false, "output_bytes": 3, "truncated": false, "log_tail": "ok\n",
-				"fail_lines": []object{}}},
+		return object{"schema": "faro/result.integrate.v4", "routing_key": "landed", "body": object{"status": "landed",
+			"main": commitOf("main"), "commit": commit, "attempts": 1, "paths": []object{}, "checked_by": string(checkedBy)},
 			"tree_sha": nil}
 	}
 }
 
-// newV9Flow is a devFlow on the shipped dev.repo (v9's rules, the protected handoff, an S task skipping design), with its
+// newV9Flow is a devFlow on the shipped dev.repo (v9's rules, the protected handoff, an S task skipping design, integrate reusing the passed
+// check), with its
 // terminal outcomes registered as a database that applied it holds them.
 func newV9Flow(t *testing.T) *devFlow {
 	t.Helper()
 	d := newDevFlow(t, shipped.AllWorkTypes(t), "dev.repo")
 	for _, code := range []string{"checked", "landed", "failed", "review_exhausted", "check_exhausted", "test_return_exhausted",
-		"conflict_exhausted", "integrate_failed"} {
+		"conflict_exhausted", "integrate_failed", "unchecked_exhausted"} {
 		write(t, d.f.db, `INSERT INTO ref_outcome_codes (value, origin, added_seq) VALUES (?, 'declaration', 1)
 			ON CONFLICT DO NOTHING`, code)
 	}
@@ -81,13 +79,13 @@ func TestATaskThatLandsAfterARecheckFilesItsFlakyTest(t *testing.T) {
 	if got := d.runState(recheck); got != "succeeded/-" {
 		t.Fatalf("recheck run %s, want succeeded", got)
 	}
-	d.finish("check", checkDone(t, "passed", impl))
+	check, _ := d.finish("check", checkDone(t, "passed", impl))
 	d.finish("review", reviewDoneAs("faro/result.review.v3", "approve", nil))
 	d.finish("deliver", delivered(impl))
 	if got := d.filed(); len(got) != 0 {
 		t.Fatalf("filed %+v before the landing, want nothing yet", got)
 	}
-	_, end := d.finish("integrate", landed(commitOf("landed")))
+	_, end := d.finish("integrate", landed(commitOf("landed"), check))
 	want(t, scalar[string](t, d.f.peer, "SELECT state||'/'||COALESCE(outcome_code,'-') FROM tasks WHERE id=?", d.task), "done/landed")
 	filed := d.filed()
 	if len(filed) != 1 {

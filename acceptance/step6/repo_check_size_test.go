@@ -182,35 +182,22 @@ func TestAbsentRepoCheckSizeFallsBackToCheckRowInPlacementAndBroker(t *testing.T
 	want(t, mini.MemMiBUsed, 9216)
 }
 
-// AC-1: integrate's merged check also takes its need from the repo row when set, else from [capacity.check].
-func TestIntegrateMergedCheckUsesRepoCheckSizeOrFallsBack(t *testing.T) {
+// AC-1: a merged check also takes its need from the repo row when set, else from [capacity.check]; the integrate
+// run before it holds only the light share.
+func TestMergedCheckUsesRepoCheckSizeOrFallsBack(t *testing.T) {
 	r := newSizedRig(t, map[contract.Key][2]*int{"hostres": {optInt(3), optInt(3072)}})
 
-	toIntegrate := func(key, repo string) (checkRun, integRun pendingRun) {
+	toMerged := func(key, repo string) pendingRun {
 		t.Helper()
 		task := r.submitOn(key, repo)
-		commit := commitOf(key)
-		checkRun = r.toCheck(task, commit)
-		r.end(task, checkRun, checkDone(t, "passed", commit)(checkRun.run))
-		rev := r.start(task, "review")
-		r.end(task, rev, reviewDoneAs("faro/result.review.v3", "approve", nil)(rev.run))
-		deliv := r.start(task, "deliver")
-		r.end(task, deliv, delivered(commit)(deliv.run))
-		integRun = r.start(task, "integrate")
-		return checkRun, integRun
+		_, _, merged := r.toMergedCheck(task, commitOf(key), false)
+		return merged
 	}
 
-	sizedCheck, sizedInteg := toIntegrate("integ-sized", "hostres")
-	wantSized := contract.JobCapacity{Key: "check", CPUTokens: 3, MemMiB: 3072}
-	wantCap(t, "sized check broker", r.b.Requests[sizedCheck.run].Capacity, wantSized)
-	wantCap(t, "sized integrate job", r.jobCapacity(sizedInteg.run), wantSized)
-	wantCap(t, "sized integrate broker", r.b.Requests[sizedInteg.run].Capacity, wantSized)
-
-	defCheck, defInteg := toIntegrate("integ-default", "second-brain")
-	wantDef := contract.JobCapacity{Key: "check", CPUTokens: 6, MemMiB: 7168}
-	wantCap(t, "default check broker", r.b.Requests[defCheck.run].Capacity, wantDef)
-	wantCap(t, "default integrate job", r.jobCapacity(defInteg.run), wantDef)
-	wantCap(t, "default integrate broker", r.b.Requests[defInteg.run].Capacity, wantDef)
+	wantCap(t, "sized merged check job", r.jobCapacity(toMerged("merged-sized", "hostres").run),
+		contract.JobCapacity{Key: "check", CPUTokens: 3, MemMiB: 3072})
+	wantCap(t, "default merged check job", r.jobCapacity(toMerged("merged-default", "second-brain").run),
+		contract.JobCapacity{Key: "check", CPUTokens: 6, MemMiB: 7168})
 }
 
 // AC-2, AC-3: reloading a repo's check size changes the next admission (both placement and broker request)

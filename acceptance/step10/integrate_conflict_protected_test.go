@@ -26,7 +26,8 @@ const (
 	resolvedEnum = "{\n  \"status\": [\"open\", \"closed\", \"paused\", \"archived\"]\n}\n"
 )
 
-// handoffLandingDeclaration is dev.repo v12 as released (the protected handoff; the shipped v14 puts design first),
+// handoffLandingDeclaration is dev.repo v12's fixture (the protected handoff, the current landing; the shipped version
+// puts design first),
 // without its review stage, active and named devProbe: a passed check delivers and no stage reads review; its terminal outcomes are the ends its edges and their exhausted targets reach,
 // and failed when it ends on a failure class.
 func handoffLandingDeclaration(t *testing.T) []byte {
@@ -159,7 +160,7 @@ func TestAConflictOnAProtectedPathGoesToTheTestAuthorWithItsMarkers(t *testing.T
 			t.Fatalf("the author %s(%s) with output %+v, want its resolution recorded on %s", author.State,
 				optional(author.FailureClass), author.Output, m1)
 		}
-		commit := wantLanded(t, integrateOutcome(t, runs[9], contract.IntegrateStatusLanded), 1)
+		commit := wantLanded(t, integrateOutcome(t, runs[9], contract.IntegrateStatusLanded), 1, runs[7].ID)
 		equal(t, "landed parents", parentsOf(t, live, commit), m1)
 		equal(t, "landed contract", git(t, live, "show", commit+":"+protectedContract), strings.TrimSpace(resolvedEnum))
 		if o := out.details[0].Task.Outcome; o == nil || o.Code != "landed" {
@@ -195,7 +196,7 @@ func TestAConflictOnOrdinaryPathsStillGoesToImplement(t *testing.T) {
 			t.Fatalf("conflicted paths %q, want src/main.go alone", conflict.Paths)
 		}
 		wantReturnedInput(t, out, runs[5], runs[4])
-		commit := wantLanded(t, integrateOutcome(t, runs[8], contract.IntegrateStatusLanded), 1)
+		commit := wantLanded(t, integrateOutcome(t, runs[8], contract.IntegrateStatusLanded), 1, runs[6].ID)
 		equal(t, "landed parents", parentsOf(t, live, commit), m1)
 		if o := out.details[0].Task.Outcome; o == nil || o.Code != "landed" {
 			t.Fatalf("outcome %+v, want landed", o)

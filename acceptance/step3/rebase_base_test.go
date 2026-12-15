@@ -89,18 +89,12 @@ func TestAnImplementJobAfterAConflictCarriesItsRebase(t *testing.T) {
 	})
 	t.Run("a red merged check", func(t *testing.T) {
 		d := newDevWorldV8(t)
-		_, impl, _, integ := toIntegrate(t, d)
-		d.admit(integ)
-		d.finish(integ, integrateSchema, contract.StageOutcomeFailed, integrateBody("failed", sha("e"), sha("c")), nil)
-		again := d.next(integ, "implement")
+		_, _, _, integ := toIntegrate(t, d)
+		_, again := d.redMergedCheck(integ, sha("e"), sha("c"))
 		job := d.admit(again)
-		wantCheckout(t, job, sha("2"), impl)
-		// Task 20162 leaves the rebase after a red merged check to the implementation: the harvest no longer refuses
-		// what the run takes from main either way. When the job does rebase, it is onto that result's main e from the
-		// task's diff base b, as after a conflict.
-		if job.Dev != nil && job.Dev.Rebase != nil {
-			wantRebase(t, job, sha("e"), sha("b"))
-		}
+		// The merged commit integrate recorded already holds the change on main e: the run starts there, no rebase.
+		wantCheckout(t, job, sha("c"), integ)
+		wantNoRebase(t, job, "implement after a red merged check")
 	})
 }
 

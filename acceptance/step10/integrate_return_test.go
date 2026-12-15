@@ -17,7 +17,7 @@ import (
 
 // An integrate run lands a task that adds an OpenSpec change, then dies after its push, before it wrote its result and
 // before it deleted the task's branch. Its retry finds main already holding that landing and ends landed on the pushed
-// commit: no second commit on main, no second `openspec archive`, the landed tree as the first run left it, the task's
+// commit reusing the same check, with no container: no second commit on main, the landed tree as the first run left it, the task's
 // branch deleted and the task landed.
 func TestARetryAfterALandedPushFinishesOnTheLandedCommit(t *testing.T) {
 	t.Parallel()
@@ -63,6 +63,10 @@ func TestARetryAfterALandedPushFinishesOnTheLandedCommit(t *testing.T) {
 		if retry.Commit == nil || string(*retry.Commit) != pushed {
 			t.Fatalf("the retry landed %v, want the commit the crashed run pushed, %s", optional(retry.Commit), pushed)
 		}
+		if retry.CheckedBy == nil || *retry.CheckedBy != runs[1].ID {
+			t.Fatalf("the retry's checked_by %v, want the check run %s whose tree the crashed run pushed", retry.CheckedBy, runs[1].ID)
+		}
+		wantNoIntegrateContainer(t, f, d)
 		equal(t, "the remote's main", mainHead(t, repo), pushed)
 		equal(t, "live main", liveMain(t, repo), pushed)
 		equal(t, "commits on main since the task's base", git(t, repo.Remote, "rev-list", "--count", m0+"..refs/heads/main"), "1")
@@ -72,8 +76,8 @@ func TestARetryAfterALandedPushFinishesOnTheLandedCommit(t *testing.T) {
 			t.Fatalf("main's tree %q, want %q: the change archived once, no change or archive folder", files, want)
 		}
 		equal(t, "the archived spec", git(t, live, "show", "refs/heads/main:openspec/specs/widgets/spec.md"), "# widgets\n\nNew.")
-		if archives := commandsIn(t, f, runs[4].ID, "openspec"); archives != 0 {
-			t.Errorf("the retry ran openspec %d times, want none: the change was already archived on main", archives)
+		if archives := commandsIn(t, f, runs[1].ID, "openspec"); archives != 1 {
+			t.Errorf("the check ran openspec %d times, want once: the check archives, integrate never does", archives)
 		}
 		if o := d.Task.Outcome; o == nil || o.Code != "landed" {
 			t.Fatalf("outcome %+v, want landed", o)
@@ -132,7 +136,7 @@ func TestAConflictKeepsMainsCommitReadableWhileTheReturnedImplementRuns(t *testi
 		equal(t, "conflict main", string(conflict.Main), m1)
 		wantReturnedInput(t, out, runs[4], runs[3])
 		equal(t, "returned implement run hooks", seen, 2)
-		commit := wantLanded(t, integrateOutcome(t, runs[7], contract.IntegrateStatusLanded), 1)
+		commit := wantLanded(t, integrateOutcome(t, runs[7], contract.IntegrateStatusLanded), 1, runs[5].ID)
 		equal(t, "landed parents", parentsOf(t, live, commit), m1)
 		if o := out.details[0].Task.Outcome; o == nil || o.Code != "landed" {
 			t.Fatalf("outcome %+v, want landed", o)
@@ -181,6 +185,10 @@ func TestARetryAfterTheRemotePushMovesTheLiveCheckoutToTheLanding(t *testing.T) 
 		if retry.Commit == nil || string(*retry.Commit) != pushed {
 			t.Fatalf("the retry landed %v, want the commit the crashed run pushed, %s", optional(retry.Commit), pushed)
 		}
+		if retry.CheckedBy == nil || *retry.CheckedBy != runs[1].ID {
+			t.Fatalf("the retry's checked_by %v, want the check run %s whose tree the crashed run pushed", retry.CheckedBy, runs[1].ID)
+		}
+		wantNoIntegrateContainer(t, f, d)
 		equal(t, "the remote's main", mainHead(t, repo), pushed)
 		equal(t, "commits on the remote's main since the task's base",
 			git(t, repo.Remote, "rev-list", "--count", m0+"..refs/heads/main"), "1")

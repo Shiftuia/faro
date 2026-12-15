@@ -168,7 +168,7 @@ func workTypeErrors(wt map[string]any, d map[string]any, fname string) []string 
 }
 
 // stageContract is the contract a stage's outcomes come from: an execute stage's agent result schema, a deliver
-// stage's delivery.v2, a check stage's result.check.v1, an integrate stage's result.integrate.v3.
+// stage's delivery.v2, a check stage's result.check.v1, an integrate stage's result.integrate.v4.
 func stageContract(s map[string]any) string {
 	switch s["kind"] {
 	case "deliver":
@@ -176,7 +176,7 @@ func stageContract(s map[string]any) string {
 	case "check":
 		return "faro/result.check.v1"
 	case "integrate":
-		return "faro/result.integrate.v3"
+		return "faro/result.integrate.v4"
 	}
 	agent, _ := s["agent"].(map[string]any)
 	id, _ := agent["result_schema"].(string)
@@ -306,8 +306,9 @@ func TestWorkTypeGraphRulesBite(t *testing.T) {
 	}
 }
 
-// TestWorkTypeGraphRulesBiteIntegrate: an integrate stage's outcomes come from result.integrate.v3, so a declaration
-// that leaves one of them unrouted, or routes one it cannot produce, is refused; conflict_protected is routed only by
+// TestWorkTypeGraphRulesBiteIntegrate: an integrate stage's outcomes come from result.integrate.v4 (landed, skipped,
+// conflict, unchecked; task 48775 retired failed), so a declaration that leaves one of them unrouted, or routes one it
+// cannot produce, is refused; conflict_protected is routed only by
 // an edge declaring protected_return, and needs none without it.
 func TestWorkTypeGraphRulesBiteIntegrate(t *testing.T) {
 	wt := object(loadSchemas(t)["work-type.v2.json"])
@@ -323,18 +324,20 @@ func TestWorkTypeGraphRulesBiteIntegrate(t *testing.T) {
 		return map[string]any{"name": "x", "entry": "integrate", "stages": []any{stage}, "edges": edges,
 			"terminal_outcomes": []any{"done"}}
 	}
-	if errs := workTypeErrors(wt, decl("landed", "skipped", "conflict", "failed"), "x.json"); len(errs) > 0 {
+	if errs := workTypeErrors(wt, decl("landed", "skipped", "conflict", "unchecked"), "x.json"); len(errs) > 0 {
 		t.Fatalf("an integrate stage routing its four outcomes fails the rules: %v", errs)
 	}
-	handoff := decl("landed", "skipped", "conflict", "failed", "conflict_protected")
+	handoff := decl("landed", "skipped", "conflict", "unchecked", "conflict_protected")
 	handoff["edges"].([]any)[4].(map[string]any)["protected_return"] = true
 	if errs := workTypeErrors(wt, handoff, "x.json"); len(errs) > 0 {
 		t.Fatalf("an integrate stage handing conflict_protected on fails the rules: %v", errs)
 	}
 	for what, d := range map[string]map[string]any{
-		"conflict unrouted":                           decl("landed", "skipped", "failed"),
-		"an unproducible route":                       decl("landed", "skipped", "conflict", "failed", "passed"),
-		"conflict_protected without protected_return": decl("landed", "skipped", "conflict", "failed", "conflict_protected"),
+		"conflict unrouted":                           decl("landed", "skipped", "unchecked"),
+		"unchecked unrouted":                          decl("landed", "skipped", "conflict"),
+		"an unproducible route":                       decl("landed", "skipped", "conflict", "unchecked", "passed"),
+		"the retired failed routed":                   decl("landed", "skipped", "conflict", "unchecked", "failed"),
+		"conflict_protected without protected_return": decl("landed", "skipped", "conflict", "unchecked", "conflict_protected"),
 	} {
 		if len(workTypeErrors(wt, d, "x.json")) == 0 {
 			t.Errorf("the rules accept an integrate stage with %s", what)

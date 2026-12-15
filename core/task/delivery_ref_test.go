@@ -25,7 +25,7 @@ func TestDeliveryRefOfAnIntegrateResult(t *testing.T) {
 		{"failed", ""},
 	} {
 		res := contract.EventPayloadStageRunEndedResult{
-			Schema: contract.OutputContractFaroResultIntegrateV3,
+			Schema: contract.OutputContractFaroResultIntegrateV4,
 			Body:   contract.EventPayloadStageRunEndedResultBody{"status": tc.status, "commit": sha("b")},
 		}
 		got, err := deliveryRefFromResult(s, res, env)

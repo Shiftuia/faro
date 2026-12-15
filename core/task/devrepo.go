@@ -165,7 +165,7 @@ func earlierRound(runs []Run, stageDef contract.WorkTypeStage, resumed bool, cur
 func rebaseOf(inputs contract.AgentSpecInputs, checkout *contract.JobReposElemCheckout, from *contract.GitSHA) *contract.DevRebase {
 	in := inputs.StageResult
 	if in == nil || checkout == nil || from == nil ||
-		in.Schema != contract.OutputContractFaroResultIntegrateV3 ||
+		in.Schema != contract.OutputContractFaroResultIntegrateV4 ||
 		(in.RoutingKey != contract.StageOutcomeConflict && in.RoutingKey != contract.StageOutcomeConflictProtected) {
 		return nil
 	}

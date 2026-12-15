@@ -186,13 +186,6 @@ Before writing any object the harvest SHALL refuse a tree changing more paths or
 - **WHEN** the run after a conflict return resolves its markers and also edits a protected path
 - **THEN** it ends `protected_edit` with the diff against its start as evidence and its resolution as its output on main's commit, not `permission_violation`
 
-### Requirement: A path is the run's change only against start and main
-Every harvest check that reasons about what a run changed (gitlinks, protected paths and outputs with their drop, `Faro-Sensitive` trailers, test weakening) SHALL read one rule: a path is the run's change only if the staged tree differs at it from the run's start (`dev.start`, else its base) and from current main, the commit Prepare pinned for the run. What the agent took from main by a merge, a rebase or a checkout is never its change.
-
-#### Scenario: What the run took from main (harvest: TestHarvestLeavesOutWhatTheRunTookFromMain, TestHarvestStillJudgesTheRunsOwnChangeAfterItTookMain, TestHarvestOfARebasedRunThatTookANewerMain; step10: TestAReturnFromAFailedIntegrateThatTookMainsProtectedEditLands, TestAFailedIntegratesReturnedImplementsOwnProtectedChangeIsStillRefused)
-- **WHEN** a run, after a failed integrate or any other return, merges main that changed a protected guide, a sensitive workflow and a test, and adds a note; or also edits a protected path itself
-- **THEN** the first is recorded on its base with no refusal, no `Faro-Sensitive` trailer and no weakening for main's files; the second fails `permission_violation` with reason `protected` for its own path only
-
 ### Requirement: Sensitive paths named at merge
 A harvest commit SHALL end with one `Faro-Sensitive: <path>` trailer per path it changes that matches a sensitive entry, matched as a protected entry is: Faro's `.github/`, `.gitattributes`, `.gitmodules`, `.envrc`, `.vscode/`, `.devcontainer/`, then its CLI's own (Claude: `.claude/`, `.mcp.json`). A sensitive change never refuses the harvest.
 
@@ -543,3 +536,10 @@ GC SHALL NOT delete the out and start refs of a run an open resumed task's `resu
 #### Scenario: The kept ref (step10: TestTheResumedOutputsRefOutlivesGCUntilTheResumedTaskEnds)
 - **WHEN** a sweep runs past `workspace_retention_days` while the resumed task is queued, and again after it has ended
 - **THEN** the first keeps the old output's out ref and the second deletes it
+
+### Requirement: A path is the run's change only against its start and main
+Every harvest check that reasons about what a run changed (gitlinks, protected paths and outputs with their drop, `Faro-Sensitive` trailers, test weakening) SHALL read one rule: a path is the run's change only if the staged tree differs at it from the run's start (`dev.start`, else its base) and from current main, the commit Prepare pinned for the run. What the agent took from main by a merge, a rebase or a checkout is never its change.
+
+#### Scenario: What the run took from main (harvest: TestHarvestLeavesOutWhatTheRunTookFromMain, TestHarvestStillJudgesTheRunsOwnChangeAfterItTookMain, TestHarvestOfARebasedRunThatTookANewerMain; step10: TestAReturnFromARedMergedCheckThatTookMainsProtectedEditLands, TestARedMergedChecksReturnedImplementsOwnProtectedChangeIsStillRefused)
+- **WHEN** a run, after a red merged check or any other return, merges main that changed a protected guide, a sensitive workflow and a test, and adds a note; or also edits a protected path itself
+- **THEN** the first is recorded on its base with no refusal, no `Faro-Sensitive` trailer and no weakening for main's files; the second fails `permission_violation` with reason `protected` for its own path only

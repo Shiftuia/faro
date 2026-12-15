@@ -808,7 +808,7 @@ const (
 )
 
 // startJobTimeouts resolves the job's timeouts from the configured limits, refusing any that could
-// not bound a real wait. A run that executes the repo's check (check, integrate) holds for what the
+// not bound a real wait. A run that executes the repo's check (a check stage's, the merged check too) holds for what the
 // repo contract's check costs, which is the repo's to declare and never the task's size: its wall
 // budget is the contract's largest timeout plus a margin whatever the tier, so no repo's check can
 // outlast it. The tier bounds only the agent's turns (task 7548).
@@ -817,7 +817,7 @@ func startJobTimeouts(env Env, tier contract.Tier, kind contract.StageKind) (con
 	if err != nil {
 		return contract.JobTimeouts{}, err
 	}
-	if kind == contract.StageKindCheck || kind == contract.StageKindIntegrate {
+	if kind == contract.StageKindCheck {
 		wallS = checkWallBudgetS
 	}
 	timeouts := contract.JobTimeouts{
@@ -1095,8 +1095,8 @@ func buildCheckJob(
 	return repos, contract.WorkspaceKindRwMain, spec, dev, nil
 }
 
-// buildCheckToolchain is the image reference and dev block a check run and an integrate run share: the reserved
-// toolchain key, or the stage's own declared image, with dev filled the way an rw-main agent job's is.
+// buildCheckToolchain is the image reference and dev block a check run builds: the reserved toolchain key, or the
+// stage's own declared image, with dev filled the way an rw-main agent job's is.
 func buildCheckToolchain(image contract.Key, env Env) (string, *contract.DevSpec, error) {
 	imageRef := string(image)
 	if image != graph.ReservedToolchainImageKey {
@@ -1106,20 +1106,28 @@ func buildCheckToolchain(image contract.Key, env Env) (string, *contract.DevSpec
 		}
 		imageRef = imgRow.Ref
 	}
-	harvest, err := buildDevHarvest(env.Config)
+	dev, err := buildDevSpec(env)
 	if err != nil {
 		return "", nil, err
-	}
-	dev := &contract.DevSpec{
-		Images: buildDevImages(env.Config.Images), CheckArgv: []string{},
-		Protected: []contract.RelPath{}, ReadOnly: []contract.RelPath{}, Harvest: harvest,
-		GitRead:    buildDevGitRead(env.Config.Dev),
-		Toolchains: buildDevToolchains(env.Config.Images, env.Config.Server.CacheRoot),
 	}
 	if image != graph.ReservedToolchainImageKey {
 		dev.Toolchain = &image
 	}
 	return imageRef, dev, nil
+}
+
+// buildDevSpec is the dev block a check run and an integrate run share, filled the way an rw-main agent job's is.
+func buildDevSpec(env Env) (*contract.DevSpec, error) {
+	harvest, err := buildDevHarvest(env.Config)
+	if err != nil {
+		return nil, err
+	}
+	return &contract.DevSpec{
+		Images: buildDevImages(env.Config.Images), CheckArgv: []string{},
+		Protected: []contract.RelPath{}, ReadOnly: []contract.RelPath{}, Harvest: harvest,
+		GitRead:    buildDevGitRead(env.Config.Dev),
+		Toolchains: buildDevToolchains(env.Config.Images, env.Config.Server.CacheRoot),
+	}, nil
 }
 
 // rebasingCheck reports whether the run at rIdx descends, through ladder retries that opened no gate, from a

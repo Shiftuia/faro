@@ -19,6 +19,7 @@ import (
 const (
 	jobFile      = "job.json"
 	mainFile     = "main"
+	archiveFile  = "archive.json"
 	promptFile   = "prompt.md"
 	launchFile   = "launch.json"
 	execFile     = "exec.json"

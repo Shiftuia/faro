@@ -249,7 +249,7 @@ func validateSucceededResult(stageDef contract.WorkTypeStage, res contract.Event
 			return false
 		}
 	case contract.StageKindIntegrate:
-		if stageDef.Integrate == nil || res.Schema != contract.OutputContractFaroResultIntegrateV3 {
+		if stageDef.Integrate == nil || res.Schema != contract.OutputContractFaroResultIntegrateV4 {
 			return false
 		}
 	default:
@@ -295,14 +295,19 @@ func validateSucceededResult(stageDef contract.WorkTypeStage, res contract.Event
 		// decision edge is possible, and the edge/status check above already covers it.
 		return true
 	case contract.StageKindIntegrate:
-		// Faro's own body as well; what core routes on beyond status is that a conflict names its paths
-		// and that a landing and a failure name the commit they concern.
+		// Faro's own body as well; what core routes on beyond status is that a conflict names its paths, a landing
+		// names the commit it landed and the check it reuses (the one its job named: no other check passed that
+		// tree), and an unchecked run records the merged commit it names as its output for the merged check.
 		switch contract.IntegrateStatus(statusStr) {
 		case contract.IntegrateStatusConflict, contract.IntegrateStatusConflictProtected:
 			paths, _ := res.Body["paths"].([]any)
 			return len(paths) > 0
-		case contract.IntegrateStatusLanded, contract.IntegrateStatusFailed:
-			return res.Body["commit"] != nil && res.Body["check"] != nil
+		case contract.IntegrateStatusLanded:
+			checked := latestSucceededAmong(runs, stageDef.InputFrom)
+			return res.Body["commit"] != nil && checked != nil && stringField(res.Body, "checked_by") == string(checked.ID)
+		case contract.IntegrateStatusUnchecked:
+			commit := stringField(res.Body, "commit")
+			return commit != "" && res.Output != nil && string(res.Output.Commit) == commit
 		case contract.IntegrateStatusSkipped:
 			return true
 		default:
@@ -551,7 +556,7 @@ func deliveryRefFromResult(s State, res contract.EventPayloadStageRunEndedResult
 	if res.Schema == contract.OutputContractFaroDeliveryV2 {
 		ref, commit = stringField(res.Body, "ref"), stringField(res.Body, "commit")
 	}
-	if res.Schema == contract.OutputContractFaroResultIntegrateV3 {
+	if res.Schema == contract.OutputContractFaroResultIntegrateV4 {
 		switch res.Body["status"] {
 		case "landed":
 			ref, commit = mainBranchOf(s, env), stringField(res.Body, "commit")
@@ -628,7 +633,7 @@ func openGateFromResult(
 				StageRunID: ptr(runID),
 			}
 			return openFailureGate(s, in, inTS, runID, checkFailureQuestion(stage, res.Body, tail), ctx, env, ids, closeRun)
-		case contract.OutputContractFaroResultIntegrateV3, contract.OutputContractFaroResultProtectedEditV1:
+		case contract.OutputContractFaroResultIntegrateV4, contract.OutputContractFaroResultProtectedEditV1:
 			// Their failure gate comes from an exhausted edge bound, never from a gate edge.
 			return Output{}, errors.New("task: an integrate or protected-edit result opens no failure gate of its own")
 		default:

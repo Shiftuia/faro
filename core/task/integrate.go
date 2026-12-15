@@ -2,18 +2,22 @@ package task
 
 import (
 	"errors"
+	"slices"
 	"strconv"
 	"unicode/utf8"
 
 	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/core/graph"
 )
 
 // integrateMessageMaxRunes is job.v1's bound on an integrate job's commit message.
 const integrateMessageMaxRunes = 8192
 
 // buildIntegrateJob builds the repos, workspace kind, integrate spec and dev block of an integrate stage run: the
-// commit its input check passed on, diffed from the root of the newest output's chain of bases, and the squash message and task branch the
-// landing needs. The run holds the task's repo lease, so a repo has at most one integrate run at a time.
+// commit its input check passed on (the newest passed run of the stages it reads, a check or a merged check), diffed
+// from the root of the newest output's chain of bases, and the squash message and task branch the landing needs. The
+// run holds the task's repo lease, so a repo has at most one integrate run at a time. It runs no check and no
+// container, so the job carries no image: the check run it names is what its landing reuses.
 func buildIntegrateJob(
 	s State, stageDef contract.WorkTypeStage, env Env,
 ) ([]contract.JobReposElem, contract.WorkspaceKind, contract.JobSpec, *contract.DevSpec, error) {
@@ -39,7 +43,7 @@ func buildIntegrateJob(
 	repos[0].Checkout = &contract.JobReposElemCheckout{
 		Commit: contract.GitSHA(commit), FromRun: checkRun.ID, DiffBase: diffBaseOf(s.Runs, contract.GitSHA(commit)),
 	}
-	imageRef, dev, err := buildCheckToolchain(stageDef.Integrate.Image, env)
+	dev, err := buildDevSpec(env)
 	if err != nil {
 		return nil, "", contract.JobSpec{}, nil, err
 	}
@@ -48,20 +52,36 @@ func buildIntegrateJob(
 	if err != nil {
 		return nil, "", contract.JobSpec{}, nil, err
 	}
-	checkDef, ok := env.Graph.Stage(checkRun.Stage)
-	if !ok {
-		return fail("input check not in graph")
-	}
+	branch, branchCommit := deliveredRef(s.Runs)
 	spec := contract.JobSpec{Type: contract.JobSpecTypeIntegrate, Integrate: &contract.IntegrateSpec{
-		Remote:     remote,
-		Check:      contract.CheckSpec{Image: imageRef, Env: []contract.CheckSpecEnvElem{}},
-		Message:    integrateMessage(s, checkDef.InputFrom),
-		TaskBranch: deliveredBranch(s.Runs),
+		Remote:  remote,
+		Message: integrateMessage(s, changeStages(env.Graph, stageDef)),
 	}}
+	if branch != "" {
+		spec.Integrate.TaskBranch, spec.Integrate.TaskBranchCommit = &branch, ptr(contract.GitSHA(branchCommit))
+	}
 	if _, routed := env.Graph.Next(stageDef.ID, contract.StageOutcomeConflictProtected); routed {
 		spec.Integrate.ConflictProtected = ptr(true)
 	}
 	return repos, contract.WorkspaceKindRwMain, spec, dev, nil
+}
+
+// changeStages are the execute stages whose summary describes the change an integrate stage lands: the ones its input
+// checks read, so a merged check (which reads integrate) leaves the message the change's own.
+func changeStages(g *graph.Graph, integrate contract.WorkTypeStage) []contract.Key {
+	var out []contract.Key
+	for _, from := range integrate.InputFrom {
+		check, ok := g.Stage(from)
+		if !ok {
+			continue
+		}
+		for _, src := range check.InputFrom {
+			if def, ok := g.Stage(src); ok && def.Kind == contract.StageKindExecute && !slices.Contains(out, src) {
+				out = append(out, src)
+			}
+		}
+	}
+	return out
 }
 
 // integrateMessage is the squash commit's message: the task title, the summary of the newest run of the
@@ -78,14 +98,6 @@ func integrateMessage(s State, changeStages []contract.Key) string {
 		}
 	}
 	return msg + trailer
-}
-
-// deliveredBranch is the ref of the newest delivered delivery.v2 result: the task's branch in the live_path.
-func deliveredBranch(runs []Run) *string {
-	if ref, _ := deliveredRef(runs); ref != "" {
-		return &ref
-	}
-	return nil
 }
 
 // deliveredRef is the branch and commit of the newest delivered delivery.v2 result, both empty without one.

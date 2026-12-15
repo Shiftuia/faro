@@ -73,7 +73,7 @@ func TestAReturnedRebaseOverMainsProtectedEditLands(t *testing.T) {
 		equal(t, "the rebased output's guide", git(t, string(repo.Path), "show", string(rebased.Output.Commit)+":docs/guide.md"),
 			strings.TrimSpace(mainsGuide))
 
-		commit := wantLanded(t, integrateOutcome(t, runs[7], contract.IntegrateStatusLanded), 1)
+		commit := wantLanded(t, integrateOutcome(t, runs[7], contract.IntegrateStatusLanded), 1, runs[5].ID)
 		equal(t, "landed parents", parentsOf(t, live, commit), m1)
 		equal(t, "the landing's change", git(t, live, "diff", "--name-only", m1, commit), "notes/change.txt")
 		equal(t, "landed guide", git(t, live, "show", commit+":docs/guide.md"), strings.TrimSpace(mainsGuide))

@@ -494,9 +494,6 @@ func validateStage(
 		if s.Integrate == nil || s.Agent != nil || s.Deliver != nil || s.Check != nil {
 			return errors.New("graph: integrate stage " + string(s.ID) + " must set integrate alone")
 		}
-		if !validKey(s.Integrate.Image) {
-			return errors.New("graph: integrate stage " + string(s.ID) + " has invalid image key")
-		}
 		if len(s.InputFrom) == 0 {
 			return errors.New("graph: integrate stage " + string(s.ID) + " lists no input_from")
 		}
@@ -587,10 +584,9 @@ func checkInputFrom(list []contract.WorkTypeStage, stages map[contract.Key]contr
 			}
 			switch {
 			case s.Kind == contract.StageKindCheck:
-				// A check stage takes input only from an rw-main execute stage, the stages that
-				// record an output commit (work-types-and-roles: "Check inputs").
-				if target.Kind != contract.StageKindExecute || target.Agent == nil ||
-					target.Agent.Workspace.One == nil || *target.Agent.Workspace.One != contract.WorkspaceKindRwMain {
+				// A check stage takes input only from an rw-main execute stage or an integrate stage, the stages
+				// that record an output commit (work-types-and-roles: "Check inputs").
+				if target.Kind != contract.StageKindIntegrate && !isRwMainExecute(target) {
 					return errors.New("graph: check stage " + string(s.ID) + " input_from names non-rw-main stage " + string(from))
 				}
 			case s.Kind == contract.StageKindIntegrate:
@@ -1135,7 +1131,7 @@ func producibleByStage(
 			keys = []contract.StageOutcome{contract.StageOutcomePassed, contract.StageOutcomeFailed}
 		case contract.StageKindIntegrate:
 			keys = []contract.StageOutcome{contract.StageOutcomeLanded, contract.StageOutcomeSkipped, contract.StageOutcomeConflict,
-				contract.StageOutcomeFailed}
+				contract.StageOutcomeUnchecked}
 			if slices.ContainsFunc(edges, func(e contract.Edge) bool {
 				return e.From == s.ID && e.On == contract.StageOutcomeConflictProtected && e.ProtectedReturn
 			}) {

@@ -16,7 +16,6 @@ import (
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/harvest"
 	"github.com/Shiftuia/faro/worker"
-	"github.com/Shiftuia/faro/worker/prepare"
 )
 
 // runPayload is `faro worker exec`, the payload of a stage run's unit: it needs
@@ -80,8 +79,6 @@ func payloadDependencies(agentRuntime worker.AgentRuntime) (worker.Dependencies,
 		GitFetchTimeout: time.Duration(gitFetchS) * time.Second, GitCredentialHelper: os.Getenv(gitCredentialHelperEnv),
 		SensitivePaths: sensitivePaths,
 	}
-	// An integrate run checks out the tree it merges itself, after its fetch of the live_path's main.
-	deps.Checkout = prepare.IndependentCheckout(deps.GitTimeout)
 	return deps, nil
 }
 

@@ -48,7 +48,8 @@ const (
 )
 
 // authoredDeclaration is dev.repo v8 as released without its review stage, active and named devProbe: write_tests,
-// implement (its protect_outputs_of write_tests as shipped), check, deliver and integrate, a passed check delivering.
+// implement (its protect_outputs_of write_tests as shipped), check, deliver, integrate and merged_check, a passed check
+// delivering.
 func authoredDeclaration(t *testing.T) []byte {
 	t.Helper()
 	var d map[string]any
@@ -62,12 +63,12 @@ func authoredDeclaration(t *testing.T) []byte {
 			continue
 		}
 		if m["id"] == "implement" {
-			m["input_from"] = []any{"write_tests", "check", "implement", "integrate"}
+			m["input_from"] = []any{"write_tests", "check", "implement", "integrate", "merged_check"}
 		}
 		stages = append(stages, m)
 	}
-	if len(stages) != 5 {
-		t.Fatalf("the shipped dev.repo has %d stages besides review, want 5", len(stages))
+	if len(stages) != 6 {
+		t.Fatalf("the shipped dev.repo has %d stages besides review, want 6", len(stages))
 	}
 	var edges []any
 	for _, e := range d["edges"].([]any) {
@@ -172,7 +173,7 @@ func TestAReturnedRebaseOverMainsAndTheTestAuthorsProtectedEditsLands(t *testing
 		equal(t, "the rebased output's guide", git(t, string(repo.Path), "show", string(rebased.Output.Commit)+":docs/guide.md"),
 			strings.TrimSpace(merged))
 
-		commit := wantLanded(t, integrateOutcome(t, runs[8], contract.IntegrateStatusLanded), 1)
+		commit := wantLanded(t, integrateOutcome(t, runs[8], contract.IntegrateStatusLanded), 1, runs[6].ID)
 		equal(t, "landed parents", parentsOf(t, live, commit), m1)
 		equal(t, "the landing's change", git(t, live, "diff", "--name-only", m1, commit),
 			"docs/guide.md\nnotes/change.txt\n"+authoredTest)

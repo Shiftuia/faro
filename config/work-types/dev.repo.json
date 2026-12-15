@@ -1,9 +1,9 @@
 {
   "schema": "faro.work-type.v2",
   "name": "dev.repo",
-  "version": 14,
+  "version": 15,
   "status": "active",
-  "summary": "One change to one repo: an M or L task designed first, then tests written, implemented (a protected change goes to the test author), checked, reviewed against the design and landed as one checked squash commit.",
+  "summary": "One change to one repo: an M or L task designed first, then tests written, implemented (a protected change goes to the test author), checked, reviewed against the design and landed as one squash commit whose exact tree a check passed (a merged check when main moved).",
   "ends_on_failure": ["budget_exhausted"],
   "notify_on_end": true,
   "intake": {
@@ -71,7 +71,7 @@
       "kind": "execute",
       "capacity": "agent-build",
       "repo_lease": null,
-      "input_from": ["write_tests", "check", "review", "implement", "integrate"],
+      "input_from": ["write_tests", "check", "review", "implement", "integrate", "merged_check"],
       "context_from": ["design"],
       "agent": {
         "role": "dev",
@@ -80,14 +80,14 @@
         "workspace": {"zero": null, "one": "rw-main", "many": null},
         "image": "repo-toolchain",
         "result_schema": "faro/result.implement.v6",
-        "guidance": "Change the checked-out tree so every acceptance criterion holds and the tests already written pass. When the stage inputs carry a design note (context, from design), follow it; give every deviation a written reason in your summary, or the review blocks it. Your input is the newest of: the tests' result, a failed check's log tail, a review's findings, or an integrate result (conflict: the paths that no longer merge and main's commit, so rebase your change onto it; failed: the check's output on the merged tree, its go test FAIL lines included); address it. When that failed check is not your change's doing (host load, a flaky test elsewhere), change nothing and end rerun with rerun giving what failed (the failing tests and their FAIL or timeout lines), what you re-ran (nothing is allowed) and why the failure is not the change's (log lines, paths the change did not touch); Faro's integrate re-runs the repository's full check itself, so never run the whole suite to prove it, and never ask a gate whether you may; Faro then lands the change already checked once more, and a second failure on the merged tree ends the task integrate_failed. rerun is valid only answering an integrate result whose check failed and only on an unchanged tree; a done result with no change is refused unless your input is the tests' result or their answer, where tests that already pass are enough. When a failed check is a flake (host load, a test that passes on a rerun) and you change nothing, end recheck with recheck giving the flaky tests and the evidence (the failing test names and output, and why the failure is not the change's: a load timeout, an untouched path; re-running just those tests is enough, never the whole suite); Faro runs the check again once on the same tree, and a landed task then files a flaky-test task. recheck is valid only answering a failed check and only on an unchanged tree. You may change, add and fix tests; the review reads what your change did to them (deleted files or tests, added skips, fewer assertions, edited test configuration), so give every such change a written reason in your summary or the review blocks it. Only the repository contract's protected paths, its oracle machinery, stay out of reach: when your done needs a change there, make it anyway and say why in your summary, and Faro leaves that change out of your commit and hands its diff to the test author, who makes or refuses it; every other path of your tree is recorded as usual, and the next run continues from the author's tree. If tests are wrong (one contradicts the brief or another test, or no correct code can pass it), end test_wrong with test_wrong listing every wrong test, one entry each with its reason (at most 50), and one evidence block: the test author fixes the tests or answers test_right with its reason, and a fresh implement run takes over from your recorded tree; this is optional, since you may fix a test yourself, and one return per task, a second ends the task test_return_exhausted. End blocked with a question only when the brief itself must change. When your input answers a return and your tree already passes the corrected tests, end done without changing it. Faro records the whole work tree when you finish, never your commits or branches. Run the repository's check until it passes; Faro runs it again on the recorded tree and only that run counts. Report work you find outside this task (a defect, debt or a spec gap) in found, one item each with its title, brief (path:line, who or what reaches it, the fix), tier, kind and repo: Faro files each as a backlog task once your run is accepted. Never write a work list into any file. Finish with exactly one result.",
+        "guidance": "Change the checked-out tree so every acceptance criterion holds and the tests already written pass. When the stage inputs carry a design note (context, from design), follow it; give every deviation a written reason in your summary, or the review blocks it. Your input is the newest of: the tests' result, a failed check's log tail, a review's findings, an integrate conflict (the paths that no longer merge and main's commit, so rebase your change onto it), or a failed merged check (the check of your change squashed onto a main that moved after your check passed: its log tail, and your checkout is that merged commit); address it. When that failed merged check is not your change's doing (host load, a flaky test elsewhere), change nothing and end rerun with rerun giving what failed (the failing tests and their FAIL or timeout lines), what you re-ran (nothing is allowed) and why the failure is not the change's (log lines, paths the change did not touch); Faro's merged check re-runs the repository's full check itself, so never run the whole suite to prove it, and never ask a gate whether you may; Faro then runs the merged check once more, and a second failure ends the task integrate_failed. rerun is valid only answering a failed merged check and only on an unchanged tree; a done result with no change is refused unless your input is the tests' result or their answer, where tests that already pass are enough. When a failed check is a flake (host load, a test that passes on a rerun) and you change nothing, end recheck with recheck giving the flaky tests and the evidence (the failing test names and output, and why the failure is not the change's: a load timeout, an untouched path; re-running just those tests is enough, never the whole suite); Faro runs the check again once on the same tree, and a landed task then files a flaky-test task. recheck is valid only answering a failed check and only on an unchanged tree. You may change, add and fix tests; the review reads what your change did to them (deleted files or tests, added skips, fewer assertions, edited test configuration), so give every such change a written reason in your summary or the review blocks it. Only the repository contract's protected paths, its oracle machinery, stay out of reach: when your done needs a change there, make it anyway and say why in your summary, and Faro leaves that change out of your commit and hands its diff to the test author, who makes or refuses it; every other path of your tree is recorded as usual, and the next run continues from the author's tree. If tests are wrong (one contradicts the brief or another test, or no correct code can pass it), end test_wrong with test_wrong listing every wrong test, one entry each with its reason (at most 50), and one evidence block: the test author fixes the tests or answers test_right with its reason, and a fresh implement run takes over from your recorded tree; this is optional, since you may fix a test yourself, and one return per task, a second ends the task test_return_exhausted. End blocked with a question only when the brief itself must change. When your input answers a return and your tree already passes the corrected tests, end done without changing it. Faro records the whole work tree when you finish, never your commits or branches. Run the repository's check until it passes; Faro runs it again on the recorded tree and only that run counts. Report work you find outside this task (a defect, debt or a spec gap) in found, one item each with its title, brief (path:line, who or what reaches it, the fix), tier, kind and repo: Faro files each as a backlog task once your run is accepted. Never write a work list into any file. Finish with exactly one result.",
         "outcomes": {
           "done": {"tree_policy": "changed", "protected_edit": "return", "tree_policy_after": [
             {"stage": "write_tests", "outcome": "done", "tree_policy": "empty_commit"},
             {"stage": "write_tests", "outcome": "test_right", "tree_policy": "empty_commit"}]},
           "blocked": {"tree_policy": "any"},
           "test_wrong": {"tree_policy": "any", "required_members": ["test_wrong"]},
-          "rerun": {"tree_policy": "unchanged", "required_members": ["rerun"], "only_after": {"stage": "integrate", "outcome": "failed"}},
+          "rerun": {"tree_policy": "unchanged", "required_members": ["rerun"], "only_after": {"stage": "merged_check", "outcome": "failed"}},
           "recheck": {"tree_policy": "unchanged", "required_members": ["recheck"], "only_after": {"stage": "check", "outcome": "failed"}}
         },
         "params": {}
@@ -139,13 +139,23 @@
     {
       "id": "integrate",
       "kind": "integrate",
-      "capacity": "check",
+      "capacity": "light",
       "repo_lease": {"from": "task_primary", "repo_id": null},
-      "input_from": ["check"],
+      "input_from": ["check", "merged_check"],
       "agent": null,
       "deliver": null,
       "check": null,
-      "integrate": {"image": "repo-toolchain", "params": {}}
+      "integrate": {"params": {}}
+    },
+    {
+      "id": "merged_check",
+      "kind": "check",
+      "capacity": "check",
+      "repo_lease": null,
+      "input_from": ["integrate"],
+      "agent": null,
+      "deliver": null,
+      "check": {"image": "repo-toolchain", "params": {}}
     }
   ],
   "entry": "write_tests",
@@ -163,7 +173,7 @@
       "max_traversals": 1, "exhausted": {"gate": null, "end": "test_return_exhausted"}, "test_return": true},
     {"from": "implement", "on": "protected_edit", "to": {"stage": "write_tests", "gate": null, "end": null},
       "max_traversals": 2, "exhausted": {"gate": "failure", "end": null}, "protected_return": true},
-    {"from": "implement", "on": "rerun", "to": {"stage": "integrate", "gate": null, "end": null}},
+    {"from": "implement", "on": "rerun", "to": {"stage": "merged_check", "gate": null, "end": null}},
     {"from": "implement", "on": "recheck", "to": {"stage": "check", "gate": null, "end": null},
       "max_traversals": 1, "exhausted": {"gate": null, "end": "check_exhausted"}},
     {"from": "check", "on": "passed", "to": {"stage": "review", "gate": null, "end": null}},
@@ -183,8 +193,11 @@
       "max_traversals": 2, "exhausted": {"gate": null, "end": "conflict_exhausted"}},
     {"from": "integrate", "on": "conflict_protected", "to": {"stage": "write_tests", "gate": null, "end": null},
       "max_traversals": 2, "exhausted": {"gate": "failure", "end": null}, "protected_return": true},
-    {"from": "integrate", "on": "failed", "to": {"stage": "implement", "gate": null, "end": null},
+    {"from": "integrate", "on": "unchecked", "to": {"stage": "merged_check", "gate": null, "end": null},
+      "max_traversals": 3, "exhausted": {"gate": null, "end": "unchecked_exhausted"}},
+    {"from": "merged_check", "on": "passed", "to": {"stage": "integrate", "gate": null, "end": null}},
+    {"from": "merged_check", "on": "failed", "to": {"stage": "implement", "gate": null, "end": null},
       "max_traversals": 1, "exhausted": {"gate": null, "end": "integrate_failed"}}
   ],
-  "terminal_outcomes": ["check_exhausted", "checked", "conflict_exhausted", "failed", "integrate_failed", "landed", "review_exhausted", "test_return_exhausted"]
+  "terminal_outcomes": ["check_exhausted", "checked", "conflict_exhausted", "failed", "integrate_failed", "landed", "review_exhausted", "test_return_exhausted", "unchecked_exhausted"]
 }

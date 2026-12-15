@@ -73,7 +73,9 @@ func WorkType(t testing.TB, name string) []byte {
 // change the tests, beside v9, whose implementer may). dev.repo v8's copy declares no protected_edit return: its
 // protected test return, the conversion of a test edit into test_wrong, is gone with the general protected handoff
 // (task 20166), whose loader refuses a return rule no protected_return edge routes; v8 keeps its test protection and
-// its test_return edge, so a protected test edit under it is refused permission_violation.
+// its test_return edge, so a protected test edit under it is refused permission_violation. Since task 48775 no released
+// dev.repo loads (integrate no longer ends failed), so every copy carries v15's landing (a light integrate, its
+// unchecked outcome to the merged_check stage) and is a fixture of the behaviour it pins, no longer a released bundle.
 func Released(t testing.TB, name string, version int) []byte {
 	t.Helper()
 	return Read(t, releasedDir+"/"+name+".v"+strconv.Itoa(version)+".json")

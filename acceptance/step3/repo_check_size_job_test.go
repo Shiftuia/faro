@@ -27,11 +27,11 @@ func sizedDevWorld(t *testing.T, repoCPU, repoMem *int) *devWorld {
 
 func TestCheckJobCapacityUsesRepoCheckSizeOrFallsBackToCheckRow(t *testing.T) {
 	for _, tc := range []struct {
-		name               string
-		repoCPU, repoMem   *int
-		placement          contract.Key
-		wantCPU, wantMem   int
-		wantHost           *contract.JobCapacityHost
+		name             string
+		repoCPU, repoMem *int
+		placement        contract.Key
+		wantCPU, wantMem int
+		wantHost         *contract.JobCapacityHost
 	}{
 		{
 			name: "both set on node", repoCPU: ptr(4), repoMem: ptr(4096), placement: "mini",
@@ -74,7 +74,9 @@ func TestCheckJobCapacityUsesRepoCheckSizeOrFallsBackToCheckRow(t *testing.T) {
 	}
 }
 
-func TestIntegrateJobCapacityUsesRepoCheckSizeOrFallsBackToCheckRow(t *testing.T) {
+// The integrate run holds only the light share whatever the repo's check size; the merged check it asks for when main
+// moved is a check stage and takes the repo's size, else the check row.
+func TestMergedCheckCapacityUsesRepoCheckSizeOrFallsBackToCheckRow(t *testing.T) {
 	for _, tc := range []struct {
 		name             string
 		repoCPU, repoMem *int
@@ -90,7 +92,12 @@ func TestIntegrateJobCapacityUsesRepoCheckSizeOrFallsBackToCheckRow(t *testing.T
 			_, integ := v9ToIntegrate(t, d)
 			job := d.admit(integ)
 			equal(t, "kind", job.Kind, contract.StageKindIntegrate)
-			sameJSON(t, "integrate capacity", job.Capacity, contract.JobCapacity{
+			equal(t, "integrate capacity key", job.Capacity.Key, contract.Key("light"))
+			d.finish(integ, integrateSchema, "unchecked", integrateBody("unchecked", sha("9"), sha("8")), output(integ, sha("9"), sha("8")))
+			merged := d.next(integ, "merged_check")
+			job = d.admit(merged)
+			equal(t, "kind", job.Kind, contract.StageKindCheck)
+			sameJSON(t, "merged check capacity", job.Capacity, contract.JobCapacity{
 				Key: "check", CPUTokens: tc.wantCPU, MemMiB: tc.wantMem,
 			})
 		})

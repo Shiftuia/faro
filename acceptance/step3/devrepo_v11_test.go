@@ -57,13 +57,11 @@ func wantAcceptedNoChange(t *testing.T, d *devWorld, r result, run contract.UUID
 }
 
 // After a red merged check, a rerun naming the timed-out test and why it is not the change's, having re-run nothing,
-// runs integrate again on the checked commit; its landing ends the task landed.
+// runs the merged check again on the merged commit; its pass lands that commit, and the task ends landed.
 func TestDevRepoV11RerunWithFailingTestEvidenceAndNoFullRunIsAccepted(t *testing.T) {
 	d := newDevWorldV9(t)
 	_, integ := v9ToIntegrate(t, d)
-	d.admit(integ)
-	d.finish(integ, integrateSchema, contract.StageOutcomeFailed, integrateBody("failed", sha("e"), sha("c")), nil)
-	impl := d.next(integ, "implement")
+	_, impl := d.redMergedCheck(integ, sha("e"), sha("c"))
 	if rule := d.admitRule(impl, "rerun"); !rule.Allowed || rule.TreePolicy == nil ||
 		*rule.TreePolicy != contract.TreePolicyUnchanged {
 		t.Fatalf("implement job rule for rerun after a red merged check %+v, want allowed on an unchanged tree", rule)
@@ -72,11 +70,12 @@ func TestDevRepoV11RerunWithFailingTestEvidenceAndNoFullRunIsAccepted(t *testing
 	r := d.finish(impl, implV6Schema, "rerun", body, nil)
 	wantAcceptedNoChange(t, d, r, impl, "rerun", body["rerun"])
 
-	again := d.next(impl, "integrate")
-	if c := d.admit(again).Repos[0].Checkout; c == nil || c.Commit != sha("2") {
-		t.Fatalf("second integrate checkout %+v, want the checked commit %s", c, sha("2"))
-	}
-	d.finish(again, integrateSchema, contract.StageOutcomeLanded, integrateBody("landed", sha("e"), sha("f")), nil)
+	recheck := d.next(impl, "merged_check")
+	d.mergedCheckJob(recheck, integ, sha("c"))
+	d.finish(recheck, checkSchema, contract.StageOutcomePassed, checkBody("passed", sha("c")), nil)
+	again := d.next(recheck, "integrate")
+	d.wantIntegrateJob(again, recheck, sha("c"), sha("e"))
+	d.land(again, sha("e"), sha("f"))
 	d.mustTask(contract.TaskStateDone)
 	outcomeIs(t, d.world, "landed")
 }

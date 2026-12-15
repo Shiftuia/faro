@@ -18,7 +18,7 @@ import (
 const TailBytes = 16384
 
 const (
-	// MaxFailLines and MaxFailLineChars bound faro/result.integrate.v3's merged_check.fail_lines.
+	// MaxFailLines and MaxFailLineChars bound the FAIL lines a check's output keeps for a result that carries them.
 	MaxFailLines     = 200
 	MaxFailLineChars = 1024
 	// lineKeepBytes is what a line keeps while it is read: four bytes for each of the characters a fail line keeps.

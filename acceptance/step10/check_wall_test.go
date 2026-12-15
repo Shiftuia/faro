@@ -1,7 +1,7 @@
 package step10_test
 
 // A check's wall budget is the repo's, not the task's (task 7548): what a check costs is the repo contract's
-// [dev.check] timeout_s, so the check run, and integrate's check of the merged tree, get a wall budget above that
+// [dev.check] timeout_s, so a check run (the merged check too, a run of a check stage) gets a wall budget above that
 // timeout whatever the task's tier, while the tier keeps bounding the agent's turns. Live: an S task in a repo whose
 // check timeout equals the S budget failed every check protocol_error after its agent work was spent.
 
@@ -27,8 +27,8 @@ func wantCheckWallCovers(t *testing.T, what string, job contract.Job, unit worke
 }
 
 // Task 4355 on video-studio: an S task whose repo checks for the S budget's 3600 s checks, delivers and lands. The check
-// and the integrate (which runs the repo's check on the merged tree) both publish the repo's timeout and get a job wall
-// budget and a unit runtime above it, the implement run keeping the tier's. core/task pins the budget in every tier and
+// publishes the repo's timeout and gets a job wall budget and a unit runtime above it, the implement run keeping the
+// tier's; integrate runs no check (task 48775), so its job carries no check part. core/task pins the budget in every tier and
 // for every tier budget, worker/prepare the published timeout at the largest a contract may declare.
 func TestAnSTaskLandsThroughARepoCheckAsLongAsTheSBudget(t *testing.T) {
 	t.Parallel()
@@ -49,10 +49,9 @@ func TestAnSTaskLandsThroughARepoCheckAsLongAsTheSBudget(t *testing.T) {
 		if check.Spec.Check == nil || check.Spec.Check.TimeoutS == nil || *check.Spec.Check.TimeoutS != 3600 {
 			t.Fatalf("published check spec %+v, want the contract's timeout 3600", check.Spec.Check)
 		}
-		if integrate.Spec.Integrate == nil || integrate.Spec.Integrate.Check.TimeoutS == nil || *integrate.Spec.Integrate.Check.TimeoutS != 3600 {
-			t.Fatalf("published integrate spec %+v, want the contract's check timeout 3600", integrate.Spec.Integrate)
+		if integrate.Spec.Integrate == nil || integrate.Spec.Check != nil {
+			t.Fatalf("published integrate spec %+v, want the integrate part alone: integrate runs no check", integrate.Spec)
 		}
 		wantCheckWallCovers(t, "check", check, out.units[runs[1].ID], 3600)
-		wantCheckWallCovers(t, "integrate", integrate, out.units[runs[3].ID], 3600)
 	})
 }

@@ -4,9 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log/slog"
-	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -15,8 +13,6 @@ import (
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/gitx"
 	"github.com/Shiftuia/faro/harvest"
-	"github.com/Shiftuia/faro/worker/checkresult"
-	"github.com/Shiftuia/faro/worker/prepare"
 )
 
 const (
@@ -25,9 +21,6 @@ const (
 	integrateMaxAttempts = 3
 	// integrateScan bounds the commits of main looked at for an earlier landing of the task.
 	integrateScan = 256
-	// openspecChanges is where an OpenSpec change lives in a repo; its archive folder is never landed.
-	openspecChanges = "openspec/changes"
-	openspecArchive = openspecChanges + "/archive"
 	// receivePack makes a push to the owner's checked-out main also move the owner's work tree (updateInstead), refused
 	// when that tree is not clean or main is not a fast-forward, so the owner never holds a main that disagrees with
 	// their files.
@@ -57,9 +50,9 @@ func atStep(step string, err error) error {
 }
 
 // execIntegrate lands the job's checked commit on the main branch of the repo's declared remote, then moves the
-// live_path's main to it, and writes what it found:
-// result.json a faro/result.integrate.v3 value with routing_key = status, or exit.json a typed failure. No CLI
-// process runs for this job; the archive and the check run inside Sandbox containers.
+// live_path's main to it, and writes what it found: result.json a faro/result.integrate.v4 value with routing_key =
+// status (an unchecked one with the merged commit as its output), or exit.json a typed failure. No CLI process and no
+// container runs for this job: it lands only a tree a check passed.
 func (w *Worker) execIntegrate(ctx context.Context, job contract.Job) error {
 	runDir := string(job.Paths.RunDir)
 	out := exitRecord{Invocations: []contract.Invocation{}}
@@ -74,12 +67,9 @@ func (w *Worker) execIntegrate(ctx context.Context, job contract.Job) error {
 		return end(contract.FailureClassProtocolError, "integrate", "integrate")
 	}
 	result := contract.IntegrateResult{Status: contract.IntegrateStatusSkipped, Main: *job.Dev.Base, Attempts: 1,
-		Paths: []contract.RelPath{}, Archived: []contract.Key{}}
-	// Prepare publishes no check for a repo contract that opts out of integrating.
-	if len(job.Dev.CheckArgv) > 0 {
-		if w.deps.Sandbox == nil || w.deps.Checkout == nil {
-			return end(contract.FailureClassSpawnError, "sandbox", "sandbox")
-		}
+		Paths: []contract.RelPath{}}
+	// A repo contract that opts out of integrating ends the run skipped (Prepare read it from the main branch).
+	if opted := job.Spec.Integrate.OptedOut; opted == nil || !*opted {
 		var err error
 		if result, err = w.integrate(ctx, job); err != nil {
 			if ctx.Err() != nil {
@@ -107,8 +97,13 @@ func (w *Worker) execIntegrate(ctx context.Context, job contract.Job) error {
 		return err
 	}
 	stored := contract.EventPayloadStageRunEndedResult{
-		Schema: contract.OutputContractFaroResultIntegrateV3, RoutingKey: contract.StageOutcome(result.Status),
+		Schema: contract.OutputContractFaroResultIntegrateV4, RoutingKey: contract.StageOutcome(result.Status),
 		Body: contract.EventPayloadStageRunEndedResultBody(body),
+	}
+	if result.Status == contract.IntegrateStatusUnchecked {
+		// The merged commit is the next check's checkout: recorded like an implement's output, on the main it was built on.
+		stored.Output = &contract.StageOutput{RepoID: job.Repos[0].RepoID, Base: result.Main, Commit: *result.Commit,
+			Ref: outRefOf(job.StageRunID)}
 	}
 	if err := writeJSON(filepath.Join(runDir, resultFile), stored); err != nil {
 		return err
@@ -116,17 +111,16 @@ func (w *Worker) execIntegrate(ctx context.Context, job contract.Job) error {
 	return writeJSON(filepath.Join(runDir, exitFile), out)
 }
 
-// integration is one integrate run's landing: the checked commit squashed onto the remote's main, archived, checked,
-// pushed to the remote fast-forward only and then fast-forwarded into the live_path.
+// integration is one integrate run's landing: the checked commit squashed onto the remote's main and, when that tree
+// is the tree the check passed, pushed to the remote fast-forward only and then fast-forwarded into the live_path.
 type integration struct {
-	w        *Worker
-	job      contract.Job
-	repo     contract.JobReposElem
-	clone    string
-	remote   string
-	live     string
-	mainRef  string
-	archives []contract.Key
+	w       *Worker
+	job     contract.Job
+	repo    contract.JobReposElem
+	clone   string
+	remote  string
+	live    string
+	mainRef string
 }
 
 // integrate runs the landing, starting over from a new fetch each time main moves before the push.
@@ -156,7 +150,7 @@ func transient(detail string, err error) error {
 // attempt is one landing from one fetch of main; moved reports that main moved before the push, so none was made.
 func (run *integration) attempt(ctx context.Context, n int) (result contract.IntegrateResult, moved bool, err error) {
 	w, co := run.w, run.repo.Checkout
-	result = contract.IntegrateResult{Attempts: n, Paths: []contract.RelPath{}, Archived: []contract.Key{}}
+	result = contract.IntegrateResult{Attempts: n, Paths: []contract.RelPath{}}
 	main := string(run.repo.MainBranch)
 	// The remote's main is the base, the same fetch (credential helper, time limit, clone lock) every run makes.
 	if err := w.fetch(ctx, run.repo, run.remote, "+refs/heads/"+main+":"+run.mainRef); err != nil {
@@ -175,10 +169,6 @@ func (run *integration) attempt(ctx context.Context, n int) (result contract.Int
 	} else if landed != "" {
 		result, err := run.finishLanded(ctx, result, landed)
 		return result, false, atStep("landed commit", err)
-	}
-	// The archive list reads the same range the merge carries, from this attempt's main.
-	if run.archives, err = run.changesToArchive(ctx, head); err != nil {
-		return result, false, atStep("archive list", err)
 	}
 	// A conflict lists its paths; the clean merge's tree is built in the clone's object store.
 	tree, conflicted, mergeErr := w.mergeChange(ctx, run.clone, head, co.Commit)
@@ -199,15 +189,18 @@ func (run *integration) attempt(ctx context.Context, n int) (result contract.Int
 	if err != nil {
 		return result, false, atStep("squash", err)
 	}
-	merged, verdict, archived, err := run.prepareTree(ctx, merged, head)
+	result.Commit = &merged
+	// Only the exact tree a check passed lands; a main that moved since gives another tree, which a check stage
+	// checks first (task 48775).
+	checked, err := run.tree(ctx, co.Commit)
 	if err != nil {
-		return result, false, atStep("prepare", err)
+		return result, false, atStep("checked tree", err)
 	}
-	result.Commit, result.Check, result.Archived = &merged, verdict, archived
-	if verdict.ExitCode == nil || *verdict.ExitCode != 0 || verdict.TimedOut {
-		result.Status = contract.IntegrateStatusFailed
+	if tree != checked {
+		result.Status = contract.IntegrateStatusUnchecked
 		return result, false, nil
 	}
+	result.CheckedBy = &co.FromRun
 	return run.push(ctx, result, head)
 }
 
@@ -243,8 +236,8 @@ func (run *integration) landedBefore(ctx context.Context, head contract.GitSHA) 
 	return "", nil
 }
 
-// finishLanded ends the run on the landing main already holds: the check runs on that commit, as it would on a new
-// one, and the task's branch goes as after a push. A commit that fails its check is no landing this run may report.
+// finishLanded ends the run on the landing main already holds: an earlier run of this stage pushed it and died. Its
+// tree must be the tree the check passed, as a new landing's is, and the task's branch goes as after a push.
 func (run *integration) finishLanded(
 	ctx context.Context, result contract.IntegrateResult, landed contract.GitSHA,
 ) (contract.IntegrateResult, error) {
@@ -252,28 +245,20 @@ func (run *integration) finishLanded(
 	if err != nil {
 		return result, err
 	}
-	// The landing's own parent, not today's main: the changes it archived are those the branch added over that commit.
-	archives, err := run.changesToArchive(ctx, parent)
-	if err != nil {
-		return result, fmt.Errorf("worker: archive list: %w", err)
-	}
-	if err := run.w.deps.Checkout(ctx, run.job, prepare.Pins{run.repo.RepoID: landed}); err != nil {
-		return result, fmt.Errorf("worker: integrate checkout: %w", err)
-	}
-	v, err := run.command(ctx, run.job.Dev.CheckArgv)
+	co := run.repo.Checkout
+	checked, err := run.tree(ctx, co.Commit)
 	if err != nil {
 		return result, err
 	}
-	if !v.passed() {
-		return result, transient("landed commit check", errors.New("main's landing of the task fails the repo check"))
+	if got, err := run.tree(ctx, landed); err != nil || got != checked {
+		return result, transient("landed commit", errors.New("main's landing of the task is not the tree its check passed"))
 	}
 	// A run that died between the remote's push and the live_path's catch-up finishes the catch-up here.
 	if err := run.followLive(ctx, landed); err != nil {
 		return result, err
 	}
 	run.deleteBranch(ctx)
-	result.Status, result.Main, result.Commit, result.Check = contract.IntegrateStatusLanded, parent, &landed, v.merged()
-	result.Archived = append(result.Archived, archives...)
+	result.Status, result.Main, result.Commit, result.CheckedBy = contract.IntegrateStatusLanded, parent, &landed, &co.FromRun
 	return result, nil
 }
 
@@ -289,67 +274,6 @@ func (run *integration) squash(ctx context.Context, tree string, head contract.G
 		}
 	}
 	_, err := runGit(ctx, run.w.deps.GitTimeout, run.clone, "update-ref", outRefOf(run.job.StageRunID), string(commit))
-	return commit, err
-}
-
-// prepareTree checks the merged commit out, archives the task's OpenSpec changes in it, records the archived tree as
-// the commit to land (still one commit on head) and runs the repo contract's check on it. An archive that fails ends
-// it with that command's verdict in the check's place; archived lists the changes archived so far.
-func (run *integration) prepareTree(
-	ctx context.Context, merged, head contract.GitSHA,
-) (commit contract.GitSHA, verdict *contract.MergedCheck, archived []contract.Key, err error) {
-	job := run.job
-	archived = []contract.Key{}
-	if err := run.w.deps.Checkout(ctx, job, prepare.Pins{run.repo.RepoID: merged}); err != nil {
-		return "", nil, nil, fmt.Errorf("worker: integrate checkout: %w", err)
-	}
-	for _, id := range run.archives {
-		v, err := run.command(ctx, []string{"openspec", "archive", string(id), "-y"})
-		if err != nil || !v.passed() {
-			return merged, v.merged(), archived, err
-		}
-		archived = append(archived, id)
-	}
-	if len(archived) > 0 {
-		if merged, err = run.recordArchive(ctx, merged, head); err != nil {
-			return "", nil, nil, err
-		}
-		// The recorded tree has no archive folder and the repo check forbids one, so the check sees the landing's files.
-		if err := os.RemoveAll(filepath.Join(string(job.Paths.Workspace), openspecArchive)); err != nil {
-			return "", nil, nil, err
-		}
-	}
-	v, err := run.command(ctx, job.Dev.CheckArgv)
-	return merged, v.merged(), archived, err
-}
-
-// recordArchive is merged with what archiving left in the checkout (the changes archive folder aside) as one commit
-// on head, in place of merged. The archive folder leaves the checkout too, so the check that follows runs on the tree
-// that lands and a repo check that refuses that folder still passes.
-func (run *integration) recordArchive(ctx context.Context, merged, head contract.GitSHA) (contract.GitSHA, error) {
-	job := run.job
-	// shortcut: a main that already tracks the archive folder keeps it in the landed tree but not in the checked one;
-	// restore it from merged if such a repo appears.
-	if err := os.RemoveAll(filepath.Join(string(job.Paths.Workspace), filepath.FromSlash(openspecArchive))); err != nil {
-		return "", err
-	}
-	scratch := filepath.Join(string(job.Paths.RunDir), "snapshot")
-	if err := os.RemoveAll(scratch); err != nil {
-		return "", err
-	}
-	tree, err := harvest.Snapshot(ctx, harvest.Request{Clone: run.clone, Workspace: string(job.Paths.Workspace),
-		Scratch: scratch, Base: merged, GitTimeout: run.w.deps.GitTimeout}, openspecArchive)
-	if err != nil {
-		return "", err
-	}
-	if current, err := run.tree(ctx, merged); err != nil || current == string(tree) {
-		return merged, err
-	}
-	commit, err := run.w.commitTree(ctx, run.clone, job.Dev.Harvest.Author, string(tree), head, job.Spec.Integrate.Message)
-	if err != nil {
-		return "", err
-	}
-	_, err = runGit(ctx, run.w.deps.GitTimeout, run.clone, "update-ref", outRefOf(job.StageRunID), string(commit))
 	return commit, err
 }
 
@@ -401,13 +325,13 @@ func (run *integration) followLive(ctx context.Context, commit contract.GitSHA) 
 // deleteBranch removes the task's branch from the live_path while it still holds the commit that was delivered: a
 // branch someone moved on is theirs, and a leftover branch never undoes a landing.
 func (run *integration) deleteBranch(ctx context.Context) {
-	branch := run.job.Spec.Integrate.TaskBranch
-	if branch == nil {
+	spec := run.job.Spec.Integrate
+	if spec.TaskBranch == nil || spec.TaskBranchCommit == nil {
 		return
 	}
-	ref := "refs/heads/" + *branch
+	ref := "refs/heads/" + *spec.TaskBranch
 	if _, err := runGit(ctx, run.w.deps.GitTimeout, run.clone, "push", "--porcelain",
-		"--force-with-lease="+ref+":"+string(run.repo.Checkout.Commit), "--", run.live, ":"+ref); err != nil {
+		"--force-with-lease="+ref+":"+string(*spec.TaskBranchCommit), "--", run.live, ":"+ref); err != nil {
 		slog.WarnContext(ctx, "worker_integrate_branch_kept", "stage_run_id", string(run.job.StageRunID), "error", err.Error())
 	}
 }
@@ -416,41 +340,6 @@ func (run *integration) deleteBranch(ctx context.Context) {
 func (run *integration) rev(ctx context.Context, ref string) (contract.GitSHA, error) {
 	raw, err := runGit(ctx, run.w.deps.GitTimeout, run.clone, "rev-parse", "--verify", ref+"^{commit}")
 	return contract.GitSHA(strings.TrimSpace(string(raw))), err
-}
-
-// changesToArchive is the OpenSpec changes the task's branch adds or edits since it left head, by id, in byte order:
-// the ones `openspec archive` turns into specs. A name that cannot be an argument is no change.
-func (run *integration) changesToArchive(ctx context.Context, head contract.GitSHA) ([]contract.Key, error) {
-	co := run.repo.Checkout
-	raw, err := runGit(ctx, run.w.deps.GitTimeout, run.clone, "diff", "--no-renames", "--name-only", "-z",
-		"--diff-filter=AM", string(head)+"..."+string(co.Commit), "--", openspecChanges)
-	if err != nil {
-		return nil, err
-	}
-	var ids []contract.Key
-	for path := range strings.SplitSeq(strings.TrimSuffix(string(raw), "\x00"), "\x00") {
-		rest, ok := strings.CutPrefix(path, openspecChanges+"/")
-		id, _, nested := strings.Cut(rest, "/")
-		if !ok || !nested || id == "archive" || !argumentSafe(id) || slices.Contains(ids, contract.Key(id)) {
-			continue
-		}
-		ids = append(ids, contract.Key(id))
-	}
-	slices.Sort(ids)
-	return ids, nil
-}
-
-// argumentSafe reports a change id that is a plain key and cannot read as an option (a byte loop, INV-2).
-func argumentSafe(id string) bool {
-	if id == "" || len(id) > 64 || id[0] == '-' {
-		return false
-	}
-	for i := range len(id) {
-		if id[i] <= 0x20 || id[i] == 0x7f {
-			return false
-		}
-	}
-	return true
 }
 
 // conflictedPaths is the conflicted files merge-tree named, in byte order and each once.
@@ -463,71 +352,4 @@ func conflictedPaths(names []string) []contract.RelPath {
 	}
 	slices.Sort(paths)
 	return slices.Compact(paths)
-}
-
-// commandVerdict is one sandboxed command's end, with the capped output it left.
-type commandVerdict struct {
-	argv   []string
-	image  string
-	result CommandResult
-	writer *checkresult.Writer
-}
-
-func (v commandVerdict) passed() bool {
-	return v.result.ExitCode != nil && *v.result.ExitCode == 0 && v.result.Signal == nil && !v.result.TimedOut
-}
-
-func (v commandVerdict) merged() *contract.MergedCheck {
-	if v.writer == nil {
-		return nil
-	}
-	var code *contract.Int64
-	if v.result.ExitCode != nil {
-		c := contract.Int64(*v.result.ExitCode)
-		code = &c
-	}
-	return &contract.MergedCheck{Argv: slices.Clone(v.argv), ExitCode: code, Image: v.image, LogTail: v.writer.Tail(),
-		FailLines:   v.writer.FailLines(),
-		OutputBytes: v.writer.Len(), Signal: v.result.Signal, TimedOut: v.result.TimedOut, Truncated: v.writer.Truncated()}
-}
-
-// freshScratch empties a disk-backed /scratch so each integrate container starts as a check run's does, not on the
-// files an earlier container (an archive, a failed attempt) left.
-func freshScratch(job contract.Job) error {
-	if job.Dev == nil || job.Dev.Launch == nil || job.Dev.Launch.ScratchDir == nil {
-		return nil
-	}
-	dir := string(*job.Dev.Launch.ScratchDir)
-	if err := os.RemoveAll(dir); err != nil {
-		return err
-	}
-	return os.Mkdir(dir, 0o700)
-}
-
-// command runs argv once in a fresh container of the integrate job's toolchain over the run's workspace, as a check
-// run does: the Sandbox sees the job as a check job whose argv is this command.
-func (run *integration) command(ctx context.Context, argv []string) (commandVerdict, error) {
-	job := run.job
-	check := job.Spec.Integrate.Check
-	log, err := os.OpenFile(filepath.Join(string(job.Paths.RunDir), checkLogFile), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
-	if err != nil {
-		return commandVerdict{}, err
-	}
-	defer func() { _ = log.Close() }()
-	capped := checkresult.NewWriter(log, *check.OutputBytes)
-	dev := *job.Dev
-	dev.CheckArgv = argv
-	view := job
-	view.Spec.Check, view.Dev = &check, &dev
-	if err := freshScratch(job); err != nil {
-		return commandVerdict{}, &integrateFailure{class: contract.FailureClassSpawnError, detail: "scratch", cause: err}
-	}
-	got, err := run.w.deps.Sandbox.RunCommand(ctx, CommandSpec{Job: view, Output: capped})
-	if err != nil {
-		if ctx.Err() != nil {
-			return commandVerdict{}, ctx.Err()
-		}
-		return commandVerdict{}, &integrateFailure{class: contract.FailureClassSpawnError, detail: "sandbox", cause: err}
-	}
-	return commandVerdict{argv: argv, image: check.Image, result: got, writer: capped}, nil
 }

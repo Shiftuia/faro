@@ -346,7 +346,11 @@ func TestWritesProtectedPathsOnlyWhereItsOutputIsProtected(t *testing.T) {
 // is faro's own outcome, never one of the agent's statuses. Version 13 (task 17744) designs an M or L task first:
 // entry_by_tier enters it at design, whose note every later agent stage reads through context_from, and review moves to
 // faro/result.review.v3, whose redesign returns to design once (design_test.go). Version 14 (task 22724) only rewords the
-// stage guidance: a repository holds no status file, so no stage names one. INV-3
+// stage guidance: a repository holds no status file, so no stage names one. Version 15 (task 48775) lets integrate
+// reuse the passed check: integrate runs no check and holds the light capacity; a main that moved since the check ends
+// it unchecked, its merged commit checked by the merged_check stage (kind check, input integrate) before integrate runs
+// again; a red merged check returns to implement once, then ends integrate_failed, and implement's rerun runs the merged
+// check again. INV-3
 func TestDevRepoShipsActive(t *testing.T) {
 	decls, err := worktype.Load(shipped.AllWorkTypes(t))
 	must(t, err)
@@ -362,7 +366,7 @@ func TestDevRepoShipsActive(t *testing.T) {
 	outcomes := slices.Clone(dev.Decl.TerminalOutcomes)
 	slices.Sort(outcomes)
 	wantOutcomes := []contract.OutcomeCode{"check_exhausted", "checked", "conflict_exhausted", "failed", "integrate_failed",
-		"landed", "review_exhausted", "test_return_exhausted"}
+		"landed", "review_exhausted", "test_return_exhausted", "unchecked_exhausted"}
 	if !slices.Equal(outcomes, wantOutcomes) {
 		t.Fatalf("terminal outcomes %v, want %v", dev.Decl.TerminalOutcomes, wantOutcomes)
 	}
@@ -388,9 +392,9 @@ func TestDevRepoShipsActive(t *testing.T) {
 	// The returned test author reads the implementer's test_wrong or protected edits and continues from its recorded
 	// tree; it reads a conflict on a protected path as integrate's result.
 	writer("write_tests", "test-author", "faro/result.tests.v3", []contract.Key{"write_tests", "implement", "integrate"}, nil)
-	// A conflict's or a red merged check's evidence reaches implement as integrate's result.
-	writer("implement", "dev", "faro/result.implement.v6", []contract.Key{"write_tests", "check", "review", "implement", "integrate"},
-		nil)
+	// A conflict's evidence reaches implement as integrate's result, a red merged check's as merged_check's.
+	writer("implement", "dev", "faro/result.implement.v6",
+		[]contract.Key{"write_tests", "check", "review", "implement", "integrate", "merged_check"}, nil)
 	for stageID, want := range map[contract.Key][]contract.StageOutcome{
 		"write_tests": {"blocked", "done", "no_tests", "test_right"},
 		"implement":   {"blocked", "done", "recheck", "rerun", "test_wrong"},
@@ -480,10 +484,15 @@ func TestDevRepoShipsActive(t *testing.T) {
 	wantBound(t, dev, "review", "changes", 2, "end review_exhausted")
 	wantEdge(t, dev, "review", contract.StageOutcomeBlocked, "gate decision")
 	integrate, _ := dev.Graph.Stage("integrate")
-	if integrate.Kind != contract.StageKindIntegrate || integrate.Integrate == nil || integrate.Integrate.Image != "repo-toolchain" ||
-		len(integrate.Integrate.Params) != 0 || integrate.Capacity != "check" || !slices.Equal(integrate.InputFrom, []contract.Key{"check"}) ||
+	if integrate.Kind != contract.StageKindIntegrate || integrate.Integrate == nil || len(integrate.Integrate.Params) != 0 ||
+		integrate.Capacity != "light" || !slices.Equal(integrate.InputFrom, []contract.Key{"check", "merged_check"}) ||
 		integrate.RepoLease == nil || integrate.RepoLease.From != contract.StageRepoLeaseFromTaskPrimary || integrate.RepoLease.RepoID != nil {
-		t.Fatalf("integrate %+v, want a landing of the check's commit on the toolchain, leasing the primary repo", integrate)
+		t.Fatalf("integrate %+v, want a light landing of a passed check's commit, leasing the primary repo", integrate)
+	}
+	merged, _ := dev.Graph.Stage("merged_check")
+	if merged.Kind != contract.StageKindCheck || merged.Check == nil || merged.Check.Image != "repo-toolchain" ||
+		merged.Capacity != "check" || !slices.Equal(merged.InputFrom, []contract.Key{"integrate"}) || merged.RepoLease != nil {
+		t.Fatalf("merged_check %+v, want a check of integrate's merged commit on the toolchain, with no lease", merged)
 	}
 
 	wantEdge(t, dev, "deliver", contract.StageOutcomeDelivered, "stage integrate")
@@ -492,11 +501,17 @@ func TestDevRepoShipsActive(t *testing.T) {
 	wantEdge(t, dev, "integrate", contract.StageOutcomeSkipped, "end checked")
 	wantEdge(t, dev, "integrate", contract.StageOutcomeConflict, "stage implement")
 	wantBound(t, dev, "integrate", contract.StageOutcomeConflict, 2, "end conflict_exhausted")
-	wantEdge(t, dev, "integrate", contract.StageOutcomeFailed, "stage implement")
-	wantBound(t, dev, "integrate", contract.StageOutcomeFailed, 1, "end integrate_failed")
-	wantEdge(t, dev, "implement", "rerun", "stage integrate")
+	wantEdge(t, dev, "integrate", contract.StageOutcomeUnchecked, "stage merged_check")
+	wantBound(t, dev, "integrate", contract.StageOutcomeUnchecked, 3, "end unchecked_exhausted")
+	if _, ok := dev.Graph.Next("integrate", contract.StageOutcomeFailed); ok {
+		t.Error("integrate routes failed: it runs no check, so it has no failed outcome")
+	}
+	wantEdge(t, dev, "merged_check", contract.StageOutcomePassed, "stage integrate")
+	wantEdge(t, dev, "merged_check", contract.StageOutcomeFailed, "stage implement")
+	wantBound(t, dev, "merged_check", contract.StageOutcomeFailed, 1, "end integrate_failed")
+	wantEdge(t, dev, "implement", "rerun", "stage merged_check")
 	if _, _, bounded := dev.Graph.Bound("implement", "rerun"); bounded {
-		t.Error("implement's rerun edge is bounded, want it bounded only by integrate's failed edge it answers")
+		t.Error("implement's rerun edge is bounded, want it bounded only by merged_check's failed edge it answers")
 	}
 	wantEdge(t, dev, "implement", "recheck", "stage check")
 	wantBound(t, dev, "implement", "recheck", 1, "end check_exhausted")

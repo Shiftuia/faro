@@ -61,7 +61,8 @@ func v9Body(status string) map[string]any {
 
 // newDevWorldV9 drives an S task (the step3 world's tier) of the shipped dev.repo: v9's rules with an integrate conflict
 // bounded twice (v10, task 9767), implement on faro/result.implement.v6 (task 9877), the protected handoff (v12, task
-// 20166) and review on faro/result.review.v3 (v13, task 17744), the design stage skipped at tier S.
+// 20166) and review on faro/result.review.v3 (v13, task 17744), the design stage skipped at tier S, and a light
+// integrate that reuses the passed check or sends a moved main's merged commit to merged_check (v15, task 48775).
 func newDevWorldV9(t *testing.T) *devWorld {
 	t.Helper()
 	d := newDevWorld(t, "dev.repo")
@@ -213,9 +214,9 @@ func TestDevRepoV9ExhaustedReviewBoundEndsReviewExhausted(t *testing.T) {
 }
 
 // The other bounds end the task too, each with its own outcome and the newest implement output named: a third failed
-// check (check_exhausted), a second test_wrong (test_return_exhausted), a third integrate conflict
-// (conflict_exhausted: since v10 a conflict returns to implement twice, its rework rebased on the conflict's main) and
-// a second red check on the merged tree (integrate_failed).
+// check (check_exhausted), a second test_wrong (test_return_exhausted) and a third integrate conflict
+// (conflict_exhausted: since v10 a conflict returns to implement twice, its rework rebased on the conflict's main). A
+// second red merged check (integrate_failed) and a fourth moved main (unchecked_exhausted) are merged_check_test.go's.
 func TestDevRepoV9ExhaustedBoundsEndTheTask(t *testing.T) {
 	t.Run("check_exhausted", func(t *testing.T) {
 		d := newDevWorldV9(t)
@@ -251,7 +252,6 @@ func TestDevRepoV9ExhaustedBoundsEndTheTask(t *testing.T) {
 		returns int
 	}{
 		{"conflict_exhausted", contract.StageOutcomeConflict, 2},
-		{"integrate_failed", contract.StageOutcomeFailed, 1},
 	} {
 		t.Run(string(tc.code), func(t *testing.T) {
 			d := newDevWorldV9(t)
@@ -371,11 +371,10 @@ func TestDevRepoV9RecheckOutsideAFailedCheckIsInvalidOutput(t *testing.T) {
 			d.finish(review, reviewSchemaOf(d), "changes", reviewBody("changes", finding("a.go", 1, "blocking", "Wrong.")), nil)
 			return d.next(review, "implement")
 		}, v9Body("recheck"), false},
-		{"after a red check on the merged tree", func(t *testing.T, d *devWorld) contract.UUID {
+		{"after a red merged check", func(t *testing.T, d *devWorld) contract.UUID {
 			_, integ := v9ToIntegrate(t, d)
-			d.admit(integ)
-			d.finish(integ, integrateSchema, contract.StageOutcomeFailed, integrateBody("failed", sha("e"), sha("c")), nil)
-			return d.next(integ, "implement")
+			_, impl := d.redMergedCheck(integ, sha("e"), sha("c"))
+			return impl
 		}, v9Body("recheck"), false},
 		{"with an output", afterFailedCheck, v9Body("recheck"), true},
 		{"without its member", afterFailedCheck, func() map[string]any {

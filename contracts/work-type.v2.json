@@ -546,20 +546,15 @@
       "type": "object",
       "additionalProperties": false,
       "required": [
-        "image",
         "params"
       ],
       "properties": {
-        "image": {
-          "$ref": "common.v1.json#/$defs/key",
-          "description": "As stage_check.image: the [images.<key>] row the merged tree's check runs in; repo-toolchain is the repo contract's toolchain."
-        },
         "params": {
           "type": "object",
           "description": "Opaque to core; the integrate kind takes none: serve startup refuses a non-empty object on an active declaration."
         }
       },
-      "description": "An integrate stage lands its input check's commit on the main branch of the task's primary repo's declared remote and then fast-forwards the live_path's main to it, unless the repo contract's [dev] integrate is none."
+      "description": "An integrate stage lands its input check's commit on the main branch of the task's primary repo's declared remote and then fast-forwards the live_path's main to it, unless the repo contract's [dev] integrate is none. It runs no check and no container: it lands only when the squashed tree is exactly the tree its input check passed, else it ends unchecked with the merged commit for a check stage to check."
     },
     "edge": {
       "type": "object",
@@ -690,7 +685,7 @@
     "stage ids are unique; entry, every entry_by_tier stage and every edge target stage exist; every stage is reachable from entry or an entry_by_tier stage",
     "exactly one of to.stage, to.gate, to.end is non-null",
     "a stage sets the sub-object its kind owns (x-faro-stage-objects) and leaves every other null",
-    "edge `on` is producible by the from-stage (an execute stage's result schema status enum; a deliver stage's delivered or rejected; a check stage's passed or failed; an integrate stage's landed, skipped, conflict or failed; besides, an execute stage's protected_edit when one of its outcome rules declares protected_edit return, and an integrate stage's conflict_protected when an edge declaring protected_return leaves it on conflict_protected); (from, on) is unique; every producible outcome has an edge",
+    "edge `on` is producible by the from-stage (an execute stage's result schema status enum; a deliver stage's delivered or rejected; a check stage's passed or failed; an integrate stage's landed, skipped, conflict or unchecked; besides, an execute stage's protected_edit when one of its outcome rules declares protected_edit return, and an integrate stage's conflict_protected when an edge declaring protected_return leaves it on conflict_protected); (from, on) is unique; every producible outcome has an edge",
     "an execute stage's result_schema is a schema loaded from work_types_dir/schemas",
     "a decision gate edge leaves an outcome of a result schema carrying the envelope question, or declares protected_return; a failure gate edge leaves a deliver stage's rejected or a check stage's failed",
     "gate targets use kinds listed in gate_kinds",
@@ -708,7 +703,7 @@
     "protected_edit return sits only on the rules of a stage that an edge declaring protected_return leaves",
     "an agent stage's workspace slot is non-null exactly when intake.repos lists its count; an alias names a listed count; alias names are unique across declarations",
     "context_from sits only on an execute stage and lists execute stages of the declaration, each once",
-    "input_from lists existing execute, check or integrate stages, each once; a deliver, check or integrate stage lists at least one; a check stage lists only execute stages whose workspace slot one is rw-main, the stages that record an output commit; an integrate stage lists only check stages, and only an execute stage whose workspace slot one is rw-main lists an integrate stage",
+    "input_from lists existing execute, check or integrate stages, each once; a deliver, check or integrate stage lists at least one; a check stage lists only execute stages whose workspace slot one is rw-main and integrate stages, the stages that record an output commit; an integrate stage lists only check stages, and only an execute stage whose workspace slot one is rw-main or a check stage lists an integrate stage",
     "an integrate stage declares a task_primary repo_lease, so at most one integrate run per repo is admitted at a time, and needs intake.repos to be exactly one",
     "repo_lease from task_primary has a null repo_id and needs intake.repos without zero; from config names a repo_id; a deliver stage has a repo_lease",
     "status active names no gaps; status preview names at least one",

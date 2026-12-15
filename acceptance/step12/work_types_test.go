@@ -221,8 +221,10 @@ func TestWorkTypeReadListsEveryLoadedDeclaration(t *testing.T) {
 				"agy review-model agy-1", "codex fallback-model codex-a", "codex fallback-model codex-b",
 				"subscription last-model primary-account"), "decision", "failure"),
 			withGates(withTarget(stageOf("deliver", "deliver", "light"), "local-branch"), "failure"),
-			// A second conflict or red check after the merge opens a failure gate.
-			withGates(stageOf("integrate", "integrate", "check"), "failure"),
+			// A second conflict or a fourth moved main opens a failure gate; integrate holds the light row (task 48775).
+			withGates(stageOf("integrate", "integrate", "light"), "failure"),
+			// The merged check is a check stage: a second red merged check opens a failure gate.
+			withGates(stageOf("merged_check", "check", "check"), "failure"),
 		}},
 		{"dev.repo-lite", []object{
 			// Two equally specific rows match: routing does not resolve, no route.
