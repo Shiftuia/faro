@@ -734,7 +734,7 @@ func makeStartJobCommand(
 	if IsProbe(taskRec.Spec) {
 		timeouts.WallS = min(timeouts.WallS, ProbeWallS)
 	}
-	capacity, err := startJobCapacity(env, stageDef.Capacity, placement)
+	capacity, err := startJobCapacity(env, stageDef.Capacity, taskRec.Spec.Repos, placement)
 	if err != nil {
 		return Command{}, err
 	}
@@ -848,10 +848,10 @@ func validPlacement(placement *contract.Key, kind contract.StageKind, nodes []co
 // startJobCapacity resolves a stage's declared capacity key into the job's whole need, config having already
 // refused an unconfigured key at load. The container is sized by that need whatever the placement; a check placed
 // on a node asks its broker for the remote-check row instead (Host).
-func startJobCapacity(env Env, key contract.Key, placement *contract.Key) (contract.JobCapacity, error) {
-	capRow, ok := env.Config.Capacity[string(key)]
-	if !ok {
-		return contract.JobCapacity{}, errors.New("task: unknown capacity key " + string(key))
+func startJobCapacity(env Env, key contract.Key, taskRepos []contract.TaskRepo, placement *contract.Key) (contract.JobCapacity, error) {
+	capRow, err := StageCapacity(env.Config, key, taskRepos)
+	if err != nil {
+		return contract.JobCapacity{}, err
 	}
 	out := contract.JobCapacity{Key: key, CPUTokens: capRow.CPUTokens, MemMiB: capRow.MemMiB}
 	if placement != nil && *placement != node.Host {

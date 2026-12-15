@@ -12,6 +12,7 @@ import (
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/core/node"
 	"github.com/Shiftuia/faro/core/queue"
+	"github.com/Shiftuia/faro/core/task"
 	"github.com/Shiftuia/faro/store"
 )
 
@@ -161,9 +162,9 @@ func (w *writer) placeCheck(ctx context.Context, agg aggregate, run *queue.Run, 
 		if !ok {
 			return errors.New("stage not in graph")
 		}
-		row, ok := w.cfg.Capacity[string(stage.Capacity)]
-		if !ok {
-			return errors.New("unknown capacity key " + string(stage.Capacity))
+		row, err := task.StageCapacity(w.cfg, stage.Capacity, agg.state.Task.Record.Spec.Repos)
+		if err != nil {
+			return err
 		}
 		run.Need = queue.Need{CPUTokens: row.CPUTokens, MemMiB: row.MemMiB}
 		return nil

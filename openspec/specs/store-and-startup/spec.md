@@ -131,6 +131,13 @@ GC SHALL also remove every `<run_root>/inputs/.staging-*` directory last changed
 - **THEN** the open one, then a new one; `forbidden`; exit 1, `unavailable`; no successor; health shows it
 - **AND** residual: a trigger has no event
 
+### Requirement: A repo sizes its check in config
+A `[[repos]]` row MAY set `check_cpu_tokens` (1..64) and `check_mem_mib` (1..1048576); config SHALL refuse one above the `[capacity.check]` row, or one with no such row.
+
+#### Scenario: Repo check size loads or refuses (step5: TestConfigLoadsRepoCheckSizeBoundedByCheckRow, TestConfigRefusesRepoCheckSizeAboveCheckRowOrInvalid, TestReloadAppliesRepoCheckSizeWithoutRestart, TestReloadRefusesRepoCheckSizeAboveRunningCheckCeiling; daemon: TestReloadAppliesRepoCheckSizeAndRefusesAboveCeiling)
+- **WHEN** repos set both, one, none or a value above the row; a SIGHUP changes, clears or over-raises it
+- **THEN** the values or absence; a refusal naming the field; reloaded with no restart field, then a failed reload with the live config unchanged
+
 ### Requirement: Nodes in config
 Config SHALL take up to 16 `[[nodes]]` rows (`id`, `ssh` alias, `cpu_tokens`, `mem_mib`) and `limits.node_min_free_disk_mib` (default 20480), and refuse a duplicate id, the id `host`, an ssh alias breaking the key rule, and any node without a `[capacity.remote-check]` row; without nodes, config and behaviour are those of a host alone.
 
@@ -195,7 +202,7 @@ Each entry of an `[images.<key>]` row's `caches` SHALL name a variable once per 
 - **THEN** validate exits 1 naming the value with an empty state dir; the `cache_env` refusal names `cache_env` and `caches`, and serve refuses with it
 
 ### Requirement: Config reload on SIGHUP
-On SIGHUP `faro serve` SHALL apply only routing, `roles.rw_allowed` and the agent-skills ref to later inputs, after serve's validation of them beside the running restart-only sections, recording one `config.applied`; an invalid result SHALL change nothing, and any other changed section SHALL stay as it was and be named.
+On SIGHUP `faro serve` SHALL apply only routing, `roles.rw_allowed`, the agent-skills ref and each repo's `check_cpu_tokens` and `check_mem_mib` to later inputs, after serve's validation of them beside the running restart-only sections, recording one `config.applied`; an invalid result SHALL change nothing, and any other changed section SHALL stay as it was and be named.
 
 #### Scenario: Reload (daemon: TestReloadAddsARoutableAccountWithoutDisturbingARunningRun, TestReloadRemovedAccountTakesNoNewWorkButKeepsItsRun)
 - **WHEN** an account is added to the file and faro receives SIGHUP while a run holds the only account; then an account is removed that a run holds

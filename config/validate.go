@@ -94,6 +94,25 @@ func validateSemantics(cfg contract.Config) error {
 	return validateWallBudgets(cfg.Limits.WallBudgetS)
 }
 
+// validateRepoCheckSize bounds a repo's own check size by the check capacity row, so a repo can only ask for less
+// than the default and the row stays the one ceiling.
+func validateRepoCheckSize(capacity contract.ConfigCapacity, r contract.ConfigReposElem) error {
+	if r.CheckCPUTokens == nil && r.CheckMemMiB == nil {
+		return nil
+	}
+	row, ok := capacity[node.CheckCapacity]
+	if !ok {
+		return fmt.Errorf("config: repo %q sets a check size and needs a [capacity.%s] row", r.ID, node.CheckCapacity)
+	}
+	if r.CheckCPUTokens != nil && *r.CheckCPUTokens > row.CPUTokens {
+		return fmt.Errorf("config: repo %q check_cpu_tokens %d exceeds [capacity.%s] cpu_tokens %d", r.ID, *r.CheckCPUTokens, node.CheckCapacity, row.CPUTokens)
+	}
+	if r.CheckMemMiB != nil && *r.CheckMemMiB > row.MemMiB {
+		return fmt.Errorf("config: repo %q check_mem_mib %d exceeds [capacity.%s] mem_mib %d", r.ID, *r.CheckMemMiB, node.CheckCapacity, row.MemMiB)
+	}
+	return nil
+}
+
 // validateNodes checks the `[[nodes]]` rows: ids are unique and never the host's own placement, each ssh alias
 // follows the key rule (it reaches a command line, so it holds no whitespace), and a config with nodes names the
 // host's share of a check placed on one.
@@ -459,6 +478,9 @@ func validateIdentities(cfg contract.Config) error {
 			return fmt.Errorf("config: duplicate repo id %q", r.ID)
 		}
 		seenRepos[r.ID] = true
+		if err := validateRepoCheckSize(cfg.Capacity, r); err != nil {
+			return err
+		}
 	}
 	seenAccounts := make(map[contract.Key]bool, len(cfg.Routing.Accounts))
 	for _, a := range cfg.Routing.Accounts {

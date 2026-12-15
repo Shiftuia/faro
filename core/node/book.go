@@ -171,6 +171,10 @@ func (b Book) Statuses(now time.Time, checks []Check) []contract.NodeStatus {
 // Host is the placement of a check that runs on faro's own host; no node may take this id.
 const Host contract.Key = "host"
 
+// CheckCapacity is the config capacity row a check stage declares: the default need of a check and the ceiling a
+// repo's own check size is bounded by.
+const CheckCapacity = "check"
+
 // RemoteCheckCapacity is the config capacity row a check placed on a node takes from the host while its container
 // runs on the node.
 const RemoteCheckCapacity = "remote-check"

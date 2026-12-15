@@ -10,13 +10,22 @@ import (
 )
 
 // takeLive copies the only parts of the configuration a running daemon applies: the routing (accounts,
-// the routing table and the review candidates in it), the roles' rw_allowed and the agent-skills ref
-// the roles are read at, since a role added on a new commit must be usable. Every other section is
+// the routing table and the review candidates in it), the roles' rw_allowed, the agent-skills ref
+// the roles are read at, since a role added on a new commit must be usable, and each repo's check size, which
+// the next admission reads. Every other section is
 // bound at start into a listener, the database, an adapter, a checkout or a loop, or is read from a
 // copy a consumer keeps, so it needs a restart (task 20274): a section added to the schema is
 // restart-only until it is named here.
 func takeLive(from contract.Config, to *contract.Config) {
 	to.Routing, to.Roles, to.AgentSkills.Ref = from.Routing, from.Roles, from.AgentSkills.Ref
+	// A copy: to may share its repos with the file the daemon started on. A repo only from has is new and
+	// restart-only, so it stays out.
+	to.Repos = slices.Clone(to.Repos)
+	for i, r := range to.Repos {
+		if j := slices.IndexFunc(from.Repos, func(f contract.ConfigReposElem) bool { return f.ID == r.ID }); j >= 0 {
+			to.Repos[i].CheckCPUTokens, to.Repos[i].CheckMemMiB = from.Repos[j].CheckCPUTokens, from.Repos[j].CheckMemMiB
+		}
+	}
 }
 
 // Reload is running with the live parts of next, plus the dotted names of the fields outside them

@@ -430,6 +430,18 @@
               }
             ],
             "description": "The owner's own checkout of the repo: agents get it read-only at most, and a local-branch delivery creates its faro/* branch there."
+          },
+          "check_cpu_tokens": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 64,
+            "description": "Optional CPU token need of this repo's check and integrate stages; absent uses `[capacity.check].cpu_tokens`. Must not exceed `[capacity.check].cpu_tokens` (semantic rule). Reloadable."
+          },
+          "check_mem_mib": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1048576,
+            "description": "Optional memory need in MiB of this repo's check and integrate stages; absent uses `[capacity.check].mem_mib`. Must not exceed `[capacity.check].mem_mib` (semantic rule). Reloadable."
           }
         }
       },

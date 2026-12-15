@@ -1120,6 +1120,16 @@ type ConfigQuota struct {
 }
 
 type ConfigReposElem struct {
+	// Optional CPU token need of this repo's check and integrate stages; absent uses
+	// `[capacity.check].cpu_tokens`. Must not exceed `[capacity.check].cpu_tokens`
+	// (semantic rule). Reloadable.
+	CheckCPUTokens *int `json:"check_cpu_tokens,omitzero"`
+
+	// Optional memory need in MiB of this repo's check and integrate stages; absent
+	// uses `[capacity.check].mem_mib`. Must not exceed `[capacity.check].mem_mib`
+	// (semantic rule). Reloadable.
+	CheckMemMiB *int `json:"check_mem_mib,omitzero"`
+
 	// ID corresponds to the JSON schema field "id".
 	ID Key `json:"id"`
 
