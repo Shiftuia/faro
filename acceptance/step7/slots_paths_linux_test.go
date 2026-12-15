@@ -31,6 +31,11 @@ func TestSlotsDaemon(t *testing.T) {
 		d.start(t)
 		testSlotsWatcher(t, newSlotsHarness(t, d))
 	})
+	t.Run("ZeroCPUTokensDoesNotBlock", func(t *testing.T) {
+		d := newSlotsDaemon(t, binary)
+		d.start(t)
+		testSlotsZeroCPUTokens(t, newSlotsHarness(t, d))
+	})
 }
 
 // AC-3. Observe a real queued lease grant after capacity becomes available,
@@ -256,4 +261,53 @@ func slotsGate(t *testing.T) chan struct{} {
 		}
 	})
 	return ch
+}
+
+// AC-1, AC-2: against the pinned hostres daemon with 1 CPU token, a 0-token lease is requested as 0,
+// granted with threads = 1 and HOSTRES_CPU = "0" even while the sole CPU token is held, and while
+// still held does not block a waiting 1-token request from being granted once the first 1-token
+// lease releases.
+func testSlotsZeroCPUTokens(t *testing.T, s *slotsHarness) {
+	s.switchCPU(t, 1)
+
+	// Hold the host's only CPU token.
+	one1 := s.prepare(t, "slots-one-token-1")
+	s.pass(t)
+	s.pass(t)
+	equal(t, s.capacity(t, one1).Status, contract.BrokerStatusHeld)
+	s.reportStarted(t, one1)
+
+	// A 0-token remote-check host share is requested as 0 and granted while the 1 CPU token is held.
+	zero := s.prepare(t, "slots-zero-host-share")
+	zero.Payload["job"].(object)["capacity"].(object)["host"] = object{"cpu_tokens": 0, "mem_mib": 512}
+	exec(t, s.peer, "UPDATE outbox SET payload_json=? WHERE id=?", encode(t, zero.Payload), zero.ID)
+	s.pass(t)
+	s.pass(t)
+	equal(t, s.capacity(t, zero).Status, contract.BrokerStatusHeld)
+	rawLease := slotsHTTP[object](t, s.daemon.client, http.MethodGet, submit+"/"+s.lease(t, zero),
+		s.sessions(t).Current.Secret, "", http.StatusOK)
+	req := rawLease["request"].(object)
+	grant := rawLease["grant"].(object)
+	env := grant["env"].(object)
+	equal(t, req["cpu_tokens"], any(float64(0)))
+	equal(t, req["mem_mib"], any(float64(512)))
+	equal(t, grant["threads"], any(float64(1)))
+	equal(t, env["HOSTRES_CPU"], any("0"))
+	equal(t, env["OMP_NUM_THREADS"], any("1"))
+	s.reportStarted(t, zero)
+
+	// A second 1-token request waits behind one1, confirming the 1-token CPU cap is active.
+	one2 := s.prepare(t, "slots-one-token-2")
+	s.pass(t)
+	s.pass(t)
+	equal(t, s.capacity(t, one2).Status, contract.BrokerStatusWaiting)
+
+	// Releasing one1 while zero stays held lets one2 be granted: zero does not block on tokens.
+	s.reportQuiesced(t, s.cancel(t, one1))
+	s.pass(t)
+	slotsWait(t, "1-token grant while 0-token lease stays held", func() bool {
+		s.pass(t)
+		return s.capacity(t, one2).Status == contract.BrokerStatusHeld
+	})
+	equal(t, s.capacity(t, zero).Status, contract.BrokerStatusHeld)
 }

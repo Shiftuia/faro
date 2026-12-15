@@ -355,3 +355,20 @@ func TestWorkTypeReadNeedsTheReadPermission(t *testing.T) {
 	refuse(t, h, "/v1/work-types", "Bearer not-a-client", http.StatusUnauthorized, "unauthenticated")
 	refuse(t, h, "/v1/work-types", "Bearer submit-only", http.StatusForbidden, "forbidden")
 }
+
+// AC-1, AC-2: GET /v1/work-types validates against api-read.v1 when a stage uses a 0-token capacity row.
+func TestWorkTypeReadAllowsZeroCPUTokenCapacityRow(t *testing.T) {
+	files := shipped.AllWorkTypesReleased(t, "dev.repo", 8)
+	cfg := routedConfig(t, withGateActors(t, example[contract.Config](t, "config.example"), []string{"reviewer"}, []string{"reviewer"}))
+	cfg.Capacity["light"] = contract.CapacityRow{CPUTokens: 0, MemMiB: 512}
+	f := setupWithDeclarations(t, cfg, files)
+	shipped.SeedAllResultSchemas(t, f.db)
+	write(t, f.db, "INSERT INTO ref_outcome_codes (value, origin, added_seq) VALUES ('checked', 'fixture', 1) ON CONFLICT DO NOTHING")
+
+	doc := read(t, f.reads(at(minute)), "/v1/work-types", schemaWorkTypes)
+	items, _ := workTypeItems(t, doc)
+	stages := list(t, items["research"]["stages"])
+	deliver := stages[1].(object)["capacity"].(object)
+	want(t, integer(t, deliver["cpu_tokens"]), 0)
+	want(t, integer(t, deliver["mem_mib"]), 512)
+}

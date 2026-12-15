@@ -78,6 +78,11 @@ Each stage SHALL name a capacity key, resolved through its `[capacity.<key>]` co
 - **WHEN** a start job is built for each stage kind
 - **THEN** it carries the stage's capacity row in a complete, schema-valid job
 
+#### Scenario: A row of 0 cpu_tokens (step5: TestConfigLoadsZeroCPUTokenCapacityRow; step3: TestZeroCPUTokenCapacityRowBuildsValidStartJob; step7: TestZeroCPUTokenRowIsRequestedAsZero; step12: TestWorkTypeReadAllowsZeroCPUTokenCapacityRow)
+- **WHEN** a capacity row, a stage's or the `remote-check` host share, asks for 0 `cpu_tokens`
+- **THEN** config loads, the start job and the work-type read validate, and the broker request carries 0 tokens
+- **AND** `mem_mib` stays at least 1
+
 #### Scenario: Needs in the job (step3: TestStartJobsCarryTheDeclaredNeeds)
 - **WHEN** research's execute and deliver runs are admitted
 - **THEN** each job carries its stage's capacity row; the agent job the image reference, the guidance and the declared permissions; the deliver job the lease repo and fencing token

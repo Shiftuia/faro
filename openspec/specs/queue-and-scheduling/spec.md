@@ -34,9 +34,9 @@ The router SHALL treat an account switched off by `account_off`, or by `cli_off`
 - **THEN** the next available route; `account_off` naming them; `account_busy`; `account_off` naming the account; the running run untouched
 
 ### Requirement: Check placement
-Every pass SHALL place each waiting check run from its snapshot alone: on the first placeable node, in config order, whose unused `cpu_tokens` and `mem_mib` fit its whole need, else it SHALL be admitted at once with no placement, its request queued for the host in the broker; a check never waits in faro for capacity.
+Every pass SHALL place each waiting check run from its snapshot alone: on the first placeable node, in config order, whose unused `cpu_tokens` and `mem_mib` fit its whole need (a need of 0 `cpu_tokens` uses none), else it SHALL be admitted at once with no placement, its request queued for the host in the broker; a check never waits in faro for capacity.
 
-#### Scenario: Node or the host's queue (step4: TestCheckPlacementPrefersAFittingNodeElseQueuesOnTheHost, TestChecksBeyondAFullNodeAreAllQueuedOnTheHost, TestASixTokenCheckLeavesTwoTokensOnTheNode, TestAnUnplaceableNodeIsSkippedUntilItIsPlaceableAgain, TestZeroNodesLeaveCheckAdmissionUnchanged, TestAHaltStillHoldsACheckBackFirst)
+#### Scenario: Node or the host's queue (step4: TestCheckPlacementPrefersAFittingNodeElseQueuesOnTheHost, TestChecksBeyondAFullNodeAreAllQueuedOnTheHost, TestASixTokenCheckLeavesTwoTokensOnTheNode, TestAnUnplaceableNodeIsSkippedUntilItIsPlaceableAgain, TestZeroNodesLeaveCheckAdmissionUnchanged, TestAHaltStillHoldsACheckBackFirst, TestZeroCPUTokenCheckUsesNoNodeTokensAndDoesNotBlockTokens, TestZeroCPUTokenCheckAddsZeroNodeTokensUsed)
 - **WHEN** nodes fit, fill, go unhealthy and return, or are too small; no node is configured; a halt is on
 - **THEN** the first fitting node, else no placement and no wait; nothing placed without nodes; the halt holds the check first
 

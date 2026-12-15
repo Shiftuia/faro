@@ -13,7 +13,7 @@ The adapter SHALL speak the hostres contract of the version `go.mod` requires, a
 - **THEN** they agree byte for byte; no session opens and no lease is read or submitted
 
 ### Requirement: Reference and status mapping
-`broker_ref` SHALL be `{request_id, session_id, request, lease_id, seq, slice, view}`, the stored request replayed unchanged; a request SHALL take `cpu_tokens` and `mem_mib` from the start job's capacity, class `work`, GPU `none`; only the adapter SHALL map `queued` → `waiting`, `granted` → `held`, draining or terminal → `lost` with its reason (`client_release` → `ended(released)`).
+`broker_ref` SHALL be `{request_id, session_id, request, lease_id, seq, slice, view}`, the stored request replayed unchanged; a request SHALL take `cpu_tokens` (0 stays 0) and `mem_mib` from the start job's capacity, class `work`, GPU `none`; only the adapter SHALL map `queued` → `waiting`, `granted` → `held`, draining or terminal → `lost` with its reason (`client_release` → `ended(released)`).
 
 #### Scenario: Reference fields (core/task: TestBrokerReferenceComparesEveryField; step7: TestWatcherKeepsTerminalAccountingInAdapterReference)
 - **WHEN** a lease is followed to its end

@@ -249,3 +249,48 @@ func TestAHaltStillHoldsACheckBackFirst(t *testing.T) {
 	}
 	equal(t, "first wait under a halt", waits[id(1)][0].Kind, contract.WaitKindHalted)
 }
+
+// AC-1, AC-2: a 0-token check row uses no node CPU tokens: it fits a node whose CPU tokens are all
+// in use, does not block a full-CPU check on the same node, and is still bounded by memory.
+func TestZeroCPUTokenCheckUsesNoNodeTokensAndDoesNotBlockTokens(t *testing.T) {
+	s := withNodes(t, nodeRow("mini", 8, 18432))
+	s.Config.Capacity["remote-check"] = contract.CapacityRow{CPUTokens: 0, MemMiB: 512}
+	s.PlaceableNodes = []contract.Key{"mini"}
+
+	// Fits when all 8 node CPU tokens are held by another check.
+	s.Runs[id(3)] = check(3, "running", 8, 4096, "mini")
+	s.Runs[id(1)] = check(1, "waiting", 0, 512, "")
+	d, waits := evaluate(t, s)
+	equal(t, "0-token check on CPU-full node", admittedAt(t, d, waits, 1), contract.Key("mini"))
+
+	// A held 0-token check does not block a full-CPU (8-token) check on the same node.
+	s.Runs = map[contract.UUID]queue.Run{
+		id(3): check(3, "running", 0, 512, "mini"),
+		id(1): check(1, "waiting", 8, 4096, ""),
+	}
+	d, waits = evaluate(t, s)
+	equal(t, "8-token check beside held 0-token check", admittedAt(t, d, waits, 1), contract.Key("mini"))
+
+	// Two waiting checks in one pass: placing the 0-token one charges 0 CPU tokens, leaving room for 8.
+	s.Runs = map[contract.UUID]queue.Run{
+		id(1): check(1, "waiting", 0, 512, ""),
+		id(2): check(2, "waiting", 8, 4096, ""),
+	}
+	d, waits = evaluate(t, s)
+	equal(t, "first (0-token) placement", admittedAt(t, d, waits, 1), contract.Key("mini"))
+	if len(waits[id(2)]) != 0 {
+		t.Fatalf("second check waits %v beside a 0-token check", waits[id(2)])
+	}
+	s.Runs[id(1)] = check(1, "starting", 0, 512, "mini")
+	d, waits = evaluate(t, s)
+	equal(t, "second (8-token) placement", admittedAt(t, d, waits, 2), contract.Key("mini"))
+
+	// Memory still bounds a 0-token check.
+	s = withNodes(t, nodeRow("mini", 8, 4096))
+	s.Config.Capacity["remote-check"] = contract.CapacityRow{CPUTokens: 0, MemMiB: 512}
+	s.PlaceableNodes = []contract.Key{"mini"}
+	s.Runs[id(3)] = check(3, "running", 0, 4096, "mini")
+	s.Runs[id(1)] = check(1, "waiting", 0, 512, "")
+	d, waits = evaluate(t, s)
+	onHost(t, d, waits, 1)
+}

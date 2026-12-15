@@ -84,3 +84,31 @@ func TestConfigRefusesUnusableNodes(t *testing.T) {
 		})
 	}
 }
+
+// AC-1, AC-2: a capacity row may ask for 0 cpu_tokens (such as remote-check's host share);
+// negative cpu_tokens and zero mem_mib stay refused.
+func TestConfigLoadsZeroCPUTokenCapacityRow(t *testing.T) {
+	zeroRemote := strings.Replace(remoteCheckTOML, "cpu_tokens = 1", "cpu_tokens = 0", 1)
+	src := replace(t, withNodesTOML(t, nodesTOML, zeroRemote), "[capacity.light]\ncpu_tokens = 1", "[capacity.light]\ncpu_tokens = 0")
+	cfg, err := load(t, src)
+	check(t, err)
+	equal(t, cfg.Capacity["remote-check"], contract.CapacityRow{CPUTokens: 0, MemMiB: 512})
+	equal(t, cfg.Capacity["light"], contract.CapacityRow{CPUTokens: 0, MemMiB: 512})
+
+	for _, tc := range []struct {
+		name, capTOML, names string
+	}{
+		{"negative cpu tokens", strings.Replace(remoteCheckTOML, "cpu_tokens = 1", "cpu_tokens = -1", 1), "cpu_tokens"},
+		{"zero cpu tokens and zero memory", "[capacity.remote-check]\ncpu_tokens = 0\nmem_mib = 0\n", "mem_mib"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := load(t, withNodesTOML(t, nodesTOML, tc.capTOML))
+			if err == nil {
+				t.Fatalf("config with %s loads", tc.name)
+			}
+			if !strings.Contains(err.Error(), tc.names) {
+				t.Fatalf("refusal %q does not name %q", err, tc.names)
+			}
+		})
+	}
+}

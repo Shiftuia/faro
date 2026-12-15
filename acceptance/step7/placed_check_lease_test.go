@@ -60,3 +60,71 @@ func TestLeaseRequestFollowsTheJobsPlacement(t *testing.T) {
 		})
 	}
 }
+
+// AC-1, AC-2: a 0-token capacity row (both remote-check's capacity.host and a stage's own capacity)
+// is requested from hostres as cpu_tokens = 0, and a cgroup grant with slice weight 100 and
+// threads = 1 is accepted as held.
+func TestZeroCPUTokenRowIsRequestedAsZero(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		placement string
+		mutate    func(capacity object)
+	}{
+		{
+			name: "node remote-check host share", placement: "mini",
+			mutate: func(c object) { c["host"] = object{"cpu_tokens": json.Number("0"), "mem_mib": json.Number("512")} },
+		},
+		{
+			name: "stage capacity row",
+			mutate: func(c object) {
+				c["cpu_tokens"] = json.Number("0")
+				c["mem_mib"] = json.Number("512")
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			scenario(t, func(t *testing.T, b *lab) {
+				b.startPort()
+				cmd := b.prepare("zero-cpu-" + tc.name)
+				job := cmd.Payload["job"].(object)
+				if tc.placement != "" {
+					job["placement"] = tc.placement
+				}
+				tc.mutate(job["capacity"].(object))
+				exec(t, b.peer, "UPDATE outbox SET payload_json=? WHERE id=?", encode(t, cmd.Payload), cmd.ID)
+
+				b.finishPass(b.reconcilePort())
+				pass := b.reconcilePort()
+				post := b.next(submit)
+				dec := json.NewDecoder(strings.NewReader(post.body))
+				dec.UseNumber()
+				var actual object
+				must(t, dec.Decode(&actual))
+				equal(t, fmt.Sprint(actual["cpu_tokens"]), "0")
+				equal(t, fmt.Sprint(actual["mem_mib"]), "512")
+				equal(t, actual["wait_timeout_s"], any(nil))
+				equal(t, actual["class"], any("work"))
+
+				view := b.view(cmd, 51, old, "granted", 1)
+				view["request"] = actual
+				grant := view["grant"].(object)
+				grant["mode"] = "cgroup"
+				grant["slice"] = "res-work-L0193a6f255557aaa8bbbccccdddd0051.slice"
+				grant["cpu_weight"] = 100
+				grant["mem_high_mib"] = 512
+				grant["mem_max_mib"] = 564
+				grant["threads"] = 1
+				env := grant["env"].(object)
+				env["HOSTRES_SLICE"] = grant["slice"]
+				env["HOSTRES_CPU"] = "0"
+				env["HOSTRES_MEM_MIB"] = "512"
+				for _, k := range []string{"OMP_NUM_THREADS", "MKL_NUM_THREADS", "NUMEXPR_MAX_THREADS", "OPENBLAS_NUM_THREADS"} {
+					env[k] = "1"
+				}
+				post.json(t, http.StatusCreated, "lease", view)
+				b.finishPass(pass)
+				equal(t, value[string](t, b.peer, "SELECT broker_status FROM stage_runs WHERE id=?", *cmd.StageRunID), "held")
+			})
+		})
+	}
+}

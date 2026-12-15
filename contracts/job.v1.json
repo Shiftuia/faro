@@ -183,7 +183,7 @@
         },
         "cpu_tokens": {
           "type": "integer",
-          "minimum": 1,
+          "minimum": 0,
           "maximum": 64
         },
         "mem_mib": {
@@ -201,7 +201,7 @@
           "properties": {
             "cpu_tokens": {
               "type": "integer",
-              "minimum": 1,
+              "minimum": 0,
               "maximum": 64
             },
             "mem_mib": {

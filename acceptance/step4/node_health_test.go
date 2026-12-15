@@ -198,3 +198,14 @@ func TestANodeUnhealthyForThirtyMinutesIsOverdue(t *testing.T) {
 	equal(t, "overdue 29 minutes after the last ok probe", len(b.Overdue(after(60*time.Minute))), 0)
 	equal(t, "overdue 30 minutes after the last ok probe", b.Overdue(after(61*time.Minute)), []contract.Key{"spare"})
 }
+
+// AC-1: a 0-token check on a node adds 0 to cpu_tokens_used while still counting its memory.
+func TestZeroCPUTokenCheckAddsZeroNodeTokensUsed(t *testing.T) {
+	cfg := nodeConfig(t)
+	at := after(time.Minute)
+	b := probeAll(t, node.NewBook(cfg, bookStart), cfg, fakeProber{"mini": okFacts(), "spare": okFacts()}, at)
+	checks := []node.Check{{Node: "mini", TaskSeq: 51, RunID: id(51), CPUTokens: 0, MemMiB: 512}}
+	got := b.Statuses(at, checks)
+	equal(t, "mini used", [2]int{got[0].CPUTokensUsed, got[0].MemMiBUsed}, [2]int{0, 512})
+	equal(t, "mini checks", got[0].Checks, []contract.NodeCheck{{TaskSeq: 51, StageRunID: id(51)}})
+}

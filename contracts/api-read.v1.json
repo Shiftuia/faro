@@ -2323,7 +2323,7 @@
           "required": ["key", "cpu_tokens", "mem_mib"],
           "properties": {
             "key": {"$ref": "common.v1.json#/$defs/key"},
-            "cpu_tokens": {"type": "integer", "minimum": 1, "maximum": 64},
+            "cpu_tokens": {"type": "integer", "minimum": 0, "maximum": 64},
             "mem_mib": {"type": "integer", "minimum": 1, "maximum": 1048576}
           },
           "description": "The stage's declared capacity key with its [capacity.<key>] row in the read's config: the whole need the broker reserves for one run of the stage."

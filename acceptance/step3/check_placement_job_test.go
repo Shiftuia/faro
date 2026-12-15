@@ -1,10 +1,12 @@
 package step3_test
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
 
 	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/contract/decode"
 )
 
 // Task 17707 (remote check placement), AC-1: the queue's placement reaches the check's start job. The job's capacity
@@ -95,4 +97,34 @@ func TestAnAdmissionWithAnUnusablePlacementIsRejected(t *testing.T) {
 	p.Placement = ptr(contract.Key("mini"))
 	in.Payload = p
 	d.reject(in, contract.RejectReasonSchemaInvalid, contract.RejectReasonInvalidTransition)
+}
+
+// AC-1, AC-2: a 0-token capacity row (both remote-check's host share and a stage's own capacity row)
+// builds a start job that validates against faro/job.v1 with cpu_tokens = 0.
+func TestZeroCPUTokenCapacityRowBuildsValidStartJob(t *testing.T) {
+	decodeJob := func(t *testing.T, job contract.Job) {
+		t.Helper()
+		raw, err := json.Marshal(job)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := decode.Decoders["faro/job.v1"](raw); err != nil {
+			t.Fatalf("faro/job.v1 rejected 0-token job: %v", err)
+		}
+	}
+
+	d := placedDevWorld(t)
+	d.env.Config.Capacity["remote-check"] = contract.CapacityRow{CPUTokens: 0, MemMiB: 512}
+	job := admitPlaced(t, d, toCheck(t, d), "mini")
+	sameJSON(t, "remote-check host share", job.Capacity, contract.JobCapacity{
+		Key: "check", CPUTokens: 6, MemMiB: 7168,
+		Host: &contract.JobCapacityHost{CPUTokens: 0, MemMiB: 512},
+	})
+	decodeJob(t, job)
+
+	d = newDevWorldV9(t)
+	d.env.Config.Capacity["check"] = contract.CapacityRow{CPUTokens: 0, MemMiB: 512}
+	job = admitPlaced(t, d, toCheck(t, d), "")
+	sameJSON(t, "0-token stage capacity", job.Capacity, contract.JobCapacity{Key: "check", CPUTokens: 0, MemMiB: 512})
+	decodeJob(t, job)
 }
