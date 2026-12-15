@@ -1,2 +1,0 @@
-# Faro's own status page: each task appends entries, so parallel tasks keep both sides.
-docs/status.md merge=union

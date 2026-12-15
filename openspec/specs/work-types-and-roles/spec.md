@@ -289,6 +289,10 @@ An agent stage MAY declare permission `web`, within its role's ceiling like any 
 - **WHEN** two tasks of one repo run in parallel and both pass check, review and delivery
 - **THEN** their integrate runs are never admitted together; the second squashes onto the first's commit, the remote's main and the `live_path`'s only move fast-forward and no task branch is left
 
+#### Scenario: The repo's merge attributes apply (step10: TestTwoAppendsToOneSectionLandWithAUnionAttribute)
+- **WHEN** the repo's committed `.gitattributes` gives a path `merge=union` and two tasks append to it
+- **THEN** every merge Faro makes in its bare clones (integrate, the conflict return, the rebase retry) reads the attributes at the commit it merges onto, so both appends land; only git's built-in drivers (union, binary, text) apply, as a custom driver needs git config the clones never have
+
 #### Scenario: Archive and a moving main (step10: TestALandingArchivesTheTasksOpenSpecChange, TestMainMovingDuringTheCheckStartsTheLandingOver)
 - **WHEN** the task adds an OpenSpec change; main moves while the check runs
 - **THEN** the change is archived before the check and neither it nor the archive folder lands; the landing starts over from a new fetch of the remote's main, at most three

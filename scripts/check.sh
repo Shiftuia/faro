@@ -54,12 +54,12 @@ if [[ "$(go-arch-lint version 2>&1)" != *"$go_arch_lint_version"* ]]; then
   exit 1
 fi
 
-DOCCHECK_VERSION=v1.3.0
+DOCCHECK_VERSION=v3.0.0
 
 # Documentation rules (allowlist, budgets, references, ids, named tests, comment rules, invariant coverage),
 # plus every open change previewed: archived in a scratch copy and checked, so a delta that would break the
 # specs fails here and not at its merge.
-GOPRIVATE='github.com/Shiftuia/*' go run "github.com/Shiftuia/doccheck@$DOCCHECK_VERSION"
+GOPRIVATE='github.com/Shiftuia/*' go run "github.com/Shiftuia/doccheck/v3@$DOCCHECK_VERSION"
 
 go vet ./...
 # The owner develops on macOS: every package, tests included, also type-checks and vets for darwin/arm64, so a

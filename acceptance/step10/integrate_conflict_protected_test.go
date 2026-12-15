@@ -26,7 +26,7 @@ const (
 	resolvedEnum = "{\n  \"status\": [\"open\", \"closed\", \"paused\", \"archived\"]\n}\n"
 )
 
-// handoffLandingDeclaration is dev.repo v12 as released (the protected handoff; the shipped v13 puts design first),
+// handoffLandingDeclaration is dev.repo v12 as released (the protected handoff; the shipped v14 puts design first),
 // without its review stage, active and named devProbe: a passed check delivers and no stage reads review; its terminal outcomes are the ends its edges and their exhausted targets reach,
 // and failed when it ends on a failure class.
 func handoffLandingDeclaration(t *testing.T) []byte {

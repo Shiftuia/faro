@@ -227,7 +227,7 @@ func TestAThirdProtectedConflictOpensTheEdgeBoundGate(t *testing.T) {
 	}
 }
 
-// ownerGated is the shipped dev.repo (v12) whose two protected_return edges point at a decision gate instead, as an
+// ownerGated is the shipped dev.repo (v14) whose two protected_return edges point at a decision gate instead, as an
 // owner's declaration may: unbounded, as every gate edge is.
 func ownerGated(t *testing.T) []byte {
 	t.Helper()

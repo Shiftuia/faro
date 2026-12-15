@@ -36,15 +36,16 @@ func TestShippedDeclarationsKeepTheirReleasedDigests(t *testing.T) {
 
 // A declaration frozen under acceptance/internal/shipped/released for the tasks pinned to it, loaded with the result
 // schemas it names, has the digest testdata/released.json records for it: the bundle the host database applied.
-// dev.repo v10 (task 9767), v11 (task 9877) and v12 (task 20166) are recorded: v11 changes v10's implement text, v12
-// adds the protected handoff and v13 (task 17744) the design stage, so a task submitted on any of them keeps its graph.
+// dev.repo v10 (task 9767), v11 (task 9877), v12 (task 20166) and v13 (task 17744) are recorded: v11 changes v10's
+// implement text, v12 adds the protected handoff, v13 the design stage and v14 (task 22724) rewords the guidance that
+// named a status file, so a task submitted on any of them keeps its graph.
 func TestAFrozenDeclarationKeepsItsReleasedDigest(t *testing.T) {
 	raw, err := os.ReadFile("testdata/released.json")
 	must(t, err)
 	var released []contract.WorkTypeRef
 	must(t, json.Unmarshal(raw, &released))
 	const name = "dev.repo"
-	for _, version := range []int{10, 11, 12} {
+	for _, version := range []int{10, 11, 12, 13} {
 		decls, err := worktype.Load(shipped.AllWorkTypesReleased(t, name, version))
 		must(t, err)
 		got := named(t, decls, name)

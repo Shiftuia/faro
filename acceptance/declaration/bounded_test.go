@@ -345,7 +345,8 @@ func TestWritesProtectedPathsOnlyWhereItsOutputIsProtected(t *testing.T) {
 // handed diff with an unchanged done, refusing it. implement and write_tests keep their result schemas: protected_edit
 // is faro's own outcome, never one of the agent's statuses. Version 13 (task 17744) designs an M or L task first:
 // entry_by_tier enters it at design, whose note every later agent stage reads through context_from, and review moves to
-// faro/result.review.v3, whose redesign returns to design once (design_test.go). INV-3
+// faro/result.review.v3, whose redesign returns to design once (design_test.go). Version 14 (task 22724) only rewords the
+// stage guidance: a repository holds no status file, so no stage names one. INV-3
 func TestDevRepoShipsActive(t *testing.T) {
 	decls, err := worktype.Load(shipped.AllWorkTypes(t))
 	must(t, err)

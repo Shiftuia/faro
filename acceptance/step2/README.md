@@ -1,12 +1,12 @@
 # Acceptance tests: step 2 part 1 (Claude CLI fixtures)
 
-`fixtures_test.go` pins `AC-1` to `AC-12` against `testdata/claude/`, `docs/SPEC.md` and `docs/status.md`. Standard library only, no network. The implementing run must not edit this directory.
+`fixtures_test.go` pins `AC-1` to `AC-12` against `testdata/claude/` and this README. Standard library only, no network. The implementing run must not edit this directory.
 
 ```
 CGO_ENABLED=0 go test ./acceptance/step2/
 ```
 
-`AC-1` to `AC-5`: shape, session kept on resume, result equals `structured_output`, bad-schema stderr, sanitizing. `AC-6`: this README. `AC-7`: step 2 is recorded as landed and absent from the Next list. `AC-8` to `AC-10`: tool use, killed, truncated. `AC-11`: an in-test classifier says success only for a complete successful structured result, checked with mutations. `AC-12`: no wrong id aliasing.
+`AC-1` to `AC-5`: shape, session kept on resume, result equals `structured_output`, bad-schema stderr, sanitizing. `AC-6`: this README. `AC-8` to `AC-10`: tool use, killed, truncated. `AC-11`: an in-test classifier says success only for a complete successful structured result, checked with mutations. `AC-12`: no wrong id aliasing.
 
 # Fixture provenance
 

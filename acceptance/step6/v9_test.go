@@ -21,7 +21,7 @@ const (
 	flakyEvidence = "--- FAIL: TestLeaseReclaim (229.01s) under host load; go test -count=5 ./acceptance/step4/ passes 5 of 5."
 )
 
-// implementV9 is a faro/result.implement.v6 result (the shipped v11's, v12's and v13's) of key: done recording commit,
+// implementV9 is a faro/result.implement.v6 result (the shipped v11's, v12's, v13's and v14's) of key: done recording commit,
 // or recheck naming flaky with no output.
 func implementV9(key, commit string) func(contract.UUID) object {
 	return func(run contract.UUID) object {

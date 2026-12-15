@@ -131,7 +131,7 @@ A check run SHALL use one fresh rootless container under the agent run's naming 
 - **THEN** its exec's `TMPDIR` is `/scratch`; `/tmp`
 
 ### Requirement: A check on a node
-A check placed on a node SHALL run its container there instead, as the host's check container otherwise: with no placement check against the host, its toolchain image moved by `podman save` and `load`, and the startup sweep run on the node.
+A check placed on a node SHALL run its container there instead, as the host's check container otherwise: with no placement check against the host, its toolchain image moved by `podman save` and `load`, its workspace pushed by `rsync -a --delete`, and the startup sweep run on the node. ssh's own exit 255 is a spawn failure, so a check that itself exits 255 on a node is retried as one.
 
 #### Scenario: Remote variant (nodecheck: TestANodePlacedCheckRunsInTheLocalContainerOnItsNode, TestTheImageMovesToTheNodeOnceThenIsReused, TestASIGTERMedNodeCheckLeavesNothingOnTheNode)
 - **WHEN** a check job names a node

@@ -1,6 +1,6 @@
 # Step 10b production composition
 
-See [Next in Faro status](../../docs/status.md#next) for AC-1 through AC-5, the implementation constraints and the H5 approval boundary.
+The production composition's criteria AC-1 through AC-5, each with the ordinary Linux tests that pin it. Running it on the H5 host is the live gate below, behind its own approval.
 
 | Criterion | Ordinary Linux evidence |
 |---|---|

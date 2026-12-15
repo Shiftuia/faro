@@ -6,15 +6,6 @@ markdown_allow = ["acceptance/*/README.md", "docs/deploy.md"]
 agents_bytes = 6400
 agents_lines = 100
 readme_lines = 30
-# E3 adds item 6's writable-workspace line (written, code next, the host capture it needs). Its review
-# round 2 adds the eight fixed findings and three new non-blocking known defects. E4's review round 2 adds its
-# defects (six blocking, which leave once fixed, and three low) and X-60's Not verified row. E5 adds its own
-# landed line, three new known defects (K-185..K-187) and a Not verified row for a real check on the host. E5's
-# fix pass widens its landed line and adds K-188.
-status_bytes = 26000
-# Warning until B2 moves Next / Known defects / Spec gaps into faro's backlog; then status_entry_chars bounds entries.
-status_bytes_severity = "warning"
-status_lines = 150
 decisions_bytes = 5000
 # Each ADR entry is bounded, so a new one never forces trimming others; the file total only warns.
 decisions_entry_chars = 400

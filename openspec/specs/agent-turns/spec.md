@@ -118,7 +118,7 @@ A turn of an `rw` run SHALL run the CLI non-interactively with `Bash`, `Edit` an
 #### Scenario: Writable turn replay (step9: TestClaudeRunnerReplaysAWritableTurn)
 - **WHEN** the Claude runner plans an `rw` turn over a recorded tool-use capture, then an `ro` turn of the same job
 - **THEN** the `rw` command has `--allowedTools` with `Bash`, `Edit` and `Write`, `--strict-mcp-config`, no denied tool and no permission bypass, and classifies as success with its candidate; the `ro` command has neither flag
-- **AND** X-59 residual: the replayed capture is `tool-use-ok` (`--allowedTools Read`); the `rw` flags meet the installed CLI first in the first real run, recorded in `docs/status.md`
+- **AND** X-59 residual: the replayed capture is `tool-use-ok` (`--allowedTools Read`); the `rw` flags meet the installed CLI first in the first real run
 
 ### Requirement: What the writable prompt names
 An `rw-main` run's prompt SHALL name its checkout's commit and source (the base branch, or the run whose output it continues), its protected entries and protected output paths as paths whose change fails the run, and its contract's check argv as one compact JSON array, stating no outcome the check should reach: the stage's guidance states it.
