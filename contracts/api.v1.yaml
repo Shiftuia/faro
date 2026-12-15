@@ -201,6 +201,7 @@ paths:
       parameters:
         - {name: since, in: query, description: Return events with seq greater than this., schema: {type: integer, minimum: 0}}
         - {name: task, in: query, schema: {$ref: './common.v1.json#/$defs/task_id'}}
+        - {name: notify_ref, in: query, description: 'Only events of tasks whose notify_ref is exactly this; with task, both must hold.', schema: {$ref: './common.v1.json#/$defs/notify_ref'}}
         - $ref: '#/components/parameters/limit'
       responses:
         '200': {description: 'Events in seq order. A page may end before limit to fit the read answer budget, so a reader goes on from last_seq until a page is empty.', content: {application/json: {schema: {$ref: './api-read.v1.json#/$defs/events_page'}}}}

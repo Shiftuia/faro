@@ -35,7 +35,8 @@
       "properties": {"web": {"type": "boolean", "description": "Asks for web: accepted only when an agent stage of the work type declares permission web, which grants it; refused option_not_allowed otherwise."}}
     },
     "notify_on_end": {"anyOf": [{"type": "boolean"}, {"type": "null"}], "description": "Does this task notify when it ends; absent or null, its work type's notify_on_end. Intake records the effective value on the task."},
-    "rerun_of_task_id": {"$ref": "common.v1.json#/$defs/task_id", "description": "The earlier task this one runs again."},
+    "notify_ref": {"$ref": "common.v1.json#/$defs/notify_ref", "description": "An opaque reference the client gets back on this task's events and notifications; absent, they carry none."},
+    "rerun_of_task_id":{"$ref": "common.v1.json#/$defs/task_id", "description": "The earlier task this one runs again."},
     "gate_on_failure": {
       "type": "array",
       "items": {"$ref": "common.v1.json#/$defs/failure_class"},

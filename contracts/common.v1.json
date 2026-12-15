@@ -208,6 +208,12 @@
       "maxLength": 64,
       "description": "A task label, compared whole; a project is a label (`project:faro`). The key rule applies: no ASCII whitespace or control characters (byte loop)."
     },
+    "notify_ref": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256,
+      "description": "An opaque reference the client gets back: set by the request that creates the task, then never changed; faro echoes it whole on the task's events and notifications and no faro decision reads it. Printable: valid UTF-8 with no control character (C0, DEL, C1), checked by a rune loop (semantic rule, schema_invalid)."
+    },
     "input_name": {
       "type": "string",
       "minLength": 1,
@@ -1050,6 +1056,10 @@
             }
           ],
           "description": "Set exactly for task_ended."
+        },
+        "notify_ref": {
+          "$ref": "#/$defs/notify_ref",
+          "description": "The notify_ref of the task the notification concerns; absent when it concerns no task or a task without one."
         }
       },
       "description": "The JSON body the agent sink posts: one notification with its rendered text."

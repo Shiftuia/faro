@@ -377,7 +377,7 @@ func validKeyText(s string) bool {
 }
 
 func (r reader) events(w http.ResponseWriter, req *http.Request) {
-	q, err := newQuery(req, "since", "task", "limit")
+	q, err := newQuery(req, "since", "task", "notify_ref", "limit")
 	if err != nil {
 		fail(w, req, invalid(err))
 		return
@@ -402,6 +402,10 @@ func (r reader) events(w http.ResponseWriter, req *http.Request) {
 		}
 		id := contract.UUID(text)
 		query.Task = &id
+	}
+	if text, ok := q.get("notify_ref"); ok {
+		ref := contract.NotifyRef(text)
+		query.NotifyRef = &ref
 	}
 	doc, err := engine.Events(req.Context(), r.db, query)
 	if err != nil {

@@ -20,6 +20,8 @@ type Message struct {
 	Seq *contract.Seq
 	// TaskEnd is set exactly for a task_ended notification.
 	TaskEnd *contract.TaskEnd
+	// NotifyRef is the concerning task's notify_ref, set when the task has one.
+	NotifyRef *contract.NotifyRef
 }
 
 // Failure is a Notifier adapter's answer to a send it could not complete.

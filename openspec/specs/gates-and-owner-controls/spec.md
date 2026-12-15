@@ -202,3 +202,10 @@ Each `send_notification` row SHALL name its sink, `chat` or `agent`, which its r
 #### Scenario: Signed in (step12: TestSignedInWriteRefusals, TestCLIQuotaAndSignedIn)
 - **WHEN** the write comes without a token or control, for an unknown account, one signed in, without a key or with free text; then twice under one key, once for another account and under a new key; the CLI signs in, reads the quota and is misused
 - **THEN** 401, 403, 404, 409, 422, no alert cleared; one `alert.cleared`, replayed, `idempotency_conflict`, `invalid_transition`; one POST, `faro quota` prints the read, usage errors send nothing
+
+### Requirement: Notifications carry the task's notify_ref
+A notification about a task SHALL carry the task's notify_ref in its signed webhook body, `notify_ref` absent when the task has none.
+
+#### Scenario: Webhook body (step6: TestWebhookNotificationCarriesTheTasksNotifyRef)
+- **WHEN** two tasks end, one with a notify_ref and one without, and the signed webhook sink posts each `task_ended`
+- **THEN** the first body carries the ref byte for byte and the second has no `notify_ref` member

@@ -48,3 +48,11 @@ Backlog state, release, labels, priority, archive, list filters, the one-line CL
 - GC (`maintenance.New(...).Run`, clock past `workspace_retention_days`) keeps the resumed run's `refs/faro/out/<hex>` while the resumed task has not ended, and deletes it once it has.
 - `faro task resume <id|#seq> [--from-stage S] [--note TEXT]`: one POST for exactly one task; each flag at most once and non-empty; a usage error exits 2 before any request; a refusal exits 1 naming its code. A local write in the command table.
 - step10's `resumeRig`: writer, dispatcher, container worker and `dispatch.Notifications` (a recording chat sink, run before each dispatch pass); `checkBoundFlow` puts dev.repo's failed-check edge (bound 2, `check_exhausted`) back into the v11 cut.
+
+## Notify ref (task 44566)
+`notify_ref_test.go` here (create, show, events, the filter, the CLI); the webhook body is `acceptance/step6/notify_ref_test.go`, a resume's own ref `acceptance/step10/resume_test.go` (`TestAResumeKeeps...`).
+- Contract (tests stage): `common.v1` `notify_ref` (1..256 characters; printable: no C0, DEL or C1 control character, a semantic rule answered `schema_invalid`); optional `notify_ref` on `task-spec.v1`, the `event.v1` envelope, the `common.v1` `notification` and `api-write.v1` `resume_request`; `api.v1.yaml` `GET /v1/events` takes `notify_ref`.
+- The spec owns it: `faro task show` shows `task.spec.notify_ref`; nothing changes it after create (the same key with another ref is `idempotency_conflict`; labels, priority and release keep it). A follow-up sets its own or none; a resume keeps the ended task's unless its request sets one.
+- Every event of a task with a ref carries it in `/v1/events`; an event of a task without one, or of no task, has no member (not null). `notify_ref=R` matches whole, ANDs with `task`, `since` and `limit`; a malformed or repeated value is 422 `schema_invalid`.
+- `faro events --notify-ref R`: the query sent whole; empty, valueless or repeated exits 2 before any request.
+- A notification about a task carries its ref in the webhook body, absent without one. Not pinned: the chat sink, the UI, task lists.

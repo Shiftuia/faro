@@ -97,6 +97,12 @@ func ValidateSpec(spec contract.TaskSpec) error {
 	return validateTaskSpecEnums(spec)
 }
 
+// ValidNotifyRef is the one rule of a notify_ref, on a spec and on the events filter: 1 to 256 printable characters.
+// Faro reads no meaning into it.
+func ValidNotifyRef(ref contract.NotifyRef) bool {
+	return validAgentText(string(ref), false) && runeLenInRange(string(ref), 1, 256)
+}
+
 func validateTaskSpecEnums(spec contract.TaskSpec) error {
 	if !validTier(spec.Tier) {
 		return errors.New("task: unknown tier " + string(spec.Tier))
@@ -108,6 +114,9 @@ func validateTaskSpecEnums(spec contract.TaskSpec) error {
 		if !validKey(string(label)) {
 			return errors.New("task: invalid task label " + string(label))
 		}
+	}
+	if spec.NotifyRef != nil && !ValidNotifyRef(*spec.NotifyRef) {
+		return errors.New("task: invalid notify_ref")
 	}
 	for _, repo := range spec.Repos {
 		if !validRepoKind(repo.Kind) {

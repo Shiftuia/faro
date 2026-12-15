@@ -170,9 +170,14 @@ WHERE s.account_id IS NOT NULL AND s.limit_windows_json IS NOT NULL
                         WHERE o.account_id = s.account_id AND o.limit_windows_json IS NOT NULL);
 
 -- name: EventsSince :many
-SELECT * FROM events
-WHERE seq > sqlc.arg(since) AND (task_id = sqlc.narg(task_id) OR sqlc.narg(task_id) IS NULL)
-ORDER BY seq LIMIT sqlc.arg(max_rows);
+-- The notify_ref is the event's task's, read from its spec and never stored with the event, '' when there is none (a ref
+-- is never empty); the filter matches it whole.
+SELECT e.seq, e.id, e.ts, e.kind, e.task_id, e.stage_run_id, e.actor_kind, e.actor_id, e.causation_id, e.causation_kind,
+       e.causation_attempt, e.idempotency_key, e.payload_json, CAST(coalesce(json_extract(t.spec_json, '$.notify_ref'), '') AS TEXT) AS notify_ref
+FROM events e LEFT JOIN tasks t ON t.id = e.task_id
+WHERE e.seq > sqlc.arg(since) AND (e.task_id = sqlc.narg(task_id) OR sqlc.narg(task_id) IS NULL)
+  AND (json_extract(t.spec_json, '$.notify_ref') = sqlc.narg(notify_ref) OR sqlc.narg(notify_ref) IS NULL)
+ORDER BY e.seq LIMIT sqlc.arg(max_rows);
 
 -- name: OpenAlerts :many
 SELECT a.id, a.kind, a.subject, a.severity, e.ts AS raised_at
@@ -218,6 +223,11 @@ SELECT kind, payload_json, actor_id FROM events WHERE id = sqlc.arg(id);
 -- An alert's condition, read to render a cleared notification, whose own
 -- payload carries only the alert id.
 SELECT kind, subject, severity FROM alerts WHERE id = sqlc.arg(id);
+
+-- name: TaskNotifyRef :one
+-- The notify_ref a notification about the task carries, read fresh from its spec; '' when it has none (a ref is never
+-- empty).
+SELECT CAST(coalesce(json_extract(t.spec_json, '$.notify_ref'), '') AS TEXT) AS notify_ref FROM tasks t WHERE t.id = sqlc.arg(task_id);
 
 -- name: NotificationTaskEnd :one
 -- The task and outcome facts a task_ended notification renders, read fresh: a

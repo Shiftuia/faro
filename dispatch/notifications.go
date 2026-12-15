@@ -523,6 +523,15 @@ func (s *Notifications) render(
 	default:
 		return notify.Message{}, fmt.Errorf("dispatch: unknown notification template %q", payload.Template)
 	}
+	if msg.TaskID != nil {
+		ref, err := q.TaskNotifyRef(ctx, string(*msg.TaskID))
+		if err != nil {
+			return notify.Message{}, fmt.Errorf("dispatch: notify_ref of task %s: %w", *msg.TaskID, err)
+		}
+		if ref != "" {
+			msg.NotifyRef = (*contract.NotifyRef)(&ref)
+		}
+	}
 	return msg, nil
 }
 

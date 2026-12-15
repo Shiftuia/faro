@@ -460,7 +460,7 @@ func (q *Queries) QuotaWindows(ctx context.Context) ([]sqlcgen.QuotaWindow, erro
 }
 
 // EventsSince returns a keyset page of events after a sequence.
-func (q *Queries) EventsSince(ctx context.Context, arg EventsSinceParams) ([]sqlcgen.Event, error) {
+func (q *Queries) EventsSince(ctx context.Context, arg EventsSinceParams) ([]sqlcgen.EventsSinceRow, error) {
 	return q.gen.EventsSince(ctx, arg)
 }
 
@@ -559,6 +559,11 @@ func (q *Queries) ActiveStageRunCount(ctx context.Context) (int64, error) {
 // NotificationGate returns the gate and task facts a gate_opened notification renders.
 func (q *Queries) NotificationGate(ctx context.Context, eventID string) (sqlcgen.NotificationGateRow, error) {
 	return q.gen.NotificationGate(ctx, eventID)
+}
+
+// TaskNotifyRef returns the notify_ref of a task's spec, empty when it has none.
+func (q *Queries) TaskNotifyRef(ctx context.Context, taskID string) (string, error) {
+	return q.gen.TaskNotifyRef(ctx, taskID)
 }
 
 // NotificationEvent returns the kind and payload of a notification's about_event.

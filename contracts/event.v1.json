@@ -107,6 +107,10 @@
         }
       ]
     },
+    "notify_ref": {
+      "$ref": "common.v1.json#/$defs/notify_ref",
+      "description": "On a read, the notify_ref of the event's task; absent on an event of no task or of a task without one. Read from the task, never stored with the event."
+    },
     "payload": {
       "type": "object"
     }

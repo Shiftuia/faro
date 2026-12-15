@@ -402,3 +402,17 @@ The `task_ended` notice of an end whose `delivery_ref` names an out ref SHALL na
 #### Scenario: One refused item (step12: TestEventsReportsANonConformingItemAndPrintsTheRest, TestEventsRefusesAnAnswerThatIsNoEventsPage)
 - **WHEN** a page holds a kind a newer daemon emits among conforming events; a page whose envelope is not an events page is answered
 - **THEN** the conforming items print unchanged and in order with the server's `last_seq`, one stderr line names each refused seq, exit 0; the second answer prints nothing and exits 1
+
+### Requirement: A task's opaque notify_ref
+A task spec MAY carry `notify_ref`, 1 to 256 printable characters, anything else `422 schema_invalid` with nothing stored. Faro SHALL keep it with the task unchanged, show it in the spec and read no meaning into it. A resume request MAY set its own, else the ended task's carries over.
+
+#### Scenario: Created and shown (backlog: TestTaskSpecNotifyRefIsStoredAndShownByTaskShow, TestTaskSpecNotifyRefOutOfBoundsOrUnprintableIsRefused, TestTaskNotifyRefIsImmutableAfterCreate; step10: TestAResumeKeepsTheEndedTasksNotifyRefUnlessItSetsItsOwn)
+- **WHEN** a spec is filed with a notify_ref of any printable text, 256 characters, none, a control character, 257 characters or a non-string; the same key is filed with another one; a task is resumed with and without its own
+- **THEN** the task and `faro task show` keep it byte for byte, or show none; the rest `422` with nothing stored; `idempotency_conflict`; the resume carries its own, else the ended task's
+
+### Requirement: Events carry and filter by notify_ref
+Every event the read API answers SHALL carry its task's notify_ref (absent for an event of no task or of a task without one), and `GET /v1/events` and `faro events` SHALL keep the events of tasks whose notify_ref is exactly a given value.
+
+#### Scenario: Carried and filtered (backlog: TestEventsCarryTheirTasksNotifyRef, TestEventsFilterByNotifyRef, TestEventsRefusesAMalformedNotifyRefFilter, TestCLIEventsTakesANotifyRef)
+- **WHEN** events are read with and without `notify_ref=R`, with `task`, `since` and `limit`, with a ref that only starts with R, an empty, over-long, unprintable or repeated value, and `faro events --notify-ref R`
+- **THEN** each event of a task with a ref carries it and others carry none; only the events of tasks whose ref is R, whole; `422`; the CLI sends the value whole, and exits 2 on an empty, valueless or repeated flag before any request

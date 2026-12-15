@@ -109,12 +109,21 @@ func newResumeRig(t *testing.T, f runFixture, flow returnFlow) *resumeRig {
 // notice asked for at its end.
 func (r *resumeRig) submit() contract.IntakeResponse {
 	r.t.Helper()
+	return r.submitWith(nil)
+}
+
+// submitWith is submit with the spec edited by edit, when given, before it is created.
+func (r *resumeRig) submitWith(edit func(*contract.TaskSpec)) contract.IntakeResponse {
+	r.t.Helper()
 	spec := example[contract.TaskSpec](r.t, "task-spec.research")
 	spec.WorkType, spec.Role, spec.Options = devProbe, nil, nil
 	spec.Title, spec.BriefMD = "Parse the fixture", "Make the fixture test pass; keep the code small."
 	spec.Repos = []contract.TaskRepo{{RepoID: r.repo.ID, Kind: contract.RepoKindPrimary}}
 	notifyOnEnd := true
 	spec.NotifyOnEnd = &notifyOnEnd
+	if edit != nil {
+		edit(&spec)
+	}
 	reply, err := r.writer.CreateTask(r.ctx, owner, spec, contract.SHA256(strings.Repeat("b", 64)))
 	must(r.t, err)
 	must(r.t, r.writer.Schedule(r.ctx))
@@ -289,7 +298,13 @@ const (
 // author fixes it, and the implementer disputes it again. It returns the task's detail.
 func exhaustTestReturn(t *testing.T, r *resumeRig) contract.TaskDetail {
 	t.Helper()
-	old := r.submit()
+	return exhaustTestReturnOf(t, r, nil)
+}
+
+// exhaustTestReturnOf is exhaustTestReturn for a task whose spec edit changes, when given.
+func exhaustTestReturnOf(t *testing.T, r *resumeRig, edit func(*contract.TaskSpec)) contract.TaskDetail {
+	t.Helper()
+	old := r.submitWith(edit)
 	r.drive([]agentStep{
 		{"write_tests", editFiles(map[string]string{fixtureTest: "want 2\n"}), nil},
 		{"implement", editFiles(map[string]string{"src/code.go": "package main // 1\n"}), testWrong()},
@@ -508,5 +523,39 @@ func TestTheResumedOutputsRefOutlivesGCUntilTheResumedTaskEnds(t *testing.T) {
 		}
 		r.gc(days)
 		equal(t, "the resumed output's out ref once the resumed task ended", refIn(t, repo.Path, ref), "")
+	})
+}
+
+// A resumed task's notify_ref (task 44566): the resume takes the ended task's spec, its notify_ref included, unless
+// the request sets its own, which the new task then carries; the ended task keeps its own either way. Two resumes of
+// one ended task each create their own task.
+func TestAResumeKeepsTheEndedTasksNotifyRefUnlessItSetsItsOwn(t *testing.T) {
+	t.Parallel()
+	withAdapter(t, func(t *testing.T) {
+		f, repo := checkFixture(t, "")
+		r := newResumeRig(t, f, shippedFlow(t, repo))
+		first := contract.NotifyRef("ref of the first filing")
+		old := exhaustTestReturnOf(t, r, func(s *contract.TaskSpec) { s.NotifyRef = &first })
+		refOf := func(task contract.UUID) string {
+			if got := r.detail(task).Task.Spec.NotifyRef; got != nil {
+				return string(*got)
+			}
+			return "<none>"
+		}
+		equal(t, "the ended task's notify_ref", refOf(old.Task.ID), string(first))
+
+		kept, err := r.resume(old.Task.ID, "resume-keeps-ref", "", "")
+		must(t, err)
+		equal(t, "a resume without notify_ref", refOf(kept.TaskID), string(first))
+
+		own := contract.NotifyRef("ref of the resume")
+		req := contract.ResumeRequest{Schema: "faro.task-resume.v1", IdempotencyKey: "resume-sets-ref", NotifyRef: &own}
+		set, err := r.writer.ResumeTask(r.ctx, owner, old.Task.ID, req)
+		must(t, err)
+		if set.TaskID == kept.TaskID || !set.Created {
+			t.Fatalf("the second resume answered %+v, want a task of its own", set)
+		}
+		equal(t, "a resume setting its own notify_ref", refOf(set.TaskID), string(own))
+		equal(t, "the ended task's notify_ref after both resumes", refOf(old.Task.ID), string(first))
 	})
 }

@@ -460,7 +460,7 @@ func validTaskState(s string) bool {
 }
 
 func parseEvents(args []string) (request, error) {
-	flags, err := parseFlags(args, "since", "task", "limit")
+	flags, err := parseFlags(args, "since", "task", "notify-ref", "limit")
 	if err != nil {
 		return request{}, err
 	}
@@ -470,6 +470,12 @@ func parseEvents(args []string) (request, error) {
 	}
 	if err := numberFlag(flags, query, "limit", "limit"); err != nil {
 		return request{}, err
+	}
+	if ref, ok := flags["notify-ref"]; ok {
+		if ref == "" {
+			return request{}, usageErr("--notify-ref is not empty")
+		}
+		query.Set("notify_ref", ref)
 	}
 	req := request{path: "/v1/events", query: query, schema: readSchema + "events_page", perItem: true}
 	if arg, ok := flags["task"]; ok {

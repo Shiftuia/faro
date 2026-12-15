@@ -13,6 +13,7 @@ import (
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/contract/decode"
 	"github.com/Shiftuia/faro/core/queue"
+	"github.com/Shiftuia/faro/core/task"
 	"github.com/Shiftuia/faro/store"
 )
 
@@ -509,7 +510,9 @@ func (w *writer) accountWindows(ctx context.Context) (map[contract.Key]accountWi
 type EventsQuery struct {
 	Since int64
 	Task  *contract.UUID
-	Limit int
+	// NotifyRef keeps the events of tasks carrying exactly this notify_ref.
+	NotifyRef *contract.NotifyRef
+	Limit     int
 }
 
 // eventsPageBytes is what the items of one events page may take of a read
@@ -521,7 +524,12 @@ const eventsPageBytes = decode.MaxReadAnswerBytes - 1024
 // polls with the page's last_seq, so nothing is skipped or repeated.
 func Events(ctx context.Context, db *sql.DB, query EventsQuery) (contract.EventsPage, error) {
 	out := contract.EventsPage{Schema: "faro.api.v1.events_page", Items: []contract.EventRecord{}}
-	params := store.EventsSinceParams{Since: query.Since, MaxRows: int64(query.Limit), TaskID: nullable(query.Task)}
+	if query.NotifyRef != nil && !task.ValidNotifyRef(*query.NotifyRef) {
+		return contract.EventsPage{}, &Refusal{Code: contract.ErrorCodeSchemaInvalid, Detail: "notify_ref is 1 to 256 printable characters"}
+	}
+	params := store.EventsSinceParams{
+		Since: query.Since, MaxRows: int64(query.Limit), TaskID: nullable(query.Task), NotifyRef: nullable(query.NotifyRef),
+	}
 	err := store.ReadTx(ctx, db, func(tx *sql.Tx) error {
 		rows, err := store.New(tx).EventsSince(ctx, params)
 		if err != nil {
@@ -543,6 +551,10 @@ func Events(ctx context.Context, db *sql.DB, query EventsQuery) (contract.Events
 				CausationID: optional[contract.UUID](r.CausationID), CausationKind: optional[contract.EventRecordCausationKind](r.CausationKind),
 				CausationAttempt: optionalInt[int](r.CausationAttempt), IdempotencyKey: optional[contract.IdempotencyKey](r.IdempotencyKey),
 				Payload: payload,
+			}
+			if r.NotifyRef != "" {
+				ref := contract.NotifyRef(r.NotifyRef)
+				record.NotifyRef = &ref
 			}
 			encoded, err := json.Marshal(record)
 			if err != nil {

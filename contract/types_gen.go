@@ -2387,6 +2387,10 @@ type EventRecord struct {
 	// Kind corresponds to the JSON schema field "kind".
 	Kind EventKind `json:"kind"`
 
+	// On a read, the notify_ref of the event's task; absent on an event of no task or
+	// of a task without one. Read from the task, never stored with the event.
+	NotifyRef *NotifyRef `json:"notify_ref,omitzero"`
+
 	// Payload corresponds to the JSON schema field "payload".
 	Payload EventRecordPayload `json:"payload"`
 
@@ -3691,6 +3695,10 @@ type Notification struct {
 	// X-Request-ID.
 	NotificationID UUID `json:"notification_id"`
 
+	// The notify_ref of the task the notification concerns; absent when it concerns
+	// no task or a task without one.
+	NotifyRef *NotifyRef `json:"notify_ref,omitzero"`
+
 	// Schema corresponds to the JSON schema field "schema".
 	Schema string `json:"schema"`
 
@@ -3728,6 +3736,13 @@ const NotificationTemplateGateOpened NotificationTemplate = "gate_opened"
 const NotificationTemplateHalt NotificationTemplate = "halt"
 const NotificationTemplateSwitchExpired NotificationTemplate = "switch_expired"
 const NotificationTemplateTaskEnded NotificationTemplate = "task_ended"
+
+// An opaque reference the client gets back: set by the request that creates the
+// task, then never changed; faro echoes it whole on the task's events and
+// notifications and no faro decision reads it. Printable: valid UTF-8 with no
+// control character (C0, DEL, C1), checked by a rune loop (semantic rule,
+// schema_invalid).
+type NotifyRef string
 
 // Built by core/task from x-faro-gate-kinds. resume always targets the stage whose
 // run opened the gate.
@@ -4312,6 +4327,9 @@ type ResumeRequest struct {
 	// Why it resumes. The new brief starts with the line 'Resumed from #<seq> (ended
 	// <outcome code>): <note>', then the ended task's brief.
 	Note *string `json:"note,omitzero"`
+
+	// The new task's notify_ref. Absent: the ended task's, as the rest of its spec.
+	NotifyRef *NotifyRef `json:"notify_ref,omitzero"`
 
 	// Schema corresponds to the JSON schema field "schema".
 	Schema string `json:"schema"`
@@ -5175,6 +5193,10 @@ type TaskSpec struct {
 	// Does this task notify when it ends; absent or null, its work type's
 	// notify_on_end. Intake records the effective value on the task.
 	NotifyOnEnd *bool `json:"notify_on_end,omitzero"`
+
+	// An opaque reference the client gets back on this task's events and
+	// notifications; absent, they carry none.
+	NotifyRef *NotifyRef `json:"notify_ref,omitzero"`
 
 	// Options corresponds to the JSON schema field "options".
 	Options *TaskSpecOptions `json:"options,omitzero"`

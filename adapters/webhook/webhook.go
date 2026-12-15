@@ -91,7 +91,7 @@ func readSecret(path string) ([]byte, error) {
 func (n *Notifier) Send(ctx context.Context, m notify.Message) (string, error) {
 	body, err := json.Marshal(contract.Notification{
 		Schema: "faro.notification.v1", NotificationID: m.ID, Template: m.Kind,
-		TaskID: m.TaskID, Seq: m.Seq, GateID: m.GateID, TaskEnd: m.TaskEnd, Text: m.Title + "\n" + m.Body,
+		TaskID: m.TaskID, Seq: m.Seq, GateID: m.GateID, TaskEnd: m.TaskEnd, NotifyRef: m.NotifyRef, Text: m.Title + "\n" + m.Body,
 	})
 	if err != nil {
 		return "", &notify.Failure{Code: contract.EventPayloadCommandFinishedErrorCodeInternal}

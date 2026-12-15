@@ -104,6 +104,9 @@ func (w *writer) admitResume(
 	spec.BriefMD = task.ResumeBrief(old, req.Note)
 	spec.RerunOfTaskID = &taskID
 	spec.Release = nil
+	if req.NotifyRef != nil {
+		spec.NotifyRef = req.NotifyRef
+	}
 	ref, decl, refusal, err := w.admitSpec(ctx, spec)
 	if err != nil || refusal != nil {
 		return none, decl, refusal, err

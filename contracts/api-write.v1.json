@@ -81,6 +81,7 @@
         "schema": {"const": "faro.task-resume.v1"},
         "from_stage": {"$ref": "common.v1.json#/$defs/stage_id", "description": "The stage the new task enters at: one of its work type's stages whose run checks out the task's rw-main output (an agent stage with an rw-main workspace, or a check stage). Absent: the work type's entry stage (dev.repo: write_tests)."},
         "note": {"type": "string", "minLength": 1, "maxLength": 2000, "description": "Why it resumes. The new brief starts with the line 'Resumed from #<seq> (ended <outcome code>): <note>', then the ended task's brief."},
+        "notify_ref": {"$ref": "common.v1.json#/$defs/notify_ref", "description": "The new task's notify_ref. Absent: the ended task's, as the rest of its spec."},
         "idempotency_key": {"$ref": "common.v1.json#/$defs/idempotency_key"}
       },
       "description": "POST /v1/tasks/{id}/resume (needs submit) on a task that ended without landing (done with any outcome but landed, or cancelled): creates a task with its spec (title, brief, acceptance, tier, priority, repos), rerun_of_task_id naming it and a resume record naming its newest recorded rw-main output, checked against the current config as intake checks a spec. The new task's first run checking out an output starts from that output's change rebased onto the main branch's pin (no branch is pushed anywhere), entering at from_stage. Answered as intake is: 201 intake_response; the same key and body again, 200 with the first task; the same key with another body, 409 idempotency_conflict."

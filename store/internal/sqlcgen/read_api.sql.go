@@ -507,26 +507,54 @@ func (q *Queries) DigestStageRuns(ctx context.Context) ([]DigestStageRunsRow, er
 }
 
 const eventsSince = `-- name: EventsSince :many
-SELECT seq, id, ts, kind, task_id, stage_run_id, actor_kind, actor_id, causation_id, causation_kind, causation_attempt, idempotency_key, payload_json FROM events
-WHERE seq > ?1 AND (task_id = ?2 OR ?2 IS NULL)
-ORDER BY seq LIMIT ?3
+SELECT e.seq, e.id, e.ts, e.kind, e.task_id, e.stage_run_id, e.actor_kind, e.actor_id, e.causation_id, e.causation_kind,
+       e.causation_attempt, e.idempotency_key, e.payload_json, CAST(coalesce(json_extract(t.spec_json, '$.notify_ref'), '') AS TEXT) AS notify_ref
+FROM events e LEFT JOIN tasks t ON t.id = e.task_id
+WHERE e.seq > ?1 AND (e.task_id = ?2 OR ?2 IS NULL)
+  AND (json_extract(t.spec_json, '$.notify_ref') = ?3 OR ?3 IS NULL)
+ORDER BY e.seq LIMIT ?4
 `
 
 type EventsSinceParams struct {
-	Since   int64
-	TaskID  sql.NullString
-	MaxRows int64
+	Since     int64
+	TaskID    sql.NullString
+	NotifyRef sql.NullString
+	MaxRows   int64
 }
 
-func (q *Queries) EventsSince(ctx context.Context, arg EventsSinceParams) ([]Event, error) {
-	rows, err := q.db.QueryContext(ctx, eventsSince, arg.Since, arg.TaskID, arg.MaxRows)
+type EventsSinceRow struct {
+	Seq              int64
+	ID               string
+	Ts               string
+	Kind             string
+	TaskID           sql.NullString
+	StageRunID       sql.NullString
+	ActorKind        string
+	ActorID          string
+	CausationID      sql.NullString
+	CausationKind    sql.NullString
+	CausationAttempt sql.NullInt64
+	IdempotencyKey   sql.NullString
+	PayloadJson      string
+	NotifyRef        string
+}
+
+// The notify_ref is the event's task's, read from its spec and never stored with the event, ” when there is none (a ref
+// is never empty); the filter matches it whole.
+func (q *Queries) EventsSince(ctx context.Context, arg EventsSinceParams) ([]EventsSinceRow, error) {
+	rows, err := q.db.QueryContext(ctx, eventsSince,
+		arg.Since,
+		arg.TaskID,
+		arg.NotifyRef,
+		arg.MaxRows,
+	)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	items := []Event{}
+	items := []EventsSinceRow{}
 	for rows.Next() {
-		var i Event
+		var i EventsSinceRow
 		if err := rows.Scan(
 			&i.Seq,
 			&i.ID,
@@ -541,6 +569,7 @@ func (q *Queries) EventsSince(ctx context.Context, arg EventsSinceParams) ([]Eve
 			&i.CausationAttempt,
 			&i.IdempotencyKey,
 			&i.PayloadJson,
+			&i.NotifyRef,
 		); err != nil {
 			return nil, err
 		}
@@ -1931,6 +1960,19 @@ func (q *Queries) TaskInvocations(ctx context.Context, taskID string) ([]Invocat
 		return nil, err
 	}
 	return items, nil
+}
+
+const taskNotifyRef = `-- name: TaskNotifyRef :one
+SELECT CAST(coalesce(json_extract(t.spec_json, '$.notify_ref'), '') AS TEXT) AS notify_ref FROM tasks t WHERE t.id = ?1
+`
+
+// The notify_ref a notification about the task carries, read fresh from its spec; ” when it has none (a ref is never
+// empty).
+func (q *Queries) TaskNotifyRef(ctx context.Context, taskID string) (string, error) {
+	row := q.db.QueryRowContext(ctx, taskNotifyRef, taskID)
+	var notify_ref string
+	err := row.Scan(&notify_ref)
+	return notify_ref, err
 }
 
 const taskStageRuns = `-- name: TaskStageRuns :many
