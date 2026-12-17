@@ -1,5 +1,9 @@
 package daemon_test
 
+// A `git` on the daemon's `PATH` whose `gc` sleeps until killed, with `timeouts.git_s` 2 (task 10610): GC finishes ok
+// with no failed removal, `gc.repo_gc_timeouts` 1 (`contract.MaintenanceResultGC.RepoGCTimeouts`), the clone named in the log,
+// the out ref deleted, and `bytes_freed` exactly the regular files of the logs, workspace and temp dir it removed.
+
 import (
 	"io/fs"
 	"os"

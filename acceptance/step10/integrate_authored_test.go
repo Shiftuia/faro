@@ -7,6 +7,15 @@ package step10_test
 // file both sides changed in different hunks then holds main's version with the test author's change merged in, which
 // differs from main's and from the task's pre-return tree. That merge is what the rebase must yield, so it lands; any
 // further hunk of the implementer's in that file is still refused. The fixture is integrate_test.go's.
+//
+// `integrate_authored_test.go` (task 5236) runs `landingFlow` (its `testAuthor` configures the test-author role as
+// dev) over `authoredDeclaration`, the shipped `dev.repo` without review, on a guide of three sections pushed to main
+// first: write_tests changes the guide's contracts section and adds a test, main's pushed commit changes the program's
+// line and the guide's status section, and the returned implement run's tree is the task rebased onto that commit
+// (main's program, both guide hunks, the test and the note). It must succeed and land as one commit on the conflict's
+// main changing the guide, the note and the test; the same return with a third hunk of the implementer's own in the
+// guide, v8's rules returning no protected edit, must end `failed(permission_violation)` with no output or out ref,
+// the remote's and live main unmoved.
 
 import (
 	"encoding/json"

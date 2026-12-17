@@ -5,6 +5,14 @@ package step10_test
 // commit whose parent is that head, held by the check run's out ref and recorded as its output, while retry still
 // checks the recorded tree. A change that does not apply on main ends the check rebase_conflict before any container
 // and opens a failure gate at once; the recorded output stays as it was.
+//
+// `rebase_retry_test.go` (task 1522, rebase-retry) runs `rebaseFlow` over `checkDeclaration`: each check exits as
+// scripted (0 past the list), each open failure gate is answered in turn after `before` runs (it commits to the
+// origin's main). The rebased check's checkout is one new commit whose only parent is origin main's new head, diffing
+// from it by the task's change alone, held by the check run's out ref and recorded as its output (base that head) and
+// result commit; the implement output and out ref stay. A change editing the lines main edited ends
+// `failed(rebase_conflict)` with no container, out ref or result, and a failure gate on that run offering
+// `rebase_retry`.
 
 import (
 	"context"

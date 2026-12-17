@@ -4,6 +4,23 @@ package step10_test
 // [dev.check] timeout_s, so a check run (the merged check too, a run of a check stage) gets a wall budget above that
 // timeout whatever the task's tier, while the tier keeps bounding the agent's turns. Live: an S task in a repo whose
 // check timeout equals the S budget failed every check protocol_error after its agent work was spent.
+//
+// `check_wall_test.go` (task 7548) runs one flow, through `landingFlow`, which records every submitted unit in
+// `landingOutcome.units`: an S task in a repo checking for 3600 s lands, the check and integrate jobs publish that
+// timeout and their `timeouts.wall_s` and units' `RuntimeMax` exceed it while the implement job keeps the tier's
+// budget. The budget in every tier and under every tier budget is `core/task`'s
+// `TestACheckRunsWallBudgetOutlastsAnyRepoCheckTimeoutInEveryTier`, the published timeout at the largest a contract
+// may declare `worker/prepare`'s `TestTheLargestCheckTimeoutIsPublishedAndOnePastItIsRefused`. The harness builds the
+// writer and the worker as before with no new port, so the timeout reaches core through what they already wire, or the
+// check's budget is tier-independent. A `timeout_s` not below the tier's budget no longer ends a check
+// `protocol_error`, so `TestCheckThatCannotStartIsAFailureNotAVerdict` lost that case. Since task 48775 the check
+// archives the task's OpenSpec changes first (`openspec archive <id> -y`, each its own exec) and records the archived
+// tree as one commit on implement's output, its result's commit and the run's output; integrate runs no container
+// (`wantNoIntegrateContainer`), lands only a tree a check passed (`wantLanded` takes the reused check run,
+// `checked_by`) and otherwise ends `unchecked` (`wantUnchecked`), after which `landingFlow` scripts each
+// `merged_check` run (`mergedExits`, `beforeMergedCheck`); the landing declaration and v8/v12 fixtures carry
+// `merged_check`. A main that moves before integrate now lands after a merged check, and a red merged check returns
+// implement to the merged commit.
 
 import (
 	"testing"

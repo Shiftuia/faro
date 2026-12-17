@@ -3,6 +3,19 @@ package step10_test
 // Writable (rw-main) runs end to end on the fake Podman: the writer builds the start job, Prepare clones the repo
 // and reads [dev] from the main branch's contract, and the container mounts the whole checkout writable. A missing
 // [dev], an unknown toolchain or no room for /scratch starts no container.
+//
+// `rw_test.go` (E3, `writable-workspace`) runs an active one-stage copy of `dev.repo-lite` through the writer,
+// `worker.Handle` with `prepare.IndependentCheckout` and the fake Podman, on local Git repos. It assumes the generated
+// `contract.Job.Dev` (`DevSpec`), `JobReposElem.BaseBranch` and `Checkout`, `TaskRepo.BaseBranch` and
+// `FailureClassToolchainMissing`. Prepare publishes the resolved toolchain ref in `agent_spec.image` and fills `dev`.
+// The launch reads its mounts from the published job. A test edits the start job's `repos[0].checkout` in flight,
+// standing in for core's choice (step3 pins that).
+//
+// `simplify-harvest` drops `worker.Runner`'s `ProtectedPaths`: the published job lists the contract's protected paths
+// alone and no read-only path, and the container mounts the whole checkout writable. It assumes
+// `worker.Dependencies.SensitivePaths []contract.RelPath`, the entries the payload's composition hands the harvest,
+// whose matches a commit names in `Faro-Sensitive` trailers. The worker's `worker_prepare_failed` warning names the
+// repo and the `[dev]` condition.
 
 import (
 	"bytes"

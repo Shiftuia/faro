@@ -8,6 +8,18 @@ package step10_test
 // is the declared test return, and a conflict in a protected path ends rebase_conflict before any container. GC
 // removes start refs with their run. The fixture is integrate_test.go's; landingOutcome also hands back the writer,
 // its database and its config.
+//
+// Explicit rebase base (`integrate_rebase_test.go`): `landingOutcome` also carries the flow's `writer`, `db` and
+// `cfg`. The implement run an integrate conflict returns to publishes `dev.rebase` (`contract.DevRebase{Onto, From}`:
+// the conflict's main and the task's diff base), `dev.base` that main and `dev.start` (`*contract.GitSHA`), a commit
+// whose only parent is that main, held by `refs/faro/start/<run hex>` while the run runs; its workspace's `HEAD` is
+// that commit, the task's untouched edits applied and one conflict (`<<<<<<<`, `=======`, `>>>>>>>` once each) around
+// the lines both edited; no earlier job carries either. Its output is recorded on that main. A conflict in the test
+// author's protected test ends `failed(rebase_conflict)` with no container, result, output, out ref or start ref and a
+// failure gate on that run at once. GC (`maintenance.New(...).Run`, clock past `workspace_retention_days`) leaves no
+// start or out ref once the task closed, landed or cancelled after a refused return.
+// `TestASecondConflictOpensAFailureGate` now moves main again before the second integrate: a returned run starts on
+// the first conflict's main.
 
 import (
 	"path/filepath"

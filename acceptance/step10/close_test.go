@@ -1,5 +1,10 @@
 package step10_test
 
+// `simplify-containers`: every container gets Podman's default network, with no model proxy, socket, `--network`,
+// label or `HTTPS_PROXY`; `podman.Settings` keeps `Executable` and `VerifyPlacement`. `close_test.go` closes an absent
+// and a present container and three faults of the fake: `refuse-rm`, `rm-noop` (rm answers success and removes
+// nothing) and `exists-fails` (`container exists` exits 125). The check flow finds a run's container by its `--name`.
+
 import (
 	"os"
 	"path/filepath"

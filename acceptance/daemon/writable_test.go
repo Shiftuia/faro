@@ -1,5 +1,9 @@
 package daemon_test
 
+// A restart over the released `dev.repo-lite` v1 (`testdata/released/`) registers the shipped active version beside
+// it once every repo has a `live_path` clone (refused naming the repo without one), and an active `rw-main` type with
+// empty params passes every startup check (E3, E6).
+
 import (
 	"encoding/json"
 	"net/http"

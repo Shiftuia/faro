@@ -6,6 +6,12 @@ package step10_test
 // entry and its own, and the next integrate lands that resolution instead of conflicting again on the commit the
 // return named; a main that moves on after the return, away from the resolved lines, is the one it lands on. The fixture
 // is integrate_test.go's, with a contract that leaves the guide unprotected so its edit is ordinary work.
+//
+// `integrate_resolve_test.go` (task 5120) runs `landingFlow` with a contract protecting `acceptance/` only: the task
+// and main's pushed commit each append an entry to the guide, and the returned implement run writes both entries
+// (main's first) with its note kept. Before the second integrate the owner pushes an edit of the program, away from
+// the resolved lines: the second integrate must land that tree as one commit on that newer main, its guide one line
+// past it and its program the owner's.
 
 import (
 	"slices"

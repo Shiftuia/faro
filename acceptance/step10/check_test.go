@@ -4,6 +4,16 @@ package step10_test
 // the check stage, Prepare clones that output fresh, and one toolchain container with no model socket and no secret
 // runs the repo contract's check. Its exit routes passed or failed, a failed check to a failure gate carrying the
 // output's tail; a check that never ran is a failure class, not a verdict.
+//
+// `check_test.go` (E5, `check-stage`) runs an active copy of `dev.repo-lite` cut to `implement` and `check` (`passed`
+// ends `checked`, `failed` opens a failure gate) through two dispatch rounds: the implement run harvests
+// `notes/change.txt`, then the check run. It assumes `worker.Dependencies.Sandbox`, a port `*podman.Runtime`
+// implements, set by reflection in `containerWorker`; a check job of kind `check` with workspace kind `rw-main`,
+// `repos[0].checkout` the input output, `dev` (Prepare's toolchain, argv) and `spec.check` (image, env, `timeout_s`,
+// `output_bytes`); the result `faro/result.check.v1` (`contract.CheckResult`); the gate context's `source: check` and
+// `log_tail`; and `<run dir>/check.log`. The fake Podman runs an `exec` holding the contract argv's first word as the
+// check: it writes `check-stderr`, then `check-stdout`, and exits `check-exit`, or with `check-hang` runs until its
+// container is removed or it is killed. A test edits the check's start job in flight to drop its images or checkout.
 
 import (
 	"context"

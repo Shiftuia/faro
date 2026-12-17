@@ -4,6 +4,12 @@ package step10_test
 // an author that changes nothing and ends no_tests records no output and no out ref, and implement runs as after
 // done, from the main pin, its prompt carrying the reasons; no_tests on a changed tree is refused before anything is
 // recorded.
+//
+// `no_tests_test.go` (task 2439, no-tests) runs `returnFlow` with the author's `no_tests` (scripted results carry
+// `no_tests: null` unless set). On an unchanged tree it succeeds with no output or out ref; the implement job has no
+// checkout or protected output, `inputs.no_tests` names the run and its reasons, and its prompt file holds each
+// reason; the task ends `checked` on implement's commit over main. On a changed tree it fails `invalid_output` with no
+// output or out ref behind a failure gate, and implement never runs.
 
 import (
 	"path/filepath"

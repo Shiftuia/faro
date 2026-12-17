@@ -7,6 +7,16 @@ package step10_test
 // write_tests writes protected paths, so its job protects none and its Prepare keeps the markers on the contract for
 // it to resolve; implement then continues from its tree and the change lands. A conflict on ordinary paths alone
 // still ends conflict and goes to implement. The fixture is integrate_test.go's.
+//
+// Protected conflicts (task 20166, `integrate_conflict_protected_test.go`) run `landingFlow` over
+// `handoffLandingDeclaration` (`dev.repo` v12 as released, `shipped.Released`, without review) on `contractsFixture`
+// (`contracts` protected, a contract file on main): when write_tests and main add different values on one enum line,
+// the first integrate must end `conflict_protected` (`faro/result.integrate.v3`) naming that path alone; the next run
+// is `write_tests`, its input that result, its job's `dev.rebase` onto the conflict's main, and its workspace's
+// contract holding `<<<<<<<`, `=======` and `>>>>>>>` once each with both values; its resolution is recorded on that
+// main and the task lands one commit on it with the resolved contract. A conflict on the program alone under the same
+// declaration must end `conflict` and return to implement, the integrate job carrying `integrate.conflict_protected`
+// true.
 
 import (
 	"encoding/json"

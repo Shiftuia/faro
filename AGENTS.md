@@ -5,7 +5,7 @@ Faro is the deterministic executor for Dima's AI-agent work: typed tasks run thr
 ## Commands
 - `make check` is the merge gate: contract and sqlc drift, doccheck, vet, golangci-lint, go-arch-lint, `CGO_ENABLED=0 go test ./...`, hostres drift. Run `GOFLAGS="-count=1 -trimpath" TMPDIR=<short dir> make check` with `~/go/bin` on `PATH`; green is three green runs in a row.
 - `make contracts` regenerates from `contracts/`; `sqlc generate` regenerates `store/internal/sqlcgen`. Never edit generated files.
-- `go run github.com/Shiftuia/doccheck/v3@v3.0.0` checks the documentation rules and previews every open change.
+- `go run github.com/Shiftuia/doccheck/v3@v3.0.0` checks the documentation rules.
 - `go test -short ./acceptance/...` is the quick loop. A hostres re-pin copies `contracts/hostres/` and updates `PIN.json` and `go.mod` in one commit.
 - Diagnose with `faro health`, `faro queue`, `faro task show <id>`, the run dir (`exec.json`, `exit.json`, `inv-<n>.stdout`) and `journalctl --user`.
 
@@ -26,7 +26,7 @@ A task touching `ui/` runs `scripts/ui-shots.sh` (not in `make check`) and reads
 
 ## Change flow
 1. Write `openspec/changes/<id>/proposal.md` and one delta per touched capability, keeping ids.
-2. Run `go run github.com/Shiftuia/doccheck/v3@v3.0.0 preview <id>`; only a clean result (budget, requirement length, ids, strict validation) goes on to code.
+2. Run `go run github.com/Shiftuia/doccheck/v3@v3.0.0 preview <id>`; only a clean result goes on to code.
 3. The brief carries numbered `AC-n` and the invariants; a separate run writes acceptance tests; a cross-family gate checks spec and tests; then contracts, DDL and logic.
 4. At merge, archive into `openspec/specs/` and delete the change folder; never commit OpenSpec's archive folder.
 
@@ -36,7 +36,7 @@ A task touching `ui/` runs `scripts/ui-shots.sh` (not in `make check`) and reads
 | Path | What it is |
 |---|---|
 | `contracts`, `contract`, `contract/decode`, `internal/contractgen`, `jcs` | schemas; generated models; strict decoders; the generator; RFC 8785 canonical JSON (stdlib leaf) |
-| `core/task`, `core/ops`, `core/queue`, `core/graph`, `notify` | the pure core |
+| `core/task`, `core/ops`, `core/queue`, `core/graph`, `core/outcomerule`, `notify` | the pure core |
 | `worktype`, `config`, `roles` | declarations; strict TOML config; role manifests at the pinned commit |
 | `store`, `db` | the only SQLite access; migrations and queries |
 | `engine`, `dispatch`, `api`, `cli`, `ui` | single writer; dispatch; `/v1`/`/ui` handlers; HTTP client |
@@ -44,7 +44,7 @@ A task touching `ui/` runs `scripts/ui-shots.sh` (not in `make check`) and reads
 | `worker`, `worker/prepare`, `worker/delivertest`, `worker/runnertest`, `gitx` | stage runs on the host; checkout, pins and workspaces; the Deliverer suite; hardened git |
 | `adapters/claudecli`, `adapters/agycli`, `adapters/podman`, `adapters/systemd`, `adapters/vault`, `adapters/discord`, `adapters/webhook` | Runner adapters; container, service-manager, Deliverer, Notifier; the signed-webhook agent sink |
 | `cmd/faro` | `faro serve`, client commands, `worker exec`; composes the adapters |
-| `acceptance/<step>`, `tools`, `scripts` | acceptance suites; `archcheck`; `check.sh` |
+| `acceptance/<step>`, `internal/fakebin`, `tools`, `scripts` | acceptance suites; test fakes on PATH, never ETXTBSY; `archcheck`; `check.sh` |
 
 ## Traps
 - Any byte change to an applied migration, comments included, refuses every existing database.
@@ -56,4 +56,4 @@ A task touching `ui/` runs `scripts/ui-shots.sh` (not in `make check`) and reads
 - `RepoCheckout` is test-only; production uses `IndependentCheckout`. A `Systemd` fake answers probes after every earlier submission; its `StopUnit` replaces a queued start and accepts an unknown unit.
 - doccheck reads the git index: stage a new or deleted doc first.
 - The hostres config schema repeats the session TTL bounds; check them at a re-pin.
-- A long `TMPDIR` breaks Unix socket paths; on macOS use a resolved one (`/private/tmp/<dir>`).
+- A long `TMPDIR` breaks Unix socket paths; macOS needs a resolved one.

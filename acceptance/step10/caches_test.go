@@ -1,5 +1,10 @@
 package step10_test
 
+// `caches_test.go` (task 10648) gives the build row two caches (`GOMODCACHE` in `gomod`, `GOCACHE` in `gobuild`): both
+// start jobs carry `dev.toolchains.build.caches` (`contract.ToolchainFactsCachesElem`, `dir` resolved), both launches
+// mount the token then both caches read-write in order with each env set to its directory, and Prepare makes each
+// `0700`.
+
 import (
 	"os"
 	"path/filepath"

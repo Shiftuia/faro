@@ -4,6 +4,12 @@ package step10_test
 // implementer may change the tests the test author wrote. Its edit of them is recorded with its code as one output
 // and goes on to the check with no return and no gate; the output names what the change does to the tests (here a
 // deleted test function) for the review to read.
+//
+// dev.repo v9 (task 8794, `devrepo_v9_test.go`): `cutDeclaration` cuts the shipped `dev.repo` (which must be v9) as
+// `returnDeclaration` cuts v8 as released, its terminal outcomes the ends its edges reach; an implementer that deletes
+// a test the author wrote, beside its code, must succeed on `done` with both paths in its output, no gate and no
+// protected output, its output's `test_weakening` naming the deleted function (`deleted_test`), the author's output
+// none, and the task ends `checked`.
 
 import (
 	"encoding/json"

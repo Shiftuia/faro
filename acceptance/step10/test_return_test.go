@@ -5,6 +5,30 @@ package step10_test
 // fixed tests run implement fresh, whose unchanged done is recorded as an empty commit on its checkout so the check
 // takes the corrected tree. The routing variants (test_right, a question during a return, many tests, a tests-only
 // task) are the step3 suite's; the tree policies they resolve to are acceptance/harvest's.
+//
+// `test_return_test.go` (task 1679, test-return) runs `returnFlow`: the shipped `dev.repo` v2 cut to `write_tests`,
+// `implement` and `check` (passed ends `checked`), each agent run scripted (its edit and result members over a done
+// result, `test_wrong`/`test_right` null unless set), a decision gate answered `ours`. The published jobs carry
+// `dev.test_return` (`answer` on the returned author's, `rerun` on the implement run the answer creates, absent
+// elsewhere). A `rerun` job's `done` on an unchanged tree records an empty commit (parent and tree its checkout's)
+// under its out ref, which the check checks out; an `answer` job's `test_right` on a changed tree fails
+// `invalid_output` with no output or out ref; two tests outputs around a gate with no return leave an unchanged `done`
+// refused `harvest_refused` as before. Task 5844's 20-test `test_wrong` (a list far longer than one test name may be,
+// accepted whole with no gate) is `worker`'s `TestTwentyWrongTestsFitOneReturn`; the routing variants (`test_right`, a
+// question during a return, a tests-only task) are the step3 suite's and the tree policies they resolve to
+// `acceptance/harvest`'s. `protected_handoff_test.go` (task 20166, replacing task 6162's protected test return) runs
+// `returnFlow` over `v9Flow` (the shipped `dev.repo`, which must be v13; `cutDeclaration` keeps only the kept stages
+// in each `input_from`) on `contractFixture` (`contracts` protected): an implementer editing the fixture's contract
+// file beside its code and ending `done` must succeed on `protected_edit` with a `faro/result.protected-edit.v1`
+// result, no gate, its output its code alone; the next `write_tests` job's input is that result (paths, diff,
+// `truncated` false, the implementer's own `result.summary`), its checkout the code with the contract as main has it.
+// The author applying the edit leads to an unchanged implement `done` (empty commit) and a passing check; an unchanged
+// author `done` refuses it, implement continuing on its own output; a third `protected_edit` opens the edge-bound
+// failure gate on that run; a protected diff over 16384 characters reaches the author cut to its first 16384 with
+// `truncated` true. Under `returnDeclaration` (v8, whose frozen copy now declares no `protected_edit` return) a
+// contract edit still fails `permission_violation` naming it in `exit.json`. The conversion's variants (the test
+// alone, an implementer's own `test_wrong` beside its fix, a diff past the evidence bound, the schema's bounds and a
+// schema that cannot carry the return) are `worker`'s `testreturn_test.go`.
 
 import (
 	"context"

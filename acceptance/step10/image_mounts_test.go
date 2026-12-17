@@ -5,6 +5,15 @@ package step10_test
 // gives those containers a writable, bounded /dev/shm and its scratch = disk puts /scratch on a fresh per-run host
 // directory instead of the tmpfs. A mount source missing on the host fails the run before its container. Rows
 // declaring none keep today's argv (gitread_test.go and threads_test.go pin that).
+//
+// `image_mounts_test.go` (task 4160, host mounts per image) gives the `build` row, then a check stage's own `video`
+// row, `mounts` (`contract.HostMount`: a models dir at `/opt/video-models` with `ENGINE_MODELS_DIR`, a sibling
+// checkout at its own path with no `env`), then `shm_mib = 64` and `scratch = "disk"`: the job's `dev.toolchains`
+// carries them, the launch mounts each read-only after the token and cache and sets each `env` to its target,
+// `dev.launch.shm_mib` adds `--tmpfs /dev/shm:size=64m,mode=1777` and `dev.launch.scratch_dir` (empty, 0700, outside
+// the workspace, gone after the run) is mounted `:rw` at `/scratch` in place of the tmpfs; every other argument stays
+// today's. A source missing when the run prepares ends it `failed(toolchain_missing)` before any container, the
+// `worker_prepare_failed` warning naming the source.
 
 import (
 	"maps"

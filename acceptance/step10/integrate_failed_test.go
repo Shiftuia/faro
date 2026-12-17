@@ -8,6 +8,12 @@ package step10_test
 // run's start and from current main. The run is never refused for the guide it took from main, and is still refused
 // for a protected path it changes itself. The fixture is integrate_test.go's; the main commit and the hooks are
 // integrate_protected_test.go's.
+//
+// `integrate_failed_test.go` (task 20162) is the same with main's push merging cleanly and the first integrate's check
+// exiting 3 (`failed`): the returned implement run's tree is main's program and guide plus the note and its fix, by
+// hand or from Prepare's rebase alike; it must succeed (its `exit.json` naming no failure) and land the note and the
+// fix alone on that main, and the same return rewriting the guide must end `failed(permission_violation)` naming it,
+// its retry too, nothing landed.
 
 import (
 	"encoding/json"

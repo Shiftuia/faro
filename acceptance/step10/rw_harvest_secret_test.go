@@ -3,6 +3,11 @@ package step10_test
 // A harvest's secret refusal names each finding's file, line and rule on the run's end and on the failure gate it
 // opens, and the secret's bytes nowhere Faro writes: seen 2026-12-10 on video-studio task 6340, whose end named
 // nothing, so the owner re-ran gitleaks by hand to find a false positive.
+//
+// `rw_harvest_secret_test.go` (task 6424) leaks task 6340's false positive through the real gitleaks: the worker's end
+// names each finding as a validator error `{path: file, keyword: secret, start_line, rule_id}`, the failure gate holds
+// them in `context.secret_findings` and names them in its question, and no digest appears in the reports, stored
+// events, gates, runs, outbox, run directory or log; `devOutcome.db` is the writer's database.
 
 import (
 	"crypto/sha256"

@@ -4,6 +4,14 @@ package step10_test
 // job's dev.launch and so on the container itself, the stage's capacity class's cpu tokens as HOSTRES_CPU and
 // hostres's thread variables, plus its toolchain row's own declared parallelism variables (thread_env) with
 // {threads} replaced by that budget. A toolchain row declaring none gets the generic variables alone.
+//
+// `threads_test.go` (`dev-lease-threads`) sizes the `agent-build` and `check` capacity classes (4 and 1, then 1 and 4)
+// and gives the build row config.v1's `thread_env` (`GOMAXPROCS` = `{threads}`, `GOFLAGS` = `-trimpath -p={threads}`).
+// It assumes `contract.ThreadEnvVar`, `ImageRow.ThreadEnv` and `ToolchainFacts.ThreadEnv`, and that Prepare publishes
+// in `dev.launch` env `HOSTRES_CPU` and hostres's four thread variables from `job.capacity.cpu_tokens`, then the
+// toolchain's `thread_env` with `{threads}` replaced: each create is today's plus that launch, and the check's exec is
+// unchanged. A row declaring no `thread_env` gets the generic variables alone, so `gitread_test.go` expects them in
+// every launch.
 
 import (
 	"maps"

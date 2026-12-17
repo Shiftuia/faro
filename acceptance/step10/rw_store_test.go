@@ -1,5 +1,7 @@
 package step10_test
 
+// `rw_store_test.go` submits the worker's reports itself, an output included, to show the output kept in the database.
+
 import (
 	"database/sql"
 	"encoding/json"

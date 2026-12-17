@@ -6,6 +6,14 @@ package step10_test
 // retry.transient_backoff_s step and opens its failure gate only after the last. A git step that exits with a status
 // keeps its class. The fault is the PATH's git (faultingGit) killing itself, planted per test under a directory the
 // step runs in.
+//
+// That `PATH`'s git is `faultingGit` (task 11067, `killed_git_test.go`): the host's git, unless a test planted
+// `git-faults/kill-<subcommand>.<n>` (SIGKILL) or `fail-<subcommand>.<n>` (exit 128) at or above the directory git
+// runs in, each used once. `runLadder` and `landingFlow.waitOutBackoff` move a `flowClock` past the earliest waiting
+// `retry_after` when a round starts nothing. A killed checkout clone, harvest `ls-files` or integrate fetch must fail
+// `transient`, the retries fresh and due 60 s, then 300 s, after the previous end, the failure gate only on the third;
+// one killed `ls-files` is retried and the retry records its tree (task `checked`); an `ls-files` exiting 128 stays
+// `protocol_error` with the gate at once.
 
 import (
 	"context"

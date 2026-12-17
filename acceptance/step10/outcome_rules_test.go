@@ -4,6 +4,9 @@ package step10_test
 // worker judges a result by the rules its job carries and nothing else, so outcome names no shipped declaration has
 // get their declared tree policy, and a member a rule requires is refused naming it. One flow per rule family: the
 // variants are unit tests of the deciding package (core/outcomerule, acceptance/harvest, worker's testreturn_test.go).
+//
+// The worker judges a result by `job.Spec.Agent.Outcomes` alone (validator errors `{/<member>, required}`) and applies a
+// probe outcome's tree policy; `returnFlow.declaration` and `.schemas` swap in a probe declaration.
 
 import (
 	"encoding/json"

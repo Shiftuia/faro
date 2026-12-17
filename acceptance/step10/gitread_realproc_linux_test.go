@@ -2,6 +2,10 @@
 
 package step10_test
 
+// `gitread_realproc_linux_test.go` (`-tags realproc`) needs `FARO_REALPROC_GIT_READ_TOKEN_FILE` and
+// `FARO_REALPROC_TOOLCHAIN_IMAGE` and runs that launch in the real Go image with `go mod download` of
+// `FARO_REALPROC_PRIVATE_MODULE`.
+
 import (
 	"io/fs"
 	"os"

@@ -3,6 +3,24 @@ package step10_test
 // The harvest end to end (E4, harvest-to-out-ref): the payload records an rw-main run's tree as one commit on its
 // out ref once its container is closed, the end report carries the output, and the out ref goes with a failed end
 // but survives a worker restart while its run lives.
+//
+// `rw_harvest_test.go` (E4, `harvest-to-out-ref`) runs the payload's harvest: before the payload, the test writes the
+// agent's work into the checkout (by default `notes/change.txt`, so a `done` result has a change). It assumes
+// `worker.Dependencies.SecretScanner` (the gitleaks adapter's `New` over the host's gitleaks, found as in
+// `acceptance/harvest`), config `[harvest]` and `[git] author` copied into `job.Dev.Harvest`, and the run's out ref
+// `refs/faro/out/<32 hex>` in the repo's clone. A restart is a second `worker.New` over the same dependencies with the
+// clone listed, calling `Startup` while the run is live.
+//
+// Its review round adds: the agent commits in, or moves the `HEAD` of, the workspace's `.git` (the base stays the
+// checkout commit); a done run that changes nothing but Prepare's `.faro-owner` fails `harvest_refused`; the fake
+// Podman's `unconfirmed-close` file makes every `inspect`, `exists`, `rm`, `stop` and `kill` after the first turn fail
+// as a timeout would (`devRun.execMayFail` keeps the payload's error). The fixture's `[harvest]` carries the limits
+// config load would default, as core copies them without defaulting again.
+//
+// Its fix pass adds: `devRun.result` replaces members of the agent's result body (a `blocked` result with a null
+// question); `devRun.state` stands between the worker and the writer (`disagreeingState` turns a succeeded end's
+// status from `done` to `blocked`, so the writer records `failed(invalid_output)`). The unconfirmed-close test lifts
+// the fault once the payload has returned, so collection can end the run.
 
 import (
 	"context"

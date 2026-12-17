@@ -26,7 +26,7 @@ Git is the only executable on the daemon fixture’s PATH.
 | Registration first | TestServeRegistersVocabularyBeforeRecovery | On brokers `none` and `hostres`, a failure class the database lacks is registered before the requeue (a trigger stands for recovery needing it); a schema conflict refuses with the command still `dispatched`. | Reference data |
 | GC of toolchain caches | TestGCEmptiesAToolchainCacheOverItsBound, TestGCLeavesCachesWhileARunIsLive, TestGCCountsOnlyWhatItRemoved, TestMaintenanceChangesNoModeByPath | Each `[images.<key>]` row with `caches` owns `<cache_root>/<key>`, all its caches' directories counted together (go's two, each under the bound, are together over it); one over `maintenance.toolchain_cache_max_mib` is emptied (read-only, no link followed, a linked read-only directory keeping its mode) and counted in `caches_trimmed` and `bytes_freed`, an under-bound or undeclared one stays; with a run `running` nothing is trimmed. Under an unwritable cache dir GC fails, trims nothing, keeps the dir's mode and frees only the bytes gone. A source scan finds no path-based mode or owner change (`os.Chmod`, `unix.Fchmodat`, ...) in `maintenance`. The second test runs `maintenance.New(db, cfg, time.Now, nil).Run` over the seeded database. | GC bounds the module caches |
 
-The Basis column cites the [specification](../../docs/SPEC.md), the configured [server paths](../../contracts/config.v1.json) and the [API contract](../../contracts/api.v1.yaml).
+The Basis column cites the specification's ids, the configured [server paths](../../contracts/config.v1.json) and the [API contract](../../contracts/api.v1.yaml).
 Each Go test comment names its matching criterion.
 
 ## Defaults for underspecified interfaces
@@ -54,7 +54,4 @@ Each Go test comment names its matching criterion.
   are outside this suite.
 - A GC that fails a removal finishes `ok: false`, `unavailable`, and still carries
   its `maintenance_result`; `gc.removals_failed` counts the paths it could not
-  remove (optional in the schema, so older results stay valid). `gc_git_timeout_test.go` (task 10610) puts a `git` on the daemon's `PATH` whose `gc` sleeps until killed, with `timeouts.git_s` 2: GC finishes ok with no failed removal, `gc.repo_gc_timeouts` 1 (`contract.MaintenanceResultGC.RepoGCTimeouts`), the clone named in the log, the out ref deleted, and `bytes_freed` exactly the regular files of the logs, workspace and temp dir it removed.
-- `writable_test.go` (E3, E6): a restart over the released `dev.repo-lite` v1 (`testdata/released/`) registers
-  the shipped active version beside it once every repo has a `live_path` clone (refused naming the repo without
-  one), and an active `rw-main` type with empty params passes every startup check. `intake_contract_test.go` (task 7548): each repo's remote main holds a `faro-contract.toml` whose `[dev.check] timeout_s` is 0, 1000000 or 3600, faro's clone and the live path cloning it; an S dev.repo-lite task on the first two is refused with a 4xx naming the repo and `timeout_s`, storing no task, and on the third is created. `outcome_rules_test.go`: a queued task pinned to a stored research version without outcome rules stops serve, naming the task, the type and the stage.
+  remove (optional in the schema, so older results stay valid).

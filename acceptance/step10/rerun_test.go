@@ -7,6 +7,15 @@ package step10_test
 // nothing may end rerun with its evidence, the harvest records no output, and the merged check runs again on the same
 // merged commit; its pass lands that tree. The step3 suite resolves the outcome rules (done must change the tree after
 // a red merged check, rerun leaves it unchanged) and the edge's bound; acceptance/harvest applies each policy.
+//
+// `rerun_test.go` (task 4555, rerun) runs `landingFlow` (its new `declaration` field; `declaredSchemas` loads the
+// shipped schemas a declaration names) over `rerunDeclaration`: `landingDeclaration` with the shipped `dev.repo`
+// implement (`result.implement.v3`) and its `rerun` edge. The first integrate's check exits 3 writing go test FAIL
+// lines (one with a CRLF ending) before 20000 bytes of INFO lines: the `faro/result.integrate.v2` result's
+// `check.fail_lines` must hold exactly those lines, in order, without line endings, while its `log_tail` holds none; a
+// green landing has `fail_lines: []`. An unchanged `rerun` succeeds with no output or out ref, the next integrate
+// lands the passed check's commit with the change's own summary (step3 resolves the outcome rules and the edge's
+// bound; `acceptance/harvest` applies each tree policy).
 
 import (
 	"encoding/json"

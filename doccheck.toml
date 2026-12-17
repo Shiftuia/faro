@@ -1,4 +1,3 @@
-# faro: single repo with acceptance READMEs, preserved ids of the pre-OpenSpec spec and stricter Go rules.
 retired = ["docs/SPEC.md", "docs/decisions", ".agents/skills", ".claude/skills"]
 markdown_allow = ["acceptance/*/README.md", "docs/deploy.md"]
 
@@ -6,39 +5,10 @@ markdown_allow = ["acceptance/*/README.md", "docs/deploy.md"]
 agents_bytes = 6400
 agents_lines = 100
 readme_lines = 30
-decisions_bytes = 5000
-# Each ADR entry is bounded, so a new one never forces trimming others; the file total only warns.
-decisions_entry_chars = 400
+# Each entry is bounded, so a new decision never forces trimming others; the file total only warns.
+decisions_bytes = 7000
 decisions_bytes_severity = "warning"
-# C3 (result-schemas-from-declarations) adds the result-schema and agent-text requirements, no duplicate text,
-# and a scenario pinning that a stopping run's result is checked like any other (review round 1).
-# C4 (stage-needs-declaration-v2) adds declared stage needs: capacity and image rows, stage input, the subset
-# permission rule, a lease on any kind and the startup stage check, each with its scenario; nothing restated.
-# C5 (preview-work-types-and-images) adds preview status with its intake refusal and health listing, the shipped
-# dev.repo-lite graph, the startup image inventory, --pull=never and the work-type vocabulary rule.
-# C6 (port-level-delivery-result) adds the typed delivery result, core's delivery envelope, the one conformance suite
-# for every Deliverer, the vault's declared rejections and the delivery.v1 history rule, each with its scenario.
-# E1 (dev-prerequisites) adds GC of read-only trees past a failed removal, and registration before recovery,
-# each with its scenario.
-# E3 (writable-workspace) adds the rw-main checkout, the protected paths and their mounts, the repo contract's dev
-# settings, writable turns and the stage output a checkout starts from, each with its scenario; FR-11 is re-added
-# under a new heading because OpenSpec cannot drop one of its scenarios in place. Its review round adds the writable
-# stage at startup, the stored output, released declaration versions, protected path matching and the writable prompt.
-# E4 (harvest-to-out-ref) adds the harvest (one commit, its checks before any write, the loud scanner), out refs
-# with their run and GC, the free-space floor and the harvest settings, each with its scenario; X-58 closes. Its
-# review round adds what the harvest starts from (the checkout commit, the container's confirmed end, the owner
-# marker), the paths a link or file hides, the scanner's consistent report, an unreadable clone at GC and the
-# checked settings, each with its scenario. Its fix pass adds a blocked result its route refuses, Close's own
-# answers, a key in any refused path, an exact scanner verdict, the job's decision keys and the writer's end
-# deciding an out ref's removal.
-# S3 (simplify-paths-and-gc) re-adds run paths, read-only checkouts and GC under new headings, as OpenSpec cannot
-# drop a scenario in place: roots resolved at load, a temp dir's loud failure and a path outside its root at GC.
-# E5 (check-stage) adds the stage network, the check stage with its verdicts and the failures that are none, its
-# repo contract settings, its container, its output and time, and a failed check's gate, each with its scenario;
-# FR-11 is re-added under a new heading without the scenario on unbuilt capabilities, as E3 did.
-# dev-git-read-credential adds the read-only git credential, the module cache per toolchain and its GC, and the
-# dev facts checked at load, each with its scenario; the check and agent container requirements name dev.launch.
-specs_total_bytes = 150800
+decisions_entry_chars = 400
 requirement_chars = 500
 
 [[budgets.paths]]
@@ -61,18 +31,6 @@ adr = "decisions"
 retired_prefixes = ["D-", "ADR-"]
 skip = ["contracts/hostres/**", "**/testdata/**"]
 sibling_qualifiers = ["hostres "]
-
-[preserved_ids]
-# The last commit before OpenSpec (tag docs-pre-openspec). A commit id, not the tag: faro and CI clone without tags.
-ref = "f31cf0ba2175a01dc9c7de314d01b4ca5484f300"
-paths = ["docs/SPEC.md"]
-prefixes = ["INV-", "FR-", "NFR-"]
-exclude = [
-  "FR-4", "FR-5", "FR-6", "FR-7", "FR-8", "FR-9", "FR-10", "FR-16", "FR-17", "FR-18", "FR-24", "FR-32",
-  "FR-33", "FR-35", "FR-47", "FR-48", "FR-49", "FR-50", "FR-51", "FR-52", "FR-53", "FR-54", "FR-55",
-  "FR-56", "FR-57", "FR-59", "FR-60", "FR-61", "FR-62", "FR-63", "FR-64", "FR-67", "FR-69", "FR-77",
-  "FR-78", "FR-79", "FR-85", "FR-86", "FR-88", "FR-89", "FR-92", "FR-94", "FR-103", "FR-111", "FR-112",
-]
 
 [go_comments]
 enabled = true

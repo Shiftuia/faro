@@ -3,6 +3,9 @@ package daemon_test
 // declared-stage-outcomes: a task already running on a declaration stored before its execute stages declared outcome
 // rules would be judged by no rule once the new release starts, so serve refuses to start until it is drained
 // (ADR 0028): cancelled or resubmitted on the current declaration.
+//
+// A queued task pinned to a stored research version without outcome rules stops serve, naming the task, the type and
+// the stage.
 
 import (
 	"encoding/json"

@@ -1,5 +1,9 @@
 package daemon_test
 
+// Each repo's remote main holds a `faro-contract.toml` whose `[dev.check] timeout_s` is 0, 1000000 or 3600, faro's
+// clone and the live path cloning it; an S dev.repo-lite task on the first two is refused with a 4xx naming the repo
+// and `timeout_s`, storing no task, and on the third is created (task 7548).
+
 import (
 	"encoding/json"
 	"io"

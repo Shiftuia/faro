@@ -4,6 +4,14 @@ package step10_test
 // integrate_test.go: a retry of an integrate run that died after its push but before its result finishes on the landing
 // main already holds instead of landing the change a second time, and the main commit a conflict names stays under a
 // ref of Faro's clone while the implement run that takes that conflict as its input runs.
+//
+// `integrate_return_test.go` (task 2388) adds `landingFlow.beforeRun` and `afterRun`, which see every job just before
+// and after `worker.Exec`. A crash after the push is the first integrate run's `result.json` and `exit.json` removed
+// and the task's branch put back at the checked commit in the `live_path`: that run ends `lost` and its one retry must
+// end `landed` on the pushed commit, with main one commit past the task's base, the archived tree, no `openspec` exec
+// in the retry's container and no branch left. A conflict on a main commit made only in the owner's clone must leave a
+// ref of Faro's clone containing that commit (`for-each-ref --contains`) at the start and the end of the implement run
+// whose input is the conflict, and its workspace must read the commit.
 
 import (
 	"os"

@@ -2,6 +2,10 @@
 
 package step10_test
 
+// `halt_realproc_linux_test.go` (task 1142, same settings): pause 2 stops the running probe; its unit and container
+// are gone within `limits.stop_grace_s` (60) plus 15 s, the task is queued at `execute` with one run, and pause 0
+// starts a fresh run.
+
 import (
 	"encoding/json"
 	"net/http"

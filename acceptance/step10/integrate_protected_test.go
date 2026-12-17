@@ -5,6 +5,13 @@ package step10_test
 // names, so its tree also holds main's own changes since the task's base. The harvest's protected-path check leaves
 // those out, comparing against that main commit, and still refuses a protected path the agent itself changed. The
 // fixture is integrate_test.go's: a bare remote with the owner's live clone, main pushed from another clone.
+//
+// `integrate_protected_test.go` (task 3081) runs `landingFlow` with main's pushed commit also editing the fixture's
+// guide, under its protected docs directory: the returned implement run's tree is main's program and guide plus the
+// task's note (its rebase onto the conflict's main), which must succeed and land as one commit on that main changing
+// `notes/change.txt` alone; the same return plus the agent's own edit of a protected path (the guide main edited, to
+// its own content, or a new file in that directory) must still end `failed(permission_violation)` with no output or
+// out ref, the remote's and live main unmoved.
 
 import (
 	"path/filepath"

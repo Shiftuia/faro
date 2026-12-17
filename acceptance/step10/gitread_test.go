@@ -6,6 +6,18 @@ package step10_test
 // cache gets its directory under server.cache_root/<key>, shared by every task and kept across restarts. Without
 // either, both containers' argv is today's plus the lease's thread budget alone. The token itself reaches no argv,
 // env, record, log or tree.
+//
+// `gitread_test.go` (`dev-git-read-credential`) runs the check flow with `checkFlow.config` editing the config: `[dev]
+// git_read_token_file` (a sentinel token), `private_module_prefixes`, the build row's `caches` (`GOMODCACHE` in
+// `gomod`)/`private_env` and `server.cache_root`. Without them both creates and the check exec are pinned to today's
+// argv. With them it reads the published `dev.git_read`, `dev.toolchains` and `dev.launch` (mounts: the token
+// read-only at `/faro/git-read-token`, then each cache, `<cache_root>/<key>/<dir>`, read-write at its own path in the
+// caches' order; env: `GIT_CONFIG_*`, `GOPRIVATE`, `GOMODCACHE`), requires each create to be today's with the launch's
+// `--volume src:dst:ro|rw` then `--env NAME=value` just before the image, and runs the host's `git credential fill` on
+// the launch's variables, the mounted path read as the token's host file. The sentinel must be in no podman call, run
+// file, table row, slog line or harvested commit. `checkFlow.checkImage` gives the check stage its own image row:
+// `TestACheckImageGetsItsOwnRowsFacts` requires that key as the check's start and published `dev.toolchain` and that
+// row's launch, also when two rows share a digest.
 
 import (
 	"database/sql"

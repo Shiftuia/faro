@@ -3,6 +3,16 @@ package step10_test
 // The tests' output stays the tests': an rw-main run whose job carries a protected output may not change any path
 // that output changed, matched as the whole path; and a read-only review run reads the output it is given, with the
 // diff base its prompt names.
+//
+// `protected_output_test.go` (dev-repo-min) edits the rw start job in flight to continue from, and protect, an earlier
+// run's output held only by its out ref (`dev.protected_outputs`): Prepare publishes the output's diff as
+// `dev.protected_exact`, names it in the prompt, and the harvest refuses an edit or deletion of those paths as
+// `permission_violation` while namesakes elsewhere are recorded. A read-only (`ro-main`) copy of the probe given
+// `repos[0].checkout` with `diff_base` checks out that commit read-only and its prompt names the commit, the run and
+// the diff base. `devRun.declaration` replaces the probe's declaration. Round 2: the review prompt carries the patch
+// from the diff base to the commit (a deleted file's removed lines included); a start job with
+// `dev.writes_protected_paths` publishes no protected path and records a change under one; no prompt line naming the
+// check argv states an outcome.
 
 import (
 	"encoding/json"

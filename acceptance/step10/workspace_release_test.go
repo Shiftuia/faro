@@ -5,6 +5,16 @@ package step10_test
 // open gate on that run, which the owner may still inspect. Worker.ReleaseWorkspaces then removes those once the gate
 // is answered or the task ends. A directory whose .faro-owner no longer names the run stays; the run dir and the out
 // ref stay, so the next stage still starts from the recorded output.
+//
+// `workspace_release_test.go` (task 10610) runs `releaseFlow` (writer, dispatcher and container worker, failure gates
+// answered in turn) and assumes `worker.State.OpenGateOn(ctx, run) (bool, error)` (an open gate on that run; every
+// other suite's fake answers true, so nothing there is removed) and `(*worker.Worker).ReleaseWorkspaces(ctx) error`,
+// which the daemon runs once a gate is answered or a task ends: once the writer commits an rw-main run's end, the
+// run's workspace and recorded temp dir are gone when `Handle` returns, unless a gate is open on it; a gated run keeps
+// both through a release until its gate is answered (`retry`) or its task ends (`cancel`), then a release removes
+// them; a workspace whose `.faro-owner` names another run stays while the run's temp dir goes; the run dir and out ref
+// stay, and the check still runs on the output. A test that reads a run's workspace does so in `afterExec`, before the
+// end.
 
 import (
 	"context"

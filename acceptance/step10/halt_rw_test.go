@@ -5,6 +5,12 @@ package step10_test
 // run ends stopped with stop_cause halted, records no output and moves no ref; the stage's fresh run after the halt
 // clears checks out the same base commit into a workspace without the halted run's files, and only its own work
 // reaches the task's output.
+//
+// `halt_rw_test.go` (task 1526) halts a writable `implement` run of `devDeclaration` after its agent wrote
+// `notes/partial.txt`; the turn then ends with no result and exit 143. Every `stop_job` goes to the worker like a
+// start; `stoppableUnit` accepts the unit stop and `reconcilingState` reconciles capacity after each report, as the
+// daemon's reconciler does for a stop's drain. Expected: `stopped/halted` with no output or out ref, and after `pause
+// 0` a fresh run on the same base whose workspace lacks the partial file; it alone makes the task's output.
 
 import (
 	"context"

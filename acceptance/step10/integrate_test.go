@@ -12,6 +12,18 @@ package step10_test
 // ends unchecked with the merged commit, which the merged_check stage checks before integrate runs again. A conflict
 // lands nothing and returns the task to implement; a red merged check returns it to implement with that check's
 // verdict; a repo contract with [dev] integrate = "none" ends the task checked as before, its branch kept.
+//
+// Integrate (task 2260, `integrate_test.go`) runs `landingFlow` over `landingDeclaration` (dev.repo-lite's implement
+// and check, the shipped dev.repo's deliver and integrate) with the `local-branch` Deliverer and no other new worker
+// dependency. The repo's `live_path` is the owner's clone of origin with `main` checked out: integrate fetches main
+// from it, lands there and deletes the task's branch there, never touching origin. The fake Podman runs an exec
+// holding `openspec` as `openspec archive <id> -y` on its workdir; its check honours `check-writes` (an artifact path)
+// and `check-moves-main` (a repo whose main takes one commit while the check runs). Expected: one squash commit on the
+// fetched head (message title, summary, `faro task #<seq>`; Faro's author), main moved only fast-forward by its
+// reflog, the owner's checkout on main and clean, no `faro/*` branch left; a moved main starts over (`attempts` 2, two
+// check execs); a conflict creates no container; a red merged check keeps its commit in Faro's clone; a returned
+// implement's input is the integrate result whole and the re-delivered change lands; `integrate = "none"` ends
+// `skipped` with no container, the branch kept.
 
 import (
 	"context"

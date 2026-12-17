@@ -7,6 +7,18 @@ package step10_test
 // keeps the stage's original base, is told in its prompt that it continues stopped work, and ends done with one commit
 // whose parent is that base. An unchanged tree, a non-limit failure and a partial the secret scan refuses all retry
 // fresh. Prepare publishes a continuation's base and start, and refuses one that also rebases.
+//
+// `limit_partial_test.go` (task 58970) runs `limitFlow` over `devDeclaration` with a second enabled account of the
+// same CLI: an attempt edits its checkout and ends with the recorded `v1-five-hour-429` (exit 1) or `sigterm` (exit
+// 143, `protocol_error`), later ones `done`. A limit on a changed tree must leave `partial_output` (base main's head,
+// no start, commit one child of base holding the edit, `ref` the run's out ref, kept after its end) and no output; the
+// next attempt on `second-account` checks it out (`checkout.continuation`: base and the limited run's route cli and
+// model), its HEAD the partial, `dev.base` main's head, no `dev.rebase`, its prompt naming the limited run, the
+// partial, the base, the cli, the model and "continue the stopped work", and ends done with one commit from the base
+// holding both edits. An unchanged tree, a `protocol_error` end (retried through its gate) and a partial holding
+// `leakSource` keep no partial or ref, and the retry checks out the base. A hand-built continuation (`startJob`) with
+// a start commit carrying a change to the protected guide must publish `dev.base` and `dev.start` from it and succeed;
+// one that also carries `dev.rebase` must end `protocol_error` before any container.
 
 import (
 	"bytes"
