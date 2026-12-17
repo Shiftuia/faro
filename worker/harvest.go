@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -37,22 +38,33 @@ func (w *Worker) deleteOutRefs(ctx context.Context, job contract.Job) {
 
 // keepsPartialTree is whether a run's end keeps its tree as a partial commit: a quota limit stops the run
 // midway, and the stage's next attempt, on any route, continues from what it did (run-isolation: "A stage continues
-// from its partial"). Every other failure retries fresh. The one predicate that names the class.
+// from its partial"). Every other failure retries fresh. With keepsRefusedTree, the two predicates that name the class.
 func keepsPartialTree(cause *contract.EventPayloadStageRunEndedFailure) bool {
 	return cause != nil && cause.Class == contract.FailureClassLimit
 }
 
-// finishPartial harvests the tree of a run that ended failed(limit) into a partial commit on its own out ref and
-// writes pending's exit.json with it as failure.partial_output. The tree is checked as any harvest's (tree policy any:
-// limits, gitlink, protected paths, secret scan); a refusal or a failed step keeps nothing, never replaces the class,
-// which the quota window and the failover read, and is logged without any secret match. An unchanged tree keeps
+// keepsRefusedTree is whether a refused harvest keeps its tree as a partial: one refused for size did the work the
+// stage asked for and only exceeded what one commit may hold, so the next attempt continues from it (run-isolation: "A
+// size-refused harvest keeps its tree"). A no_change or gitlink refusal has no work worth continuing.
+func keepsRefusedTree(refusal *harvest.Refusal) bool {
+	return refusal.Class == contract.FailureClassHarvestRefused && refusal.Reason == harvest.ReasonLimit
+}
+
+// partialLimits are no limits: a partial is the stage's work in progress, never a commit that lands, so the size
+// limits that refuse a harvest (or that the owner may raise at the gate) never refuse keeping it.
+var partialLimits = harvest.Limits{MaxChangedFiles: math.MaxInt, MaxChangedBytes: math.MaxInt, MaxFileBytes: math.MaxInt}
+
+// keepPartial harvests the tree of a run that ended without landing it, a limit end or a size-refused harvest, into a
+// partial commit on its own out ref and writes pending's exit.json with it as failure.partial_output; the end's class,
+// signature and detail stay as pending holds them. The tree is checked as any harvest's but for the size limits (tree
+// policy any: gitlink, protected paths, secret scan); a refusal or a failed step keeps nothing, never replaces the
+// class, which the quota window and the failover read, and is logged without any secret match. An unchanged tree keeps
 // nothing either.
-func (w *Worker) finishPartial(ctx context.Context, job contract.Job, pending *pendingHarvest) error {
-	title := "Partial work of " + string(job.Stage) + ", stopped at a limit"
-	summary := "Faro kept this tree when the run's route hit its limit; the stage's next attempt continues from it."
+func (w *Worker) keepPartial(ctx context.Context, job contract.Job, pending *pendingHarvest, title, summary string) error {
 	req, err := w.harvestRequest(ctx, job, commitMessage(job, title, summary), contract.TreePolicyAny, false)
 	var out *harvest.Output
 	if err == nil {
+		req.Limits = partialLimits
 		out, err = harvest.Harvest(ctx, req)
 	}
 	var refusal *harvest.Refusal
@@ -77,10 +89,11 @@ func (w *Worker) finishPartial(ctx context.Context, job contract.Job, pending *p
 // container has closed, and writes what the harvest decided: result.json with output set (or
 // null for an unchanged blocked tree) and pending's own exit.json, or exit.json alone naming the
 // refusal's class and reason, or protocol_error for any other harvest failure. A pending end
-// without a result is a limit's, kept as a partial (finishPartial).
+// without a result is a limit's, kept as a partial; so is the tree of a harvest refused for size (keepPartial).
 func (w *Worker) finishHarvest(ctx context.Context, job contract.Job, pending *pendingHarvest) error {
 	if pending.result == nil {
-		return w.finishPartial(ctx, job, pending)
+		return w.keepPartial(ctx, job, pending, "Partial work of "+string(job.Stage)+", stopped at a limit",
+			"Faro kept this tree when the run's route hit its limit; the stage's next attempt continues from it.")
 	}
 	runDir := string(job.Paths.RunDir)
 	req, err := w.resultRequest(ctx, job, pending.result)
@@ -105,6 +118,10 @@ func (w *Worker) finishHarvest(ctx context.Context, job contract.Job, pending *p
 	case errors.As(err, &refusal):
 		pending.out.Failure = failure(refusal.Class, refusal.Reason, nil)
 		pending.out.Failure.ValidatorErrors = refusalErrors(refusal)
+		if keepsRefusedTree(refusal) {
+			return w.keepPartial(ctx, job, pending, "Partial work of "+string(job.Stage)+", refused for its size",
+				"Faro kept this tree when its harvest was refused for size; the stage's next attempt continues from it.")
+		}
 		return writeJSON(filepath.Join(runDir, exitFile), pending.out)
 	default:
 		warnHarvestFailed(ctx, job, err)
@@ -147,10 +164,15 @@ func (w *Worker) finishDropped(ctx context.Context, job contract.Job, pending *p
 }
 
 // refusalErrors is a refusal's validator errors: one per secret finding, naming file, line and rule and never the
-// match, else the one error naming the refusal's path.
+// match, else the one error naming the refusal's path, its keyword the reason and what tripped it (the failure gate
+// and the retry's detail read it).
 func refusalErrors(refusal *harvest.Refusal) []contract.EventPayloadStageRunEndedFailureValidatorErrorsElem {
 	if len(refusal.Findings) == 0 {
-		return []contract.EventPayloadStageRunEndedFailureValidatorErrorsElem{{Path: refusal.Path, Keyword: refusal.Reason}}
+		keyword := refusal.Reason
+		if refusal.Detail != "" {
+			keyword += ": " + refusal.Detail
+		}
+		return []contract.EventPayloadStageRunEndedFailureValidatorErrorsElem{{Path: refusal.Path, Keyword: keyword}}
 	}
 	errs := make([]contract.EventPayloadStageRunEndedFailureValidatorErrorsElem, len(refusal.Findings))
 	for i, f := range refusal.Findings {

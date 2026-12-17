@@ -117,14 +117,19 @@ type SecretScanner interface {
 // Refusal is the error of every harvest a check stopped. Reason is "no_change", "limit" or
 // "gitlink" (class harvest_refused), "protected" (permission_violation) or "secret"
 // (secret_in_output). Path, empty for "no_change" and a tree-wide "limit", names the offending
-// path; a secret refusal leaves it empty and carries Findings instead, which name a file and line
+// path; Detail, set for a "limit" only, names the count or bytes that tripped and the limit, so the owner can raise
+// it or split the task; a secret refusal leaves it empty and carries Findings instead, which name a file and line
 // but never the match, so the owner can tell a false positive from a leak.
 type Refusal struct {
 	Class    contract.FailureClass
 	Reason   string
 	Path     string
+	Detail   string
 	Findings []contract.SecretFinding
 }
+
+// ReasonLimit is the reason of a refusal for size (class harvest_refused).
+const ReasonLimit = "limit"
 
 func (r *Refusal) Error() string {
 	return fmt.Sprintf("harvest: %s(%s) %s", r.Class, r.Reason, r.Path)
@@ -155,6 +160,9 @@ func Harvest(ctx context.Context, req Request) (*Output, error) {
 	if err := os.Mkdir(req.Scratch, 0o700); err != nil {
 		return nil, &StepError{Step: "scratch", Err: err}
 	}
+	// A run whose harvest was refused harvests its tree again as a partial in the same run directory: the scratch
+	// index is this call's alone.
+	defer func() { _ = os.RemoveAll(req.Scratch) }() // a leftover goes with the run directory
 	g := gitRunner{req: req, env: []string{"GIT_INDEX_FILE=" + filepath.Join(req.Scratch, "index")}}
 	if _, err := g.run(ctx, "read-tree", string(req.Base)); err != nil {
 		return nil, &StepError{Step: "read-tree", Err: err}
@@ -374,19 +382,24 @@ func sizeOf(full string) (int64, error) {
 
 func checkLimits(changes []change, limits Limits) error {
 	if len(changes) > limits.MaxChangedFiles {
-		return refuseHarvest("limit", "")
+		return refuseLimit("", fmt.Sprintf("%d changed paths > max_changed_files %d", len(changes), limits.MaxChangedFiles))
 	}
 	var total int64
 	for _, c := range changes {
 		if c.size > int64(limits.MaxFileBytes) {
-			return refuseHarvest("limit", c.path)
+			return refuseLimit(c.path, fmt.Sprintf("%d bytes > max_file_bytes %d", c.size, limits.MaxFileBytes))
 		}
 		total += c.size
 	}
 	if total > int64(limits.MaxChangedBytes) {
-		return refuseHarvest("limit", "")
+		return refuseLimit("", fmt.Sprintf("%d bytes > max_changed_bytes %d", total, limits.MaxChangedBytes))
 	}
 	return nil
+}
+
+// refuseLimit is the refusal of a tree over a size limit: path names the one file over its own, detail what tripped.
+func refuseLimit(path, detail string) error {
+	return &Refusal{Class: contract.FailureClassHarvestRefused, Reason: ReasonLimit, Path: path, Detail: detail}
 }
 
 // stage records every change the workspace holds against req.Base's tree, the owner marker and each

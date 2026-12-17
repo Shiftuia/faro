@@ -970,6 +970,10 @@ func applyRetryLadder(
 			StageRunID:       ptr(cur.ID),
 		}
 		question := string(cur.Stage) + " failed with " + string(class)
+		// What the refusal named (the count or bytes that tripped and the limit) is what the owner acts on.
+		if class == contract.FailureClassHarvestRefused && cur.FailureDetail != nil {
+			question += ": " + *cur.FailureDetail
+		}
 		if findings := secretFindings(in, class); len(findings) > 0 {
 			ctx.SecretFindings = findings
 			question = secretQuestion(question, findings)

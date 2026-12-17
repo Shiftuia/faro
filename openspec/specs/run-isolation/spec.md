@@ -120,11 +120,18 @@ A run's `refs/faro/out/<run hex>` SHALL be deleted from its clone once the write
 - **THEN** GC counts a failed removal and fails, never reporting a clean sweep
 
 ### Requirement: A limit end keeps its tree
-After the container of an `rw-main` agent run that ended `failed(limit)` is removed, the payload SHALL harvest its tree like any harvest (tree policy `any`) into a partial commit on the run's own out ref and report it as the end's `partial_output {repo_id, base, start?, commit, ref}`, never as its output; the end's class and reset SHALL stay as reported.
+After the container of an `rw-main` agent run that ended `failed(limit)` is removed, the payload SHALL harvest its tree like any harvest (tree policy `any`, without size limits) into a partial commit on the run's own out ref and report it as the end's `partial_output {repo_id, base, start?, commit, ref}`, never as its output; the end's class and reset SHALL stay as reported.
 
 #### Scenario: A partial is kept or not (step10: TestALimitedRunsPartialIsContinuedByTheNextCandidate, TestALimitWithAnUnchangedTreeRetriesFresh, TestALimitedPartialHoldingASecretIsRefused)
 - **WHEN** a run ends `limit` with a changed tree; with its tree as checked out; with a secret in its tree
 - **THEN** the first records a `partial_output` on its out ref and no `output`; the others keep no ref and no partial, the third still ending `limit`
+
+### Requirement: A size-refused harvest keeps its tree
+When an `rw-main` run's harvest is refused `harvest_refused` (`limit`), the payload SHALL keep its tree as a partial commit on its out ref (`partial_output`) without size limits while still enforcing the secret scan (a secret keeps no partial, leaving the end `harvest_refused`), so the next attempt, gate retries included, continues from it; its failure gate SHALL name the tripped count or bytes and the limit. `no_change` and `gitlink` SHALL keep no partial.
+
+#### Scenario: Size refusal partial and gate (step10: TestASizeRefusedHarvestKeepsItsTreeAndContinues, TestASizeRefusedHarvestHoldingASecretIsNotKept, TestAByteLimitHarvestRefusalKeepsItsTreeAndNamesBytesOnItsGate, TestNoChangeAndGitlinkRefusalsKeepNoPartial)
+- **WHEN** a run exceeds `max_changed_files`, retries to its gate, and resumes after the limit is raised; exceeds `max_changed_files` with a secret; exceeds `max_file_bytes` or `max_changed_bytes`; ends `no_change` or `gitlink`
+- **THEN** the first keeps each refused tree as a partial, names the count and limit on the gate, and continues across both retries; the secret keeps no partial or ref and retries fresh; the byte limits keep their partial and name bytes and limit on the gate; `no_change` and `gitlink` keep no partial or ref and retry fresh
 
 ### Requirement: A stage continues from its partial
 When the newest earlier run of a stage failed holding a `partial_output`, the stage's next `rw-main` agent attempt, on any route, SHALL check out that commit with a `continuation` naming its base, start, cli and model and no rebase; Prepare SHALL publish that base and start as `dev.base` and `dev.start`, so its harvest holds the whole stage change from the original base, and SHALL refuse a continuation that also rebases. Any other end of the newest run starts fresh.
