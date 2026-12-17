@@ -1,0 +1,234 @@
+{
+  "config_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "config": {
+    "config_version": 1,
+    "broker": "hostres",
+    "server": {
+      "data_dir": "/home/shiftuia/.local/share/faro",
+      "state_dir": "/home/shiftuia/.local/state/faro",
+      "run_root": "/home/shiftuia/faro-runs",
+      "workspace_root": "/home/shiftuia/faro-ws",
+      "temp_root": "/var/tmp/faro",
+      "unix_socket": "/run/user/1000/faro/faro.sock",
+      "http_listen": null,
+      "lock_file": "/home/shiftuia/.local/state/faro/faro.lock",
+      "cache_root": "/home/shiftuia/.local/state/faro/cache"
+    },
+    "hostres": {
+      "endpoint": "unix:///run/user/1000/hostres/hostres.sock",
+      "contract": "hostres.v1",
+      "tenant_token_file": "/home/shiftuia/.local/state/hostres/tokens/faro",
+      "sessions_file": "/home/shiftuia/.local/state/faro/hostres-sessions.json",
+      "session_ttl_s": 300,
+      "timeout_s": 5,
+      "alert_after_s": 120
+    },
+    "limits": {
+      "agent_slots": 3,
+      "aging_s": 3600,
+      "stall_s": 900,
+      "exit_grace_s": 30,
+      "stop_grace_s": 60,
+      "resume_min_s": 60,
+      "client_failure_alert_after": 5,
+      "wall_budget_s": {
+        "S": 3600,
+        "M": 7200,
+        "L": 14400
+      }
+    },
+    "timeouts": {
+      "git_s": 60,
+      "git_fetch_s": 300,
+      "http_s": 10,
+      "systemd_s": 30,
+      "sqlite_busy_ms": 5000
+    },
+    "retry": {
+      "transient_backoff_s": [
+        60,
+        300
+      ],
+      "resume_attempts": 2
+    },
+    "repos": [
+      {
+        "id": "hostres",
+        "path": "/home/shiftuia/faro-repos/hostres",
+        "remote": "git@github.com:Shiftuia/hostres.git",
+        "main_branch": "main",
+        "live_path": null
+      },
+      {
+        "id": "second-brain",
+        "path": "/home/shiftuia/faro-repos/second-brain",
+        "remote": "git@github.com:Shiftuia/second-brain.git",
+        "main_branch": "main",
+        "live_path": "/home/shiftuia/second-brain"
+      }
+    ],
+    "agent_skills": {
+      "path": "/home/shiftuia/dev/agent-skills",
+      "ref": "main"
+    },
+    "work_types_dir": "/home/shiftuia/.config/faro/work-types",
+    "capacity": {
+      "agent": {
+        "cpu_tokens": 1,
+        "mem_mib": 3072
+      },
+      "light": {
+        "cpu_tokens": 1,
+        "mem_mib": 512
+      }
+    },
+    "images": {
+      "agent": {
+        "ref": "localhost/faro-agent@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+      }
+    },
+    "roles": {
+      "research": {
+        "permission_ceiling": [
+          "ro"
+        ],
+        "default_model": null,
+        "work_types": [
+          "research"
+        ]
+      }
+    },
+    "routing": {
+      "accounts": [
+        {
+          "id": "primary-account",
+          "cli": "subscription",
+          "token_file": "/home/shiftuia/.config/faro/accounts/primary.token",
+          "max_concurrent": 3,
+          "enabled": true
+        }
+      ],
+      "table": [
+        {
+          "work_type": "*",
+          "stage": "*",
+          "tier": "*",
+          "candidates": [
+            {
+              "cli": "subscription",
+              "model": "primary-model",
+              "effort": "high"
+            }
+          ]
+        }
+      ]
+    },
+    "clients": [
+      {
+        "name": "faro-cli",
+        "token_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "actor": {
+          "kind": "human",
+          "id": "reviewer"
+        },
+        "may": [
+          "read",
+          "submit",
+          "answer_gates",
+          "control"
+        ]
+      }
+    ],
+    "notify": {
+      "target": "faro-gates",
+      "discord": {
+        "webhook_url_file": "/home/shiftuia/.config/faro/discord-webhook"
+      },
+      "per_kind_min_interval_s": 600
+    },
+    "gates": {
+      "allowed_actors": {
+        "decision": [
+          "maintainer",
+          "reviewer"
+        ],
+        "failure": [
+          "maintainer",
+          "reviewer"
+        ]
+      },
+      "deadline_s": {
+        "decision": 86400
+      }
+    },
+    "dev": {
+      "git_read_url": "https://github.com",
+      "private_module_prefixes": []
+    },
+    "maintenance": {
+      "gc_every_s": 3600,
+      "backup_every_s": 86400,
+      "backup_dir": "/home/shiftuia/backups/faro",
+      "backup_keep": 14,
+      "run_dir_retention_days": 30,
+      "workspace_retention_days": 3,
+      "cli_log_retention_days": 30,
+      "toolchain_cache_max_mib": 20480
+    },
+    "observability": {
+      "log_level": "info",
+      "engine_lag_alert_ms": 5000,
+      "outbox_stuck_alert_s": 600,
+      "disk_min_free_mib": 10240
+    },
+    "quota": {
+      "probe_after_h": 24
+    }
+  },
+  "faro_revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "agent_skills_commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "work_types": [
+    {
+      "name": "research",
+      "version": 1,
+      "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    }
+  ],
+  "vocabulary": {
+    "event_kinds": [
+      "config.applied",
+      "task.submitted"
+    ],
+    "alert_kinds": [
+      "broker_contract"
+    ],
+    "stage_kinds": [
+      "execute",
+      "deliver"
+    ],
+    "failure_classes": [
+      "limit",
+      "transient"
+    ],
+    "clis": [
+      "subscription"
+    ],
+    "efforts": [
+      "high"
+    ],
+    "outcome_codes": [
+      "cancelled",
+      "delivered"
+    ],
+    "result_schemas": [
+      {
+        "id": "faro/result.research.v2",
+        "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "routing_keys": [
+          "done",
+          "blocked"
+        ]
+      }
+    ]
+  }
+}

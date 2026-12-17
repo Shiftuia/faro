@@ -4,12 +4,9 @@ package step12_test
 //
 // AC-1. The live call answered "validation failed at /items/0/payload/config (required)". A stage_run.admitted as
 // v0.56.0 recorded a check admitted on the host (placement "host", route and repo lease null, waited 84 s) conforms to
-// event.v1 as published then and now, so the emitter of that event agrees with the contract. The violation is the one
-// today's event.v1 reports for a config.applied an earlier release recorded: event.v1 pins the payload's config to
-// today's config.v1, which since v0.13.0 requires capacity and images, so the contract refuses the config snapshot
-// faro itself appended before that. testdata/config-applied.v0.12.0.json is that payload as v0.12.0 recorded it.
-// The log is append-only, so the contract the CLI reads it with must accept what faro appended: the fix is on the
-// contract side, not on the emitter's.
+// event.v1 as published then and now, so the emitter of that event agrees with the contract. The violation was a
+// config.applied an earlier release recorded, whose config snapshot today's config.v1 refuses; task 61861 migrates such
+// a payload into the contract's unknown form (event_history_migration_test.go) instead of reading around it.
 //
 // AC-3, the contract behaviour chosen for a reader of the stream: `faro events` checks the answer's envelope as
 // before, then each item on its own against event.v1. A conforming item is printed; a non-conforming one is left out
@@ -20,7 +17,6 @@ package step12_test
 import (
 	"io"
 	"net/http"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -51,19 +47,12 @@ func eventsCall(t *testing.T, f *fixture, since int64) object {
 	return numbers(t, []byte(out)).(object)
 }
 
-// TestEventsReadsTheLogEarlierReleasesWrote pins AC-1: over a log holding a config.applied v0.12.0 recorded, the
-// writer's own events and the check admission v0.56.0 recorded, the watcher's call succeeds, both from just before
-// the admission (it is item 0, as on the host) and over the whole log.
+// TestEventsReadsTheLogEarlierReleasesWrote pins AC-1: over a log holding the writer's own events and the check
+// admission v0.56.0 recorded, the watcher's call succeeds, both from just before the admission (it is item 0, as on
+// the host) and over the whole log.
 func TestEventsReadsTheLogEarlierReleasesWrote(t *testing.T) {
 	f := setup(t)
 	e := f.engine(at(epoch))
-	// The release of v0.12.0 recorded its config.applied; a later start recorded today's again, which intake reads.
-	old := string(file(t, filepath.Join("testdata", "config-applied.v0.12.0.json")))
-	current := scalar[string](t, f.peer, "SELECT payload_json FROM events WHERE id=?", id(1))
-	for n, payload := range []string{old, current} {
-		write(t, f.db, "INSERT INTO events(id,ts,kind,actor_kind,actor_id,payload_json) VALUES(?,?,'config.applied','system','faro',?)",
-			id(2+n), epoch, payload)
-	}
 	submit(t, f.writes(e), "history-live")
 	must(t, e.Schedule(t.Context()))
 	res := write(t, f.db, `INSERT INTO events(id,ts,kind,task_id,stage_run_id,actor_kind,actor_id,payload_json)
@@ -82,16 +71,6 @@ func TestEventsReadsTheLogEarlierReleasesWrote(t *testing.T) {
 
 	whole := eventsCall(t, f, 0)
 	want(t, len(eventSeqs(t, whole)), total(t, f, "events"))
-	var recorded object
-	for _, it := range list(t, whole["items"]) {
-		if o := it.(object); o["id"] == any(id(2)) {
-			recorded = o
-		}
-	}
-	if recorded == nil {
-		t.Fatal("the config.applied v0.12.0 recorded is missing from the page")
-	}
-	want(t, canon(t, []byte(encoded(t, recorded["payload"]))), canon(t, []byte(old)))
 }
 
 // streamItem is a conforming event of the stream at seq.

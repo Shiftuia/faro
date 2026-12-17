@@ -1,0 +1,7 @@
+{
+  "schema": "faro/event.v1",
+  "valid": false,
+  "why": "the unknown form keeps the stored payload whole inside it and carries nothing beside it",
+  "base": "event.config-applied-unknown-form.json",
+  "patch": {"payload": {"config_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}}
+}

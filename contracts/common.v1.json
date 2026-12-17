@@ -869,6 +869,20 @@
       },
       "description": "What an rw-main run recorded; a later run of a stage listing it in input_from starts from commit."
     },
+    "unknown_form": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "unknown_form"
+      ],
+      "properties": {
+        "unknown_form": {
+          "type": "object",
+          "description": "The document exactly as the release that stored it wrote it."
+        }
+      },
+      "description": "A stored document today's schema refuses and no stored row derives, kept whole and marked: the store migration that finds it writes this in its place, so the history reads under today's strict contract and nothing is invented. Only a place that names it as an alternative takes it: the payload of a config.applied an earlier release recorded with a config snapshot today's config.v1 refuses. The writer never records it."
+    },
     "partial_output": {
       "type": "object",
       "additionalProperties": false,

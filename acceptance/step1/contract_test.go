@@ -162,7 +162,9 @@ func TestInvalidExamplesRejected(t *testing.T) {
 
 // TestPayloadsDecodeByKind: the payload of every valid event and command example decodes with the payload decoder
 // of its kind (`kind` with dots as underscores) and round-trips. The store validates payload_json
-// columns with these (db/migrations/0001_init.sql `-- schema:` comments).
+// columns with these (db/migrations/0001_init.sql `-- schema:` comments). A payload in the unknown form is history a
+// store migration kept whole because today's payload schema refuses it: the envelope reads it, its kind's payload
+// decoder does not.
 func TestPayloadsDecodeByKind(t *testing.T) {
 	defaults := schemaDefaults(t)
 	n := 0
@@ -172,6 +174,9 @@ func TestPayloadsDecodeByKind(t *testing.T) {
 		}
 		kind, _ := dig(ex.instance, "kind").(string)
 		payload := dig(ex.instance, "payload")
+		if _, unknownForm := object(payload)["unknown_form"]; unknownForm {
+			continue
+		}
 		key := ex.schema + "#/$defs/payload/" + strings.ReplaceAll(kind, ".", "_")
 		n++
 		t.Run(ex.name, func(t *testing.T) {

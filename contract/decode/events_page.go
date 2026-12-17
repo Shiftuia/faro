@@ -3,10 +3,7 @@ package decode
 import (
 	"encoding/json"
 	"fmt"
-	"strings"
 )
-
-const snapshotPath = "/payload/config"
 
 const (
 	eventsPageSchema = "faro/api-read.v1#/$defs/events_page"
@@ -45,7 +42,7 @@ func DecodeEventsPage(data []byte) (page []byte, refused []error, err error) {
 	}
 	kept := make([]json.RawMessage, 0, len(items))
 	for i, item := range items {
-		if _, err := boundedDecoders[eventSchema](item, DefaultMaxMessageBytes, false); err != nil && !isOldSnapshot(item, err) {
+		if _, err := boundedDecoders[eventSchema](item, DefaultMaxMessageBytes, false); err != nil {
 			refused = append(refused, boundError(fmt.Errorf("%s: %w", eventName(i, item), err)))
 			continue
 		}
@@ -67,27 +64,4 @@ func eventName(index int, item json.RawMessage) string {
 		return "event " + string(head.Seq)
 	}
 	return fmt.Sprintf("item %d", index)
-}
-
-// isOldSnapshot reports whether err refuses a config.applied only inside its config snapshot. The log is
-// append-only and config.v1 changes shape between releases, so a snapshot an earlier release appended, valid then,
-// is history a reader does not hold to today's config.v1. Everything outside the snapshot, and the snapshot's being
-// an object, stays checked.
-// shortcut: one kind and member named here, not a mark in the schema; when a second embedded snapshot appears,
-// mark it in the contract.
-func isOldSnapshot(item json.RawMessage, err error) bool {
-	var head struct {
-		Kind string `json:"kind"`
-	}
-	violations := Violations(err)
-	if json.Unmarshal(item, &head) != nil || head.Kind != "config.applied" || len(violations) == 0 || len(violations) >= maxViolations {
-		return false
-	}
-	for _, v := range violations {
-		inside := strings.HasPrefix(v.Path, snapshotPath+"/") || v.Path == snapshotPath && v.Keyword != "type"
-		if !inside {
-			return false
-		}
-	}
-	return true
 }

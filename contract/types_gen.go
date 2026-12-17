@@ -5905,6 +5905,20 @@ const TreePolicyUnchanged TreePolicy = "unchanged"
 // the pure core; identity only, nothing orders by it.
 type UUID string
 
+// A stored document today's schema refuses and no stored row derives, kept whole
+// and marked: the store migration that finds it writes this in its place, so the
+// history reads under today's strict contract and nothing is invented. Only a
+// place that names it as an alternative takes it: the payload of a config.applied
+// an earlier release recorded with a config snapshot today's config.v1 refuses.
+// The writer never records it.
+type UnknownForm struct {
+	// The document exactly as the release that stored it wrote it.
+	UnknownForm UnknownFormUnknownForm `json:"unknown_form"`
+}
+
+// The document exactly as the release that stored it wrote it.
+type UnknownFormUnknownForm map[string]interface{}
+
 type Usage struct {
 	// CacheReadTokens corresponds to the JSON schema field "cache_read_tokens".
 	CacheReadTokens int `json:"cache_read_tokens"`

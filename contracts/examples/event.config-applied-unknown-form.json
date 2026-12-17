@@ -1,0 +1,29 @@
+{
+  "schema": "faro/event.v1",
+  "valid": true,
+  "why": "a config.applied an earlier release recorded, whose config snapshot today's config.v1 refuses, as the store migration keeps it",
+  "instance": {
+    "schema": "faro.event.v1",
+    "id": "0193a1b2-c3d4-7e5f-8a9b-000000000403",
+    "seq": 3,
+    "ts": "2026-11-20T10:00:00Z",
+    "kind": "config.applied",
+    "task_id": null,
+    "stage_run_id": null,
+    "actor": {"kind": "system", "id": "faro"},
+    "causation_id": null,
+    "causation_kind": null,
+    "causation_attempt": null,
+    "idempotency_key": null,
+    "payload": {
+      "unknown_form": {
+        "config_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "config": {"config_version": 1, "broker": "hostres", "roles": {"research": {"bridge": "faro-research"}}},
+        "faro_revision": "1111111111111111111111111111111111111111",
+        "agent_skills_commit": "2222222222222222222222222222222222222222",
+        "work_types": [],
+        "vocabulary": {"event_kinds": ["config.applied"]}
+      }
+    }
+  }
+}

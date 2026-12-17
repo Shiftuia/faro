@@ -475,7 +475,14 @@
       "then": {
         "properties": {
           "payload": {
-            "$ref": "#/$defs/payload/config_applied"
+            "anyOf": [
+              {
+                "$ref": "#/$defs/payload/config_applied"
+              },
+              {
+                "$ref": "common.v1.json#/$defs/unknown_form"
+              }
+            ]
           }
         }
       }

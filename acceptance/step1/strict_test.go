@@ -22,14 +22,16 @@ import (
 const unknownMember = "x_unknown_acceptance"
 
 // These example objects contain a typed result whose schema is named by the
-// enclosing record. The transport envelope treats the body as data.
+// enclosing record. The transport envelope treats the body as data. The unknown
+// form keeps a stored document today's schema refuses whole, as data.
 var openObjects = map[string]string{
-	"examples/delivery.delivered.json":              "/detail",
-	"examples/delivery.recovered.json":              "/detail",
-	"examples/event.stage-run-ended-succeeded.json": "/payload/result/body",
-	"examples/job.deliver-vault.json":               "/spec/deliver/result/body",
-	"examples/run-manifest.research.json":           "/stage_run/result",
-	"examples/stage-run.research.json":              "/result",
+	"examples/delivery.delivered.json":                "/detail",
+	"examples/delivery.recovered.json":                "/detail",
+	"examples/event.config-applied-unknown-form.json": "/payload/unknown_form",
+	"examples/event.stage-run-ended-succeeded.json":   "/payload/result/body",
+	"examples/job.deliver-vault.json":                 "/spec/deliver/result/body",
+	"examples/run-manifest.research.json":             "/stage_run/result",
+	"examples/stage-run.research.json":                "/result",
 }
 
 // mapObjects hold data keys (role, capacity and image ids), not member names; renaming a key names another row.

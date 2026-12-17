@@ -23,6 +23,7 @@ sql:
       - "db/migrations/0014_quota_source.sql"
       - "db/migrations/0015_partial_output.sql"
       - "db/migrations/0016_normalized_transcript.sql"
+      - "db/migrations/0017_event_history_unknown_form.sql"
     gen:
       go:
         package: "sqlcgen"
