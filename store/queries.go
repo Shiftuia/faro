@@ -29,6 +29,8 @@ type (
 	InsertRefOutcomeCodeParams       = sqlcgen.InsertRefOutcomeCodeParams
 	InsertRefStageKindParams         = sqlcgen.InsertRefStageKindParams
 	SetStageRunTranscriptPathParams  = sqlcgen.SetStageRunTranscriptPathParams
+	SetNormalizedTranscriptParams    = sqlcgen.SetNormalizedTranscriptParams
+	TranscriptNormalizeCandidatesRow = sqlcgen.TranscriptNormalizeCandidatesRow
 	InsertResultRoutingKeyParams     = sqlcgen.InsertResultRoutingKeyParams
 	InsertResultSchemaParams         = sqlcgen.InsertResultSchemaParams
 	ListTaskTextsParams              = sqlcgen.ListTaskTextsParams
@@ -124,6 +126,15 @@ func (q *Queries) InsightCost(ctx context.Context, from, to string) ([]sqlcgen.I
 		return nil, err
 	}
 	return q.gen.InsightCost(ctx, sqlcgen.InsightCostParams{FromTs: f, ToTs: t})
+}
+
+// InsightModels returns raw per-invocation rows of the agent runs ended within [from, to].
+func (q *Queries) InsightModels(ctx context.Context, from, to string) ([]sqlcgen.InsightModelsRow, error) {
+	f, t, err := canonicalRange(from, to)
+	if err != nil {
+		return nil, err
+	}
+	return q.gen.InsightModels(ctx, sqlcgen.InsightModelsParams{FromTs: f, ToTs: t})
 }
 
 // InsightRunTimes returns run durations and broker waits for runs ended within [from, to].
@@ -547,6 +558,19 @@ func (q *Queries) StageRunStdouts(ctx context.Context, stageRunID string) ([]sql
 // it still records the path it was read at, and reports whether it did.
 func (q *Queries) SetStageRunTranscriptPath(ctx context.Context, arg SetStageRunTranscriptPathParams) (bool, error) {
 	n, err := q.gen.SetStageRunTranscriptPath(ctx, arg)
+	return n == 1, err
+}
+
+// TranscriptNormalizeCandidates returns the ended agent runs with a run dir and an invocation, each with the
+// normalizer version its normalized transcript has, the normalization's candidates.
+func (q *Queries) TranscriptNormalizeCandidates(ctx context.Context) ([]sqlcgen.TranscriptNormalizeCandidatesRow, error) {
+	return q.gen.TranscriptNormalizeCandidates(ctx)
+}
+
+// SetNormalizedTranscript records a run's normalized transcript, only on an ended run, and reports
+// whether it did.
+func (q *Queries) SetNormalizedTranscript(ctx context.Context, arg SetNormalizedTranscriptParams) (bool, error) {
+	n, err := q.gen.SetNormalizedTranscript(ctx, arg)
 	return n == 1, err
 }
 

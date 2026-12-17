@@ -2419,6 +2419,50 @@
             }
           },
           "description": "The one-time move of the ended runs' transcripts still in their run dirs into the transcript store (server.transcripts_dir); idempotent, so a second run migrates nothing. Absent on every other kind; a run with failed above 0 finishes unavailable and still carries it."
+        },
+        "normalize_transcripts": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "normalized",
+            "current",
+            "native_only",
+            "missing",
+            "failed"
+          ],
+          "properties": {
+            "normalized": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9223372036854775807,
+              "description": "Ended runs normalized (or re-normalized after a normalizer version bump) and recorded in this run."
+            },
+            "current": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9223372036854775807,
+              "description": "Ended runs already normalized at the registered normalizer's current version."
+            },
+            "native_only": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9223372036854775807,
+              "description": "Ended runs whose CLI has no registered normalizer; kept native only."
+            },
+            "missing": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9223372036854775807,
+              "description": "Ended runs skipped because an invocation stdout is gone or fails its recorded digest; left unnormalized."
+            },
+            "failed": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9223372036854775807,
+              "description": "Ended runs whose normalized object could not be stored or recorded; logged and counted."
+            }
+          },
+          "description": "Normalization of ended agent runs into faro.transcript.v1 objects in server.transcripts_dir; idempotent and re-runs on a normalizer version change. Absent on every other kind; a run with failed above 0 finishes unavailable and still carries it."
         }
       }
     },

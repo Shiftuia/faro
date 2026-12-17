@@ -24,6 +24,8 @@ func finished(t *testing.T, seq int, commandID contract.UUID, kind contract.Main
 		case contract.MaintenanceKindMigrateTranscripts:
 			result.MigrateTranscripts = &contract.MaintenanceResultMigrateTranscripts{Migrated: 3, Missing: 1,
 				BytesBefore: 4096, BytesAfter: 512, BytesSaved: 3584}
+		case contract.MaintenanceKindNormalizeTranscripts:
+			result.NormalizeTranscripts = &contract.MaintenanceResultNormalizeTranscripts{Normalized: 2, Current: 1, NativeOnly: 1}
 		default:
 			t.Fatalf("no result fixture for maintenance kind %s", kind)
 		}
@@ -51,7 +53,7 @@ func completionInput(t *testing.T, seq int, p contract.EventPayloadCommandFinish
 func TestNoMaintenanceWithoutAnOperator(t *testing.T) {
 	cfg := snapshot(t).Config
 	triggers := []contract.CommandPayloadRunMaintenanceTrigger{contract.CommandPayloadRunMaintenanceTriggerOperator}
-	for _, kind := range []contract.MaintenanceKind{"gc", "backup", "migrate_transcripts"} {
+	for _, kind := range []contract.MaintenanceKind{"gc", "backup", "migrate_transcripts", "normalize_transcripts"} {
 		for _, ok := range []bool{true, false} {
 			for _, trigger := range triggers {
 				t.Run(fmt.Sprintf("%s/%s/ok=%t", kind, trigger, ok), func(t *testing.T) {

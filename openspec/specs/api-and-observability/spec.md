@@ -94,11 +94,16 @@ Tokens and `cost_usd` SHALL be summed exactly in Go per run, stage, task and ins
 - **THEN** exact sums; null; partial kept; the read ends at once within an allocation budget
 
 ### Requirement: Insights (FR-73)
-`GET /v1/insights/{cost,time,failure_rate}` SHALL answer over a closed `from`/`to` window compared as instants: cost per work type and stage, time with nearest-rank p50 and p90 and settled broker wait, each claim or admit decision counted once, and failure rate per stage kind and class.
+`GET /v1/insights/{cost,time,failure_rate,models}` SHALL answer over a closed `from`/`to` window compared as instants: cost per work type and stage, time with nearest-rank p50 and p90 and settled broker wait, each claim or admit decision counted once, failure rate per stage kind and class, and models per resolved model, stage and task tier.
 
-#### Scenario: Insight queries (step12: TestInsightTimePercentileRanks, TestInsightFailureRate)
+#### Scenario: Insight queries (step12: TestInsightTimePercentileRanks, TestInsightFailureRate, TestInsightModels)
 - **WHEN** each insight is read; bounds are missing or reversed; another name is asked
 - **THEN** the defined figures; `422 schema_invalid`; `404 not_found`
+
+#### Scenario: Model statistics (step12: TestInsightModels, TestCLIInsightsModels)
+- **WHEN** models is read over the agent runs that ended in the window
+- **THEN** each row has the runs, `first_attempts`, `first_pass` (attempt-1 runs that succeeded with no later attempt of that stage), `landed` (succeeded runs that are the stage's last attempt on a task now `done`), `rounds_to_land` (those runs' attempts summed), exact usage and run time p50 and p90; a run with no CLI is not counted
+- **AND** residual: `first_pass` is read now and MAY flip while a task is open
 
 ### Requirement: Health (FR-80)
 `GET /v1/health` SHALL answer the `api-read.v1` `health` document: red for a failed schema check or a bad broker, yellow for an open alert, else green; it SHALL carry `config`, the digest of the configuration in force and the outcome of the last read of the config file, `switches.draining` (pause is 1) and `running_runs` (runs starting, running or stopping); a missing host fact SHALL be `internal`.

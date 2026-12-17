@@ -96,7 +96,8 @@ func TestInsightCost(t *testing.T) {
 	want(t, integer(t, usage["cache_write_tokens"]), 3)
 	want(t, usage["reasoning_tokens"], nil)
 	want(t, usage["partial"], any(false))
-	for _, k := range []string{"running_s_p50", "running_s_p90", "waited_s", "wait", "broker_waited_ms"} {
+	for _, k := range []string{"running_s_p50", "running_s_p90", "waited_s", "wait", "broker_waited_ms",
+		"model", "tier", "first_attempts", "first_pass", "landed", "rounds_to_land"} {
 		want(t, exec[k], nil)
 	}
 
@@ -223,4 +224,128 @@ func TestInsightRejectsBadQueries(t *testing.T) {
 	// A zero-width window is valid.
 	read(t, h, insightPath("cost", windowFrom, windowFrom), schemaInsight)
 	var _ contract.UUID
+}
+
+func modelRowFor(t *testing.T, doc object, model, stage, tier string) object {
+	t.Helper()
+	for _, r := range list(t, doc["rows"]) {
+		row := r.(object)
+		if row["model"] == any(model) && row["stage"] == any(stage) && row["tier"] == any(tier) {
+			return row
+		}
+	}
+	t.Fatalf("no models row %s/%s/%s in %v", model, stage, tier, doc["rows"])
+	return nil
+}
+
+// TestInsightModels pins AC-3: GET /v1/insights/models aggregates ended agent
+// runs in the closed [from, to] window by resolved_model x stage x tasks.tier,
+// excluding CLI-less runs, computing first_attempts, first_pass (attempt-1
+// succeeded with no attempt 2), landed (last attempt succeeded on a done task),
+// rounds_to_land (sum of attempts on landed runs), exact usage and wall-time
+// p50/p90.
+// INV-7, INV-8
+func TestInsightModels(t *testing.T) {
+	f := setup(t)
+	markDone := func(taskN int, tier string) {
+		write(t, f.db, `UPDATE tasks SET tier=?, state='done', closed_at=?, outcome_code='delivered',
+			outcome_json='{"code":"delivered","delivery_ref":"refs/heads/main@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","gate_id":null}'
+			WHERE id=?`, tier, plus(4*time.Hour), id(taskN))
+	}
+	setModel := func(runN int, model string) {
+		write(t, f.db, `UPDATE stage_runs SET resolved_model=? WHERE id=?`, model, id(runN))
+	}
+
+	// Task 10 (done, M): attempt 1 succeeded, no attempt 2 -> first_pass=1, landed=1, rounds=1.
+	// Two invocations on this run verify exact decimal cost and single run/running_s count.
+	f.task(t, f.db, 10, "running", "execute", "p2", nil, f.decl.Ref)
+	markDone(10, "M")
+	f.seedRun(t, runSeed{n: 200, task: 10, attempt: 1, stage: "execute", state: "succeeded", runningS: 10,
+		ended: "2026-11-26T00:00:00.000000000Z", invs: costs("0.1", "0.2")})
+	setModel(200, "model-a")
+
+	// Task 11 (done, M): attempt 1 succeeded, then attempt 2 also ran and succeeded ->
+	// attempt 1 is NOT first_pass (later attempt exists); attempt 2 is landed with rounds=2.
+	f.task(t, f.db, 11, "running", "execute", "p2", nil, f.decl.Ref)
+	markDone(11, "M")
+	f.seedRun(t, runSeed{n: 201, task: 11, attempt: 1, stage: "execute", state: "succeeded", runningS: 20,
+		ended: plus(time.Hour), invs: costs("0.3")})
+	setModel(201, "model-a")
+	f.seedRun(t, runSeed{n: 202, task: 11, attempt: 2, stage: "execute", state: "succeeded", runningS: 30,
+		ended: plus(2 * time.Hour), invs: costs("0.4")})
+	setModel(202, "model-a")
+
+	// Task 12 (done, M): attempt 1 failed, attempt 2 succeeded ->
+	// attempt 1 is first_attempt (not first_pass); attempt 2 is landed with rounds=2.
+	f.task(t, f.db, 12, "running", "execute", "p2", nil, f.decl.Ref)
+	markDone(12, "M")
+	f.seedRun(t, runSeed{n: 203, task: 12, attempt: 1, stage: "execute", state: "failed", failure: "transient", runningS: 40,
+		ended: plus(2 * time.Hour)})
+	setModel(203, "model-a")
+	f.seedRun(t, runSeed{n: 204, task: 12, attempt: 2, stage: "execute", state: "succeeded", runningS: 50,
+		ended: "2026-11-27T00:00:00.000000000Z"})
+	setModel(204, "model-a")
+
+	// Task 13 (running, M): attempt 1 succeeded, no attempt 2 -> first_pass=1, but NOT landed (task not done).
+	f.task(t, f.db, 13, "running", "execute", "p2", nil, f.decl.Ref)
+	write(t, f.db, `UPDATE tasks SET tier='M' WHERE id=?`, id(13))
+	f.seedRun(t, runSeed{n: 205, task: 13, attempt: 1, stage: "execute", state: "succeeded", runningS: 60,
+		ended: plus(3 * time.Hour)})
+	setModel(205, "model-a")
+
+	// Task 14 (done, S): different tier & model -> separate row.
+	f.task(t, f.db, 14, "running", "execute", "p2", nil, f.decl.Ref)
+	markDone(14, "S")
+	f.seedRun(t, runSeed{n: 206, task: 14, attempt: 1, stage: "execute", state: "succeeded", runningS: 15,
+		ended: plus(time.Hour), invs: costs("0.05")})
+	setModel(206, "model-b")
+
+	// CLI-less non-agent run (deliver) inside window: must be excluded.
+	f.seedRun(t, runSeed{n: 207, task: 14, attempt: 1, stage: "deliver", state: "succeeded", runningS: 5,
+		ended: plus(2 * time.Hour)})
+	write(t, f.db, `UPDATE stage_runs SET resolved_cli=NULL, resolved_model=NULL, resolved_effort=NULL,
+		route_source=NULL, account_id=NULL WHERE id=?`, id(207))
+
+	// Outside window (after `to` by 500ms, and before `from` by 1ns): must be excluded.
+	f.task(t, f.db, 15, "running", "execute", "p2", nil, f.decl.Ref)
+	markDone(15, "M")
+	f.seedRun(t, runSeed{n: 208, task: 15, attempt: 1, stage: "execute", state: "succeeded", runningS: 999,
+		ended: "2026-11-27T00:00:00.500000000Z", invs: costs("99")})
+	setModel(208, "model-a")
+	f.seedRun(t, runSeed{n: 209, task: 15, attempt: 2, stage: "execute", state: "succeeded", runningS: 999,
+		ended: "2026-11-25T23:59:59.999999999Z", invs: costs("99")})
+	setModel(209, "model-a")
+
+	h := f.reads(at(plus(72 * time.Hour)))
+	doc := read(t, h, insightPath("models", windowFrom, windowTo), schemaInsight)
+	want(t, doc["schema"], any("faro.api.v1.insight"))
+	want(t, doc["name"], any("models"))
+	want(t, len(list(t, doc["rows"])), 2)
+
+	rowA := modelRowFor(t, doc, "model-a", "execute", "M")
+	want(t, integer(t, rowA["runs"]), 6)
+	want(t, integer(t, rowA["first_attempts"]), 4)
+	want(t, integer(t, rowA["first_pass"]), 2)
+	want(t, integer(t, rowA["landed"]), 3)
+	want(t, integer(t, rowA["rounds_to_land"]), 5) // 1 + 2 + 2
+	// Sorted running_s: [10, 20, 30, 40, 50, 60] -> p50 = rank 3 (30), p90 = rank 6 (60).
+	want(t, integer(t, rowA["running_s_p50"]), 30)
+	want(t, integer(t, rowA["running_s_p90"]), 60)
+	usageA := rowA["usage"].(object)
+	wantCost(t, usageA["cost_usd"], "1.0") // 0.1 + 0.2 + 0.3 + 0.4
+	want(t, integer(t, usageA["input_tokens"]), 40)
+	want(t, integer(t, usageA["output_tokens"]), 20)
+	for _, k := range []string{"work_type", "failure_class", "waited_s", "wait", "broker_waited_ms"} {
+		want(t, rowA[k], nil)
+	}
+
+	rowB := modelRowFor(t, doc, "model-b", "execute", "S")
+	want(t, integer(t, rowB["runs"]), 1)
+	want(t, integer(t, rowB["first_attempts"]), 1)
+	want(t, integer(t, rowB["first_pass"]), 1)
+	want(t, integer(t, rowB["landed"]), 1)
+	want(t, integer(t, rowB["rounds_to_land"]), 1)
+	want(t, integer(t, rowB["running_s_p50"]), 15)
+	want(t, integer(t, rowB["running_s_p90"]), 15)
+	wantCost(t, rowB["usage"].(object)["cost_usd"], "0.05")
 }

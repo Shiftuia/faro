@@ -72,6 +72,7 @@ func checkCLIReads(t *testing.T, f *fixture, reply *contract.IntakeResponse, tit
 		out := f.cliOK(t, nil, nil, "insights", name, "--from", "2000-01-01T00:00:00Z", "--to", "2100-01-01T00:00:00Z")
 		readDocument(t, "insight", out)
 	}
+	f.cliOK(t, nil, nil, "insights", "models", "--from", "2000-01-01T00:00:00Z", "--to", "2100-01-01T00:00:00Z")
 	readDocument(t, "health", f.cliOK(t, nil, nil, "health"))
 	_, stderr, err := f.cli(t, nil, nil, "stage-run", "show", unknownRunID)
 	requireCLIFailure(t, err, stderr, "not_found")

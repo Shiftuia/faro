@@ -138,6 +138,9 @@ components:
   # The transcript store (ADR 0035): zstd objects named by digest, a leaf below worker, maintenance and cli.
   transcripts:
     in: transcripts
+  # The conformance suite of transcripts' Normalizer port and its Fake: test code of the adapters.
+  transcriptsNormalizertest:
+    in: transcripts/normalizertest
 
 deps:
   contractDecode:
@@ -262,6 +265,8 @@ deps:
       - contract
       - contractDecode
       - contracts
+      - transcripts
+      - transcriptsNormalizertest
       - worker
   # adapterCodexcli is the Runner adapter of the Codex CLI (ADR 0030): the only
   # package that names it besides the composition root.
@@ -269,6 +274,8 @@ deps:
     mayDependOn:
       - contract
       - contractDecode
+      - transcripts
+      - transcriptsNormalizertest
       - worker
   # adapterAgycli is the Runner adapter of the Antigravity CLI (ADR 0034).
   adapterAgycli:
@@ -276,6 +283,8 @@ deps:
       - contract
       - contractDecode
       - coreQuota
+      - transcripts
+      - transcriptsNormalizertest
       - worker
   # adapterPodman also runs a check on a LAN node: the same container over ssh, the image moved by save and
   # load, the workspace by rsync (the one package that names rsync). Only its tests use the fake-executable
@@ -386,8 +395,14 @@ deps:
   transcripts:
     mayDependOn:
       - contract
+      - jcs
     canUse:
       - zstd
+  transcriptsNormalizertest:
+    mayDependOn:
+      - contract
+      - contractDecode
+      - transcripts
   cli:
     mayDependOn:
       - contract
@@ -407,6 +422,7 @@ deps:
       - engine
       - gitx
       - maintenance
+      - transcripts
       - worker
       - workerPrepare
   cmdFaro:

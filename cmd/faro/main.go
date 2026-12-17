@@ -52,7 +52,7 @@ func commandTable() []command {
 		{name: "attention", args: "[--hours N]"},
 		{name: "gate answer", args: "<gate-id> <option> [--extend-budget-s seconds] [--reason text]", local: true},
 		{name: "stage-run show", args: "<id>"},
-		{name: "stage-run transcript", args: "<id> [--inv N]", local: true},
+		{name: "transcript show", args: "<stage-run> [--page N] [--json] [--native [--inv N]]", local: true},
 		{name: "queue"},
 		{name: "quota"},
 		{name: "halt on", args: "--reason text", local: true},
@@ -66,12 +66,13 @@ func commandTable() []command {
 		{name: "cli on", args: "<cli> [--reason text]", local: true},
 		{name: "switch list"},
 		{name: "events", args: "[--since N] [--task ID] [--limit N]"},
-		{name: "insights", args: "cost|time|failure_rate --from T --to T"},
+		{name: "insights", args: "cost|time|failure_rate|models --from T --to T"},
 		{name: "health"},
 		{name: "work-type list"},
 		{name: "maintenance gc", args: "[--wait-s N]", local: true},
 		{name: "maintenance backup", args: "[--wait-s N]", local: true},
 		{name: "maintenance migrate-transcripts", args: "[--wait-s N]", local: true},
+		{name: "maintenance normalize-transcripts", args: "[--wait-s N]", local: true},
 	}
 }
 

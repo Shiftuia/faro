@@ -256,3 +256,69 @@ func TestReadServesRawFilesAndObjects(t *testing.T) {
 		t.Errorf("Read of a missing file: %v, want fs.ErrNotExist", err)
 	}
 }
+
+// TestStorePutRoundTripAndIdempotence (AC-1, AC-2): Put writes in-memory bytes
+// as a compressed 0600 zstd object named by their sha256, reading back intact;
+// a repeated Put of the same bytes is a no-op that leaves the object unchanged.
+func TestStorePutRoundTripAndIdempotence(t *testing.T) {
+	store, dir := newStore(t)
+	body := transcript("normalized")
+
+	sha, path, err := store.Put(body)
+	must(t, err)
+	if sha != digest(body) {
+		t.Fatalf("Put sha = %s, want %s", sha, digest(body))
+	}
+	checkObject(t, dir, path, body)
+
+	before, err := os.ReadFile(string(path))
+	must(t, err)
+	info, err := os.Stat(string(path))
+	must(t, err)
+
+	sha2, path2, err := store.Put(body)
+	must(t, err)
+	if sha2 != sha || path2 != path {
+		t.Fatalf("second Put = (%s, %s), want (%s, %s)", sha2, path2, sha, path)
+	}
+	after, err := os.ReadFile(string(path2))
+	must(t, err)
+	now, err := os.Stat(string(path2))
+	must(t, err)
+	if !bytes.Equal(after, before) || !now.ModTime().Equal(info.ModTime()) {
+		t.Error("a second Put of known bytes rewrote their object")
+	}
+}
+
+// TestStoreReadKeptFallsBackToObject (AC-1, AC-2): ReadKept reads the recorded
+// raw file when present, falls back to the store object when the raw file is
+// gone, returns ErrDigest on a mismatch and fs.ErrNotExist when neither exists.
+func TestStoreReadKeptFallsBackToObject(t *testing.T) {
+	store, _ := newStore(t)
+	body := transcript("kept")
+	sha := digest(body)
+	raw := source(t, "inv-1.stdout", body)
+
+	got, err := store.ReadKept(raw, sha, len(body))
+	must(t, err)
+	if !bytes.Equal(got, body) {
+		t.Fatalf("ReadKept of raw file returned %d bytes, want %d", len(got), len(body))
+	}
+
+	_, err = store.Move(raw, sha, len(body))
+	must(t, err)
+	got, err = store.ReadKept(raw, sha, len(body))
+	must(t, err)
+	if !bytes.Equal(got, body) {
+		t.Fatalf("ReadKept fallback to object returned %d bytes, want %d", len(got), len(body))
+	}
+
+	other := transcript("other-kept")
+	if _, err := store.ReadKept(raw, digest(other), len(other)); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("ReadKept when neither raw nor object exists: %v, want fs.ErrNotExist", err)
+	}
+	bad := source(t, "inv-2.stdout", other)
+	if _, err := store.ReadKept(bad, sha, len(body)); !errors.Is(err, transcripts.ErrDigest) {
+		t.Errorf("ReadKept of rewritten raw file: %v, want ErrDigest", err)
+	}
+}

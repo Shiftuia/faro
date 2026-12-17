@@ -240,7 +240,7 @@ paths:
       operationId: getInsight
       description: Saved read queries over events, stage runs and invocations (FR-73).
       parameters:
-        - {name: name, in: path, required: true, schema: {enum: [cost, time, failure_rate]}}
+        - {name: name, in: path, required: true, schema: {enum: [cost, time, failure_rate, models]}}
         - {name: from, in: query, required: true, schema: {$ref: './common.v1.json#/$defs/timestamp'}}
         - {name: to, in: query, required: true, schema: {$ref: './common.v1.json#/$defs/timestamp'}}
       responses:

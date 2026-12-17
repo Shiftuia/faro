@@ -111,6 +111,7 @@ func serve(ctx context.Context) error {
 	skills := roles.NewSource(reload.config(cfg), time.Now)
 	deps := worker.Dependencies{
 		Systemd: systemdPort, AgentRuntime: agentRuntime, Process: worker.HostProcess{}, Runners: runners,
+		Normalizers:  buildNormalizers(),
 		Instructions: instructionsFor(reload.config(cfg), string(cfg.AgentSkills.Path)),
 		Now:          time.Now, Revision: revision(),
 		Transcripts: transcripts.New(string(cfg.Server.TranscriptsDir)),

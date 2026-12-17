@@ -122,7 +122,7 @@ func runDaemon(
 	open ...daemon.Serving,
 ) error {
 	if _, stub := deps.Systemd.(unbuilt); stub {
-		return daemon.RunAPI(ctx, db, cfg, skills, deps.Now, open)
+		return daemon.RunAPI(ctx, db, cfg, skills, deps.Now, deps.Normalizers, open)
 	}
 	remote := func(writer *engine.Engine) daemon.Capacity {
 		return hostres.New(hostres.StateFor(writer), cfg, transport)

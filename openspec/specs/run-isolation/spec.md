@@ -274,11 +274,27 @@ When a run's end commits, Faro SHALL keep its native transcript and each invocat
 - **THEN** only stderr goes
 
 ### Requirement: Earlier transcripts move into the store
-`faro maintenance migrate-transcripts` SHALL move every ended run's recorded transcript and stdout into the store (one outside the run dir copied), point the run's `transcript_ref` at its object and count the files by outcome and the bytes saved; a file failing its digest SHALL stay and fail the command `unavailable`. `faro stage-run transcript <id> [--inv N]` SHALL print the run's transcript, or invocation N's stdout, never bytes failing their digest.
+`faro maintenance migrate-transcripts` SHALL move every ended run's recorded transcript and stdout into the store (one outside the run dir copied), point the run's `transcript_ref` at its object and count the files by outcome and the bytes saved; a file failing its digest SHALL stay and fail the command `unavailable`.
 
-#### Scenario: Migration and reading (daemon: TestMigrateTranscriptsMovesEndedRunsIntoTheStore, TestMigrateTranscriptsLeavesAFileThatNoLongerMatches, TestStageRunTranscriptRefusals)
+#### Scenario: Migration and reading (daemon: TestMigrateTranscriptsMovesEndedRunsIntoTheStore, TestMigrateTranscriptsLeavesAFileThatNoLongerMatches, TestStageRunTranscriptRefusals; transcripts: TestStoreReadKeptFallsBackToObject)
 - **WHEN** runs ended before the store migrate, twice; a file was rewritten; a run has no transcript
 - **THEN** reads give the same bytes before and after and the second run moves nothing; each file counts as migrated, already stored, missing or failed, the rewritten one failed and named in the log; `not_found`
+
+### Requirement: Transcripts are normalized
+`faro maintenance normalize-transcripts` SHALL store, for each ended agent run whose CLI has a normalizer, one `faro.transcript.v1` document of its invocations as an object and record it on the run with the normalizer's version, making it again when that version changes; native files SHALL stay and nothing SHALL be normalized when a run ends. `faro transcript show <stage-run>` SHALL read it, or with `--native` the CLI's own bytes.
+
+#### Scenario: Normalizing (daemon: TestNormalizeTranscriptsAdaptersAndCounts; claudecli: TestNormalizerConforms; codexcli: TestNormalizerConforms; agycli: TestNormalizerConforms)
+- **WHEN** runs of each normalized CLI and of an unregistered one are normalized, twice, then after a version bump
+- **THEN** each document is strict and canonical, ordered by invocation, with turn usage adding up to the runner's own reading; the second run counts all `current` and the unregistered CLI `native_only`; only the bumped CLI is made again
+- **AND** a line a normalizer cannot read is counted in `skipped_lines`, never failing it
+
+#### Scenario: Unreadable and unwritable (daemon: TestNormalizeTranscriptsMissingAndFailed)
+- **WHEN** a stdout is gone or fails its digest; the store cannot be written
+- **THEN** the run stays unnormalized and counts `missing`; `failed` fails the command `unavailable` with its counts
+
+#### Scenario: Reading (daemon: TestTranscriptShowPagingJSONNativeAndRefusals, TestBackupIncludesNormalizedIndexAndStoreIsDurable)
+- **WHEN** a transcript is shown by page, as `--json`, as `--native [--inv N]` and for a run with none normalized; the backup runs and GC passes retention
+- **THEN** 50 messages and `page N/M` with tool parts cut to 200 runes; the stored document; the raw bytes, never ones failing their digest; `not_found` naming `--native`; the index is in the backup and the object stays
 
 ### Requirement: One rootless container per run on the default network
 Every agent run and its repair SHALL use one fresh rootless Podman container `faro-<run hex>` inside the lease unit: non-root, no capabilities, no new privileges, a read-only image the job names (its stage's `[images.<key>]` row, pinned by digest) and never pulled (`--pull=never`), bounded tmpfs and Podman's default rootless network, as the owner's own agents have; launch SHALL fail if isolation or placement is unverified.

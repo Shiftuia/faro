@@ -118,7 +118,7 @@ Startup SHALL refuse, naming every conflict: another schema; a non-terminal task
 - **THEN** one `event.rejected {stage_run.ended, schema_invalid}`; the run stays `running` and its command attempt open
 
 ### Requirement: Maintenance from the operator's timer (FR-82)
-Backup, GC and the transcript migration SHALL run only from `faro maintenance <kind>` on an operator's timer, waiting for its kind's one open command, exiting 1 on error; a backup SHALL pass a restore check (integrity, event count) and keep `backup_keep` copies; Faro SHALL queue no `run_maintenance`.
+Backup, GC and the transcript kinds SHALL run only from `faro maintenance <kind>` on an operator's timer, waiting for its kind's one open command, exiting 1 on error; a backup SHALL pass a restore check (integrity, event count) and keep `backup_keep` copies; Faro SHALL queue no `run_maintenance`.
 
 GC SHALL also remove every `<run_root>/inputs/.staging-*` directory last changed over an hour ago, left by an intake that died before its deferred removal, and keep a younger one.
 

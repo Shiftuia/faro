@@ -82,6 +82,25 @@ func (e *Engine) RepointTranscript(ctx context.Context, run contract.UUID, was, 
 	return repointed, err
 }
 
+// RecordNormalizedTranscript records that the object of sha, n bytes of faro.transcript.v1 made by the
+// normalizer version, is the ended run's normalized transcript, and reports whether it did: a run
+// that has not ended records nothing. It records no event: the value derives from the run's recorded
+// bytes, and a version bump replaces it (ADR 0035).
+func (e *Engine) RecordNormalizedTranscript(ctx context.Context, run contract.UUID, normalizer string, sha contract.SHA256, n int) (bool, error) {
+	var recorded bool
+	err := e.writeTx(ctx, func(db store.DBTX) error {
+		var err error
+		recorded, err = store.New(db).SetNormalizedTranscript(ctx, store.SetNormalizedTranscriptParams{
+			Sha256:     sql.NullString{String: string(sha), Valid: true},
+			Bytes:      sql.NullInt64{Int64: int64(n), Valid: true},
+			Normalizer: sql.NullString{String: normalizer, Valid: true},
+			ID:         string(run),
+		})
+		return err
+	})
+	return recorded, err
+}
+
 // OpenGateOn reports an open gate on the run: its owner may still inspect the run's workspace.
 func (e *Engine) OpenGateOn(ctx context.Context, run contract.UUID) (bool, error) {
 	var open bool

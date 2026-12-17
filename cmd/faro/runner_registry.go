@@ -8,6 +8,7 @@ import (
 	"github.com/Shiftuia/faro/adapters/codexcli"
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/core/quota"
+	"github.com/Shiftuia/faro/transcripts"
 	"github.com/Shiftuia/faro/worker"
 )
 
@@ -18,6 +19,16 @@ func buildRunners() map[contract.CLI]worker.Runner {
 		contract.CLISubscription: claudecli.New(),
 		contract.CLICodex:        codexcli.New(),
 		contract.CLIAgy:          agycli.New(),
+	}
+}
+
+// buildNormalizers is the registry of transcript normalizers by route cli: one adapter per CLI that has one,
+// beside its runner (ADR 0035). A CLI with no entry has its transcripts kept native only.
+func buildNormalizers() map[contract.CLI]transcripts.Normalizer {
+	return map[contract.CLI]transcripts.Normalizer{
+		contract.CLISubscription: claudecli.Normalizer{},
+		contract.CLICodex:        codexcli.Normalizer{},
+		contract.CLIAgy:          agycli.Normalizer{},
 	}
 }
 

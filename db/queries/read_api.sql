@@ -284,6 +284,23 @@ LEFT JOIN invocations i ON i.stage_run_id = s.id
 WHERE s.ended_at BETWEEN CAST(sqlc.arg(from_ts) AS TEXT) AND CAST(sqlc.arg(to_ts) AS TEXT)
 ORDER BY w.name, s.stage, s.created_seq, i.n;
 
+-- name: InsightModels :many
+-- return per-invocation rows of the agent runs (a resolved cli) that ended in the window, with what the models
+-- statistics group and count by: the task's tier, the run's attempt and state, the task's state, and whether the
+-- stage ran a later attempt on the task. A run without invocation is one row whose invocation_n is NULL.
+SELECT CAST(s.resolved_model AS TEXT) AS model, s.stage, t.tier, s.id AS stage_run_id, s.attempt, s.state AS run_state,
+       s.running_s, t.state AS task_state,
+       EXISTS (SELECT 1 FROM stage_runs l WHERE l.task_id = s.task_id AND l.stage = s.stage AND l.attempt > s.attempt) AS later_attempt,
+       i.n AS invocation_n,
+       coalesce(i.input_tokens, 0) AS input_tokens, coalesce(i.output_tokens, 0) AS output_tokens,
+       coalesce(i.cache_read_tokens, 0) AS cache_read_tokens, coalesce(i.cache_write_tokens, 0) AS cache_write_tokens,
+       i.reasoning_tokens, i.cost_usd, coalesce(i.usage_partial, 0) AS usage_partial
+FROM stage_runs s JOIN tasks t ON t.id = s.task_id
+LEFT JOIN invocations i ON i.stage_run_id = s.id
+WHERE s.resolved_cli IS NOT NULL AND s.resolved_model IS NOT NULL
+  AND s.ended_at BETWEEN CAST(sqlc.arg(from_ts) AS TEXT) AND CAST(sqlc.arg(to_ts) AS TEXT)
+ORDER BY s.resolved_model, s.stage, t.tier, s.created_seq, i.n;
+
 -- name: InsightRunTimes :many
 -- Run time per ended run (p50/p90 in Go) and its broker wait time, which counts only from a settled observation.
 SELECT w.name AS work_type, s.stage, s.running_s, s.broker_settled, s.broker_waited_ms

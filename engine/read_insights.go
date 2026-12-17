@@ -33,6 +33,8 @@ func Insight(ctx context.Context, db *sql.DB, query InsightQuery) (contract.Insi
 		switch query.Name {
 		case contract.InsightNameCost:
 			out.Rows, err = costRows(ctx, q, out.From, out.To)
+		case contract.InsightNameModels:
+			out.Rows, err = modelRows(ctx, q, out.From, out.To)
 		case contract.InsightNameTime:
 			out.Rows, err = timeRows(ctx, q, out.From, out.To)
 		case contract.InsightNameFailureRate:
@@ -85,6 +87,80 @@ func costRows(ctx context.Context, q *store.Queries, from, to contract.Timestamp
 	for _, g := range groups {
 		work, stage := contract.Key(g.workType), contract.Key(g.stage)
 		row := contract.InsightRow{WorkType: &work, Stage: &stage, Runs: len(g.runs)}
+		if g.sum.counted > 0 {
+			usage, err := g.sum.usage()
+			if err != nil {
+				return nil, err
+			}
+			row.Usage = &usage
+		}
+		out = append(out, row)
+	}
+	return out, nil
+}
+
+// modelRows groups the agent runs that ended in the window by resolved model, stage and the task's tier.
+// A run counts once however many invocations it has. first_pass and landed are read now, so a task still
+// open may flip a run's first_pass when it runs a later attempt.
+func modelRows(ctx context.Context, q *store.Queries, from, to contract.Timestamp) ([]contract.InsightRow, error) {
+	rows, err := q.InsightModels(ctx, string(from), string(to))
+	if err != nil {
+		return nil, err
+	}
+	type key struct{ model, stage, tier string }
+	type group struct {
+		key                                      key
+		runs                                     map[string]bool
+		running                                  []int
+		firstAttempts, firstPass, landed, rounds int
+		sum                                      usageSum
+	}
+	groups := map[key]*group{}
+	var order []*group
+	for _, r := range rows {
+		k := key{r.Model, r.Stage, r.Tier}
+		g := groups[k]
+		if g == nil {
+			g = &group{key: k, runs: map[string]bool{}}
+			groups[k], order = g, append(order, g)
+		}
+		if !g.runs[r.StageRunID] {
+			g.runs[r.StageRunID] = true
+			g.running = append(g.running, int(r.RunningS))
+			succeeded := r.RunState == string(contract.StageRunStateSucceeded)
+			if r.Attempt == 1 {
+				g.firstAttempts++
+				if succeeded && !r.LaterAttempt {
+					g.firstPass++
+				}
+			}
+			if succeeded && !r.LaterAttempt && r.TaskState == string(contract.TaskStateDone) {
+				g.landed++
+				g.rounds += int(r.Attempt)
+			}
+		}
+		if !r.InvocationN.Valid {
+			continue
+		}
+		usage := contract.Usage{
+			InputTokens: int(r.InputTokens), OutputTokens: int(r.OutputTokens),
+			CacheReadTokens: int(r.CacheReadTokens), CacheWriteTokens: int(r.CacheWriteTokens),
+			ReasoningTokens: optionalInt[int](r.ReasoningTokens), CostUSD: optional[contract.Decimal](r.CostUsd),
+			Partial: r.UsagePartial == 1,
+		}
+		if err := g.sum.add(usage); err != nil {
+			return nil, err
+		}
+	}
+	out := []contract.InsightRow{}
+	for _, g := range order {
+		model, stage, tier := contract.Key(g.key.model), contract.Key(g.key.stage), contract.Tier(g.key.tier)
+		slices.Sort(g.running)
+		p50, p90 := nearestRank(g.running, 50), nearestRank(g.running, 90)
+		row := contract.InsightRow{
+			Model: &model, Stage: &stage, Tier: &tier, Runs: len(g.runs), RunningSP50: &p50, RunningSP90: &p90,
+			FirstAttempts: &g.firstAttempts, FirstPass: &g.firstPass, Landed: &g.landed, RoundsToLand: &g.rounds,
+		}
 		if g.sum.counted > 0 {
 			usage, err := g.sum.usage()
 			if err != nil {

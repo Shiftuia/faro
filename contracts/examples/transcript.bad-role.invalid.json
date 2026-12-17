@@ -1,0 +1,9 @@
+{
+  "schema": "faro/transcript.v1",
+  "valid": false,
+  "why": "message role must be one of system, user, assistant, tool",
+  "base": "transcript.valid.json",
+  "patch": [
+    {"op": "replace", "path": "/invocations/0/stream/turns/0/messages/0/role", "value": "developer"}
+  ]
+}

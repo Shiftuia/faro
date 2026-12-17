@@ -585,7 +585,7 @@ func (q *Queries) EventsSince(ctx context.Context, arg EventsSinceParams) ([]Eve
 }
 
 const getStageRun = `-- name: GetStageRun :one
-SELECT id, task_id, stage, kind, attempt, state, created_seq, retry_after, failure_class, failure_signature, stop_cause, resolved_cli, resolved_model, resolved_effort, account_id, route_source, role, prompt_sha256, agent_skills_commit, session_id, cli_version, cli_version_untested, unit, run_dir, workspace_path, temp_dir, pid, pid_start_time, boot_id, broker_ref, broker_pending, broker_status, broker_reason, broker_version, broker_settled, broker_waited_ms, broker_usage, repo_lease_repo_id, repo_lease_fencing_token, resumed_from, created_at, started_at, ended_at, running_s, transcript_path, transcript_sha256, transcript_bytes, transcript_offset_start, transcript_offset_end, result_schema, result_json, routing_key, tree_sha, limit_windows_json, output_json, failure_detail, release_failed, partial_output_json FROM stage_runs WHERE id = ?1
+SELECT id, task_id, stage, kind, attempt, state, created_seq, retry_after, failure_class, failure_signature, stop_cause, resolved_cli, resolved_model, resolved_effort, account_id, route_source, role, prompt_sha256, agent_skills_commit, session_id, cli_version, cli_version_untested, unit, run_dir, workspace_path, temp_dir, pid, pid_start_time, boot_id, broker_ref, broker_pending, broker_status, broker_reason, broker_version, broker_settled, broker_waited_ms, broker_usage, repo_lease_repo_id, repo_lease_fencing_token, resumed_from, created_at, started_at, ended_at, running_s, transcript_path, transcript_sha256, transcript_bytes, transcript_offset_start, transcript_offset_end, result_schema, result_json, routing_key, tree_sha, limit_windows_json, output_json, failure_detail, release_failed, partial_output_json, normalized_sha256, normalized_bytes, transcript_normalizer FROM stage_runs WHERE id = ?1
 `
 
 func (q *Queries) GetStageRun(ctx context.Context, id string) (StageRun, error) {
@@ -650,6 +650,9 @@ func (q *Queries) GetStageRun(ctx context.Context, id string) (StageRun, error) 
 		&i.FailureDetail,
 		&i.ReleaseFailed,
 		&i.PartialOutputJson,
+		&i.NormalizedSha256,
+		&i.NormalizedBytes,
+		&i.TranscriptNormalizer,
 	)
 	return i, err
 }
@@ -863,6 +866,90 @@ func (q *Queries) InsightFailureRate(ctx context.Context, arg InsightFailureRate
 			&i.FailureClass,
 			&i.Runs,
 			&i.Failed,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const insightModels = `-- name: InsightModels :many
+SELECT CAST(s.resolved_model AS TEXT) AS model, s.stage, t.tier, s.id AS stage_run_id, s.attempt, s.state AS run_state,
+       s.running_s, t.state AS task_state,
+       EXISTS (SELECT 1 FROM stage_runs l WHERE l.task_id = s.task_id AND l.stage = s.stage AND l.attempt > s.attempt) AS later_attempt,
+       i.n AS invocation_n,
+       coalesce(i.input_tokens, 0) AS input_tokens, coalesce(i.output_tokens, 0) AS output_tokens,
+       coalesce(i.cache_read_tokens, 0) AS cache_read_tokens, coalesce(i.cache_write_tokens, 0) AS cache_write_tokens,
+       i.reasoning_tokens, i.cost_usd, coalesce(i.usage_partial, 0) AS usage_partial
+FROM stage_runs s JOIN tasks t ON t.id = s.task_id
+LEFT JOIN invocations i ON i.stage_run_id = s.id
+WHERE s.resolved_cli IS NOT NULL AND s.resolved_model IS NOT NULL
+  AND s.ended_at BETWEEN CAST(?1 AS TEXT) AND CAST(?2 AS TEXT)
+ORDER BY s.resolved_model, s.stage, t.tier, s.created_seq, i.n
+`
+
+type InsightModelsParams struct {
+	FromTs string
+	ToTs   string
+}
+
+type InsightModelsRow struct {
+	Model            string
+	Stage            string
+	Tier             string
+	StageRunID       string
+	Attempt          int64
+	RunState         string
+	RunningS         int64
+	TaskState        string
+	LaterAttempt     bool
+	InvocationN      sql.NullInt64
+	InputTokens      int64
+	OutputTokens     int64
+	CacheReadTokens  int64
+	CacheWriteTokens int64
+	ReasoningTokens  sql.NullInt64
+	CostUsd          sql.NullString
+	UsagePartial     int64
+}
+
+// return per-invocation rows of the agent runs (a resolved cli) that ended in the window, with what the models
+// statistics group and count by: the task's tier, the run's attempt and state, the task's state, and whether the
+// stage ran a later attempt on the task. A run without invocation is one row whose invocation_n is NULL.
+func (q *Queries) InsightModels(ctx context.Context, arg InsightModelsParams) ([]InsightModelsRow, error) {
+	rows, err := q.db.QueryContext(ctx, insightModels, arg.FromTs, arg.ToTs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []InsightModelsRow{}
+	for rows.Next() {
+		var i InsightModelsRow
+		if err := rows.Scan(
+			&i.Model,
+			&i.Stage,
+			&i.Tier,
+			&i.StageRunID,
+			&i.Attempt,
+			&i.RunState,
+			&i.RunningS,
+			&i.TaskState,
+			&i.LaterAttempt,
+			&i.InvocationN,
+			&i.InputTokens,
+			&i.OutputTokens,
+			&i.CacheReadTokens,
+			&i.CacheWriteTokens,
+			&i.ReasoningTokens,
+			&i.CostUsd,
+			&i.UsagePartial,
 		); err != nil {
 			return nil, err
 		}
@@ -1978,7 +2065,7 @@ func (q *Queries) TaskNotifyRef(ctx context.Context, taskID string) (string, err
 }
 
 const taskStageRuns = `-- name: TaskStageRuns :many
-SELECT id, task_id, stage, kind, attempt, state, created_seq, retry_after, failure_class, failure_signature, stop_cause, resolved_cli, resolved_model, resolved_effort, account_id, route_source, role, prompt_sha256, agent_skills_commit, session_id, cli_version, cli_version_untested, unit, run_dir, workspace_path, temp_dir, pid, pid_start_time, boot_id, broker_ref, broker_pending, broker_status, broker_reason, broker_version, broker_settled, broker_waited_ms, broker_usage, repo_lease_repo_id, repo_lease_fencing_token, resumed_from, created_at, started_at, ended_at, running_s, transcript_path, transcript_sha256, transcript_bytes, transcript_offset_start, transcript_offset_end, result_schema, result_json, routing_key, tree_sha, limit_windows_json, output_json, failure_detail, release_failed, partial_output_json FROM stage_runs WHERE task_id = ?1 ORDER BY created_seq
+SELECT id, task_id, stage, kind, attempt, state, created_seq, retry_after, failure_class, failure_signature, stop_cause, resolved_cli, resolved_model, resolved_effort, account_id, route_source, role, prompt_sha256, agent_skills_commit, session_id, cli_version, cli_version_untested, unit, run_dir, workspace_path, temp_dir, pid, pid_start_time, boot_id, broker_ref, broker_pending, broker_status, broker_reason, broker_version, broker_settled, broker_waited_ms, broker_usage, repo_lease_repo_id, repo_lease_fencing_token, resumed_from, created_at, started_at, ended_at, running_s, transcript_path, transcript_sha256, transcript_bytes, transcript_offset_start, transcript_offset_end, result_schema, result_json, routing_key, tree_sha, limit_windows_json, output_json, failure_detail, release_failed, partial_output_json, normalized_sha256, normalized_bytes, transcript_normalizer FROM stage_runs WHERE task_id = ?1 ORDER BY created_seq
 `
 
 func (q *Queries) TaskStageRuns(ctx context.Context, taskID string) ([]StageRun, error) {
@@ -2049,6 +2136,9 @@ func (q *Queries) TaskStageRuns(ctx context.Context, taskID string) ([]StageRun,
 			&i.FailureDetail,
 			&i.ReleaseFailed,
 			&i.PartialOutputJson,
+			&i.NormalizedSha256,
+			&i.NormalizedBytes,
+			&i.TranscriptNormalizer,
 		); err != nil {
 			return nil, err
 		}

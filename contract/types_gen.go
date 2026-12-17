@@ -2952,7 +2952,7 @@ type ImageRow struct {
 type InputName string
 
 // Saved read queries: cost and time per work type × stage, failure rate per stage
-// kind × class.
+// kind × class, models per model × stage × tier.
 type Insight struct {
 	// From corresponds to the JSON schema field "from".
 	From Timestamp `json:"from"`
@@ -2974,9 +2974,10 @@ type InsightName string
 
 const InsightNameCost InsightName = "cost"
 const InsightNameFailureRate InsightName = "failure_rate"
+const InsightNameModels InsightName = "models"
 const InsightNameTime InsightName = "time"
 
-// One row shape for the three insights; the fields an insight does not compute are
+// One row shape for the four insights; the fields an insight does not compute are
 // null.
 type InsightRow struct {
 	// time: summed over the settled capacity observations of the ended runs.
@@ -2986,6 +2987,22 @@ type InsightRow struct {
 	Failed int `json:"failed"`
 
 	FailureClass *FailureClass `json:"failure_class"`
+
+	// models: attempt-1 runs ended in the window.
+	FirstAttempts *int `json:"first_attempts"`
+
+	// models: attempt-1 runs that succeeded with no attempt 2 of that task's stage
+	// at read time.
+	FirstPass *int `json:"first_pass"`
+
+	// models: succeeded runs that are the stage's last attempt on a task now done.
+	Landed *int `json:"landed"`
+
+	// models: the run's resolved_model.
+	Model *Key `json:"model"`
+
+	// models: sum of attempts across the landed runs.
+	RoundsToLand *int `json:"rounds_to_land"`
 
 	// RunningSP50 corresponds to the JSON schema field "running_s_p50".
 	RunningSP50 InsightRowRunningSP50 `json:"running_s_p50"`
@@ -2998,6 +3015,9 @@ type InsightRow struct {
 
 	// failure_rate: the stage kind.
 	Stage *Key `json:"stage"`
+
+	// models: the task's tier.
+	Tier *Tier `json:"tier"`
 
 	// cost: summed over invocations.
 	Usage *Usage `json:"usage"`
@@ -3556,6 +3576,7 @@ type MaintenanceKind string
 const MaintenanceKindBackup MaintenanceKind = "backup"
 const MaintenanceKindGC MaintenanceKind = "gc"
 const MaintenanceKindMigrateTranscripts MaintenanceKind = "migrate_transcripts"
+const MaintenanceKindNormalizeTranscripts MaintenanceKind = "normalize_transcripts"
 
 // POST /v1/maintenance, the operator's trigger (needs control). It carries no
 // idempotency key: while a command of that kind an operator queued is open, the
@@ -3581,6 +3602,12 @@ type MaintenanceResult struct {
 	// migrates nothing. Absent on every other kind; a run with failed above 0
 	// finishes unavailable and still carries it.
 	MigrateTranscripts *MaintenanceResultMigrateTranscripts `json:"migrate_transcripts,omitzero"`
+
+	// Normalization of ended agent runs into faro.transcript.v1 objects in
+	// server.transcripts_dir; idempotent and re-runs on a normalizer version change.
+	// Absent on every other kind; a run with failed above 0 finishes unavailable and
+	// still carries it.
+	NormalizeTranscripts *MaintenanceResultNormalizeTranscripts `json:"normalize_transcripts,omitzero"`
 }
 
 type MaintenanceResultBackup struct {
@@ -3658,6 +3685,30 @@ type MaintenanceResultMigrateTranscripts struct {
 
 	// Recorded transcript files neither in the store nor on disk: nothing to move.
 	Missing int `json:"missing"`
+}
+
+// Normalization of ended agent runs into faro.transcript.v1 objects in
+// server.transcripts_dir; idempotent and re-runs on a normalizer version change.
+// Absent on every other kind; a run with failed above 0 finishes unavailable and
+// still carries it.
+type MaintenanceResultNormalizeTranscripts struct {
+	// Ended runs already normalized at the registered normalizer's current version.
+	Current int `json:"current"`
+
+	// Ended runs whose normalized object could not be stored or recorded; logged and
+	// counted.
+	Failed int `json:"failed"`
+
+	// Ended runs skipped because an invocation stdout is gone or fails its recorded
+	// digest; left unnormalized.
+	Missing int `json:"missing"`
+
+	// Ended runs whose CLI has no registered normalizer; kept native only.
+	NativeOnly int `json:"native_only"`
+
+	// Ended runs normalized (or re-normalized after a normalizer version bump) and
+	// recorded in this run.
+	Normalized int `json:"normalized"`
 }
 
 // An MCP server's name, the key the agent CLI's MCP config names it by: ASCII
@@ -3769,6 +3820,20 @@ type Nodes struct {
 
 	// Schema corresponds to the JSON schema field "schema".
 	Schema string `json:"schema"`
+}
+
+// Pointer to the run's normalized faro.transcript.v1 object
+// <server.transcripts_dir>/<sha256[:2]>/<sha256>.zst, produced by
+// normalize_transcripts maintenance (ADR 0035).
+type NormalizedTranscriptRef struct {
+	// Bytes corresponds to the JSON schema field "bytes".
+	Bytes int `json:"bytes"`
+
+	// Normalizer corresponds to the JSON schema field "normalizer".
+	Normalizer string `json:"normalizer"`
+
+	// SHA256 corresponds to the JSON schema field "sha256".
+	SHA256 SHA256 `json:"sha256"`
 }
 
 // The JSON body the agent sink posts: one notification with its rendered text.
@@ -4807,6 +4872,11 @@ type StageRunRecord struct {
 	// Kind corresponds to the JSON schema field "kind".
 	Kind StageKind `json:"kind"`
 
+	// The run's normalized faro.transcript.v1 object once normalize_transcripts
+	// maintenance recorded it; absent or null before normalization or on a CLI
+	// without a normalizer, so stored records still decode.
+	NormalizedTranscript *NormalizedTranscriptRef `json:"normalized_transcript,omitzero"`
+
 	// The output its stage_run.ended result recorded (rw-main runs); absent or null
 	// for every other run.
 	Output *StageOutput `json:"output,omitzero"`
@@ -5670,6 +5740,38 @@ type ToolchainFactsCachesElem struct {
 	Env string `json:"env"`
 }
 
+type TranscriptInvocation struct {
+	// Kind corresponds to the JSON schema field "kind".
+	Kind InvocationKind `json:"kind"`
+
+	// N corresponds to the JSON schema field "n".
+	N int `json:"n"`
+
+	// Stdout corresponds to the JSON schema field "stdout".
+	Stdout TranscriptStdout `json:"stdout"`
+
+	// Stream corresponds to the JSON schema field "stream".
+	Stream TranscriptStream `json:"stream"`
+}
+
+type TranscriptMessage struct {
+	// Parts corresponds to the JSON schema field "parts".
+	Parts []TranscriptPart `json:"parts"`
+
+	// Role corresponds to the JSON schema field "role".
+	Role TranscriptRole `json:"role"`
+}
+
+// Tagged union: exactly one of text, tool_call or tool_result is non-null (ADR
+// 0004, semantic rule).
+type TranscriptPart struct {
+	Text *string `json:"text"`
+
+	ToolCall *TranscriptToolCall `json:"tool_call"`
+
+	ToolResult *TranscriptToolResult `json:"tool_result"`
+}
+
 // Pointer to the run's transcript: once the run ends, its zstd object
 // <server.transcripts_dir>/<sha256[:2]>/<sha256>.zst in the transcript store, kept
 // for good; before then, or for a run ended before the store and not yet migrated,
@@ -5690,6 +5792,100 @@ type TranscriptRef struct {
 
 	// SHA256 corresponds to the JSON schema field "sha256".
 	SHA256 SHA256 `json:"sha256"`
+}
+
+type TranscriptRole string
+
+const TranscriptRoleAssistant TranscriptRole = "assistant"
+const TranscriptRoleSystem TranscriptRole = "system"
+const TranscriptRoleTool TranscriptRole = "tool"
+const TranscriptRoleUser TranscriptRole = "user"
+
+type TranscriptStdout struct {
+	// Bytes corresponds to the JSON schema field "bytes".
+	Bytes int `json:"bytes"`
+
+	// SHA256 corresponds to the JSON schema field "sha256".
+	SHA256 SHA256 `json:"sha256"`
+}
+
+type TranscriptStream struct {
+	// Raw stream lines the normalizer could not read; a normalizer never fails on bad
+	// lines.
+	SkippedLines int `json:"skipped_lines"`
+
+	// Turns corresponds to the JSON schema field "turns".
+	Turns []TranscriptTurn `json:"turns"`
+}
+
+// Token counts for one turn, matching the token members of common.v1 usage.
+type TranscriptTokens struct {
+	// CacheReadTokens corresponds to the JSON schema field "cache_read_tokens".
+	CacheReadTokens int `json:"cache_read_tokens"`
+
+	// CacheWriteTokens corresponds to the JSON schema field "cache_write_tokens".
+	CacheWriteTokens int `json:"cache_write_tokens"`
+
+	// InputTokens corresponds to the JSON schema field "input_tokens".
+	InputTokens int `json:"input_tokens"`
+
+	// OutputTokens corresponds to the JSON schema field "output_tokens".
+	OutputTokens int `json:"output_tokens"`
+
+	ReasoningTokens *int `json:"reasoning_tokens"`
+}
+
+type TranscriptToolCall struct {
+	// ID corresponds to the JSON schema field "id".
+	ID string `json:"id"`
+
+	// Canonical JSON of the tool input kept as a string so arbitrary numbers never
+	// enter a numeric field.
+	InputJSON string `json:"input_json"`
+
+	// Name corresponds to the JSON schema field "name".
+	Name string `json:"name"`
+}
+
+type TranscriptToolResult struct {
+	// CallID corresponds to the JSON schema field "call_id".
+	CallID string `json:"call_id"`
+
+	// IsError corresponds to the JSON schema field "is_error".
+	IsError bool `json:"is_error"`
+
+	// Output corresponds to the JSON schema field "output".
+	Output string `json:"output"`
+}
+
+type TranscriptTurn struct {
+	// Messages corresponds to the JSON schema field "messages".
+	Messages []TranscriptMessage `json:"messages"`
+
+	Model *string `json:"model"`
+
+	Usage *TranscriptTokens `json:"usage"`
+}
+
+// One ended stage run's normalized agent invocations, ordered by invocation n and
+// stored as canonical RFC 8785 JSON inside a content-addressed zstd object. Native
+// stdout and transcript files remain alongside it.
+type TranscriptV1JSON struct {
+	// CLI corresponds to the JSON schema field "cli".
+	CLI CLI `json:"cli"`
+
+	// Invocations of the stage run, ordered by n.
+	Invocations []TranscriptInvocation `json:"invocations"`
+
+	// The normalizer version string that produced this document (for example
+	// <cli>-stream/1).
+	Normalizer string `json:"normalizer"`
+
+	// Schema corresponds to the JSON schema field "schema".
+	Schema string `json:"schema"`
+
+	// StageRun corresponds to the JSON schema field "stage_run".
+	StageRun UUID `json:"stage_run"`
 }
 
 type TreePolicy string

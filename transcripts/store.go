@@ -6,11 +6,13 @@
 package transcripts
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -84,34 +86,62 @@ func (s *Store) store(src string, sha contract.SHA256, n int) (contract.AbsPath,
 	if s.Has(sha) {
 		return path, checkDigest(file, sha, n)
 	}
+	return path, s.write(io.LimitReader(file, int64(n)), sha, n)
+}
+
+// Put stores data as the object of its own digest unless it is there, and returns the digest and
+// the object. It is how a derived document (ADR 0035) becomes an object: the same bytes are the same
+// object, so a repeated Put writes nothing.
+func (s *Store) Put(data []byte) (contract.SHA256, contract.AbsPath, error) {
+	sha := digest(data)
+	path := s.Path(sha)
+	if s.Has(sha) {
+		return sha, path, nil
+	}
+	return sha, path, s.write(bytes.NewReader(data), sha, len(data))
+}
+
+// write compresses the n bytes of in, which must hash to sha, into the object of sha.
+func (s *Store) write(in io.Reader, sha contract.SHA256, n int) error {
 	if err := os.MkdirAll(s.dir, dirMode); err != nil {
-		return "", err
+		return err
 	}
 	// The object appears under its name only whole and checked: a crash leaves a
 	// temp file in the store's root, never a partial object.
 	temp, err := os.CreateTemp(s.dir, tempPrefix+"*")
 	if err != nil {
-		return "", err
+		return err
 	}
 	defer func() { _ = os.Remove(temp.Name()) }()
 	encoder, err := zstd.NewWriter(temp, zstd.WithEncoderConcurrency(1))
 	if err != nil {
 		_ = temp.Close()
-		return "", err
+		return err
 	}
 	sum := sha256.New()
-	copied, err := io.Copy(io.MultiWriter(sum, encoder), io.LimitReader(file, int64(n)))
+	copied, err := io.Copy(io.MultiWriter(sum, encoder), in)
 	err = errors.Join(err, encoder.Close(), temp.Sync(), temp.Close())
 	if err != nil {
-		return "", err
+		return err
 	}
 	if copied != int64(n) || hex.EncodeToString(sum.Sum(nil)) != string(sha) {
-		return "", ErrDigest
+		return ErrDigest
 	}
+	path := s.Path(sha)
 	if err := os.Mkdir(filepath.Dir(string(path)), dirMode); err != nil && !errors.Is(err, os.ErrExist) {
-		return "", err
+		return err
 	}
-	return path, os.Rename(temp.Name(), string(path))
+	return os.Rename(temp.Name(), string(path))
+}
+
+// ReadKept reads the file a record names, or when that is gone the object of its digest: a record
+// is repointed at its object only after the object is written.
+func (s *Store) ReadKept(path string, sha contract.SHA256, n int) ([]byte, error) {
+	data, err := Read(path, sha, n)
+	if errors.Is(err, fs.ErrNotExist) {
+		data, err = Read(string(s.Path(sha)), sha, n)
+	}
+	return data, err
 }
 
 // Read returns the first n bytes of the file at path, an object or a run's raw file,

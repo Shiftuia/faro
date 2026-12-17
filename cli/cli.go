@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -39,7 +40,7 @@ type Env struct {
 	// Base is the server's URL without a path; Token is the bearer token.
 	Base, Token string
 	// RunRoot and TranscriptsDir are the daemon's server.run_root and server.transcripts_dir, where
-	// `stage-run transcript` reads on this host.
+	// `transcript show` reads on this host.
 	RunRoot, TranscriptsDir string
 	// Transport carries the request; nil means the default transport.
 	Transport http.RoundTripper
@@ -82,8 +83,8 @@ func Run(ctx context.Context, args []string, env Env) int {
 	if len(args) > 0 && args[0] == "maintenance" {
 		return runMaintenance(ctx, args[1:], env)
 	}
-	if len(args) > 1 && args[0] == "stage-run" && args[1] == "transcript" {
-		return runTranscript(ctx, args[2:], env)
+	if len(args) > 0 && args[0] == "transcript" {
+		return runTranscript(ctx, args[1:], env)
 	}
 	if status, handled := runBacklog(ctx, args, env); handled {
 		return status
@@ -515,10 +516,10 @@ func resolveTaskSeq(ctx context.Context, seq string, env Env) (string, error) {
 
 func parseInsights(args []string) (request, error) {
 	if len(args) == 0 {
-		return request{}, usageErr("insights takes cost, time or failure_rate")
+		return request{}, usageErr("insights takes cost, time, failure_rate or models")
 	}
 	switch contract.InsightName(args[0]) {
-	case contract.InsightNameCost, contract.InsightNameTime, contract.InsightNameFailureRate:
+	case contract.InsightNameCost, contract.InsightNameTime, contract.InsightNameFailureRate, contract.InsightNameModels:
 	default:
 		return request{}, usageErr("unknown insight %q", args[0])
 	}
@@ -534,7 +535,50 @@ func parseInsights(args []string) (request, error) {
 		}
 		query.Set(name, value)
 	}
-	return request{path: "/v1/insights/" + args[0], query: query, schema: readSchema + "insight"}, nil
+	req := request{path: "/v1/insights/" + args[0], query: query, schema: readSchema + "insight"}
+	if contract.InsightName(args[0]) == contract.InsightNameModels {
+		req.render = modelLines
+	}
+	return req, nil
+}
+
+// modelLines renders a decoded models insight as one line per model x stage x tier row. The contract
+// keeps the counts; the ratios are printed here, as whole percent and as rounds per landed run.
+func modelLines(body []byte) ([]byte, error) {
+	var doc contract.Insight
+	if err := json.Unmarshal(body, &doc); err != nil {
+		return nil, fmt.Errorf("the answer is not a faro document: %w", err)
+	}
+	ratio := func(num, den *int, format func(n, d int) string) string {
+		if num == nil || den == nil || *den == 0 {
+			return "-"
+		}
+		return format(*num, *den)
+	}
+	var out strings.Builder
+	for _, r := range doc.Rows {
+		if r.Model == nil || r.Stage == nil || r.Tier == nil {
+			continue
+		}
+		fmt.Fprintf(&out, "%s %s %s runs=%d", *r.Model, *r.Stage, *r.Tier, r.Runs)
+		fmt.Fprintf(&out, " first_pass=%s", ratio(r.FirstPass, r.FirstAttempts, func(n, d int) string {
+			return fmt.Sprintf("%d/%d (%d%%)", n, d, n*100/d)
+		}))
+		fmt.Fprintf(&out, " rounds_to_land=%s", ratio(r.RoundsToLand, r.Landed, func(n, d int) string {
+			return fmt.Sprintf("%d/%d (%.2f)", n, d, float64(n)/float64(d))
+		}))
+		if u := r.Usage; u != nil {
+			fmt.Fprintf(&out, " in=%d out=%d cache_read=%d cache_write=%d", u.InputTokens, u.OutputTokens, u.CacheReadTokens, u.CacheWriteTokens)
+			if u.CostUSD != nil {
+				fmt.Fprintf(&out, " cost_usd=%s", *u.CostUSD)
+			}
+		}
+		if r.RunningSP50 != nil && r.RunningSP90 != nil {
+			fmt.Fprintf(&out, " wall_s_p50=%d wall_s_p90=%d", *r.RunningSP50, *r.RunningSP90)
+		}
+		out.WriteByte('\n')
+	}
+	return []byte(out.String()), nil
 }
 
 // parseFlags reads "--name value" pairs, each allowed once and only by name.
@@ -802,10 +846,10 @@ func runMaintenance(ctx context.Context, args []string, env Env) int {
 }
 
 // parseMaintenance reads the kind and the --wait-s flag of one maintenance
-// command line: gc, backup or migrate-transcripts, and a positive integer wait, 3600 by default.
+// command line: gc, backup, migrate-transcripts or normalize-transcripts, and a positive integer wait, 3600 by default.
 func parseMaintenance(args []string) (kind string, waitS int, err error) {
-	if len(args) == 0 || (args[0] != "gc" && args[0] != "backup" && args[0] != "migrate-transcripts") {
-		return "", 0, usageErr("maintenance takes the subcommand gc, backup or migrate-transcripts")
+	if len(args) == 0 || !slices.Contains([]string{"gc", "backup", "migrate-transcripts", "normalize-transcripts"}, args[0]) {
+		return "", 0, usageErr("maintenance takes the subcommand gc, backup, migrate-transcripts or normalize-transcripts")
 	}
 	// The subcommand is spelled with a hyphen; the kind is its enum value.
 	kind = strings.ReplaceAll(args[0], "-", "_")

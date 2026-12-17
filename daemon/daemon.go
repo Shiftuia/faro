@@ -16,6 +16,7 @@ import (
 	"github.com/Shiftuia/faro/engine"
 	"github.com/Shiftuia/faro/gitx"
 	"github.com/Shiftuia/faro/maintenance"
+	"github.com/Shiftuia/faro/transcripts"
 	"github.com/Shiftuia/faro/worker"
 	"github.com/Shiftuia/faro/worker/prepare"
 )
@@ -66,7 +67,8 @@ func Run(
 	// The worker and GC share one clone-lock registry: a prune never runs while the worker is
 	// still fetching, checking out or removing a pin of the same clone.
 	deps.CloneLocks = gitx.NewCloneLocks()
-	cacheGC := maintenance.New(db, cfg, deps.Now, deps.CloneLocks).WithAdmissionGate(writer).WithTranscriptRepointer(writer)
+	cacheGC := maintenance.New(db, cfg, deps.Now, deps.CloneLocks).WithAdmissionGate(writer).WithTranscriptRecorder(writer).
+		WithNormalizers(deps.Normalizers)
 	loops := []Loop{writer.Run, dispatch.NewMaintenance(db, writer, cacheGC, deps.Now).Serve}
 	switch cfg.Broker {
 	case contract.ConfigBrokerHostres:
@@ -197,6 +199,7 @@ func RunAPI(
 	cfg contract.Config,
 	roles engine.Roles,
 	now func() time.Time,
+	normalizers map[contract.CLI]transcripts.Normalizer,
 	open []Serving,
 ) error {
 	writer := engine.New(db, cfg, roles, now, nil)
@@ -210,7 +213,8 @@ func RunAPI(
 		return err
 	}
 	loops := make([]Loop, 0, len(open)+1)
-	cacheGC := maintenance.New(db, cfg, now, nil).WithAdmissionGate(writer).WithTranscriptRepointer(writer)
+	cacheGC := maintenance.New(db, cfg, now, nil).WithAdmissionGate(writer).WithTranscriptRecorder(writer).
+		WithNormalizers(normalizers)
 	loops = append(loops, dispatch.NewMaintenance(db, writer, cacheGC, now).Serve)
 	for _, bind := range open {
 		serve, err := bind(ctx, writer)

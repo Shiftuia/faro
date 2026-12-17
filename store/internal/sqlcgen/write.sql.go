@@ -45,10 +45,12 @@ func (q *Queries) AccountProbes(ctx context.Context, label string) (AccountProbe
 }
 
 const activeStageRunCount = `-- name: ActiveStageRunCount :one
+
 SELECT count(*) FROM stage_runs
 WHERE state IN ('starting', 'running', 'stopping')
 `
 
+// enum: common.v1.json#/$defs/terminal_stage_run_state
 // Stage runs a toolchain cache must not be trimmed under: starting, running or stopping
 // (active_stage_run_state minus waiting, which touches no container yet).
 func (q *Queries) ActiveStageRunCount(ctx context.Context) (int64, error) {
@@ -1055,6 +1057,35 @@ func (q *Queries) SetBrokerPending(ctx context.Context, arg SetBrokerPendingPara
 	return result.RowsAffected()
 }
 
+const setNormalizedTranscript = `-- name: SetNormalizedTranscript :execrows
+UPDATE stage_runs SET normalized_sha256 = ?1, normalized_bytes = ?2,
+  transcript_normalizer = ?3
+WHERE id = ?4
+  AND state IN ('succeeded', 'failed', 'stopped')
+`
+
+type SetNormalizedTranscriptParams struct {
+	Sha256     sql.NullString
+	Bytes      sql.NullInt64
+	Normalizer sql.NullString
+	ID         string
+}
+
+// Records a run's normalized transcript once its object is written: only on an ended run, which the three columns
+// are written together on and nothing else of it changes.
+func (q *Queries) SetNormalizedTranscript(ctx context.Context, arg SetNormalizedTranscriptParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, setNormalizedTranscript,
+		arg.Sha256,
+		arg.Bytes,
+		arg.Normalizer,
+		arg.ID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const setReleaseFailed = `-- name: SetReleaseFailed :exec
 UPDATE stage_runs SET release_failed = ?1
 WHERE id = ?2 AND release_failed IS NULL
@@ -1174,16 +1205,17 @@ func (q *Queries) StageRunInvocationNumbers(ctx context.Context, stageRunID stri
 }
 
 const stageRunStdouts = `-- name: StageRunStdouts :many
-SELECT n, stdout_sha256, stdout_bytes FROM invocations WHERE stage_run_id = ?1 ORDER BY n
+SELECT n, kind, stdout_sha256, stdout_bytes FROM invocations WHERE stage_run_id = ?1 ORDER BY n
 `
 
 type StageRunStdoutsRow struct {
 	N            int64
+	Kind         string
 	StdoutSha256 string
 	StdoutBytes  int64
 }
 
-// The digest and size of each recorded invocation's raw stdout of one run, by n: its
+// The kind, digest and size of each recorded invocation's raw stdout of one run, by n: its
 // object in the transcript store is named by that digest.
 func (q *Queries) StageRunStdouts(ctx context.Context, stageRunID string) ([]StageRunStdoutsRow, error) {
 	rows, err := q.db.QueryContext(ctx, stageRunStdouts, stageRunID)
@@ -1194,7 +1226,12 @@ func (q *Queries) StageRunStdouts(ctx context.Context, stageRunID string) ([]Sta
 	items := []StageRunStdoutsRow{}
 	for rows.Next() {
 		var i StageRunStdoutsRow
-		if err := rows.Scan(&i.N, &i.StdoutSha256, &i.StdoutBytes); err != nil {
+		if err := rows.Scan(
+			&i.N,
+			&i.Kind,
+			&i.StdoutSha256,
+			&i.StdoutBytes,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -1372,6 +1409,51 @@ func (q *Queries) TerminalRunsEndedBefore(ctx context.Context, before string) ([
 			&i.WorkspacePath,
 			&i.TempDir,
 			&i.EndedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const transcriptNormalizeCandidates = `-- name: TranscriptNormalizeCandidates :many
+SELECT s.id, s.run_dir, s.resolved_cli, s.transcript_normalizer FROM stage_runs s
+WHERE s.state IN ('succeeded', 'failed', 'stopped') -- enum: common.v1.json#/$defs/terminal_stage_run_state
+  AND s.ended_at IS NOT NULL AND s.run_dir IS NOT NULL AND s.resolved_cli IS NOT NULL
+  AND EXISTS (SELECT 1 FROM invocations i WHERE i.stage_run_id = s.id)
+ORDER BY s.created_seq
+`
+
+type TranscriptNormalizeCandidatesRow struct {
+	ID                   string
+	RunDir               sql.NullString
+	ResolvedCli          sql.NullString
+	TranscriptNormalizer sql.NullString
+}
+
+// Ended agent runs with a run dir and at least one recorded invocation, for normalize_transcripts: the CLI each
+// ran, and the normalizer version its normalized transcript has (NULL for a run without one).
+func (q *Queries) TranscriptNormalizeCandidates(ctx context.Context) ([]TranscriptNormalizeCandidatesRow, error) {
+	rows, err := q.db.QueryContext(ctx, transcriptNormalizeCandidates)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []TranscriptNormalizeCandidatesRow{}
+	for rows.Next() {
+		var i TranscriptNormalizeCandidatesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.RunDir,
+			&i.ResolvedCli,
+			&i.TranscriptNormalizer,
 		); err != nil {
 			return nil, err
 		}

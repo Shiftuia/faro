@@ -23,8 +23,8 @@ import (
 // counted failed and logged by path, and stops nothing else; the command then fails unavailable
 // with the result it built.
 func (m *Maintenance) migrateTranscripts(ctx context.Context) (*contract.MaintenanceResultMigrateTranscripts, error) {
-	if m.repointer == nil {
-		return nil, unavailable("transcript_repointer")
+	if m.recorder == nil {
+		return nil, unavailable("transcript_recorder")
 	}
 	q := store.New(m.db)
 	runs, err := q.TranscriptRuns(ctx)
@@ -87,7 +87,7 @@ func (r runMigration) transcript(ctx context.Context, id, path string, sha contr
 	}
 	// The engine owns every database write (INV-9). A repoint that fails or finds the record
 	// changed leaves the run unmigrated: counted failed, never migrated.
-	repointed, err := r.m.repointer.RepointTranscript(ctx, contract.UUID(id), path, string(object))
+	repointed, err := r.m.recorder.RepointTranscript(ctx, contract.UUID(id), path, string(object))
 	if err != nil || !repointed {
 		r.result.Failed++
 		slog.WarnContext(ctx, "maintenance_migrate_transcripts_repoint_failed", "run", id, "path", path)

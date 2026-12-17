@@ -68,15 +68,32 @@ WHERE state IN ('succeeded', 'failed', 'stopped') -- enum: common.v1.json#/$defs
 ORDER BY created_seq;
 
 -- name: StageRunStdouts :many
--- The digest and size of each recorded invocation's raw stdout of one run, by n: its
+-- The kind, digest and size of each recorded invocation's raw stdout of one run, by n: its
 -- object in the transcript store is named by that digest.
-SELECT n, stdout_sha256, stdout_bytes FROM invocations WHERE stage_run_id = sqlc.arg(stage_run_id) ORDER BY n;
+SELECT n, kind, stdout_sha256, stdout_bytes FROM invocations WHERE stage_run_id = sqlc.arg(stage_run_id) ORDER BY n;
 
 -- name: SetStageRunTranscriptPath :execrows
 -- Points a run's recorded transcript at its store object once the object is written: only
 -- while the run still records the path it was read at, and nothing else of it changes.
 UPDATE stage_runs SET transcript_path = sqlc.arg(path)
 WHERE id = sqlc.arg(id) AND transcript_path = sqlc.arg(was);
+
+-- name: TranscriptNormalizeCandidates :many
+-- Ended agent runs with a run dir and at least one recorded invocation, for normalize_transcripts: the CLI each
+-- ran, and the normalizer version its normalized transcript has (NULL for a run without one).
+SELECT s.id, s.run_dir, s.resolved_cli, s.transcript_normalizer FROM stage_runs s
+WHERE s.state IN ('succeeded', 'failed', 'stopped') -- enum: common.v1.json#/$defs/terminal_stage_run_state
+  AND s.ended_at IS NOT NULL AND s.run_dir IS NOT NULL AND s.resolved_cli IS NOT NULL
+  AND EXISTS (SELECT 1 FROM invocations i WHERE i.stage_run_id = s.id)
+ORDER BY s.created_seq;
+
+-- name: SetNormalizedTranscript :execrows
+-- Records a run's normalized transcript once its object is written: only on an ended run, which the three columns
+-- are written together on and nothing else of it changes.
+UPDATE stage_runs SET normalized_sha256 = sqlc.arg(sha256), normalized_bytes = sqlc.arg(bytes),
+  transcript_normalizer = sqlc.arg(normalizer)
+WHERE id = sqlc.arg(id)
+  AND state IN ('succeeded', 'failed', 'stopped'); -- enum: common.v1.json#/$defs/terminal_stage_run_state
 
 -- name: ActiveStageRunCount :one
 -- Stage runs a toolchain cache must not be trimmed under: starting, running or stopping

@@ -278,3 +278,32 @@ func TestCLIAcceptsLargeEventsPage(t *testing.T) {
 		t.Fatalf("stdout differs from the %d-byte events page", len(body))
 	}
 }
+
+// TestCLIInsightsModels pins AC-3: `faro insights models --from T --to T`
+// sends GET /v1/insights/models with the window and prints each row with its
+// model, stage, tier, run count, first-pass and rounds-to-land ratios, tokens,
+// cost and wall time.
+func TestCLIInsightsModels(t *testing.T) {
+	f := setup(t)
+	f.task(t, f.db, 10, "running", "execute", "p2", nil, f.decl.Ref)
+	write(t, f.db, `UPDATE tasks SET tier='M', state='done', closed_at=?, outcome_code='delivered',
+		outcome_json='{"code":"delivered","delivery_ref":"refs/heads/main@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","gate_id":null}'
+		WHERE id=?`, plus(2*time.Hour), id(10))
+	f.seedRun(t, runSeed{n: 100, task: 10, attempt: 1, stage: "execute", state: "succeeded", runningS: 42,
+		ended: plus(time.Hour), invs: costs("0.5")})
+	write(t, f.db, `UPDATE stage_runs SET resolved_model='model-alpha' WHERE id=?`, id(100))
+
+	l := &loopback{h: f.reads(at(plus(24 * time.Hour)))}
+	status, out, errOut := run(t, l, token, "insights", "models", "--from", "2026-11-26T00:00:00Z", "--to", "2026-11-27T00:00:00Z")
+	want(t, status, 0)
+	want(t, errOut, "")
+	want(t, len(l.seen), 1)
+	want(t, l.seen[0].method, http.MethodGet)
+	want(t, l.seen[0].path, "/v1/insights/models")
+	want(t, queryOf(l.seen[0].query), "from=2026-11-26T00:00:00Z&to=2026-11-27T00:00:00Z")
+	for _, needle := range []string{"model-alpha", "execute", "M"} {
+		if !strings.Contains(out, needle) {
+			t.Errorf("insights models output missing %q:\n%s", needle, out)
+		}
+	}
+}

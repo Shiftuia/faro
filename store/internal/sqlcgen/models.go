@@ -244,6 +244,9 @@ type StageRun struct {
 	FailureDetail         sql.NullString
 	ReleaseFailed         sql.NullString
 	PartialOutputJson     sql.NullString
+	NormalizedSha256      sql.NullString
+	NormalizedBytes       sql.NullInt64
+	TranscriptNormalizer  sql.NullString
 }
 
 type StrandedSince struct {

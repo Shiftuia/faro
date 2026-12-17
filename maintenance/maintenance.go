@@ -32,10 +32,12 @@ type AdmissionGate interface {
 	EndCacheTrim()
 }
 
-// TranscriptRepointer is the engine's write of a migrated transcript's new path into its stage run
-// record (INV-9: only the engine writes the database). *engine.Engine satisfies it.
-type TranscriptRepointer interface {
+// TranscriptRecorder is the engine's writes of a run's transcript columns (INV-9: only the engine writes
+// the database): a migrated transcript's new path, and a run's normalized transcript. *engine.Engine
+// satisfies it.
+type TranscriptRecorder interface {
 	RepointTranscript(ctx context.Context, run contract.UUID, was, object string) (bool, error)
+	RecordNormalizedTranscript(ctx context.Context, run contract.UUID, normalizer string, sha contract.SHA256, n int) (bool, error)
 }
 
 // dbAdmissionGate is the AdmissionGate every Maintenance starts with: GC's own count of active
@@ -84,9 +86,12 @@ type Maintenance struct {
 	cacheDirs map[string]string
 	// transcripts is the store migrate_transcripts fills (ADR 0035).
 	transcripts *transcripts.Store
-	// repointer records each migrated transcript's new path; migrate_transcripts needs it
-	// wired by WithTranscriptRepointer.
-	repointer TranscriptRepointer
+	// recorder writes each migrated transcript's new path and each run's normalized transcript;
+	// migrate_transcripts and normalize_transcripts need it wired by WithTranscriptRecorder.
+	recorder TranscriptRecorder
+	// normalizers is the registry of transcript normalizers by the CLI whose streams they read: a CLI
+	// without one is kept native only (WithNormalizers).
+	normalizers map[contract.CLI]transcripts.Normalizer
 }
 
 // New builds Maintenance over db and the maintenance, repo and server paths of cfg. locks is the
@@ -120,10 +125,17 @@ func (m *Maintenance) WithAdmissionGate(gate AdmissionGate) *Maintenance {
 	return m
 }
 
-// WithTranscriptRepointer gives migrate_transcripts the engine's write of a run's transcript path;
-// it returns m for chaining at construction.
-func (m *Maintenance) WithTranscriptRepointer(r TranscriptRepointer) *Maintenance {
-	m.repointer = r
+// WithTranscriptRecorder gives the transcript commands the engine's writes of a run's transcript
+// columns; it returns m for chaining at construction.
+func (m *Maintenance) WithTranscriptRecorder(r TranscriptRecorder) *Maintenance {
+	m.recorder = r
+	return m
+}
+
+// WithNormalizers gives normalize_transcripts the normalizer of each CLI that has one; it returns m
+// for chaining at construction.
+func (m *Maintenance) WithNormalizers(n map[contract.CLI]transcripts.Normalizer) *Maintenance {
+	m.normalizers = n
 	return m
 }
 
@@ -170,6 +182,12 @@ func (m *Maintenance) Run(ctx context.Context, payload contract.CommandPayloadRu
 			return contract.MaintenanceResult{}, err
 		}
 		return contract.MaintenanceResult{Kind: contract.MaintenanceKindMigrateTranscripts, MigrateTranscripts: result}, err
+	case contract.MaintenanceKindNormalizeTranscripts:
+		result, err := m.normalizeTranscripts(ctx)
+		if result == nil {
+			return contract.MaintenanceResult{}, err
+		}
+		return contract.MaintenanceResult{Kind: contract.MaintenanceKindNormalizeTranscripts, NormalizeTranscripts: result}, err
 	default:
 		return contract.MaintenanceResult{}, unavailable("unknown_kind")
 	}

@@ -638,7 +638,8 @@
       "enum": [
         "gc",
         "backup",
-        "migrate_transcripts"
+        "migrate_transcripts",
+        "normalize_transcripts"
       ]
     },
     "route_source": {
@@ -1286,6 +1287,31 @@
         }
       },
       "description": "Pointer to the run's transcript: once the run ends, its zstd object <server.transcripts_dir>/<sha256[:2]>/<sha256>.zst in the transcript store, kept for good; before then, or for a run ended before the store and not yet migrated, the CLI's native file. sha256 and bytes are always of the uncompressed transcript; offsets bound what this run appended (ADR 0029)."
+    },
+    "normalized_transcript_ref": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "sha256",
+        "bytes",
+        "normalizer"
+      ],
+      "properties": {
+        "sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "bytes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854775807
+        },
+        "normalizer": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        }
+      },
+      "description": "Pointer to the run's normalized faro.transcript.v1 object <server.transcripts_dir>/<sha256[:2]>/<sha256>.zst, produced by normalize_transcripts maintenance (ADR 0035)."
     },
     "invocation": {
       "type": "object",

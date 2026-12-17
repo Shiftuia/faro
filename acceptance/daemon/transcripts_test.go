@@ -14,12 +14,12 @@ import (
 	"github.com/Shiftuia/faro/contract"
 )
 
-// Task 60599: Faro keeps its agent transcripts for good. An ended run's native
-// transcript and each invocation's stdout live as zstd objects in one store,
+// Task 60599 & 60583: Faro keeps its agent transcripts for good. An ended run's
+// native transcript and each invocation's stdout live as zstd objects in one store,
 // <server.transcripts_dir>/<sha256[:2]>/<sha256>.zst (default
 // <state_dir>/transcripts), named by the digest the record keeps; GC never
 // removes them; a one-time maintenance kind moves those of runs ended before
-// the store; `faro stage-run transcript` reads either kind of record on this
+// the store; `faro transcript show --native` reads either kind of record on this
 // host.
 
 // zstdMagic opens every zstd frame (RFC 8878, section 3.1.1).
@@ -96,10 +96,11 @@ func checkObject(t *testing.T, f *fixture, sha string, uncompressed int) int {
 	return int(info.Size())
 }
 
-// readTranscript is what `faro stage-run transcript` prints for args.
-func readTranscript(t *testing.T, f *fixture, args ...string) string {
+// readTranscript is what `faro transcript show <id> --native [--inv N]` prints for args.
+func readTranscript(t *testing.T, f *fixture, id string, extra ...string) string {
 	t.Helper()
-	return string(f.cliOK(t, nil, nil, append([]string{"stage-run", "transcript"}, args...)...))
+	args := append([]string{"transcript", "show", id, "--native"}, extra...)
+	return string(f.cliOK(t, nil, nil, args...))
 }
 
 // TestGCKeepsEveryTranscript (AC-1, AC-3): GC past cli_log_retention_days removes
@@ -149,7 +150,7 @@ func TestGCKeepsEveryTranscript(t *testing.T) {
 // TestMigrateTranscriptsMovesEndedRunsIntoTheStore (AC-2, AC-3): runs that ended
 // before the store keep their transcripts in their run dirs (and a Codex
 // rollout in the account's shared home, ADR 0033) and read through `faro
-// stage-run transcript`. `faro maintenance migrate-transcripts` moves each
+// transcript show --native`. `faro maintenance migrate-transcripts` moves each
 // recorded file into its object, the rollout copied and left as it is (grown
 // since its run, only its recorded bytes stored), counts what it moved, found
 // missing and saved, and repoints each run's transcript at its object with
@@ -261,7 +262,7 @@ func TestMigrateTranscriptsLeavesAFileThatNoLongerMatches(t *testing.T) {
 	if rec := stageRun(t, f, r.id).Transcript; rec == nil || string(rec.Path) != r.transcriptPath {
 		t.Errorf("transcript record %+v, want it still at %s", rec, r.transcriptPath)
 	}
-	out, stderr, err := f.cli(t, nil, nil, "stage-run", "transcript", r.id)
+	out, stderr, err := f.cli(t, nil, nil, "transcript", "show", r.id, "--native")
 	requireCLIFailure(t, err, stderr, "")
 	if len(out) != 0 {
 		t.Errorf("reading a transcript that fails its digest printed %d bytes", len(out))
@@ -272,9 +273,10 @@ func TestMigrateTranscriptsLeavesAFileThatNoLongerMatches(t *testing.T) {
 	}
 }
 
-// TestStageRunTranscriptRefusals (AC-2): a run without a transcript, an
-// invocation it never had and an unknown run are not_found; a malformed command
-// line is a usage error that reads nothing.
+// TestStageRunTranscriptRefusals (AC-2, AC-3): a run without a transcript, an
+// invocation it never had and an unknown run are not_found on `faro transcript
+// show --native`; a malformed command line and the deleted `faro stage-run
+// transcript` command are usage errors that read nothing.
 func TestStageRunTranscriptRefusals(t *testing.T) {
 	f, db, task := expiredGCSetup(t)
 	r := &gcRun{id: "0193a1b2-0000-7000-8000-000000060561", created: "0193a1b2-0000-7000-8000-000000060571",
@@ -283,18 +285,25 @@ func TestStageRunTranscriptRefusals(t *testing.T) {
 	p := start(t, faroBinary, f)
 	p.awaitUnix(t, f.socket)
 
-	for _, args := range [][]string{{r.id}, {r.id, "--inv", "2"}, {unknownRunID}} {
-		out, stderr, err := f.cli(t, nil, nil, append([]string{"stage-run", "transcript"}, args...)...)
+	for _, args := range [][]string{{r.id, "--native"}, {r.id, "--native", "--inv", "2"}, {unknownRunID, "--native"}} {
+		out, stderr, err := f.cli(t, nil, nil, append([]string{"transcript", "show"}, args...)...)
 		requireCLIFailure(t, err, stderr, "not_found")
 		if len(out) != 0 {
-			t.Errorf("faro stage-run transcript %v printed %q", args, out)
+			t.Errorf("faro transcript show %v printed %q", args, out)
 		}
 	}
-	for _, args := range [][]string{{}, {r.id, "extra"}, {r.id, "--inv"}, {r.id, "--inv", "0"}, {r.id, "--inv", "one"}} {
-		_, _, err := f.cli(t, nil, nil, append([]string{"stage-run", "transcript"}, args...)...)
+	for _, args := range [][]string{
+		{"transcript", "show"},
+		{"transcript", "show", r.id, "extra"},
+		{"transcript", "show", r.id, "--native", "--inv"},
+		{"transcript", "show", r.id, "--native", "--inv", "0"},
+		{"transcript", "show", r.id, "--native", "--inv", "one"},
+		{"stage-run", "transcript", r.id},
+	} {
+		_, _, err := f.cli(t, nil, nil, args...)
 		var exit *exec.ExitError
 		if !errors.As(err, &exit) || exit.ExitCode() != 2 {
-			t.Errorf("faro stage-run transcript %v: %v, want usage status 2", args, err)
+			t.Errorf("faro %v: %v, want usage status 2", args, err)
 		}
 	}
 	if got := operatorRows(t, f.openDB(t, "ro")); len(got) != 0 {

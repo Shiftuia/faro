@@ -370,7 +370,8 @@ func finishMaintenance(
 	matched contract.CommandPayloadRunMaintenance,
 ) (Output, error) {
 	switch matched.Kind {
-	case contract.MaintenanceKindGC, contract.MaintenanceKindBackup, contract.MaintenanceKindMigrateTranscripts:
+	case contract.MaintenanceKindGC, contract.MaintenanceKindBackup, contract.MaintenanceKindMigrateTranscripts,
+		contract.MaintenanceKindNormalizeTranscripts:
 	default:
 		return Output{}, errors.New("ops: unknown maintenance kind " + string(matched.Kind))
 	}

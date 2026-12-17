@@ -318,6 +318,17 @@
         }
       ]
     },
+    "normalized_transcript": {
+      "anyOf": [
+        {
+          "$ref": "common.v1.json#/$defs/normalized_transcript_ref"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "The run's normalized faro.transcript.v1 object once normalize_transcripts maintenance recorded it; absent or null before normalization or on a CLI without a normalizer, so stored records still decode."
+    },
     "result_schema": {
       "anyOf": [
         {

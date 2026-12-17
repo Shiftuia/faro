@@ -496,7 +496,9 @@ var (
 		contract.TaskStateBacklog, contract.TaskStateQueued, contract.TaskStateRunning, contract.TaskStateBlocked,
 		contract.TaskStateDone, contract.TaskStateCancelled,
 	}
-	insightNames = []contract.InsightName{contract.InsightNameCost, contract.InsightNameTime, contract.InsightNameFailureRate}
+	insightNames = []contract.InsightName{
+		contract.InsightNameCost, contract.InsightNameTime, contract.InsightNameFailureRate, contract.InsightNameModels,
+	}
 )
 
 // query is a request's parameters, each allowed once and only by name.

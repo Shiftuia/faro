@@ -432,6 +432,13 @@ func (w *writer) loadRuns(ctx context.Context, taskID string) ([]task.Run, error
 				OffsetEnd:   int(r.TranscriptOffsetEnd.Int64),
 			}
 		}
+		if r.NormalizedSha256.Valid {
+			rec.NormalizedTranscript = &contract.NormalizedTranscriptRef{
+				SHA256:     contract.SHA256(r.NormalizedSha256.String),
+				Bytes:      int(r.NormalizedBytes.Int64),
+				Normalizer: r.TranscriptNormalizer.String,
+			}
+		}
 		if r.ResultJson.Valid {
 			var body contract.StageRunRecordResult
 			dec := json.NewDecoder(strings.NewReader(r.ResultJson.String))

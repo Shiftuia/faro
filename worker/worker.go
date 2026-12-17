@@ -363,6 +363,10 @@ type Dependencies struct {
 	// Transcripts is the store an ended run's transcripts are kept in (ADR 0035); nil leaves them where
 	// the run wrote them.
 	Transcripts *transcripts.Store
+	// Normalizers is the registry of transcript normalizers by route cli: the worker reads none; it
+	// travels here for the daemon's maintenance (normalize_transcripts), beside the Runners it
+	// mirrors. A cli absent here is kept native only.
+	Normalizers map[contract.CLI]transcripts.Normalizer
 }
 
 // Worker executes job commands on this host.

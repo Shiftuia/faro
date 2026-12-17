@@ -1,0 +1,70 @@
+{
+  "schema": "faro/transcript.v1",
+  "valid": true,
+  "instance": {
+    "schema": "faro.transcript.v1",
+    "stage_run": "0193a1b2-c3d4-7e5f-8a9b-000000000002",
+    "cli": "subscription",
+    "normalizer": "claude-stream/1",
+    "invocations": [
+      {
+        "n": 1,
+        "kind": "initial",
+        "stdout": {
+          "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "bytes": 512
+        },
+        "stream": {
+          "skipped_lines": 0,
+          "turns": [
+            {
+              "model": "primary-model",
+              "usage": {
+                "input_tokens": 120,
+                "output_tokens": 45,
+                "cache_read_tokens": 1000,
+                "cache_write_tokens": 200,
+                "reasoning_tokens": null
+              },
+              "messages": [
+                {
+                  "role": "assistant",
+                  "parts": [
+                    {
+                      "text": "Reading file.",
+                      "tool_call": null,
+                      "tool_result": null
+                    },
+                    {
+                      "text": null,
+                      "tool_call": {
+                        "id": "call_1",
+                        "name": "Read",
+                        "input_json": "{\"path\":\"/work/hello.txt\"}"
+                      },
+                      "tool_result": null
+                    }
+                  ]
+                },
+                {
+                  "role": "tool",
+                  "parts": [
+                    {
+                      "text": null,
+                      "tool_call": null,
+                      "tool_result": {
+                        "call_id": "call_1",
+                        "output": "hello",
+                        "is_error": false
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      }
+    ]
+  }
+}
