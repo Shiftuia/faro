@@ -297,6 +297,7 @@ type Task struct {
 	NotifyOnEnd    int64
 	ArchivedAt     sql.NullString
 	ResumeJson     sql.NullString
+	ModelDataUse   sql.NullString
 }
 
 type TaskLabel struct {

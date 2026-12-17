@@ -47,6 +47,14 @@ url = "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.25-
 sha512 = "b14aeb6be86ba4111ed327e18c6b7b624bb17d34dbf9d72b9e3abb77af7caf1108a45fe6f480764f1e95adeb684bc4112642bc0ce4d5a7637a6eef74edf85e0a"
 from = "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/linux_amd64.json"
 
+# The OpenCode CLI in the agent image (ADR 0036): pinned by version and publisher sha256 from anomalyco/homebrew-tap
+# (`Formula/opencode-v2.rb`, read on 2026-12-17; Linux x64 baseline build works without AVX2).
+[[artifact]]
+image = "agent"
+url = "https://opencode.ai/files/bin/2.5.1/opencode-linux-x64-baseline.tar.gz"
+sha256 = "44fb9fb3de611c98ea42a1f5b5fc016952044f69afafd392b86f867b64291def"
+from = "https://github.com/anomalyco/homebrew-tap/blob/main/Formula/opencode-v2.rb"
+
 # The video toolchain image (images/toolchain-video, video-studio's check), pinned 2026-12-08 from the draft
 # video-studio main 981dc005 measured green. Where the publisher states no digest, `from` names the record the pin
 # was read from: video-studio's engine/runtime/models.lock.json, the engine's one owner of these pins.

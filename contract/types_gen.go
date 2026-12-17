@@ -42,6 +42,10 @@ type Account struct {
 	// ID corresponds to the JSON schema field "id".
 	ID Key `json:"id"`
 
+	// Default reset window in minutes when a limit failure on this account states no
+	// reset time. Absent keeps no default reset.
+	LimitResetAfterMin *int `json:"limit_reset_after_min,omitzero"`
+
 	MaxConcurrent int `json:"max_concurrent"`
 
 	// Owner-only 0600 regular file holding the account's OAuth token; the file format
@@ -474,6 +478,7 @@ type CLI string
 
 const CLIAgy CLI = "agy"
 const CLICodex CLI = "codex"
+const CLIOpencode CLI = "opencode"
 const CLISubscription CLI = "subscription"
 
 // POST /v1/tasks/{id}/cancel.
@@ -491,6 +496,10 @@ type CancelRequest struct {
 type Candidate struct {
 	// CLI corresponds to the JSON schema field "cli".
 	CLI CLI `json:"cli"`
+
+	// Third-party data terms of this candidate. Absent means the route runs under its
+	// account's own paid terms.
+	DataUse *DataUse `json:"data_use,omitzero"`
 
 	// Effort corresponds to the JSON schema field "effort".
 	Effort Effort `json:"effort"`
@@ -1183,7 +1192,8 @@ type ConfigRouting struct {
 	// Accounts corresponds to the JSON schema field "accounts".
 	Accounts []Account `json:"accounts"`
 
-	// Most specific row wins; the */*/* row must exist.
+	// Most specific row wins; the */*/* row must exist, and every row must keep at
+	// least one candidate without data_use.
 	Table []ConfigRoutingTableElem `json:"table,omitzero"`
 }
 
@@ -1312,6 +1322,12 @@ const ContextSourceDeliver ContextSource = "deliver"
 const ContextSourceEdgeBound ContextSource = "edge_bound"
 const ContextSourceProtectedEdit ContextSource = "protected_edit"
 const ContextSourceRetryLadder ContextSource = "retry_ladder"
+
+type DataUse string
+
+const DataUseNone DataUse = "none"
+const DataUseRetains DataUse = "retains"
+const DataUseTrains DataUse = "trains"
 
 // Inputs only; core computes no place. The Deliverer named by target resolves
 // where the result goes, records it under delivery_dir before it writes, and
@@ -2047,6 +2063,10 @@ type EventPayloadStageRunAdmitted struct {
 
 	Route *Route `json:"route"`
 
+	// Routing candidates skipped at admission because their data_use exceeded the
+	// task's model_data_use ceiling. Absent when none were skipped.
+	SkippedAboveDataUse []Candidate `json:"skipped_above_data_use,omitzero"`
+
 	// Wait corresponds to the JSON schema field "wait".
 	Wait WaitSplit `json:"wait"`
 
@@ -2369,6 +2389,10 @@ type EventPayloadTaskPrioritySet struct {
 // backlog → queued; enqueue_seq becomes this event's seq. Only a backlog task
 // is released; any other state is invalid_transition.
 type EventPayloadTaskReleased struct {
+	// Model data-use ceiling re-read from the task's repo contracts at release
+	// (lowest across repos). Absent allows paid routes only.
+	ModelDataUse *DataUse `json:"model_data_use,omitzero"`
+
 	// The declaration the release pinned: the current one of the task's work type
 	// name, checked again like an intake.
 	WorkType WorkTypeRef `json:"work_type"`
@@ -2392,6 +2416,10 @@ type EventPayloadTaskStateChanged struct {
 // Creates a queued task, or a backlog one when spec.release is false. Its seq
 // becomes tasks.seq and enqueue_seq; its ts becomes created_at (the note date).
 type EventPayloadTaskSubmitted struct {
+	// Model data-use ceiling snapshotted from the task's repo contracts at intake
+	// (lowest across repos). Absent allows paid routes only.
+	ModelDataUse *DataUse `json:"model_data_use,omitzero"`
+
 	// Present exactly on a task POST /v1/tasks/{id}/resume created: spec is the ended
 	// task's own with rerun_of_task_id naming it and the resume note before its
 	// brief; submit_sha256 hashes the resume request and the ended task's id.
@@ -4446,6 +4474,11 @@ type RepoContract struct {
 	// Env corresponds to the JSON schema field "env".
 	Env []RepoContractEnvElem `json:"env"`
 
+	// Highest third-party model data terms this repo allows, read at main so a task
+	// cannot loosen its own rule. TOML has no null: absent or null allows paid routes
+	// only (candidates without data_use).
+	ModelDataUse *DataUse `json:"model_data_use,omitzero"`
+
 	// Must equal the registry id of the repo it is read from.
 	RepoID Key `json:"repo_id"`
 
@@ -5185,6 +5218,10 @@ type TaskRecord struct {
 	// The task's current labels in ascending byte order: the spec's labels as edited
 	// since by `task.labelled`.
 	Labels []TaskLabel `json:"labels"`
+
+	// Model data-use ceiling snapshotted from the task's repo contracts at intake
+	// or release. Null allows paid routes only (candidates without data_use).
+	ModelDataUse *DataUse `json:"model_data_use"`
 
 	Outcome *Outcome `json:"outcome"`
 

@@ -35,6 +35,6 @@ role (it bypasses the table). A limit moves to the next account, then candidate,
 expired login opens the failure gate and disables nothing. Verify: `CODEX_HOME=<home>
 FARO_CODEX_REALPROC_MODEL=<model> go test -tags realproc ./acceptance/codex`.
 
-## Agy accounts
+## Agy and OpenCode accounts
 
-One dedicated 0700 home per account (`~/.agy-accounts/<name>`), signed in once with `HOME=<home> agy`; never the faro user's own HOME (mounted read-write, it exposes all of faro's state; `config validate` refuses it). `[[routing.accounts]]`: `cli = "agy"`, `token_file = "<home>"`. Only the owner's account is on; add agy to `routing.table` per work type by model pool (Gemini, or Claude and GPT).
+One dedicated 0700 home per account (`~/.agy-accounts/<name>`), signed in once with `HOME=<home> agy`; never the faro user's own HOME (mounted read-write, it exposes all of faro's state; `config validate` refuses it). `[[routing.accounts]]`: `cli = "agy"`, `token_file = "<home>"`. Only the owner's account is on; add agy to `routing.table` per work type by model pool (Gemini, or Claude and GPT). OpenCode accounts are the same kind of home (`cli = "opencode"`, `token_file = "<home>"`, signed in with `HOME=<home> opencode auth login`); it has no usage command, so set `limit_reset_after_min` on the account for limit answers that state no reset. Route its free models first and a paid candidate last in the `dev.repo` implement S row; mark each free candidate's `data_use` (`none`, `retains` or `trains`). A repo takes them only when its `faro-contract.toml` sets `model_data_use` at or above that term; absent means paid routes only.

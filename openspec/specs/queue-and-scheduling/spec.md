@@ -108,3 +108,17 @@ The router SHALL treat a signed-out account (its `account_signed_out` alert open
 #### Scenario: Around a signed-out account (step12: TestAuthFailureSignsTheAccountOut, TestSignedOutAccountWaitsUntilSignedIn)
 - **WHEN** the first codex account is signed out, then the second; the only account is signed out; it is signed in
 - **THEN** new work routes to the second codex account, then the subscription account, and to the first again once signed in; it waits `account_signed_out` naming the account, never `account_off`; it is admitted
+
+### Requirement: A candidate above the task's data-use ceiling is skipped
+Routing SHALL skip a candidate whose `data_use` is above the task's `model_data_use` ceiling (`none` < `retains` < `trains`; no ceiling allows only candidates without `data_use`), at admission and at the limit failover alike, and SHALL record the skipped candidates in order on `stage_run.admitted`; a pinned retry SHALL not be filtered again.
+
+#### Scenario: Ceilings (opencode: TestCandidatesWithinEnforcesDataUseOrder, TestRepoDataUseCeilingControlsRoutingAndRecordsSkips)
+- **WHEN** a row lists candidates of every term and a paid one, for tasks with no ceiling, `none` and `trains`
+- **THEN** only the paid one, the `none` ones and the paid, then all are walked, and the skipped ones are recorded
+
+### Requirement: A limit without a stated reset takes the account's window
+A limit failure that states no `resets_at` SHALL take `limit_reset_after_min` of its account from the run's end, when the account declares one, as the retry's wait and as the rejected `limit` window's reset; the event SHALL keep what the CLI said.
+
+#### Scenario: A default window (opencode: TestLimitResetsAtAppliesAccountDefaultWindow, TestOpencodeLimitWithoutResetSetsDefaultWindowAndFailsOverWithPartial, TestOpencodeLimitWithoutResetRetriesAtDefaultWindowWhenNoFallbackRemains)
+- **WHEN** an opencode limit states no reset, with a paid candidate left, then with none left
+- **THEN** the account is blocked in the quota read until the end plus the window, the stage moves to the paid candidate from its partial commit, or waits until that time

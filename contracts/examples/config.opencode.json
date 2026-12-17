@@ -1,0 +1,20 @@
+{
+  "schema": "faro/config.v1",
+  "valid": true,
+  "base": "config.example.json",
+  "patch": {
+    "routing": {
+      "accounts": [
+        {"id": "primary-account", "cli": "subscription", "token_file": "/home/shiftuia/.config/faro/accounts/primary.token", "max_concurrent": 3, "enabled": true},
+        {"id": "opencode-free", "cli": "opencode", "token_file": "/home/shiftuia/.config/faro/accounts/opencode-free", "max_concurrent": 1, "enabled": true, "limit_reset_after_min": 1440}
+      ],
+      "table": [
+        {"work_type": "*", "stage": "*", "tier": "*", "candidates": [{"cli": "subscription", "model": "primary-model", "effort": "high"}]},
+        {"work_type": "dev.repo", "stage": "implement", "tier": "S", "candidates": [
+          {"cli": "opencode", "model": "opencode/free-model", "effort": "high", "data_use": "none"},
+          {"cli": "subscription", "model": "primary-model", "effort": "high"}
+        ]}
+      ]
+    }
+  }
+}

@@ -41,6 +41,10 @@
     "dev": {
       "anyOf": [{"$ref": "#/$defs/dev_settings"}, {"type": "null"}],
       "description": "Development settings of rw-main runs, read at the main branch's pin, never at the task's base. TOML has no null: an omitted [dev] is null, and an rw-main run of the repo then fails protocol_error."
+    },
+    "model_data_use": {
+      "anyOf": [{"$ref": "common.v1.json#/$defs/data_use"}, {"type": "null"}],
+      "description": "Highest third-party model data terms this repo allows, read at main so a task cannot loosen its own rule. TOML has no null: absent or null allows paid routes only (candidates without data_use)."
     }
   },
   "$defs": {

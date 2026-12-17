@@ -568,7 +568,8 @@ func (q *Queries) OpenGateDeadlines(ctx context.Context) ([]OpenGateDeadlinesRow
 
 const queuedTasks = `-- name: QueuedTasks :many
 
-SELECT id, seq, priority_class, tier, enqueued_at, enqueue_seq, work_type_sha256, role, current_stage, primary_repo
+SELECT id, seq, priority_class, tier, enqueued_at, enqueue_seq, work_type_sha256, role, current_stage, primary_repo,
+       model_data_use
 FROM tasks WHERE state = 'queued'
 ORDER BY priority_class, enqueue_seq
 `
@@ -584,6 +585,7 @@ type QueuedTasksRow struct {
 	Role           sql.NullString
 	CurrentStage   sql.NullString
 	PrimaryRepo    sql.NullString
+	ModelDataUse   sql.NullString
 }
 
 // Engine: scheduler snapshot (core/queue), dispatch, and the write queries the recovery fixes depend on.
@@ -610,6 +612,7 @@ func (q *Queries) QueuedTasks(ctx context.Context) ([]QueuedTasksRow, error) {
 			&i.Role,
 			&i.CurrentStage,
 			&i.PrimaryRepo,
+			&i.ModelDataUse,
 		); err != nil {
 			return nil, err
 		}

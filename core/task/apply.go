@@ -157,6 +157,7 @@ func applySubmitted(s State, in Input, p contract.EventPayloadTaskSubmitted, ids
 			CurrentStage:           current,
 			State:                  state,
 			Labels:                 labels,
+			ModelDataUse:           copyPtr(p.ModelDataUse),
 			EffectivePriorityClass: p.Spec.PriorityClass,
 			CreatedAt:              in.Event.Ts,
 			UpdatedAt:              in.Event.Ts,

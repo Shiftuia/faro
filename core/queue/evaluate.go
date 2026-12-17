@@ -27,6 +27,9 @@ type Task struct {
 	Stage         contract.Key
 	Role          contract.Key
 	Tier          contract.Tier
+	// ModelDataUse is the task's data-use ceiling, snapshotted at intake or release; nil allows paid routes
+	// only (ADR 0037).
+	ModelDataUse *contract.DataUse
 }
 
 // Run is one active stage run in Snapshot.
@@ -122,6 +125,8 @@ type workItem struct {
 	effPriority  int
 	directWaits  []contract.Wait
 	routeOptions []routeOption
+	// skippedAbove are the candidates the task's data-use ceiling kept routing from walking, in order.
+	skippedAbove []contract.Candidate
 }
 
 // Evaluate computes the next scheduling or deadline decision and live waits from a read-only snapshot.
@@ -638,6 +643,7 @@ func buildWaitingRunItem(
 			return workItem{}, err
 		}
 		item.routeOptions = res.options
+		item.skippedAbove = res.above
 		switch {
 		case res.chosen != nil:
 		case len(res.busy) == 0 && len(res.off)+len(res.signedOut) > 0:
@@ -836,9 +842,11 @@ func buildAdmitDecision(item workItem, route *contract.Route, placement contract
 		Payload: contract.EventPayloadStageRunAdmitted{
 			Route:     route,
 			RepoLease: repoLease,
-			Placement: where,
-			WaitedS:   waitedS,
-			Wait:      split,
+			// The skip is recorded only when something was skipped: an absent member means none.
+			SkippedAboveDataUse: item.skippedAbove,
+			Placement:           where,
+			WaitedS:             waitedS,
+			Wait:                split,
 		},
 	}
 }

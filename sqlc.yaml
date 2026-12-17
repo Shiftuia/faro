@@ -24,6 +24,7 @@ sql:
       - "db/migrations/0015_partial_output.sql"
       - "db/migrations/0016_normalized_transcript.sql"
       - "db/migrations/0017_event_history_unknown_form.sql"
+      - "db/migrations/0018_model_data_use.sql"
     gen:
       go:
         package: "sqlcgen"

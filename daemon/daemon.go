@@ -165,27 +165,33 @@ func withRepoGit(cfg contract.Config, deps *worker.Dependencies) {
 
 // repoContractGuard is the read of each task repo's contract at its main branch at intake and release: an unusable
 // one, a check timeout among its faults, refuses the task naming the repo before any queue time or agent work (tasks
-// 7548, 18372). A work type that needs [dev] settings also needs them to resolve against the config's images.
+// 7548, 18372). It also returns each repo's model_data_use ceiling for the task to snapshot (ADR 0037). A work type that needs [dev] settings also needs them to resolve against the config's images.
 func repoContractGuard(cfg contract.Config, jobs *worker.Worker) engine.IntakeGuard {
 	servesDev := func(declared *contract.RepoContract, id contract.Key) error {
 		return prepare.ServesDev(declared, id, func(toolchain string) bool { _, ok := cfg.Images[toolchain]; return ok })
 	}
-	return func(ctx context.Context, ids []contract.Key, needsDev bool) string {
+	return func(ctx context.Context, ids []contract.Key, needsDev bool) ([]*contract.DataUse, string) {
 		var serves func(*contract.RepoContract, contract.Key) error
 		if needsDev {
 			serves = servesDev
 		}
+		ceilings := make([]*contract.DataUse, 0, len(ids))
 		for _, id := range ids {
+			// A repo the config does not hold has no contract to read: it counts as no ceiling.
+			var ceiling *contract.DataUse
 			for _, repo := range cfg.Repos {
 				if repo.ID != id {
 					continue
 				}
-				if why := jobs.RepoContractRefusal(ctx, repo, serves); why != "" {
-					return why
+				c, why := jobs.ReadIntakeContract(ctx, repo, serves)
+				if why != "" {
+					return nil, why
 				}
+				ceiling = c
 			}
+			ceilings = append(ceilings, ceiling)
 		}
-		return ""
+		return ceilings, ""
 	}
 }
 

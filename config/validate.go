@@ -768,6 +768,10 @@ func validateRoutingTable(
 			}
 			candidateCLI[c.CLI] = true
 		}
+		// A repo without a ceiling takes paid routes only: a row of third-party terms alone would leave it no route (ADR 0037).
+		if !slices.ContainsFunc(row.Candidates, func(c contract.Candidate) bool { return c.DataUse == nil }) {
+			return fmt.Errorf("config: routing.table[%d] has no candidate without data_use", i)
+		}
 	}
 	if !hasFallback {
 		return fmt.Errorf("config: routing.table missing required fallback (*, *, *) row")

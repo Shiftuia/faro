@@ -87,6 +87,8 @@ components:
     in: adapters/codexcli
   adapterAgycli:
     in: adapters/agycli
+  adapterOpencodecli:
+    in: adapters/opencodecli
   adapterHostres:
     in: adapters/hostres
   adapterSshnode:
@@ -286,6 +288,12 @@ deps:
       - transcripts
       - transcriptsNormalizertest
       - worker
+  # adapterOpencodecli is the Runner adapter of the OpenCode CLI (ADR 0036).
+  adapterOpencodecli:
+    mayDependOn:
+      - contract
+      - contractDecode
+      - worker
   # adapterPodman also runs a check on a LAN node: the same container over ssh, the image moved by save and
   # load, the workspace by rsync (the one package that names rsync). Only its tests use the fake-executable
   # writer.
@@ -434,6 +442,7 @@ deps:
       - adapterGitleaks
       - adapterHostres
       - adapterLocalbranch
+      - adapterOpencodecli
       - adapterPodman
       - adapterSshnode
       - adapterSystemd

@@ -884,6 +884,10 @@
           "resume": {
             "$ref": "common.v1.json#/$defs/task_resume",
             "description": "Present exactly on a task POST /v1/tasks/{id}/resume created: spec is the ended task's own with rerun_of_task_id naming it and the resume note before its brief; submit_sha256 hashes the resume request and the ended task's id."
+          },
+          "model_data_use": {
+            "$ref": "common.v1.json#/$defs/data_use",
+            "description": "Model data-use ceiling snapshotted from the task's repo contracts at intake (lowest across repos). Absent allows paid routes only."
           }
         },
         "description": "Creates a queued task, or a backlog one when spec.release is false. Its seq becomes tasks.seq and enqueue_seq; its ts becomes created_at (the note date)."
@@ -911,6 +915,10 @@
           "work_type": {
             "$ref": "common.v1.json#/$defs/work_type_ref",
             "description": "The declaration the release pinned: the current one of the task's work type name, checked again like an intake."
+          },
+          "model_data_use": {
+            "$ref": "common.v1.json#/$defs/data_use",
+            "description": "Model data-use ceiling re-read from the task's repo contracts at release (lowest across repos). Absent allows paid routes only."
           }
         },
         "description": "backlog → queued; enqueue_seq becomes this event's seq. Only a backlog task is released; any other state is invalid_transition."
@@ -1181,6 +1189,14 @@
           "placement": {
             "$ref": "common.v1.json#/$defs/placement",
             "description": "A check run's placement, present only when a configured node could take the check (the node is placeable and its totals fit the whole need), so host asks the broker to grant now or decline; absent, the check waits for the host in the broker without bound. The start job carries it."
+          },
+          "skipped_above_data_use": {
+            "type": "array",
+            "items": {
+              "$ref": "common.v1.json#/$defs/candidate"
+            },
+            "minItems": 1,
+            "description": "Routing candidates skipped at admission because their data_use exceeded the task's model_data_use ceiling. Absent when none were skipped."
           }
         },
         "description": "Schedule decision `admit`: waiting → starting + start_job (naming the resource profile)."

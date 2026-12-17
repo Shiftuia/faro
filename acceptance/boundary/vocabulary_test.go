@@ -39,7 +39,7 @@ var notifierWords = []string{"discord", "webhook", "webhooks", "allowed mentions
 var nodeWords = []string{"ssh", "podman", "rsync", "scp"}
 
 var actorNames = []string{
-	"dima", "randy", "agy", "antigravity", "claude", "codex", "gemini", "hermes",
+	"dima", "randy", "agy", "antigravity", "claude", "codex", "gemini", "hermes", "opencode",
 }
 
 func words(source string) []string {

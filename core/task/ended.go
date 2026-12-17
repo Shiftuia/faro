@@ -103,7 +103,7 @@ func applyEnded(s State, in Input, inTS time.Time, p contract.EventPayloadStageR
 
 	case contract.TerminalStageRunStateFailed:
 		class := p.Failure.Class
-		resetsAt := copyPtr(p.Failure.ResetsAt)
+		resetsAt := LimitResetsAt(env.Config, r.Record.Route, p.Failure, inTS)
 		// A limit that leaves another account or candidate to try moves the stage on to it at
 		// once, fresh, whatever it says about its reset; none left, the reset decides.
 		failover := class == contract.FailureClassLimit && routeRemains(env, s, r.Record, avoidAfter(s.Runs[:rIdx], r.Record))

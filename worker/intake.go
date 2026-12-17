@@ -13,26 +13,28 @@ import (
 	"github.com/Shiftuia/faro/worker/prepare"
 )
 
-// RepoContractRefusal reads repo's contract at its main branch, as a run's Prepare would, and returns why it
-// cannot serve the work: a contract that does not decode (a check timeout_s of 0 or past its maximum among them), or
+// ReadIntakeContract reads repo's contract at its main branch, as a run's Prepare would. It returns why the
+// contract cannot serve the work: one that does not decode (a check timeout_s of 0 or past its maximum among them), or
 // one that serves says it cannot (nil serves asks nothing more, serves gets nil for a repo without a contract), each
-// naming the repo. A failure to fetch or read is the host's, never the repo's: it is logged and answers no
-// refusal: the work is not refused for the network, and the run's own Prepare meets it again. The read happens at
-// intake and release so an unusable contract costs no queue time or agent work (tasks 7548, 18372).
-func (w *Worker) RepoContractRefusal(
+// naming the repo. Otherwise it returns the model_data_use ceiling the contract declares, nil when it declares none. A
+// failure to fetch or read is the host's, never the repo's: it is logged and answers no refusal and no ceiling, so the
+// task is not refused for the network and takes paid routes only, and the run's own Prepare meets the failure again.
+// The read happens at intake and release so an unusable contract costs no queue time or agent work (tasks 7548,
+// 18372) and a task cannot loosen its own data-use rule (ADR 0037).
+func (w *Worker) ReadIntakeContract(
 	ctx context.Context,
 	repo contract.ConfigReposElem,
 	serves func(*contract.RepoContract, contract.Key) error,
-) string {
+) (ceiling *contract.DataUse, refusal string) {
 	remote := w.deps.Repos[repo.ID].Remote
 	if remote == "" {
-		return ""
+		return nil, ""
 	}
 	job := contract.JobReposElem{RepoID: repo.ID, ClonePath: repo.Path, MainBranch: repo.MainBranch}
 	pin, err := w.pinIntakeMain(ctx, job, remote)
 	if err != nil {
 		slog.WarnContext(ctx, "intake_contract_unread", "repo_id", string(repo.ID), "error", err.Error())
-		return ""
+		return nil, ""
 	}
 	defer w.dropRwMainPins(ctx, job, []string{pin.ref})
 	declared, err := prepare.ReadRepoContract(ctx, w.deps.GitTimeout, job, pin.commit)
@@ -41,12 +43,15 @@ func (w *Worker) RepoContractRefusal(
 	}
 	switch {
 	case err == nil:
-		return ""
+		if declared == nil {
+			return nil, ""
+		}
+		return declared.ModelDataUse, ""
 	case errors.Is(err, prepare.ErrRepoContract), errors.Is(err, prepare.ErrDevSettings), errors.Is(err, prepare.ErrToolchainMissing):
-		return err.Error()
+		return nil, err.Error()
 	default:
 		slog.WarnContext(ctx, "intake_contract_unread", "repo_id", string(repo.ID), "error", err.Error())
-		return ""
+		return nil, ""
 	}
 }
 

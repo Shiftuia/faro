@@ -397,9 +397,18 @@
       "x-faro-known": [
         "subscription",
         "codex",
-        "agy"
+        "agy",
+        "opencode"
       ],
       "description": "Open: the Runner registry's key for a CLI runner, registered from the configured accounts; the runner maps it to a binary. The key rule applies."
+    },
+    "data_use": {
+      "enum": [
+        "none",
+        "retains",
+        "trains"
+      ],
+      "description": "Third-party data terms of a model route, ordered from strictest to loosest: none (zero retention, no training) < retains < trains. Absent on a candidate means the account's own paid terms; null on a repo contract or task allows paid routes only."
     },
     "effort": {
       "type": "string",
@@ -739,6 +748,10 @@
         },
         "effort": {
           "$ref": "#/$defs/effort"
+        },
+        "data_use": {
+          "$ref": "#/$defs/data_use",
+          "description": "Third-party data terms of this candidate. Absent means the route runs under its account's own paid terms."
         }
       }
     },

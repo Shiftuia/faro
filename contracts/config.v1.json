@@ -598,7 +598,7 @@
               "candidates": [{"cli": "subscription", "model": "sonnet", "effort": "medium"}]
             }
           ],
-          "description": "Most specific row wins; the */*/* row must exist."
+          "description": "Most specific row wins; the */*/* row must exist, and every row must keep at least one candidate without data_use."
         }
       }
     },
@@ -973,6 +973,12 @@
         },
         "enabled": {
           "type": "boolean"
+        },
+        "limit_reset_after_min": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10080,
+          "description": "Default reset window in minutes when a limit failure on this account states no reset time. Absent keeps no default reset."
         }
       }
     },
@@ -1085,7 +1091,7 @@
   },
   "x-faro-loader-rules": [
     "every account cli has a table candidate; candidates name a cli that has an enabled account",
-    "no two table rows share (work_type, stage, tier); the */*/* row exists",
+    "no two table rows share (work_type, stage, tier); the */*/* row exists; every table row has at least one candidate without data_use",
     "every account token_file passes its runner's check: an existing owner-only 0600 regular file (no symlink) holding one non-empty token line in the runner's format (ADR 0029), or the account home a home-directory runner names (ADR 0033)"
   ]
 }

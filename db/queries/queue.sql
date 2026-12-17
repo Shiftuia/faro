@@ -4,7 +4,8 @@
 
 -- name: QueuedTasks :many
 -- Claim candidates in base order; aging is applied in core/queue from enqueued_at and Snapshot.Now.
-SELECT id, seq, priority_class, tier, enqueued_at, enqueue_seq, work_type_sha256, role, current_stage, primary_repo
+SELECT id, seq, priority_class, tier, enqueued_at, enqueue_seq, work_type_sha256, role, current_stage, primary_repo,
+       model_data_use
 FROM tasks WHERE state = 'queued'
 ORDER BY priority_class, enqueue_seq;
 

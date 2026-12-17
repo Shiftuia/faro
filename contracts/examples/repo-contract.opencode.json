@@ -1,0 +1,12 @@
+{
+  "schema": "faro/repo-contract.v1",
+  "valid": true,
+  "instance": {
+    "contract": "faro.repo-contract.v1",
+    "repo_id": "hostres",
+    "env": [],
+    "temp_root": null,
+    "vault": null,
+    "model_data_use": "none"
+  }
+}

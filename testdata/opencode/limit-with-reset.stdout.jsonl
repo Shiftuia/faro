@@ -1,0 +1,2 @@
+{"type":"step_start","timestamp":1797500030000,"sessionID":"ses_494719016ffe85dkDMj0FPRbHK","part":{"id":"prt_04a","sessionID":"ses_494719016ffe85dkDMj0FPRbHK","messageID":"msg_04","type":"step-start"}}
+{"type":"error","timestamp":1797500031000,"sessionID":"ses_494719016ffe85dkDMj0FPRbHK","error":{"name":"APIError","data":{"message":"You've used today's free messages. They reset at 2026-12-18T00:00:00Z."}}}

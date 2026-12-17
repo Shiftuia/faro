@@ -1,0 +1,53 @@
+#!/bin/sh
+# A scripted podman: it records create and exec, and runs an exec'd command on the host in its
+# workdir with the variables the exec names, none of the host's account or key variables, and
+# this directory's fakes on PATH. Mounts are not emulated: faro mounts each host path at the same
+# path, so the command sees the host's files where the container would.
+set -eu
+dir="${0%/*}"
+state="$dir/podman-state"
+/bin/mkdir -p "$state"
+printf '%s\n' "$1" >>"$state/calls"
+case "$1" in
+  info) printf '{"host":{"security":{"rootless":true},"ociRuntime":{"name":"crun"},"cgroupVersion":"v2"}}\n' ;;
+  rm) /bin/rm -f "$state/running" "$state/container" ;;
+  create)
+    printf '%s\n' "$@" >"$state/create-args"
+    printf '%s\n' "$3" >"$state/container" ;;
+  start)
+    : >"$state/running"
+    while [ -f "$state/running" ]; do /bin/sleep 0.02; done ;;
+  inspect)
+    [ -f "$state/container" ] || exit 1
+    running=false
+    if [ -f "$state/running" ]; then running=true; fi
+    printf '[{"Id":"fake-id","State":{"Running":%s,"Pid":4242},"Config":{"Labels":{}}}]\n' "$running" ;;
+  container)
+    [ "$2" = exists ] || exit 125
+    [ -f "$state/container" ] || exit 1 ;;
+  exec)
+    [ -f "$state/running" ]
+    printf '%s\n' "$@" >"$state/exec-args"
+    shift
+    workdir=/
+    : >"$state/exec-env"
+    while :; do
+      case "$1" in
+        --interactive|-i) shift ;;
+        --workdir|-w) workdir="$2"; shift 2 ;;
+        --env|-e)
+          case "$2" in
+            *=*) printf '%s\n' "$2" >>"$state/exec-env" ;;
+            *) eval "value=\${$2-}"; printf '%s=%s\n' "$2" "$value" >>"$state/exec-env" ;;
+          esac
+          shift 2 ;;
+        *) break ;;
+      esac
+    done
+    shift
+    unset HOME OPENAI_API_KEY ANTHROPIC_API_KEY OPENROUTER_API_KEY OPENCODE_API_KEY FARO_OPENCODE_CANARY TMPDIR
+    while IFS= read -r kv; do export "$kv"; done <"$state/exec-env"
+    cd "$workdir"
+    exec "$@" ;;
+  *) exit 125 ;;
+esac

@@ -322,6 +322,7 @@ func (w *writer) loadTaskWith(ctx context.Context, id string, tolerant bool) (ag
 		UpdatedAt:              contract.Timestamp(row.UpdatedAt),
 		ClosedAt:               optional[contract.Timestamp](row.ClosedAt),
 		ArchivedAt:             optional[contract.Timestamp](row.ArchivedAt),
+		ModelDataUse:           optional[contract.DataUse](row.ModelDataUse),
 		Labels:                 []contract.TaskLabel{},
 	}
 	if row.ResumeJson.Valid {
@@ -647,6 +648,7 @@ func (w *writer) snapshot(ctx context.Context, now contract.Timestamp) (queue.Sn
 			Stage:         stage,
 			Role:          contract.Key(t.Role.String),
 			Tier:          contract.Tier(t.Tier),
+			ModelDataUse:  optional[contract.DataUse](t.ModelDataUse),
 		})
 	}
 	active, err := w.q.ActiveStageRuns(ctx)
@@ -718,6 +720,7 @@ func queueRun(cfg contract.Config, agg aggregate, row store.ActiveStageRunsRow) 
 			Stage:         rec.Stage,
 			Role:          role,
 			Tier:          owner.Spec.Tier,
+			ModelDataUse:  owner.ModelDataUse,
 		},
 		Kind:       rec.Kind,
 		State:      contract.ActiveStageRunState(rec.State),

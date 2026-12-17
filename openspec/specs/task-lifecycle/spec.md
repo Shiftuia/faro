@@ -235,3 +235,10 @@ An enabled account that is neither `account_off`, nor on a switched-off CLI, nor
 #### Scenario: Migration 0014 (epoch2: TestMigration0014AddsQuotaSourceAndDropsClaudeGPTCurrentWindows)
 - **WHEN** a database at 0013 with a run's observations of two pools, one of them `claude_gpt`, is migrated
 - **THEN** every observation and current window is source `turn` with its run, the current windows of `claude_gpt` are gone, a probe row has no run, and a probe with a run or a turn without one is refused
+
+### Requirement: A task snapshots its model data-use ceiling
+A task SHALL carry `model_data_use`, the lowest of its repos' `model_data_use` read from `faro-contract.toml` at main at intake and again at release, null when a repo declares none, has no readable contract or no repo is named; the task read SHALL show it, and a contract that declares a ceiling no `data_use` value names SHALL be refused.
+
+#### Scenario: Snapshots (opencode: TestJointDataUsePicksStrictestCeiling, TestRepoDataUseCeilingControlsRoutingAndRecordsSkips)
+- **WHEN** tasks name one repo, two repos, an unreadable repo, or a backlog task is released after its repo opted in
+- **THEN** the task shows the declared, the lowest, null, and the ceiling re-read at release

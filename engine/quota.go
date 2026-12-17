@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/core/task"
 	"github.com/Shiftuia/faro/store"
 )
 
@@ -34,7 +35,11 @@ func (w *writer) observeQuota(ctx context.Context, r runReport, ended contract.E
 	if err != nil {
 		return err
 	}
-	for _, win := range reportedWindows(ended) {
+	endedAt, err := time.Parse(time.RFC3339Nano, observedAt)
+	if err != nil {
+		return fmt.Errorf("engine: quota end time %q: %w", observedAt, err)
+	}
+	for _, win := range reportedWindows(w.cfg, route, endedAt, ended) {
 		if err := w.observeWindow(ctx, route.AccountID, win, observedAt, quotaOrigin{contract.QuotaSourceTurn, &r.record.ID}); err != nil {
 			return err
 		}
@@ -46,8 +51,11 @@ func (w *writer) observeQuota(ctx context.Context, r runReport, ended contract.E
 }
 
 // reportedWindows is what an end tells about its account's windows: the ones its CLI reported, and for a limit
-// failure that reported no rejected window the rejected window `limit` with the failure's reset.
-func reportedWindows(ended contract.EventPayloadStageRunEnded) []contract.LimitWindow {
+// failure that reported no rejected window the rejected window `limit` with the failure's reset, which is the
+// account's default window when the CLI stated none (task.LimitResetsAt).
+func reportedWindows(
+	cfg contract.Config, route *contract.Route, endedAt time.Time, ended contract.EventPayloadStageRunEnded,
+) []contract.LimitWindow {
 	out := slices.Clone(ended.LimitWindows)
 	if ended.State != contract.TerminalStageRunStateFailed || ended.Failure == nil || ended.Failure.Class != contract.FailureClassLimit {
 		return out
@@ -59,7 +67,9 @@ func reportedWindows(ended contract.EventPayloadStageRunEnded) []contract.LimitW
 		return out
 	}
 	status := contract.LimitWindowStatusRejected
-	return append(out, contract.LimitWindow{Window: limitWindow, Status: &status, ResetsAt: ended.Failure.ResetsAt})
+	return append(out, contract.LimitWindow{
+		Window: limitWindow, Status: &status, ResetsAt: task.LimitResetsAt(cfg, route, ended.Failure, endedAt),
+	})
 }
 
 // quotaOrigin is where an observation came from: an ended run (source turn, with the run) or a usage probe (no run).

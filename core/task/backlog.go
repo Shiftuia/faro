@@ -62,6 +62,7 @@ func applyReleased(s State, in Input, p contract.EventPayloadTaskReleased, ids I
 	from := s.Task.Record.State
 	s.Task.Record.State = contract.TaskStateQueued
 	s.Task.Record.WorkType = p.WorkType
+	s.Task.Record.ModelDataUse = copyPtr(p.ModelDataUse)
 	s.Task.Record.UpdatedAt = in.Event.Ts
 	s.Task.EnqueueSeq = in.Event.Seq
 	ev := makeDerived(in, ids, contract.EventKindTaskStateChanged, nil, contract.EventPayloadTaskStateChanged{

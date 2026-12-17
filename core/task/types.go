@@ -122,6 +122,7 @@ func cloneTask(t Task) Task {
 	rec.CurrentStage = copyPtr(rec.CurrentStage)
 	rec.Outcome = cloneOutcome(rec.Outcome)
 	rec.PendingIntent = copyPtr(rec.PendingIntent)
+	rec.ModelDataUse = copyPtr(rec.ModelDataUse)
 	rec.Spec = cloneTaskSpec(rec.Spec)
 	return Task{Record: rec, EnqueueSeq: t.EnqueueSeq}
 }

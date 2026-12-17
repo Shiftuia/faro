@@ -134,6 +134,7 @@ func (w *writer) saveTaskRow(ctx context.Context, before aggregate, after task.T
 			RerunOfTaskID:  nullable(rec.RerunOfTaskID),
 			NotifyOnEnd:    flag(before.notifyOnEnd),
 			ResumeJson:     resume,
+			ModelDataUse:   nullable(rec.ModelDataUse),
 		})
 		if err != nil {
 			return fmt.Errorf("engine: create task %s: %w", rec.ID, err)
@@ -166,6 +167,7 @@ func (w *writer) saveTaskRow(ctx context.Context, before aggregate, after task.T
 		ClosedAt:       nullable(rec.ClosedAt),
 		PriorityClass:  string(rec.EffectivePriorityClass),
 		WorkTypeSha256: string(rec.WorkType.SHA256),
+		ModelDataUse:   nullable(rec.ModelDataUse),
 		ArchivedAt:     nullable(rec.ArchivedAt),
 	})
 	return oneRow(n, err, "task "+string(rec.ID))

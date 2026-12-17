@@ -3,6 +3,7 @@ package task
 import (
 	"errors"
 	"slices"
+	"time"
 
 	"github.com/Shiftuia/faro/contract"
 )
@@ -134,6 +135,7 @@ func routeRemains(env Env, s State, rec contract.StageRunRecord, avoid []contrac
 	if err != nil {
 		return false
 	}
+	candidates, _ = CandidatesWithin(candidates, owner.ModelDataUse)
 	for _, cand := range candidates {
 		for _, acct := range cfg.Routing.Accounts {
 			if acct.Enabled && acct.CLI == cand.CLI && !slices.Contains(avoid, acct.ID) &&
@@ -152,4 +154,30 @@ func avoidAfter(before []Run, rec contract.StageRunRecord) []contract.Key {
 		avoid = append(avoid, rec.Route.AccountID)
 	}
 	return avoid
+}
+
+// LimitResetsAt is the instant a limit failure's account is free again: the reset the failure states,
+// else endedAt plus the account's limit_reset_after_min, else nil. A CLI that publishes no quota
+// (ADR 0036) states no reset, so the window is account data, not a guess in the adapter.
+func LimitResetsAt(
+	cfg contract.Config,
+	route *contract.Route,
+	failure *contract.EventPayloadStageRunEndedFailure,
+	endedAt time.Time,
+) *contract.Timestamp {
+	if failure == nil {
+		return nil
+	}
+	if failure.ResetsAt != nil {
+		return copyPtr(failure.ResetsAt)
+	}
+	if route == nil {
+		return nil
+	}
+	for _, acct := range cfg.Routing.Accounts {
+		if acct.ID == route.AccountID && acct.LimitResetAfterMin != nil {
+			return ptr(formatUTC(endedAt.Add(time.Duration(*acct.LimitResetAfterMin) * time.Minute)))
+		}
+	}
+	return nil
 }

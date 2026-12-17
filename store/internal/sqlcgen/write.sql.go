@@ -763,13 +763,13 @@ func (q *Queries) InsertSwitch(ctx context.Context, arg InsertSwitchParams) erro
 const insertTask = `-- name: InsertTask :exec
 INSERT INTO tasks (id, seq, source_kind, source_id, idempotency_key, submit_sha256, spec_json, title, work_type_sha256,
                    priority_class, tier, role, primary_repo, state, current_stage, enqueued_at, enqueue_seq,
-                   created_at, updated_at, rerun_of_task_id, notify_on_end, resume_json)
+                   created_at, updated_at, rerun_of_task_id, notify_on_end, resume_json, model_data_use)
 VALUES (?1, ?2, ?3, ?4, ?5,
         ?6, ?7, ?8, ?9,
         ?10, ?11, ?12, ?13, ?14,
         ?15, CAST(?16 AS TEXT), ?17,
         CAST(?18 AS TEXT), CAST(?19 AS TEXT), ?20,
-        ?21, ?22)
+        ?21, ?22, ?23)
 `
 
 type InsertTaskParams struct {
@@ -795,6 +795,7 @@ type InsertTaskParams struct {
 	RerunOfTaskID  sql.NullString
 	NotifyOnEnd    int64
 	ResumeJson     sql.NullString
+	ModelDataUse   sql.NullString
 }
 
 func (q *Queries) InsertTask(ctx context.Context, arg InsertTaskParams) error {
@@ -821,6 +822,7 @@ func (q *Queries) InsertTask(ctx context.Context, arg InsertTaskParams) error {
 		arg.RerunOfTaskID,
 		arg.NotifyOnEnd,
 		arg.ResumeJson,
+		arg.ModelDataUse,
 	)
 	return err
 }
@@ -1699,8 +1701,9 @@ SET state = ?1,
     closed_at = ?9,
     priority_class = ?10,
     work_type_sha256 = ?11,
-    archived_at = CAST(?12 AS TEXT)
-WHERE id = ?13
+    model_data_use = ?12,
+    archived_at = CAST(?13 AS TEXT)
+WHERE id = ?14
 `
 
 type UpdateTaskParams struct {
@@ -1715,6 +1718,7 @@ type UpdateTaskParams struct {
 	ClosedAt       sql.NullString
 	PriorityClass  string
 	WorkTypeSha256 string
+	ModelDataUse   sql.NullString
 	ArchivedAt     sql.NullString
 	ID             string
 }
@@ -1732,6 +1736,7 @@ func (q *Queries) UpdateTask(ctx context.Context, arg UpdateTaskParams) (int64, 
 		arg.ClosedAt,
 		arg.PriorityClass,
 		arg.WorkTypeSha256,
+		arg.ModelDataUse,
 		arg.ArchivedAt,
 		arg.ID,
 	)

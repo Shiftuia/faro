@@ -79,19 +79,28 @@ func (e *Engine) CreateTaskWithInputs(
 }
 
 // IntakeGuard names, for the repos of a spec, why they cannot take work, or "" when they can; needsDev says the
-// spec's work type runs the repos' [dev] settings. It may read git and the network, so it runs outside the
-// writer's transaction.
-type IntakeGuard func(ctx context.Context, repos []contract.Key, needsDev bool) string
+// spec's work type runs the repos' [dev] settings. It also returns each repo's declared model_data_use ceiling, nil
+// for a repo that declares none or whose contract could not be read, so a failed read allows paid routes only
+// (ADR 0037). It may read git and the network, so it runs outside the writer's transaction.
+type IntakeGuard func(ctx context.Context, repos []contract.Key, needsDev bool) (ceilings []*contract.DataUse, refusal string)
 
 // SetIntakeGuard makes intake and release refuse a spec whose repos the guard rejects. The composition root sets it
 // before serving; a task whose idempotency key was already used still gets its original answer.
 func (e *Engine) SetIntakeGuard(g IntakeGuard) { e.intakeGuard = g }
 
-// guardRepos is the typed repo_contract_unusable refusal of spec's repos when the guard rejects them, else nil. The
-// work type is the current declaration's: an unknown one is admitSpec's refusal, so it is no need here.
-func (e *Engine) guardRepos(ctx context.Context, spec contract.TaskSpec) (*Refusal, error) {
+// repoGuard is what the intake guard made of a spec's repos: the refusal when it rejects them, else the joint
+// model_data_use ceiling the task takes (the strictest of the repos', nil for paid routes only).
+type repoGuard struct {
+	refusal *Refusal
+	ceiling *contract.DataUse
+}
+
+// guardRepos is the typed repo_contract_unusable refusal of spec's repos when the guard rejects them, else their
+// joint ceiling. The work type is the current declaration's: an unknown one is admitSpec's refusal, so it is no need
+// here.
+func (e *Engine) guardRepos(ctx context.Context, spec contract.TaskSpec) (repoGuard, error) {
 	if e.intakeGuard == nil || len(spec.Repos) == 0 {
-		return nil, nil
+		return repoGuard{}, nil
 	}
 	var needsDev bool
 	err := store.ReadTx(ctx, e.db, func(tx *sql.Tx) error {
@@ -100,16 +109,17 @@ func (e *Engine) guardRepos(ctx context.Context, spec contract.TaskSpec) (*Refus
 		return err
 	})
 	if err != nil {
-		return nil, err
+		return repoGuard{}, err
 	}
 	repos := make([]contract.Key, 0, len(spec.Repos))
 	for _, r := range spec.Repos {
 		repos = append(repos, r.RepoID)
 	}
-	if why := e.intakeGuard(ctx, repos, needsDev); why != "" {
-		return refuse(contract.ErrorCodeRepoContractUnusable, why), nil
+	ceilings, why := e.intakeGuard(ctx, repos, needsDev)
+	if why != "" {
+		return repoGuard{refusal: refuse(contract.ErrorCodeRepoContractUnusable, why)}, nil
 	}
-	return nil, nil
+	return repoGuard{ceiling: task.JointDataUse(ceilings)}, nil
 }
 
 // declNeedsDev reports whether decl runs a repo's [dev] settings: an rw-main agent stage, a check or an integrate.
@@ -163,11 +173,12 @@ func (e *Engine) createTask(
 		}
 		e.observe()
 		if refusal == nil {
-			refusal = guarded
+			refusal = guarded.refusal
 		}
 		if refusal != nil {
 			return refusal
 		}
+		payload.ModelDataUse = guarded.ceiling
 		taskID := e.newID()
 		ev := contract.EventRecord{
 			ID:             e.newID(),

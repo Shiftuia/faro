@@ -57,6 +57,8 @@ type routeResolution struct {
 	// signedOut are the accounts it could use whose login expired, in the same order.
 	signedOut []contract.Key
 	options   []routeOption // the usable candidates in order, for the virtual capacity pass
+	// above are the candidates the task's data-use ceiling excluded, in order, for the admission record.
+	above []contract.Candidate
 }
 
 // resolveExecuteRoute determines either a currently free route or why there is none: the busy account
@@ -108,7 +110,11 @@ func resolveExecuteRoute(
 	if err != nil {
 		return routeResolution{}, err
 	}
+	candidates, above := task.CandidatesWithin(candidates, r.Task.ModelDataUse)
 	res := routeResolution{options: make([]routeOption, 0, len(candidates))}
+	if len(above) > 0 {
+		res.above = above
+	}
 	foundEnabled := false
 	busySet := make(map[contract.UUID]bool)
 

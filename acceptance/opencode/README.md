@@ -1,0 +1,16 @@
+# OpenCode runner, model data-use ceiling and limit-based quota (task 60579)
+
+Run `CGO_ENABLED=0 go test -count=1 ./acceptance/opencode` and `CGO_ENABLED=0 go test -count=1 -run 'Opencode|DataUse' ./acceptance/deploy` on Linux. The code author leaves this suite intact.
+
+| Criterion | Test | Pinned behaviour |
+|---|---|---|
+| AC-1 Runner | TestOpencodeCLIPassesTheRunnerSuite, TestOpencodeTurnCommandPinsRouteAndPermission, TestOpencodeResumeNamesTheConfirmedSession, TestOpencodeTurnRefusesInvalidInvocations | `opencode run --format json --model <model>` on the shared CLI runner (`worker.RunCLI`), prompt + wire schema on stdin (or native schema flag), `HOME` + `OPENCODE_CONFIG_CONTENT` disabling prompts/sharing/updates, resume via `--session`, `NamesOwnSessions() == true`, `Transcript == nil`, MCP excluded, invalid invocations refused before start. |
+| AC-1 Account | TestOpencodeAccountIsItsHomeCheckedNeverHandedOver, TestOpencodeAccountHomeIsMountedNeverCopied | Account `token_file` is its HOME directory (checked via `worker.CheckHomeAccount`, no secret handed over, mounted rw in container and never copied). |
+| AC-1, AC-4 Usage | TestOpencodeUsageAndCostRecorded | Sums tokens and exact decimal `cost` across `step_finish` events (free models record `0`, multi-step turns ignore `reason: "tool-calls"` as terminal); plain non-JSON text leaves result and failure nil. |
+| AC-2 Core & role | TestCandidatesWithinEnforcesDataUseOrder, TestJointDataUsePicksStrictestCeiling, TestCheckRoleRefusesDefaultModelWithDataUse | Order `none < retains < trains`, absent candidate `data_use` = paid (always allowed), nil ceiling = paid only, `JointDataUse` takes strictest (nil lowest); role `default_model` with `data_use` refused. |
+| AC-2, AC-4 Routing | TestRepoDataUseCeilingControlsRoutingAndRecordsSkips | Repo `faro-contract.toml` `model_data_use` snapshotted at intake and re-read at release, shown on task read, filters routing candidates and records `skipped_above_data_use` on `stage_run.admitted`; unreadable/absent fails closed to paid only; multi-repo takes lowest. |
+| AC-3, AC-4 Limits | TestOpencodeLimitAndAuthFailuresAreTyped, TestLimitResetsAtAppliesAccountDefaultWindow, TestOpencodeLimitWithoutResetSetsDefaultWindowAndFailsOverWithPartial, TestOpencodeLimitWithoutResetRetriesAtDefaultWindowWhenNoFallbackRemains | Error text classifies limit (429, parsed `resets_at` or nil) and auth (401); `LimitResetsAt` applies account `limit_reset_after_min` when stated reset is absent, blocking quota until `endedAt + window`, retrying at that window when no fallback remains, and failing over to the paid fallback continuing from the partial commit. |
+
+## Captures
+
+`testdata/opencode/*.stdout.jsonl` follow the `opencode run --format json` NDJSON schema documented at `opencode.ai/docs/cli` and `anomalyco/opencode` (`packages/opencode/src/cli/cmd/run.ts`: `step_start`, `text`, `tool_use`, `step_finish` with `reason`/`tokens`/`cost`, `error` with `error.data.message`). Limit texts match OpenCode Console/Zen free-tier messages (`anomalyco/opencode` issue #59387, `packages/console/app/src/routes/zen/`). Re-record each capture on the first real run with: `opencode run --format json --model <model> < prompt.txt > testdata/opencode/<name>.stdout.jsonl` (replacing the emitted `sessionID` with `ses_494719016ffe85dkDMj0FPRbHK`).

@@ -27,6 +27,10 @@ func CheckRole(cfg contract.Config, roles map[string]contract.RoleBridge, id str
 	if why := cfg.Roles.RwRefusal(id, bridge.PermissionCeiling); why != "" {
 		return &RoleRefusal{contract.ErrorCodeRoleIncompatible, why}
 	}
+	// A default model that declares third-party terms would dead-end every repo without a ceiling (ADR 0037).
+	if dm := bridge.DefaultModel; dm != nil && dm.DataUse != nil {
+		return &RoleRefusal{contract.ErrorCodeRoleIncompatible, "role " + id + " default_model declares data_use, which a role default may not"}
+	}
 	if dm := bridge.DefaultModel; dm != nil && !slices.ContainsFunc(cfg.Routing.Accounts, func(a contract.Account) bool {
 		return a.Enabled && a.CLI == dm.CLI
 	}) {

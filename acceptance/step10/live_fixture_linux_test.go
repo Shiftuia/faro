@@ -44,7 +44,7 @@ func newLiveFixture(t *testing.T, mode string) *liveFixture {
 	if os.Getenv("FARO_REALPROC") != "1" {
 		t.Skip("set FARO_REALPROC=1 on the disposable Linux test account")
 	}
-	for _, name := range []string{"claude", "agy", "gemini", "codex"} {
+	for _, name := range []string{"claude", "agy", "gemini", "codex", "opencode"} {
 		if _, err := exec.LookPath(name); !errors.Is(err, exec.ErrNotFound) {
 			t.Fatalf("realproc requires a disposable test account without %s on PATH", name)
 		}

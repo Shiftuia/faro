@@ -38,6 +38,7 @@ var openObjects = map[string]string{
 var mapObjects = map[string][]string{
 	"examples/config.example.json":       {"/roles", "/capacity", "/images"},
 	"examples/config.pilot.json":         {"/roles", "/capacity", "/images"},
+	"examples/config.opencode.json":      {"/roles", "/capacity", "/images"},
 	"examples/event.config-applied.json": {"/payload/config/roles", "/payload/config/capacity", "/payload/config/images"},
 }
 
@@ -183,6 +184,8 @@ var enumLeaves = []struct{ file, ptr string }{
 	{"config.example.json", "/clients/0/actor/kind"},
 	{"config.example.json", "/clients/0/may/0"},
 	{"config.example.json", "/observability/log_level"},
+	{"config.opencode.json", "/routing/table/1/candidates/0/data_use"},
+	{"repo-contract.opencode.json", "/model_data_use"},
 	{"delivery.delivered.json", "/status"},
 	{"event.command-finished-gc.json", "/causation_kind"},
 	{"event.command-finished-gc.json", "/payload/kind"},
@@ -325,6 +328,8 @@ var formatAndBoundRows = []struct{ file, ptr, value, why string }{
 	{"config.example.json", "/hostres/session_ttl_s", `9`, "session_ttl_s minimum 10"},
 	{"config.example.json", "/hostres/session_ttl_s", `601`, "session_ttl_s maximum 600"},
 	{"config.example.json", "/limits/agent_slots", `65`, "agent_slots maximum 64"},
+	{"config.opencode.json", "/routing/accounts/1/limit_reset_after_min", `0`, "limit_reset_after_min minimum 1"},
+	{"config.opencode.json", "/routing/accounts/1/limit_reset_after_min", `10081`, "limit_reset_after_min maximum 10080"},
 	{"task-spec.research.json", "/acceptance/0/n", `1000`, "ac_number maximum 999"},
 	{"task-spec.research.json", "/title", `true`, "string, not boolean"},
 	{"task-spec.research.json", "/repos", `{}`, "array, not object"},

@@ -206,23 +206,16 @@ func publishedFor(t *testing.T, image string) map[string]upstreamArtifact {
 	return byURL
 }
 
-// The agent image carries agy, Google's Antigravity CLI, beside Claude Code and Codex, pinned by digest as its
-// publisher's release manifest states it: the image downloads exactly the agent rows of testdata/upstream.toml, at
-// the version its AGY_VERSION argument names, checks each against its sha512 before use, and installs the binary
-// as agy on the image's PATH.
-func TestAgentImagePinsAgyByDigest(t *testing.T) {
+// agentDownloads checks every download in the agent image against its matching testdata/upstream.toml row
+// (sha256sum or sha512sum) and returns the parsed image recipe and raw Containerfile.
+func agentDownloads(t *testing.T) (containerfile, string) {
+	t.Helper()
 	row, ok := manifest(t)["agent"]
 	if !ok {
 		t.Fatal("no manifest row for the agent image")
 	}
 	recipe := string(shipped.Read(t, filepath.Join("images", row.Dir, "Containerfile")))
 	image := parseContainerfile(recipe)
-	version := image.args["AGY_VERSION"]
-	if parts := strings.Split(version, "."); len(parts) != 3 || slices.ContainsFunc(parts, func(p string) bool {
-		return p == "" || strings.ContainsFunc(p, func(r rune) bool { return r < '0' || r > '9' })
-	}) {
-		t.Fatalf("ARG AGY_VERSION = %q, want an exact x.y.z version", version)
-	}
 	byURL := publishedFor(t, "agent")
 	if len(byURL) == 0 {
 		t.Fatal("testdata/upstream.toml has no agent row")
@@ -234,22 +227,75 @@ func TestAgentImagePinsAgyByDigest(t *testing.T) {
 			continue
 		}
 		delete(byURL, url)
-		if !strings.Contains(url, "/"+version+"-") {
-			t.Errorf("the agent image downloads %s, not agy %s", url, version)
-		}
-		if check, checked := image.checks[path]; !checked || check.tool != "sha512sum" || check.digest != a.SHA512 {
-			t.Errorf("%s is not checked against its publisher's sha512 before use: %+v, want %s", url, check, a.From)
+		check, checked := image.checks[path]
+		want := map[string]string{"sha256sum": a.SHA256, "sha512sum": a.SHA512}[check.tool]
+		if !checked || want == "" || check.digest != want {
+			t.Errorf("%s is not checked against its publisher's digest before use: %+v, want %s", url, check, a.From)
 		}
 	}
 	for url := range byURL {
 		t.Errorf("the agent image does not download %s", url)
 	}
-	installed := false
-	for _, field := range strings.Fields(strings.ReplaceAll(recipe, "\\\n", " ")) {
-		installed = installed || field == "/usr/local/bin/agy" || field == "/usr/bin/agy"
+	return image, recipe
+}
+
+func exactSemver(t *testing.T, arg, version string) {
+	t.Helper()
+	if parts := strings.Split(version, "."); len(parts) != 3 || slices.ContainsFunc(parts, func(p string) bool {
+		return p == "" || strings.ContainsFunc(p, func(r rune) bool { return r < '0' || r > '9' })
+	}) {
+		t.Fatalf("ARG %s = %q, want an exact x.y.z version", arg, version)
 	}
-	if !installed {
+}
+
+func installsBinary(recipe, name string) bool {
+	for _, field := range strings.Fields(strings.ReplaceAll(recipe, "\\\n", " ")) {
+		if field == "/usr/local/bin/"+name || field == "/usr/bin/"+name {
+			return true
+		}
+	}
+	return false
+}
+
+// The agent image carries agy, Google's Antigravity CLI, beside Claude Code and Codex, pinned by digest as its
+// publisher's release manifest states it: the image downloads every agent row of testdata/upstream.toml, including
+// agy at the version its AGY_VERSION argument names checked against its sha512, and installs the binary as agy on
+// the image's PATH.
+func TestAgentImagePinsAgyByDigest(t *testing.T) {
+	image, recipe := agentDownloads(t)
+	version := image.args["AGY_VERSION"]
+	exactSemver(t, "AGY_VERSION", version)
+	found := false
+	for _, url := range image.downloads {
+		if strings.Contains(url, "/"+version+"-") {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("the agent image does not download agy %s", version)
+	}
+	if !installsBinary(recipe, "agy") {
 		t.Error("the agent image installs no agy into /usr/local/bin or /usr/bin")
+	}
+}
+
+// The agent image carries OpenCode, pinned by version and publisher digest as testdata/upstream.toml's
+// agent row states it, checked against its sha256 before use, and installed as opencode on the image's PATH.
+func TestAgentImagePinsOpencodeByDigest(t *testing.T) {
+	image, recipe := agentDownloads(t)
+	version := image.args["OPENCODE_VERSION"]
+	exactSemver(t, "OPENCODE_VERSION", version)
+	found := false
+	for _, url := range image.downloads {
+		if strings.Contains(url, "/"+version+"/") || strings.Contains(url, "/v"+version+"/") {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("the agent image does not download opencode %s", version)
+	}
+	if !installsBinary(recipe, "opencode") {
+		t.Error("the agent image installs no opencode into /usr/local/bin or /usr/bin")
 	}
 }
 

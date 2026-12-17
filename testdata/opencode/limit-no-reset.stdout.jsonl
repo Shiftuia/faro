@@ -1,0 +1,2 @@
+{"type":"step_start","timestamp":1797500040000,"sessionID":"ses_494719016ffe85dkDMj0FPRbHK","part":{"id":"prt_05a","sessionID":"ses_494719016ffe85dkDMj0FPRbHK","messageID":"msg_05","type":"step-start"}}
+{"type":"error","timestamp":1797500041000,"sessionID":"ses_494719016ffe85dkDMj0FPRbHK","error":{"name":"APIError","data":{"message":"Free usage limit reached. Subscribe to OpenCode Go to keep going."}}}

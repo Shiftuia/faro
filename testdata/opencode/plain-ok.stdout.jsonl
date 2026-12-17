@@ -1,0 +1,3 @@
+{"type":"step_start","timestamp":1797500020000,"sessionID":"ses_494719016ffe85dkDMj0FPRbHK","part":{"id":"prt_03a","sessionID":"ses_494719016ffe85dkDMj0FPRbHK","messageID":"msg_03","type":"step-start"}}
+{"type":"text","timestamp":1797500021000,"sessionID":"ses_494719016ffe85dkDMj0FPRbHK","part":{"id":"prt_03b","sessionID":"ses_494719016ffe85dkDMj0FPRbHK","messageID":"msg_03","type":"text","text":"All done, no JSON object emitted."}}
+{"type":"step_finish","timestamp":1797500022000,"sessionID":"ses_494719016ffe85dkDMj0FPRbHK","part":{"id":"prt_03c","sessionID":"ses_494719016ffe85dkDMj0FPRbHK","messageID":"msg_03","type":"step-finish","reason":"stop","cost":0,"tokens":{"total":900,"input":800,"output":100,"reasoning":0,"cache":{"read":0,"write":0}}}}

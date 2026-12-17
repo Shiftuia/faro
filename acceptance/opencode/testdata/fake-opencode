@@ -1,0 +1,75 @@
+#!/bin/sh
+# A scripted opencode child process. Its plan holds fixture bytes and exit actions only; it records
+# how it was started, keeps a mark per session under its $HOME as the real CLI keeps its sessions
+# there, and resumes only a session it has a mark of.
+set -eu
+root="${0%/*}"
+n=1
+while ! /bin/mkdir "$root/calls/$n" 2>/dev/null; do
+    n=$((n + 1))
+    [ "$n" -le 30 ] || exit 97
+done
+call="$root/calls/$n"
+plan="$root/plan/$n"
+printf '%s\000' "$@" >"$call/argv"
+printf '%s' "$PWD" >"$call/cwd"
+printf '%s' "${HOME-}" >"$call/home"
+printf '%s' "${OPENCODE_CONFIG_CONTENT-}" >"$call/config-content"
+printf '%s' "${TMPDIR-}" >"$call/tmpdir"
+for name in OPENAI_API_KEY ANTHROPIC_API_KEY OPENROUTER_API_KEY OPENCODE_API_KEY FARO_OPENCODE_CANARY; do
+    if eval "[ \"\${$name+x}\" = x ]"; then printf '%s\n' "$name" >>"$call/env-present"; fi
+done
+: >>"$call/env-present"
+/bin/cat >"$call/stdin"
+session=
+schema=
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --session|-s) session="$2"; shift ;;
+        --session=*) session="${1#--session=}" ;;
+        --json-schema|--schema) schema="$2"; shift ;;
+        --json-schema=*) schema="${1#--json-schema=}" ;;
+        --schema=*) schema="${1#--schema=}" ;;
+    esac
+    shift
+done
+if [ -n "$schema" ]; then
+    if [ -f "$schema" ]; then /bin/cat "$schema" >"$call/schema"; else printf '%s' "$schema" >"$call/schema"; fi
+fi
+marks="${HOME-/nonexistent}/.local/share/opencode/fake-sessions"
+if [ -n "$session" ]; then
+    [ -f "$marks/$session" ] || exit 95
+else
+    session="$(/bin/cat "$plan.session")"
+fi
+printf '%s' "$session" >"$call/session"
+if [ -f "$plan.keep" ]; then
+    (umask 077 && /bin/mkdir -p "$marks" && : >>"$marks/$session")
+fi
+if [ -f "$plan.refresh" ]; then
+    (umask 077 && /bin/mkdir -p "$HOME/.local/share/opencode" && /bin/cat "$plan.refresh" >"$HOME/.local/share/opencode/auth.json")
+fi
+if [ -f "$plan.edit" ]; then
+    /bin/mkdir -p notes
+    /bin/cat "$plan.edit" >notes/partial.txt
+fi
+while IFS= read -r line; do
+    out=
+    rest="$line"
+    while :; do
+        case "$rest" in
+            *__FARO_SESSION__*)
+                out="${out}${rest%%__FARO_SESSION__*}${session}"
+                rest="${rest#*__FARO_SESSION__}" ;;
+            *)
+                out="${out}${rest}"
+                break ;;
+        esac
+    done
+    printf '%s\n' "$out"
+done <"$plan.stdout"
+/bin/cat "$plan.stderr" >&2
+case "$(/bin/cat "$plan.action")" in
+    stall) exec /bin/sleep 30 ;;
+esac
+exit "$(/bin/cat "$plan.exit")"

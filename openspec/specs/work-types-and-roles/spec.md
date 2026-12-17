@@ -628,3 +628,10 @@ A check run SHALL, before its argv, archive every OpenSpec change its commit add
 #### Scenario: The check archives (step10: TestTheCheckArchivesTheTasksOpenSpecChangeAndIntegrateLandsThatTree, TestATaskOnABaseBranchArchivesTheBaseBranchsOpenSpecChange)
 - **WHEN** the task, or its base branch, adds an OpenSpec change
 - **THEN** the check ran `openspec archive` once and then its argv, on the archived tree, which is the delivered and landed one
+
+### Requirement: Data terms are config data
+A routing candidate SHALL declare `data_use` (`none`, `retains`, `trains`) when its model runs under third-party terms and none when it runs under its account's own paid terms; config load SHALL refuse a routing row with no candidate lacking `data_use`, and a role's `default_model` that declares one SHALL be refused at intake and in the scheduler, so no repo is left without a route.
+
+#### Scenario: Refusals (deploy: TestValidateRefusesRoutingRowWithOnlyDataUseCandidates, TestValidateAdmitsAnOpencodeAccountByItsHome, TestNoShippedWorkTypeRoutesToOpencode; opencode: TestCheckRoleRefusesDefaultModelWithDataUse)
+- **WHEN** a row lists only candidates with `data_use`, an opencode account is named by its home, the shipped work types are read, a role default declares `data_use`
+- **THEN** the row and the role are refused, the account admitted, and no shipped work type routes to opencode

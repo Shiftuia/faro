@@ -305,7 +305,8 @@
         "rerun_of_task_id",
         "resume",
         "labels",
-        "archived_at"
+        "archived_at",
+        "model_data_use"
       ],
       "properties": {
         "id": {
@@ -419,6 +420,17 @@
             }
           ],
           "description": "Set on a terminal task once archived: by `task.archived`, or 30 days after closed_at. Lists hide archived tasks unless asked; archive is no state."
+        },
+        "model_data_use": {
+          "anyOf": [
+            {
+              "$ref": "common.v1.json#/$defs/data_use"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Model data-use ceiling snapshotted from the task's repo contracts at intake or release. Null allows paid routes only (candidates without data_use)."
         }
       },
       "description": "The immutable spec plus engine-owned state."

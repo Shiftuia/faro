@@ -92,20 +92,20 @@ func (e *Engine) ReleaseTask(
 				if refusal, err := w.refuseIfPaused(ctx, spec); err != nil || refusal != nil {
 					return nil, refusal, err
 				}
-				if guarded != nil {
-					return nil, guarded, nil
+				if guarded.refusal != nil {
+					return nil, guarded.refusal, nil
 				}
 				current = ref
 			}
-			return contract.EventPayloadTaskReleased{WorkType: current}, nil, nil
+			return contract.EventPayloadTaskReleased{WorkType: current, ModelDataUse: guarded.ceiling}, nil, nil
 		})
 }
 
-// guardBacklogRepos is guardRepos for the spec of taskID when it waits in backlog: nil for any other task, which a
-// release only reports on. It reads the spec outside the writer's transaction, as the guard's git reads need.
-func (e *Engine) guardBacklogRepos(ctx context.Context, taskID contract.UUID) (*Refusal, error) {
+// guardBacklogRepos is guardRepos for the spec of taskID when it waits in backlog: the zero guard for any other task,
+// which a release only reports on. It reads the spec outside the writer's transaction, as the guard's git reads need.
+func (e *Engine) guardBacklogRepos(ctx context.Context, taskID contract.UUID) (repoGuard, error) {
 	if e.intakeGuard == nil {
-		return nil, nil
+		return repoGuard{}, nil
 	}
 	var spec contract.TaskSpec
 	var backlog bool
@@ -117,7 +117,7 @@ func (e *Engine) guardBacklogRepos(ctx context.Context, taskID contract.UUID) (*
 		return err
 	})
 	if err != nil || !backlog {
-		return nil, err
+		return repoGuard{}, err
 	}
 	return e.guardRepos(ctx, spec)
 }
