@@ -1747,7 +1747,12 @@ type EnvVar struct {
 // task that has not ended, or ended landed, with 409 invalid_transition; one that
 // recorded no rw-main output with 409 no_output; a from_stage its work type lacks,
 // or whose run checks out no rw-main output, with 422 schema_invalid at
-// /from_stage, checked in that order; each stores nothing.
+// /from_stage, checked in that order; each stores nothing. A write that needs the
+// stage graph of the task's pinned work type (a gate answer, the cancel of a task
+// with a started stage) on a task whose pinned declaration no longer builds one is
+// 409 work_type_unusable, the message naming the pinned name, version and sha256,
+// and stores nothing; the cancel or archive of a task with no started stage never
+// builds that graph.
 type Error struct {
 	// Code corresponds to the JSON schema field "code".
 	Code ErrorCode `json:"code"`
@@ -1787,6 +1792,7 @@ const ErrorCodeUnknownRole ErrorCode = "unknown_role"
 const ErrorCodeUnknownTask ErrorCode = "unknown_task"
 const ErrorCodeUnknownWorkType ErrorCode = "unknown_work_type"
 const ErrorCodeWorkTypePreview ErrorCode = "work_type_preview"
+const ErrorCodeWorkTypeUnusable ErrorCode = "work_type_unusable"
 
 type ErrorDetailsElem struct {
 	// Keyword corresponds to the JSON schema field "keyword".

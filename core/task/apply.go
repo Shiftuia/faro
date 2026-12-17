@@ -99,7 +99,7 @@ func Apply(s State, in Input, env Env, ids IDSource) (Output, error) {
 }
 
 func validateApplyArgs(s State, in Input, env Env, ids IDSource) (time.Time, error) {
-	if env.Graph == nil && needsGraph(in.Event.Kind) {
+	if env.Graph == nil && needsGraph(s, in.Event.Kind) {
 		return time.Time{}, errors.New("task: nil graph")
 	}
 	if ids == nil {

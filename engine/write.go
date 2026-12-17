@@ -45,9 +45,14 @@ func (e *Engine) CancelTask(
 	}
 	return e.keyed(ctx, ev, contract.ErrorCodeUnknownTask, same, func(w *writer, ev contract.EventRecord) (func() (outcome, error), error) {
 		payload := contract.EventPayloadTaskCancelled{Reason: req.Reason}
-		agg, err := w.loadTask(ctx, string(taskID))
+		agg, err := w.loadTaskForRead(ctx, string(taskID))
 		if err != nil {
 			return nil, err
+		}
+		if len(agg.state.Runs) > 0 {
+			if err := agg.requireGraph(); err != nil {
+				return nil, err
+			}
 		}
 		return func() (outcome, error) {
 			if agg.state.Task == nil {
@@ -91,8 +96,11 @@ func (e *Engine) AnswerGate(
 		if err != nil {
 			return nil, fmt.Errorf("engine: gate %s: %w", gateID, err)
 		}
-		agg, err := w.loadTask(ctx, taskID)
+		agg, err := w.loadTaskForRead(ctx, taskID)
 		if err != nil {
+			return nil, err
+		}
+		if err := agg.requireGraph(); err != nil {
 			return nil, err
 		}
 		owner := contract.UUID(taskID)

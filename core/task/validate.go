@@ -14,9 +14,13 @@ const (
 	deliveryRefPathMaxRunes    = outcomeDeliveryRefMaxRunes - 1 - 40 // path + "@" + 40-char git_sha <= 512
 )
 
-// needsGraph is false for the backlog's inputs, which never read the stage graph, so a task whose old pin no
-// longer builds one can still be released, labelled, prioritised and archived.
-func needsGraph(kind contract.EventKind) bool {
+// needsGraph is false for the backlog's inputs and for the cancel of a task with no stage run, which never read
+// the stage graph, so a task whose old pin no longer builds one can still be released, labelled, prioritised,
+// cancelled before it starts and archived.
+func needsGraph(s State, kind contract.EventKind) bool {
+	if kind == contract.EventKindTaskCancelled {
+		return len(s.Runs) > 0
+	}
 	return !slices.Contains(backlogInputs, kind)
 }
 

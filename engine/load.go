@@ -93,6 +93,17 @@ type aggregate struct {
 	notifyOnEnd bool
 }
 
+// requireGraph refuses a write that needs the stage graph on a task whose pin no longer builds one, so the
+// caller gets a typed 409 naming the pin instead of an internal error (the read load leaves the graph nil).
+func (a aggregate) requireGraph() *Refusal {
+	if a.graph != nil || a.state.Task == nil {
+		return nil
+	}
+	ref := a.state.Task.Record.WorkType
+	return refuse(contract.ErrorCodeWorkTypeUnusable, fmt.Sprintf(
+		"work type %s version %d (sha256 %s) pinned by the task no longer builds a stage graph", ref.Name, ref.Version, ref.SHA256))
+}
+
 // decodeStored strictly decodes a stored or reported document, failing closed.
 func decodeStored[T any](schema string, raw []byte) (T, error) {
 	v, err := decode.Decode(schema, raw)
@@ -259,8 +270,9 @@ func (w *writer) loadTask(ctx context.Context, id string) (aggregate, error) {
 	return w.loadTaskWith(ctx, id, false)
 }
 
-// loadTaskForRead is loadTask for a detail read: a declaration an earlier release stored that no
-// longer decodes in full leaves the task loaded with its pipeline's view, or marked unavailable.
+// loadTaskForRead is loadTask for a detail read or a write that may need no graph: a declaration an
+// earlier release stored that no longer decodes in full or builds no graph leaves the task loaded with
+// its pipeline's view (or marked unavailable) and a nil graph.
 func (w *writer) loadTaskForRead(ctx context.Context, id string) (aggregate, error) {
 	return w.loadTaskWith(ctx, id, true)
 }

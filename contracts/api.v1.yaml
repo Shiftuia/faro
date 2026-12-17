@@ -99,7 +99,7 @@ paths:
     parameters: [{$ref: '#/components/parameters/taskId'}]
     post:
       operationId: cancelTask
-      description: Ends a task (needs control, or submit for a task the caller submitted; another client's task is 403 forbidden). A queued task ends at once; a running one after its run stops; a done or cancelled one is 409 invalid_transition.
+      description: Ends a task (needs control, or submit for a task the caller submitted; another client's task is 403 forbidden). A queued task ends at once; a running one after its run stops; a done or cancelled one is 409 invalid_transition. A task never started cancels without its pinned work type; a started one whose pinned declaration no longer builds a stage graph is 409 work_type_unusable.
       requestBody: {required: true, content: {application/json: {schema: {$ref: './api-write.v1.json#/$defs/cancel_request'}}}}
       responses:
         '200': {$ref: '#/components/responses/Accepted'}
@@ -190,7 +190,7 @@ paths:
     parameters: [{$ref: '#/components/parameters/uuidId'}]
     post:
       operationId: answerGate
-      description: CLI and external clients (Q4). The authenticated actor must be allowed for the gate.
+      description: CLI and external clients (Q4). The authenticated actor must be allowed for the gate. A gate of a task whose pinned declaration no longer builds a stage graph is 409 work_type_unusable.
       requestBody: {required: true, content: {application/json: {schema: {$ref: './gate.v1.json#/$defs/answer_request'}}}}
       responses:
         '200': {$ref: '#/components/responses/Accepted'}

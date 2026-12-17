@@ -99,6 +99,13 @@ A spec with `release` false SHALL be recorded `backlog`, which the scheduler nev
 - **WHEN** the work type is gone or a preview at release; a backlog task is cancelled
 - **THEN** intake's code, nothing recorded, the task in backlog on its old pin; `cancelled` with no run and no command
 
+### Requirement: Writes on a pin that builds no graph
+The cancel of a task with no stage run, like release, labels, priority and archive, SHALL NOT build the task's pinned stage graph, so such a task can still be cancelled and archived when its pin no longer builds one. A gate answer, or the cancel of a task with a stage run, on such a pin SHALL be refused `work_type_unusable` naming the pin's name, version and sha256, nothing stored.
+
+#### Scenario: Old pin that builds no graph (backlog: TestANeverStartedTaskOnAnInvalidPinCancelsAndArchives, TestAStartedTaskOnAnInvalidPinRefusesTyped)
+- **WHEN** a backlog or queued task, and a blocked task, are pinned to a declaration that decodes but builds no graph, and each is cancelled, the blocked task's gate is answered `retry`
+- **THEN** the never-started ones cancel and archive; the blocked task's cancel and answer are `409 work_type_unusable` naming the pin, nothing stored, an identical retry answered the same
+
 ### Requirement: Labels and priority edits
 `task.labelled` SHALL add and remove labels of a task in any state, and `task.priority_set` SHALL change a backlog task's class only; an edit naming no label, a label in both lists or a label breaking the key rule SHALL be `schema_invalid`, a class change outside backlog `invalid_transition`.
 

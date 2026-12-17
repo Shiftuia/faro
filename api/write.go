@@ -327,7 +327,8 @@ func status(code contract.ErrorCode) int {
 	case contract.ErrorCodeUnknownTask, contract.ErrorCodeNotFound:
 		return http.StatusNotFound
 	case contract.ErrorCodeIdempotencyConflict, contract.ErrorCodePaused, contract.ErrorCodeInvalidTransition,
-		contract.ErrorCodeGateClosed, contract.ErrorCodeWorkTypePreview, contract.ErrorCodeNoClientResult, contract.ErrorCodeNoOutput:
+		contract.ErrorCodeGateClosed, contract.ErrorCodeWorkTypePreview, contract.ErrorCodeNoClientResult, contract.ErrorCodeNoOutput,
+		contract.ErrorCodeWorkTypeUnusable:
 		return http.StatusConflict
 	case contract.ErrorCodeNotAllowedActor, contract.ErrorCodeForbidden:
 		return http.StatusForbidden
