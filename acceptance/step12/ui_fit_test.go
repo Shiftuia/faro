@@ -111,7 +111,7 @@ var tableColumns = []struct {
 	{"/ui/", "queue-table", queueKeys},
 	{"/ui/", "backlog-table", backlogKeys},
 	{"/ui/", "recent-table", recentKeys},
-	{"/ui/tasks/" + id(71), "history-table", []string{"stage", "attempt", "verdict", "started", "duration", "cost"}},
+	{"/ui/tasks/" + id(71), "history-table", []string{"stage", "attempt", "verdict", "runner", "started", "duration", "cost"}},
 }
 
 // fitFixture holds a row in every table, the task tables' with a title far

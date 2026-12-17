@@ -206,6 +206,17 @@ The `/ui/` screen SHALL show a header, counts by state, Now (running and blocked
 - **WHEN** a delivered task, a looping one with a failed check, one waiting on a decision and one on a failure gate are shown; 5 and 40 runs
 - **THEN** the header holds title, work type, repos, state in words, created, updated and closed (the date when not today, a relative hint), cost, running time and the delivery; circles in graph order, a stage run more than once marked `<stage> ×<n>`, with the legend; the gate's kind, question and deadline, the default option marked recommended; the last 60 lines of the log in a bounded scrolling `<pre>`; per run the routing key, `retried`, `failed`, `cancelled`, `running` or `waiting` with a failure's class beside it and, for a run holding a `partial_output`, `partial <7 hex>` with the commit and ref in a `title`; no answer line without an open gate, no `<pre>` without a failed check, exactly one `/v1/tasks/{id}` read per page or fragment, a device-width viewport
 
+### Requirement: Timeline runner and limit detail
+Each timeline row SHALL carry `route` (`null` without an agent), `model_reported` only when it differs from `route.model`, and `limit` (`pool` when non-default, `resets_at` when known; else `null`). `/ui/tasks/{id}` SHALL show a sortable `runner` column after `verdict` (`<account> · <model> · <effort>`, `—` with empty `data-v` when null) and append known account, pool and reset (`until <time>`) to a `limit` failure's detail, omitting unknown parts.
+
+#### Scenario: Timeline read route, reported model and limit (step12: TestTaskTimelineCarriesRouteReportedModelAndLimit)
+- **WHEN** a task's timeline holds agent runs that failed `limit` (with a named pool, a default pool, a reset, or unknown parts), a succeeded run whose CLI reported a matching or differing model, a non-limit failure and an agent-less or waiting run
+- **THEN** each row's `route` is the recorded route or `null`, `model_reported` is set only when it differs from `route.model`, and `limit` carries only the rejected non-default pool and reset for a `limit` failure (else `null`)
+
+#### Scenario: Task page runner column and limit detail (step12: TestUITaskHistoryShowsRunnerColumnAndLimitDetail)
+- **WHEN** `/ui/tasks/{id}` and its live fragment render those runs
+- **THEN** `history-table` has a sortable text `runner` column after `verdict` showing `<account> · <model> · <effort>` (and `—` with empty `data-v` when null), and each `limit` row's detail appends only its known account, non-default pool and `until <short local time>` from the single task read
+
 ### Requirement: Stage circles
 Each pipeline node SHALL be shown as one circle whose state is the first match of: the task's open decision or failure gate on its stage, a running or stopping run, a starting or waiting run, succeeded, failed, stopped or unrun on a closed task, else pending; its title SHALL name the stage and an attempt above 1, Now SHALL label each circle with its stage, and every page with circles SHALL carry a legend naming each state in words.
 

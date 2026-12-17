@@ -199,10 +199,20 @@ func buildHistory(rows []contract.TimelineRow, partials map[contract.UUID]contra
 	out := make([]historyRow, len(rows))
 	for i, r := range rows {
 		row := historyRow{Stage: string(r.Stage), Attempt: r.Attempt, Cost: runCost(r.Usage), Started: timeCell{Text: dash},
-			Duration: dash}
+			Duration: dash, Runner: dash}
 		row.Verdict, row.VerdictClass = verdictOf(r, latest[r.Stage] > r.Attempt, taskCancelled)
 		if r.FailureClass != nil {
 			row.Detail = string(*r.FailureClass)
+			if *r.FailureClass == contract.FailureClassLimit {
+				row.Detail += limitDetail(r, now)
+			}
+		}
+		if r.Route != nil {
+			row.Runner = string(r.Route.AccountID) + " \u00b7 " + string(r.Route.Model) + " \u00b7 " + string(r.Route.Effort)
+			row.RunnerValue = row.Runner
+			if r.ModelReported != nil {
+				row.RunnerTitle = "reported " + string(*r.ModelReported)
+			}
 		}
 		if p, ok := partials[r.StageRunID]; ok {
 			// The timeline row carries no partial: the run's record does. The whole commit and its ref stay in the title.
@@ -219,6 +229,27 @@ func buildHistory(rows []contract.TimelineRow, partials map[contract.UUID]contra
 		out[i] = row
 	}
 	return out
+}
+
+// limitDetail names whose limit a run hit and until when, from what the timeline row recorded; a part it did not
+// record is left out, never guessed.
+func limitDetail(r contract.TimelineRow, now time.Time) string {
+	var parts []string
+	if r.Route != nil {
+		parts = append(parts, string(r.Route.AccountID))
+	}
+	if r.Limit != nil {
+		if r.Limit.Pool != nil {
+			parts = append(parts, string(*r.Limit.Pool))
+		}
+		if r.Limit.ResetsAt != nil {
+			parts = append(parts, "until "+timeOf(*r.Limit.ResetsAt, now).Text)
+		}
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return " \u00b7 " + strings.Join(parts, " ")
 }
 
 // verdictOf is a run's one word for the owner and its colour class: a

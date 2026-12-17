@@ -67,6 +67,14 @@ SELECT * FROM invocations WHERE stage_run_id = sqlc.arg(stage_run_id) ORDER BY n
 -- name: TaskGates :many
 SELECT g.* FROM gates g JOIN events e ON e.id = g.opened_event_id WHERE g.task_id = sqlc.arg(task_id) ORDER BY e.seq;
 
+-- name: TaskRejectedWindows :many
+-- The rejected quota windows the task's ended runs reported (source turn), in the order they were observed: what a
+-- limit failure says about the limit it hit.
+SELECT o.stage_run_id AS stage_run_id, o.pool AS pool, o.resets_at AS resets_at
+FROM quota_observations o JOIN stage_runs s ON s.id = o.stage_run_id
+WHERE s.task_id = sqlc.arg(task_id) AND o.source = 'turn' AND o.status = 'rejected'
+ORDER BY o.id;
+
 -- name: TaskTimelineEvents :many
 -- run time vs wait time per stage run, from events only (the admit decision carries the wait split).
 -- A rejected input stays in the log but changed nothing, so it is no timeline fact.

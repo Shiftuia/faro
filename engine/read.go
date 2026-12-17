@@ -150,6 +150,10 @@ func (w *writer) taskDetail(ctx context.Context, agg aggregate, now contract.Tim
 	if err != nil {
 		return out, err
 	}
+	limits, err := w.limitFacts(ctx, record.ID)
+	if err != nil {
+		return out, err
+	}
 	facts := make([]pipelineFact, 0, len(agg.state.Runs))
 	var total usageSum
 	for _, run := range agg.state.Runs {
@@ -171,6 +175,7 @@ func (w *writer) taskDetail(ctx context.Context, agg aggregate, now contract.Tim
 			CreatedAt: rec.CreatedAt, StartedAt: rec.StartedAt, EndedAt: rec.EndedAt,
 			WaitedS: admitted.waitedS, Wait: admitted.wait, RunningS: runningS,
 			RoutingKey: rec.RoutingKey, FailureClass: rec.FailureClass, Usage: rec.Usage,
+			Route: rec.Route, ModelReported: modelReported(rec), Limit: limitOf(rec, limits),
 		})
 		out.Totals.RunningS += runningS
 	}
@@ -203,6 +208,64 @@ func (w *writer) taskDetail(ctx context.Context, agg aggregate, now contract.Tim
 	out.Waits = append(out.Waits, waits[record.ID]...)
 	for _, run := range agg.state.Runs {
 		out.Waits = append(out.Waits, w.liveWaits(ctx, waits[run.Record.ID], run.Record)...)
+	}
+	return out, nil
+}
+
+// modelReported is the model the run's CLI named on its last invocation that named one, when it is not the
+// route's model; null for a run without a route.
+func modelReported(rec contract.StageRunRecord) *contract.Key {
+	if rec.Route == nil {
+		return nil
+	}
+	for i := len(rec.Invocations) - 1; i >= 0; i-- {
+		if m := rec.Invocations[i].ModelReported; m != nil {
+			if *m == rec.Route.Model {
+				return nil
+			}
+			return m
+		}
+	}
+	return nil
+}
+
+// limitOf is what a limit-failed run recorded about its limit, nil for any other run or when it recorded neither
+// a named pool nor a reset.
+func limitOf(rec contract.StageRunRecord, limits map[contract.UUID]contract.TimelineLimit) *contract.TimelineLimit {
+	if rec.FailureClass == nil || *rec.FailureClass != contract.FailureClassLimit {
+		return nil
+	}
+	if l, ok := limits[rec.ID]; ok && (l.Pool != nil || l.ResetsAt != nil) {
+		return &l
+	}
+	return nil
+}
+
+// limitFacts reads each run's rejected quota windows and keeps, per run, the one that resets last, so the account
+// is free once it passes; a window of the default pool names no pool.
+func (w *writer) limitFacts(ctx context.Context, taskID contract.UUID) (map[contract.UUID]contract.TimelineLimit, error) {
+	rows, err := w.q.TaskRejectedWindows(ctx, string(taskID))
+	if err != nil {
+		return nil, fmt.Errorf("engine: timeline limits: %w", err)
+	}
+	out := map[contract.UUID]contract.TimelineLimit{}
+	for _, r := range rows {
+		if !r.StageRunID.Valid {
+			continue
+		}
+		id, cur := contract.UUID(r.StageRunID.String), contract.TimelineLimit{}
+		if r.Pool != defaultPool {
+			pool := contract.QuotaName(r.Pool)
+			cur.Pool = &pool
+		}
+		if r.ResetsAt.Valid {
+			ts := contract.Timestamp(r.ResetsAt.String)
+			cur.ResetsAt = &ts
+		}
+		// Observed timestamps are canonical UTC of one width, so they order as text.
+		if old, seen := out[id]; !seen || old.ResetsAt == nil || (cur.ResetsAt != nil && *cur.ResetsAt > *old.ResetsAt) {
+			out[id] = cur
+		}
 	}
 	return out, nil
 }

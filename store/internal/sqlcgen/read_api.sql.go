@@ -2066,6 +2066,44 @@ func (q *Queries) TaskNotifyRef(ctx context.Context, taskID string) (string, err
 	return notify_ref, err
 }
 
+const taskRejectedWindows = `-- name: TaskRejectedWindows :many
+SELECT o.stage_run_id AS stage_run_id, o.pool AS pool, o.resets_at AS resets_at
+FROM quota_observations o JOIN stage_runs s ON s.id = o.stage_run_id
+WHERE s.task_id = ?1 AND o.source = 'turn' AND o.status = 'rejected'
+ORDER BY o.id
+`
+
+type TaskRejectedWindowsRow struct {
+	StageRunID sql.NullString
+	Pool       string
+	ResetsAt   sql.NullString
+}
+
+// The rejected quota windows the task's ended runs reported (source turn), in the order they were observed: what a
+// limit failure says about the limit it hit.
+func (q *Queries) TaskRejectedWindows(ctx context.Context, taskID string) ([]TaskRejectedWindowsRow, error) {
+	rows, err := q.db.QueryContext(ctx, taskRejectedWindows, taskID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []TaskRejectedWindowsRow{}
+	for rows.Next() {
+		var i TaskRejectedWindowsRow
+		if err := rows.Scan(&i.StageRunID, &i.Pool, &i.ResetsAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const taskStageRuns = `-- name: TaskStageRuns :many
 SELECT id, task_id, stage, kind, attempt, state, created_seq, retry_after, failure_class, failure_signature, stop_cause, resolved_cli, resolved_model, resolved_effort, account_id, route_source, role, prompt_sha256, agent_skills_commit, session_id, cli_version, cli_version_untested, unit, run_dir, workspace_path, temp_dir, pid, pid_start_time, boot_id, broker_ref, broker_pending, broker_status, broker_reason, broker_version, broker_settled, broker_waited_ms, broker_usage, repo_lease_repo_id, repo_lease_fencing_token, resumed_from, created_at, started_at, ended_at, running_s, transcript_path, transcript_sha256, transcript_bytes, transcript_offset_start, transcript_offset_end, result_schema, result_json, routing_key, tree_sha, limit_windows_json, output_json, failure_detail, release_failed, partial_output_json, normalized_sha256, normalized_bytes, transcript_normalizer FROM stage_runs WHERE task_id = ?1 ORDER BY created_seq
 `

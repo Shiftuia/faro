@@ -397,6 +397,11 @@ func (q *Queries) TaskGates(ctx context.Context, taskID string) ([]sqlcgen.Gate,
 	return q.gen.TaskGates(ctx, taskID)
 }
 
+// TaskRejectedWindows returns the rejected quota windows a task's ended runs reported.
+func (q *Queries) TaskRejectedWindows(ctx context.Context, taskID string) ([]sqlcgen.TaskRejectedWindowsRow, error) {
+	return q.gen.TaskRejectedWindows(ctx, taskID)
+}
+
 // TaskTimelineEvents returns a task's timeline events.
 func (q *Queries) TaskTimelineEvents(ctx context.Context, taskID sql.NullString) ([]sqlcgen.TaskTimelineEventsRow, error) {
 	return q.gen.TaskTimelineEvents(ctx, taskID)

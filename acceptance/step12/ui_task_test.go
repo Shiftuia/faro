@@ -505,7 +505,7 @@ func TestUITaskHistoryIsSortableInTheLiveRegion(t *testing.T) {
 	want(t, strings.TrimSpace(page(t, h, path+"/live", http.StatusOK)), live)
 
 	s := tableOf(t, body, "history-table")
-	want(t, encoded(t, s.keys), encoded(t, []string{"stage", "attempt", "verdict", "started", "duration", "cost"}))
+	want(t, encoded(t, s.keys), encoded(t, []string{"stage", "attempt", "verdict", "runner", "started", "duration", "cost"}))
 	for i, key := range s.keys {
 		if s.heads[i].attrs["tabindex"] != "0" {
 			t.Errorf("history column %s takes no keyboard focus", key)

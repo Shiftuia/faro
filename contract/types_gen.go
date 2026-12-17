@@ -5688,6 +5688,17 @@ const TierL Tier = "L"
 const TierM Tier = "M"
 const TierS Tier = "S"
 
+// What a limit-failed run recorded about the limit it hit; unknown parts are null.
+type TimelineLimit struct {
+	// The hit limit's meter pool when the run named a non-default pool; null when
+	// unknown or the account's single default pool.
+	Pool *QuotaName `json:"pool"`
+
+	// When the hit limit resets, from what the run recorded (its rejected quota
+	// window or limit failure reset); null when unknown.
+	ResetsAt *Timestamp `json:"resets_at"`
+}
+
 // One row per stage run, computed from events: run time vs wait time per reason;
 // broker wait time is in the run's capacity observation.
 type TimelineRow struct {
@@ -5700,6 +5711,20 @@ type TimelineRow struct {
 	EndedAt *Timestamp `json:"ended_at"`
 
 	FailureClass *FailureClass `json:"failure_class"`
+
+	// Pool and reset instant recorded for a limit failure; null for any other run
+	// or when neither pool nor reset was recorded.
+	Limit *TimelineLimit `json:"limit"`
+
+	// The model id the CLI reported on the run's invocations when it differs from
+	// route.model; null when none was reported, route is null, or it matches
+	// route.model.
+	ModelReported *Key `json:"model_reported"`
+
+	// The run's resolved route as recorded (account_id, cli, model, effort,
+	// source); null for runs without an agent (check, deliver, integrate) or before
+	// route resolution.
+	Route *Route `json:"route"`
 
 	RoutingKey *StageOutcome `json:"routing_key"`
 

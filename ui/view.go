@@ -189,6 +189,8 @@ type historyRow struct {
 	Attempt                 int
 	Verdict, VerdictClass   string
 	Detail, DetailTitle     string
+	Runner, RunnerValue     string
+	RunnerTitle             string
 	Started                 timeCell
 	StartedValue            string
 	Duration, DurationValue string
