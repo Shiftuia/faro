@@ -58,7 +58,7 @@ func buildTask(detail contract.TaskDetail) taskView {
 		now = at
 	}
 	v := taskView{
-		ID: string(t.ID), Title: t.Spec.Title, WorkType: string(t.WorkType.Name), State: taskStateWords(t.State),
+		ID: string(t.ID), Title: t.Spec.Title, WorkType: string(t.WorkType.Name), Tier: tierText(t.Spec.Tier), State: taskStateWords(t.State),
 		Created: timeOf(t.CreatedAt, now), Updated: timeOf(t.UpdatedAt, now), RerunOfTaskID: uuidOrEmpty(t.RerunOfTaskID),
 		Cost: taskCost(detail.Totals.Usage), Running: exactDuration(detail.Totals.RunningS), Legend: legendCircles(),
 	}

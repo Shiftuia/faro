@@ -39,6 +39,14 @@ func absolutePtr(ts *contract.Timestamp) string {
 // wait, a closed task with no delivery ref.
 const dash = "—"
 
+// tierText is a task's tier as the screen shows it, dash when none is set.
+func tierText(tier contract.Tier) string {
+	if tier == "" {
+		return dash
+	}
+	return string(tier)
+}
+
 // dollarDash is "—": never a bare zero for a cost the read API did not
 // report.
 const dollarDash = dash

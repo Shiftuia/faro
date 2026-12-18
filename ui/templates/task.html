@@ -20,7 +20,7 @@
 {{define "tasklive"}}<main id="live" data-src="{{.ID}}/live" data-refresh="on">
 <section id="task">{{if .Error}}<p class="error">{{.Error}}</p>{{else}}
 <h2>{{.Title}}</h2>
-<p class="meta"><a class="tag" href="../work-types">{{.WorkType}}</a> <span class="tag">{{.Repos}}</span>
+<p class="meta"><a class="tag" href="../work-types">{{.WorkType}}</a> <span class="tag">tier {{.Tier}}</span> <span class="tag">{{.Repos}}</span>
 <strong>{{.State}}</strong>{{if .Outcome}} &middot; {{.Outcome}}{{end}}
 {{if .RerunOfTaskID}} &middot; rerun of <a href="../tasks/{{.RerunOfTaskID}}">{{.RerunOfTaskID}}</a>{{end}}</p>
 <p class="meta">created {{template "when" .Created}} &middot; updated {{template "when" .Updated}}{{if .Closed.Text}} &middot; closed {{template "when" .Closed}}{{end}}</p>

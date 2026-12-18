@@ -72,16 +72,16 @@ type countsView struct {
 
 // nowItem is one Now lane: a running or blocked task.
 type nowItem struct {
-	TaskID, Title, WorkType string
-	Seq                     int
-	Gated                   bool
-	Phrase                  string
-	PhraseTitle             string
-	Context                 string
-	Model, Account          queueCell
-	Cost, CostValue         string
-	PipelineDone            string
-	Circles                 []circleView
+	TaskID, Title, WorkType, Tier string
+	Seq                           int
+	Gated                         bool
+	Phrase                        string
+	PhraseTitle                   string
+	Context                       string
+	Model, Account                queueCell
+	Cost, CostValue               string
+	PipelineDone                  string
+	Circles                       []circleView
 	// Unavailable is why the task's pipeline cannot be drawn; empty when it can.
 	Unavailable string
 }
@@ -97,10 +97,10 @@ type nowView struct {
 type queueCell struct{ Text, Title, Value string }
 
 type queueRow struct {
-	TaskID, Title string
-	Seq, Position int
-	Class, Repo   string
-	Waiting, Why  queueCell
+	TaskID, Title, Tier string
+	Seq, Position       int
+	Class, Repo         string
+	Waiting, Why        queueCell
 }
 
 type queueView struct {
@@ -109,9 +109,9 @@ type queueView struct {
 }
 
 type backlogRow struct {
-	TaskID, Title, Class, Repo string
-	Seq                        int
-	Age                        queueCell
+	TaskID, Title, Tier, Class, Repo string
+	Seq                              int
+	Age                              queueCell
 }
 
 type backlogView struct {
@@ -122,19 +122,19 @@ type backlogView struct {
 }
 
 type recentRow struct {
-	TaskID, Title      string
-	Seq                int
-	Circles            []circleView
-	Unavailable        string
-	PipelineDone       string
-	Outcome            string
-	RefShort, RefTitle string
-	RefValue           string
-	DurationS          int
-	DurationText       string
-	Cost, CostValue    string
-	FinishedAt         string
-	Finished           timeCell
+	TaskID, Title, Tier string
+	Seq                 int
+	Circles             []circleView
+	Unavailable         string
+	PipelineDone        string
+	Outcome             string
+	RefShort, RefTitle  string
+	RefValue            string
+	DurationS           int
+	DurationText        string
+	Cost, CostValue     string
+	FinishedAt          string
+	Finished            timeCell
 }
 
 type recentView struct {
@@ -200,17 +200,17 @@ type historyRow struct {
 // taskView is the whole /ui/tasks/{id} page: Error non-empty means the
 // task's own read failed, so the blocks show that message and nothing else.
 type taskView struct {
-	Error                      string
-	ID, Title, WorkType, Repos string
-	State, Outcome             string
-	RerunOfTaskID              string
-	Created, Updated, Closed   timeCell
-	Delivery                   timeCell
-	Cost, Running              string
-	Pipeline, Legend           []circleView
-	Unavailable                string
-	Gate                       *gateView
-	Log                        *logView
-	History                    []historyRow
-	Waits                      []waitLine
+	Error                            string
+	ID, Title, WorkType, Tier, Repos string
+	State, Outcome                   string
+	RerunOfTaskID                    string
+	Created, Updated, Closed         timeCell
+	Delivery                         timeCell
+	Cost, Running                    string
+	Pipeline, Legend                 []circleView
+	Unavailable                      string
+	Gate                             *gateView
+	Log                              *logView
+	History                          []historyRow
+	Waits                            []waitLine
 }

@@ -116,6 +116,7 @@ pre { margin: 0; max-height: 18rem; overflow: auto; font-size: 11px; background:
 #now-table, #queue-table, #backlog-table, #recent-table, #history-table { table-layout: fixed; }
 td.title { overflow: hidden; text-overflow: ellipsis; }
 th[data-key=seq] { width: 3.5rem; }
+th[data-key=tier] { width: 2.25rem; }
 #now-table td { vertical-align: top; }
 /* The lane wraps its steps rather than clipping a long pipeline. */
 #now-table td.lane { white-space: normal; overflow: hidden; }
@@ -128,7 +129,7 @@ th[data-key=seq] { width: 3.5rem; }
 #now-table th[data-key=cost] { width: 4.5rem; }
 /* A routed run's model reads "<model> · <effort>" and an account id is
    free text: both wrap, even inside a long identifier, never into the next column. */
-#now-table td.phase, #now-table td:nth-child(3), #now-table td:nth-child(6), #now-table td:nth-child(7) { white-space: normal; overflow-wrap: anywhere; }
+#now-table td.phase, #now-table td:nth-child(4), #now-table td:nth-child(7), #now-table td:nth-child(8) { white-space: normal; overflow-wrap: anywhere; }
 #now-table tr.gated td { background: color-mix(in srgb, var(--teal) 10%, var(--card)); }
 
 #queue-table th[data-key=pos] { width: 3rem; }
@@ -149,8 +150,8 @@ th[data-key=seq] { width: 3.5rem; }
 #recent-table th[data-key=duration] { width: 4.5rem; }
 #recent-table th[data-key=cost] { width: 4.5rem; }
 #recent-table th[data-key=finished] { width: 8.5rem; }
-#recent-table td:nth-child(3), #recent-table td:nth-child(4) { white-space: normal; }
-#recent-table td:nth-child(5), #recent-table td:nth-child(8) { overflow: hidden; text-overflow: ellipsis; }
+#recent-table td:nth-child(4), #recent-table td:nth-child(5) { white-space: normal; }
+#recent-table td:nth-child(6), #recent-table td:nth-child(9) { overflow: hidden; text-overflow: ellipsis; }
 
 /* The header and the counter strip are one line each while they fit and wrap
    between items otherwise. */

@@ -8,7 +8,7 @@ import (
 )
 
 // nowKeys are Now's columns, in order: the same cells in every row.
-var nowKeys = []string{"seq", "task", "type", "phase", "pipeline", "model", "account", "cost"}
+var nowKeys = []string{"seq", "tier", "task", "type", "phase", "pipeline", "model", "account", "cost"}
 
 // longTitle is a title far wider than any title column.
 var longTitle = "Rework the vault delivery so a note that names " + strings.Repeat("a very long subject ", 5) + "ends here"

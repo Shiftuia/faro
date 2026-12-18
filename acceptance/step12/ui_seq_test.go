@@ -11,9 +11,9 @@ import (
 
 // The column keys of the screen's other task tables, in order; Now's are nowKeys.
 var (
-	queueKeys   = []string{"seq", "pos", "task", "class", "repo", "waiting", "why"}
-	backlogKeys = []string{"seq", "task", "class", "repo", "age"}
-	recentKeys  = []string{"seq", "task", "pipeline", "outcome", "ref", "duration", "cost", "finished"}
+	queueKeys   = []string{"seq", "tier", "pos", "task", "class", "repo", "waiting", "why"}
+	backlogKeys = []string{"seq", "tier", "task", "class", "repo", "age"}
+	recentKeys  = []string{"seq", "tier", "task", "pipeline", "outcome", "ref", "duration", "cost", "finished"}
 )
 
 const (
