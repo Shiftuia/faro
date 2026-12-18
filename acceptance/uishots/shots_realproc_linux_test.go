@@ -21,10 +21,11 @@ import (
 )
 
 // The pages and viewports the script photographs: the owner screen, a task page and the work types, each at a
-// laptop, the HQ iframe (the HQ sidebar takes about 300 of 1920 px) and a large screen.
+// laptop, the HQ iframe (the HQ sidebar takes about 300 of 1920 px), a large screen and the owner's phone (task
+// 69097: an iPhone, 390 x 844).
 var (
 	shotPages     = []string{"screen", "task", "work-types"}
-	shotViewports = [][2]int{{1280, 800}, {1600, 900}, {2560, 1400}}
+	shotViewports = [][2]int{{1280, 800}, {1600, 900}, {2560, 1400}, {390, 844}}
 )
 
 // shotBudget is how long the whole script may take on a warm build cache.

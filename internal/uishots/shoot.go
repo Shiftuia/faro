@@ -23,8 +23,8 @@ import (
 type Viewport struct{ Width, Height int }
 
 // Viewports are the sizes the script photographs: a laptop, the HQ iframe (the HQ sidebar takes about 300 of
-// 1920 px) and a large screen.
-var Viewports = []Viewport{{1280, 800}, {1600, 900}, {2560, 1400}}
+// 1920 px), a large screen and the owner's phone (an iPhone, 390 x 844).
+var Viewports = []Viewport{{1280, 800}, {1600, 900}, {2560, 1400}, {390, 844}}
 
 // Page is one screen the script photographs, by the name its PNG carries.
 type Page struct{ Name, Path string }

@@ -48,13 +48,13 @@
 <th data-key="cost" data-type="num" tabindex="0" aria-sort="none">cost</th>
 </tr></thead>
 <tbody>{{range .History}}<tr>
-<td data-v="{{.Stage}}">{{.Stage}}</td>
-<td data-v="{{.Attempt}}">{{.Attempt}}</td>
-<td data-v="{{.Verdict}}"><span class="verdict {{.VerdictClass}}"{{if .DetailTitle}} title="{{.DetailTitle}}"{{end}}>{{.Verdict}}{{if .Detail}} &middot; {{.Detail}}{{end}}</span></td>
-<td data-v="{{.RunnerValue}}"{{if .RunnerTitle}} title="{{.RunnerTitle}}"{{end}}>{{.Runner}}</td>
-<td data-v="{{.StartedValue}}">{{template "when" .Started}}</td>
-<td data-v="{{.DurationValue}}">{{.Duration}}</td>
-<td data-v="{{.CostValue}}">{{.Cost}}</td>
+<td data-label="stage" data-v="{{.Stage}}">{{.Stage}}</td>
+<td data-label="attempt" data-v="{{.Attempt}}">{{.Attempt}}</td>
+<td data-label="verdict" data-v="{{.Verdict}}"><span class="verdict {{.VerdictClass}}"{{if .DetailTitle}} title="{{.DetailTitle}}"{{end}}>{{.Verdict}}{{if .Detail}} &middot; {{.Detail}}{{end}}</span></td>
+<td data-label="runner" data-v="{{.RunnerValue}}"{{if .RunnerTitle}} title="{{.RunnerTitle}}"{{end}}>{{.Runner}}</td>
+<td data-label="started" data-v="{{.StartedValue}}">{{template "when" .Started}}</td>
+<td data-label="duration" data-v="{{.DurationValue}}">{{.Duration}}</td>
+<td data-label="cost" data-v="{{.CostValue}}">{{.Cost}}</td>
 </tr>{{end}}</tbody>
 </table></div>{{end}}</section>
 {{if not .Error}}<section id="legend">{{template "steps" .Legend}}</section>{{end}}

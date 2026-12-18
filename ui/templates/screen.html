@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Faro</title>
 <link rel="stylesheet" href="static/faro.css">
 <script src="static/faro.js" defer></script>
@@ -77,14 +78,14 @@
 <th data-key="cost" data-type="num" tabindex="0" aria-sort="none">cost</th>
 </tr></thead>
 <tbody>{{range .Items}}<tr{{if .Gated}} class="gated"{{end}}>
-<td class="seq" data-v="{{.Seq}}"><a href="tasks/{{.TaskID}}">#{{.Seq}}</a></td>
-<td class="title" title="{{.Title}}"><a href="tasks/{{.TaskID}}" title="{{.Title}}">{{.Title}}</a></td>
-<td>{{.WorkType}}</td>
-<td class="phase"><span class="phrase" title="{{.PhraseTitle}}">{{.Phrase}}</span>{{if .Context}} <span class="context">{{.Context}}</span>{{end}}</td>
-<td class="lane" data-v="{{.PipelineDone}}">{{if .Unavailable}}{{template "unavailable" .Unavailable}}{{else}}{{template "steps" .Circles}}{{end}}</td>
-<td data-v="{{.Model.Value}}">{{.Model.Text}}</td>
-<td data-v="{{.Account.Value}}">{{.Account.Text}}</td>
-<td class="num" data-v="{{.CostValue}}">{{.Cost}}</td>
+<td class="seq" data-label="#" data-v="{{.Seq}}"><a href="tasks/{{.TaskID}}">#{{.Seq}}</a></td>
+<td class="title" data-label="task" title="{{.Title}}"><a href="tasks/{{.TaskID}}" title="{{.Title}}">{{.Title}}</a></td>
+<td data-label="type">{{.WorkType}}</td>
+<td class="phase" data-label="phase"><span class="phrase" title="{{.PhraseTitle}}">{{.Phrase}}</span>{{if .Context}} <span class="context">{{.Context}}</span>{{end}}</td>
+<td class="lane" data-label="pipeline" data-v="{{.PipelineDone}}">{{if .Unavailable}}{{template "unavailable" .Unavailable}}{{else}}{{template "steps" .Circles}}{{end}}</td>
+<td data-label="model" data-v="{{.Model.Value}}">{{.Model.Text}}</td>
+<td data-label="account" data-v="{{.Account.Value}}">{{.Account.Text}}</td>
+<td class="num" data-label="cost" data-v="{{.CostValue}}">{{.Cost}}</td>
 </tr>{{end}}</tbody>
 </table>{{end}}{{end}}
 
@@ -108,13 +109,13 @@
 <th data-key="why" data-type="text" tabindex="0" aria-sort="none">why</th>
 </tr></thead>
 <tbody>{{range .Rows}}<tr>
-<td class="seq" data-v="{{.Seq}}"><a href="tasks/{{.TaskID}}">#{{.Seq}}</a></td>
-<td data-v="{{.Position}}">{{.Position}}</td>
-<td class="title" title="{{.Title}}"><a href="tasks/{{.TaskID}}" title="{{.Title}}">{{.Title}}</a></td>
-<td>{{.Class}}</td>
-<td class="repo">{{.Repo}}</td>
-<td data-v="{{.Waiting.Value}}" title="{{.Waiting.Title}}">{{.Waiting.Text}}</td>
-<td data-v="{{.Why.Value}}" title="{{.Why.Title}}">{{.Why.Text}}</td>
+<td class="seq" data-label="#" data-v="{{.Seq}}"><a href="tasks/{{.TaskID}}">#{{.Seq}}</a></td>
+<td data-label="pos" data-v="{{.Position}}">{{.Position}}</td>
+<td class="title" data-label="task" title="{{.Title}}"><a href="tasks/{{.TaskID}}" title="{{.Title}}">{{.Title}}</a></td>
+<td data-label="class">{{.Class}}</td>
+<td class="repo" data-label="repo">{{.Repo}}</td>
+<td data-label="waiting" data-v="{{.Waiting.Value}}" title="{{.Waiting.Title}}">{{.Waiting.Text}}</td>
+<td data-label="why" data-v="{{.Why.Value}}" title="{{.Why.Title}}">{{.Why.Text}}</td>
 </tr>{{end}}</tbody>
 </table>{{end}}{{end}}
 
@@ -130,11 +131,11 @@
 <th data-key="age" data-type="text" tabindex="0" aria-sort="none">held</th>
 </tr></thead>
 <tbody>{{range .Rows}}<tr>
-<td class="seq" data-v="{{.Seq}}"><a href="tasks/{{.TaskID}}">#{{.Seq}}</a></td>
-<td class="title" title="{{.Title}}"><a href="tasks/{{.TaskID}}" title="{{.Title}}">{{.Title}}</a></td>
-<td>{{.Class}}</td>
-<td>{{.Repo}}</td>
-<td data-v="{{.Age.Value}}" title="{{.Age.Title}}">{{.Age.Text}}</td>
+<td class="seq" data-label="#" data-v="{{.Seq}}"><a href="tasks/{{.TaskID}}">#{{.Seq}}</a></td>
+<td class="title" data-label="task" title="{{.Title}}"><a href="tasks/{{.TaskID}}" title="{{.Title}}">{{.Title}}</a></td>
+<td data-label="class">{{.Class}}</td>
+<td data-label="repo">{{.Repo}}</td>
+<td data-label="held" data-v="{{.Age.Value}}" title="{{.Age.Title}}">{{.Age.Text}}</td>
 </tr>{{end}}</tbody>
 </table>{{end}}</details>{{end}}
 
@@ -153,14 +154,14 @@
 <th data-key="finished" data-type="text" tabindex="0" aria-sort="none">finished</th>
 </tr></thead>
 <tbody>{{range .Rows}}<tr>
-<td class="seq" data-v="{{.Seq}}"><a href="tasks/{{.TaskID}}">#{{.Seq}}</a></td>
-<td class="title" title="{{.Title}}"><a href="tasks/{{.TaskID}}" title="{{.Title}}">{{.Title}}</a></td>
-<td data-v="{{.PipelineDone}}">{{if .Unavailable}}{{template "unavailable" .Unavailable}}{{else}}{{template "nodes" .Circles}}{{end}}</td>
-<td>{{.Outcome}}</td>
-<td data-v="{{.RefValue}}" title="{{.RefTitle}}">{{.RefShort}}</td>
-<td data-v="{{.DurationS}}">{{.DurationText}}</td>
-<td data-v="{{.CostValue}}">{{.Cost}}</td>
-<td data-v="{{.FinishedAt}}" title="{{.Finished.Title}}">{{.Finished.Text}}</td>
+<td class="seq" data-label="#" data-v="{{.Seq}}"><a href="tasks/{{.TaskID}}">#{{.Seq}}</a></td>
+<td class="title" data-label="task" title="{{.Title}}"><a href="tasks/{{.TaskID}}" title="{{.Title}}">{{.Title}}</a></td>
+<td data-label="pipeline" data-v="{{.PipelineDone}}">{{if .Unavailable}}{{template "unavailable" .Unavailable}}{{else}}{{template "nodes" .Circles}}{{end}}</td>
+<td data-label="outcome">{{.Outcome}}</td>
+<td data-label="ref" data-v="{{.RefValue}}" title="{{.RefTitle}}">{{.RefShort}}</td>
+<td data-label="duration" data-v="{{.DurationS}}">{{.DurationText}}</td>
+<td data-label="cost" data-v="{{.CostValue}}">{{.Cost}}</td>
+<td data-label="finished" data-v="{{.FinishedAt}}" title="{{.Finished.Title}}">{{.Finished.Text}}</td>
 </tr>{{end}}</tbody>
 </table>{{end}}{{end}}
 

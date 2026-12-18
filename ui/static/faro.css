@@ -281,3 +281,30 @@ th[data-key=seq] { width: 3.5rem; }
 #history-table th[data-key=started] { width: 13rem; }
 #history-table th[data-key=duration] { width: 5rem; }
 #history-table th[data-key=cost] { width: 4.5rem; }
+
+/* The phone (task 69097): below 640 px the page is one column. Every table
+   stacks as one card per row with each cell a labelled line, long text wraps
+   by word and nothing is held on one line; each account wraps with its state
+   beside its name, its windows and reset below and its spend on its own line. */
+@media (max-width: 640px) {
+  #live table, #live tbody, #live tr, #live td { display: block; width: 100%; }
+  #live thead { display: none; }
+  #live tr { padding: 0.35rem 0; border-bottom: 1px solid var(--line); }
+  #live tr:last-child { border-bottom: 0; }
+  #live td { padding: 0.1rem 0.15rem; border-bottom: 0; white-space: normal; overflow-wrap: anywhere; }
+  #live td::before { content: attr(data-label) ": "; color: var(--wait); font-weight: 600; }
+  #live td.title a { white-space: normal; }
+  #live #now-table td, #live #queue-table td, #live #backlog-table td,
+  #live #recent-table td, #live #history-table td { overflow: visible; text-overflow: clip; }
+  #accounts .account, #accounts .pool { flex-wrap: wrap; white-space: normal; }
+  #accounts .pool { margin-left: 0; }
+  #accounts .account > .acc-name { order: 1; }
+  #accounts .account > .state { order: 2; }
+  #accounts .account > .acc-cli { order: 3; }
+  #accounts .account > .bar { order: 4; }
+  #accounts .account > .acc-pct { order: 5; }
+  #accounts .account > .acc-reset { order: 6; flex: 0 0 100%; }
+  #accounts .account > .acc-age { order: 7; }
+  #accounts .account > .acc-spend { order: 8; flex: 0 0 100%; margin-left: 0; }
+  #work-types .pipeline-head { flex-wrap: wrap; }
+}
