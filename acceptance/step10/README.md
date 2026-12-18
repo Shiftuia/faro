@@ -30,3 +30,17 @@ Run `go test -count=1 -tags realproc -run TestRealproc ./acceptance/step10` on t
 - `FARO_REALPROC_IMAGE` names the locally provisioned synthetic probe image by digest. Build the static probe from [its source](testdata/probe/main.go) with `CGO_ENABLED=0` and provision it using [the Containerfile](testdata/Containerfile) with the digest-pinned Linux runtime base, which provides `/usr/bin/tini`, a shell and `/bin/sleep`. The probe replaces the runner executable inside the image and uses synthetic inputs. Use this image only under the disposable account.
 
 The OOM case uses the light profile and verifies placement, a 768 MiB memory maximum and zero swap before arming a bounded allocation. A pre-v0.8 lease that permits swap skips this case. On v0.8.0 and later the swap cap is required. All other live checks remain required on either version.
+
+## agent.run v3 (task 70316)
+
+A client's working folder, web and the HyperFrames agent image. Contracts as committed: `task-spec.v1` `workdir`,
+`config.v1` `workdir_roots` (`{client, root}`), `job.v1` `paths.workdir` (`{path, roots}`), workspace kind `workdir`
+and error code `workdir_refused` (422). `ownedfs.GrantedDir(roots []string, path string) (root string, err error)`
+owns the path rule. agent.run fixtures bind roles with the ceiling `ro`, `rw`, `web`, listed in `roles.rw_allowed`.
+The fake turn's `turn-leaves` writes a file into its `--workdir`.
+
+- AC-2: `agent_run_workdir_test.go` here; agentrun `workdir_test.go` (intake, release, `GrantedDir`); step9
+  `TestClaudeRunnerRunsAWorkdirTurnInTheWorkdir`; step5 `TestConfigWorkdirRootsAreAClientsExistingCanonicalDirs`;
+  declaration `TestRwPairsWithAWritableWorkspace`.
+- AC-3: deploy `agent_hyperframes_test.go`, and with `-tags realproc` `TestAgentImageRunsHyperFramesOffline` on
+  `acceptance/deploy/testdata/hyperframes-scene/index.html`.

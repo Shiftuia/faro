@@ -64,7 +64,7 @@ func twoSlots(cfg *contract.Config) {
 // prepared before the push keeps its commit, image and routing-table route.
 func TestAPushedRoleChangeIsUsedByTheNextStageWithoutARestart(t *testing.T) {
 	f := newFixtureOn(t, "held", skillstest.New(fixtureCommit,
-		skillstest.With(agentRunRoles(), map[string]contract.RoleBridge{"designer": skillstest.RO("agent.run")})), twoSlots)
+		skillstest.With(agentRunRoles(), map[string]contract.RoleBridge{"designer": agentRole()})), twoSlots)
 	before := f.created(clientAToken, withRole("before", "designer"))
 	first := f.prepared(before)
 	want(t, "commit of the job prepared before the push", first.commit, fixtureCommit)
@@ -89,19 +89,19 @@ func TestAPushedRoleChangeIsUsedByTheNextStageWithoutARestart(t *testing.T) {
 	want(t, "start jobs of the first task", f.startJobs(before), 1)
 }
 
-// AC-1: a read-only role that exists only in agent-skills, never named by faro's config, is refused at intake
-// before it is pushed and taken after; a stage's declared role that the pushed commit lacks is refused at intake
-// as unknown.
+// AC-1: a role that exists only in agent-skills, never bridged by faro's config (rw_allowed lists it, as an rw
+// ceiling needs), is refused at intake before it is pushed and taken after, with no config change; a stage's
+// declared role that the pushed commit lacks is refused at intake as unknown.
 func TestANewReadOnlyRoleNeedsNoConfigChange(t *testing.T) {
 	f := newFixtureOn(t, "held", skillstest.New(fixtureCommit, agentRunRoles()), twoSlots)
 	code, _ := f.refused(withRole("early", "illustrator"))
 	want(t, "refusal of a role agent-skills lacks", code, "unknown_role")
 
-	f.roles.Push(pushedCommit, skillstest.With(agentRunRoles(), map[string]contract.RoleBridge{"illustrator": skillstest.RO("agent.run")}))
+	f.roles.Push(pushedCommit, skillstest.With(agentRunRoles(), map[string]contract.RoleBridge{"illustrator": agentRole()}))
 	task := f.created(clientAToken, withRole("late", "illustrator"))
 	want(t, "commit of the new role's job", f.prepared(task).commit, pushedCommit)
-	if len(f.e.Config().Roles.RwAllowed) != 2 {
-		t.Errorf("config roles became %+v; a read-only role needs no config", f.e.Config().Roles)
+	if len(f.e.Config().Roles.RwAllowed) != len(f.cfg.Roles.RwAllowed) {
+		t.Errorf("config roles became %+v; a pushed role needs no config change", f.e.Config().Roles)
 	}
 
 	without := agentRunRoles()
@@ -117,7 +117,7 @@ func TestANewReadOnlyRoleNeedsNoConfigChange(t *testing.T) {
 func TestARoleAskingForRwOutsideRwAllowedIsRefused(t *testing.T) {
 	roles := func() *skillstest.Roles {
 		return skillstest.New(fixtureCommit, skillstest.With(agentRunRoles(), map[string]contract.RoleBridge{
-			"writer": skillstest.RW("agent.run"), "ghostly": designer("ghost"),
+			"writer": agentRole(), "ghostly": designer("ghost"),
 		}))
 	}
 	f := newFixtureOn(t, "held", roles(), twoSlots)

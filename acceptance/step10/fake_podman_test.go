@@ -340,6 +340,9 @@ func startFakeContainer(root, verb string, args []string) error {
 	}
 }
 
+// turnLeft is what a turn-leaves turn writes into its working directory.
+const turnLeft = "<!-- the turn's composition -->\n"
+
 func fakeAgentTurn(root string, args []string) error {
 	name, err := os.ReadFile(filepath.Join(root, "running"))
 	if err != nil || len(name) == 0 || !slices.ContainsFunc(args, func(arg string) bool {
@@ -360,6 +363,12 @@ func fakeAgentTurn(root string, args []string) error {
 			return err
 		}
 		if err := os.WriteFile(filepath.Join(root, "turn-started"), nil, 0600); err != nil {
+			return err
+		}
+	}
+	// turn-leaves: the turn leaves a file of that name in its working directory, as an agent writing its work.
+	if name, err := os.ReadFile(filepath.Join(root, "turn-leaves")); err == nil {
+		if err := os.WriteFile(filepath.Join(option(args, "--workdir"), string(name)), []byte(turnLeft), 0o600); err != nil {
 			return err
 		}
 	}

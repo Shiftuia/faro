@@ -78,7 +78,7 @@ func (r *Runner) Turn(in worker.Invocation) (worker.Turn, error) {
 	t := &turn{
 		output: agent.Result.ID, stageRunID: in.Job.StageRunID,
 		home:      string(agent.TokenFile),
-		workspace: filepath.Clean(string(in.Job.Paths.Workspace)),
+		workspace: filepath.Clean(string(in.Job.Paths.TurnDir())),
 		stdin:     append(append([]byte{}, in.Stdin...), resultSection+agent.Result.Wire+"\n"...),
 		stdout:    in.Stdout, stderr: in.Stderr,
 	}

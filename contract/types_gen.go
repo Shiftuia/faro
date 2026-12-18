@@ -822,6 +822,11 @@ type Config struct {
 
 	// WorkTypesDir corresponds to the JSON schema field "work_types_dir".
 	WorkTypesDir AbsPath `json:"work_types_dir"`
+
+	// The host folders a client's agent.run tasks may name as their workdir, mounted
+	// rw as the turn's directory. A client with no row may name no workdir. Absent:
+	// none. Reloadable.
+	WorkdirRoots []ConfigWorkdirRootsElem `json:"workdir_roots,omitzero"`
 }
 
 type ConfigAgentSkills struct {
@@ -1277,6 +1282,17 @@ type ConfigTimeouts struct {
 	SqliteBusyMs int `json:"sqlite_busy_ms"`
 
 	SystemdS int `json:"systemd_s"`
+}
+
+type ConfigWorkdirRootsElem struct {
+	// A clients[].name: tasks that client submits may name a workdir strictly under
+	// root.
+	Client Key `json:"client"`
+
+	// An existing directory, absolute and canonical (no symlink component), neither
+	// equal to, inside nor containing server.state_dir, the run, workspace, temp or
+	// cache roots or transcripts_dir.
+	Root AbsPath `json:"root"`
 }
 
 // Typed facts that opened the gate; the question is display only.
@@ -1809,6 +1825,7 @@ const ErrorCodeUnknownTask ErrorCode = "unknown_task"
 const ErrorCodeUnknownWorkType ErrorCode = "unknown_work_type"
 const ErrorCodeWorkTypePreview ErrorCode = "work_type_preview"
 const ErrorCodeWorkTypeUnusable ErrorCode = "work_type_unusable"
+const ErrorCodeWorkdirRefused ErrorCode = "workdir_refused"
 
 type ErrorDetailsElem struct {
 	// Keyword corresponds to the JSON schema field "keyword".
@@ -3365,8 +3382,23 @@ type JobPaths struct {
 	// override.
 	TempRoot AbsPath `json:"temp_root"`
 
+	// Set exactly for an agent stage whose workspace slot zero is workdir on a task
+	// naming a workdir.
+	Workdir *JobPathsWorkdir `json:"workdir,omitzero"`
+
 	// <workspace_root>/<32 hex>; deterministic, so Recover reuses it.
 	Workspace AbsPath `json:"workspace"`
+}
+
+// Set exactly for an agent stage whose workspace slot zero is workdir on a task
+// naming a workdir.
+type JobPathsWorkdir struct {
+	// The task's workdir: mounted rw at its own path and the turn's directory.
+	Path AbsPath `json:"path"`
+
+	// The submitting client's workdir_roots at job build; Prepare checks path again
+	// under them before any container.
+	Roots []AbsPath `json:"roots"`
 }
 
 type JobReposElem struct {
@@ -5473,6 +5505,14 @@ type TaskSpec struct {
 
 	// A declaration name or an intake alias; intake pins name, version and sha256.
 	WorkType Key `json:"work_type"`
+
+	// The host folder the turn works in, mounted rw at its own path as its working
+	// directory: only for a work type with an agent stage whose workspace slot zero
+	// is workdir (option_not_allowed elsewhere). It must be an existing directory,
+	// absolute and canonical with no symlink component, strictly under a config
+	// workdir_roots root of the submitting client, else workdir_refused at /workdir.
+	// What the turn leaves there stays, however it ends.
+	Workdir *AbsPath `json:"workdir,omitzero"`
 }
 
 type TaskSpecMcpServersElem struct {
@@ -6382,6 +6422,7 @@ const WorkspaceKindDir WorkspaceKind = "dir"
 const WorkspaceKindRoMain WorkspaceKind = "ro-main"
 const WorkspaceKindRoMainSet WorkspaceKind = "ro-main-set"
 const WorkspaceKindRwMain WorkspaceKind = "rw-main"
+const WorkspaceKindWorkdir WorkspaceKind = "workdir"
 
 // Decimal preserves a schema-validated JSON number literal verbatim and marshals as a JSON number.
 type Decimal string

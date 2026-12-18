@@ -76,6 +76,27 @@
         "temp_root": {
           "$ref": "common.v1.json#/$defs/abs_path",
           "description": "Always config.server.temp_root; the worker is the sole reader of origin/main:faro-contract.toml and applies any validated repo temp_root override."
+        },
+        "workdir": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "path",
+            "roots"
+          ],
+          "properties": {
+            "path": {
+              "$ref": "common.v1.json#/$defs/abs_path",
+              "description": "The task's workdir: mounted rw at its own path and the turn's directory."
+            },
+            "roots": {
+              "type": "array",
+              "items": {"$ref": "common.v1.json#/$defs/abs_path"},
+              "maxItems": 64,
+              "description": "The submitting client's workdir_roots at job build; Prepare checks path again under them before any container."
+            }
+          },
+          "description": "Set exactly for an agent stage whose workspace slot zero is workdir on a task naming a workdir."
         }
       }
     },

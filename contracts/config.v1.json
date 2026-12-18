@@ -659,6 +659,29 @@
         }
       }
     },
+    "workdir_roots": {
+      "type": "array",
+      "maxItems": 64,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "client",
+          "root"
+        ],
+        "properties": {
+          "client": {
+            "$ref": "common.v1.json#/$defs/key",
+            "description": "A clients[].name: tasks that client submits may name a workdir strictly under root."
+          },
+          "root": {
+            "$ref": "common.v1.json#/$defs/abs_path",
+            "description": "An existing directory, absolute and canonical (no symlink component), neither equal to, inside nor containing server.state_dir, the run, workspace, temp or cache roots or transcripts_dir."
+          }
+        }
+      },
+      "description": "The host folders a client's agent.run tasks may name as their workdir, mounted rw as the turn's directory. A client with no row may name no workdir. Absent: none. Reloadable."
+    },
     "notify": {
       "type": "object",
       "additionalProperties": false,

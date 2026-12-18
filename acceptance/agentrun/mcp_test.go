@@ -279,9 +279,9 @@ func TestMCPServersAreCheckedAtIntake(t *testing.T) {
 	f.created(clientAToken, withMCP(spec("mcp-two"), studio(), with("name", "music_library-2")))
 }
 
-// geminiCritic is a read-only agent.run role whose role.yaml routes it to agy.
+// geminiCritic is an agent.run role whose role.yaml routes it to agy.
 func geminiCritic() contract.RoleBridge {
-	b := skillstest.RO("agent.run")
+	b := agentRole()
 	b.DefaultModel = &contract.Candidate{CLI: contract.CLIAgy, Model: "gemini-3-pro", Effort: contract.EffortHigh}
 	return b
 }

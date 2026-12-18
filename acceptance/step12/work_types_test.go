@@ -202,7 +202,7 @@ func TestWorkTypeReadListsEveryLoadedDeclaration(t *testing.T) {
 	}{
 		{"agent.run", []object{
 			// Its edges end the task and open no gate.
-			withRoutes(withRole(stageOf("execute", "execute", "agent"), "agent-run", "ro"), "routing_table",
+			withRoutes(withRole(stageOf("execute", "execute", "agent"), "agent-run", "rw", "web"), "routing_table",
 				"subscription primary-model primary-account"),
 		}},
 		{"dev.repo", []object{

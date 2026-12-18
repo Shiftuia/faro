@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/contract/decode"
 	"github.com/Shiftuia/faro/core/task"
 	"github.com/Shiftuia/faro/store"
 )
@@ -31,19 +32,19 @@ func (e *Engine) CreateTask(
 
 // intake is one request that creates a task: the key its repeats are matched by, the hash of what the caller sent,
 // the spec the intake guard reads (its work type and repos), and the step that checks it against the current rules
-// and builds the task.submitted payload.
+// and builds the task.submitted payload, for the actor that submits it (whose roots a workdir is judged against).
 type intake struct {
 	key    contract.IdempotencyKey
 	submit contract.SHA256
 	spec   contract.TaskSpec
-	admit  func(context.Context, *writer) (contract.EventPayloadTaskSubmitted, declaration, *Refusal, error)
+	admit  func(context.Context, *writer, contract.Actor) (contract.EventPayloadTaskSubmitted, declaration, *Refusal, error)
 }
 
 // intakeOf is the intake of a task spec the caller sent whole.
 func intakeOf(spec contract.TaskSpec, submit contract.SHA256) intake {
 	return intake{key: spec.IdempotencyKey, submit: submit, spec: spec,
-		admit: func(ctx context.Context, w *writer) (contract.EventPayloadTaskSubmitted, declaration, *Refusal, error) {
-			return w.admitIntake(ctx, spec, submit)
+		admit: func(ctx context.Context, w *writer, source contract.Actor) (contract.EventPayloadTaskSubmitted, declaration, *Refusal, error) {
+			return w.admitIntake(ctx, spec, submit, source)
 		}}
 }
 
@@ -167,7 +168,7 @@ func (e *Engine) createTask(
 				contract.TaskState(existing.State), original, false)
 			return nil
 		}
-		payload, graphed, refusal, err := in.admit(ctx, w)
+		payload, graphed, refusal, err := in.admit(ctx, w, actor)
 		if err != nil {
 			return err
 		}
@@ -272,8 +273,9 @@ func (w *writer) currentWorkType(
 }
 
 // admitSpec checks a spec against the declarations, roles and repos of the latest config.applied: the work
-// type it names exists, is no preview, and takes the spec. It names the current declaration to pin, or why not.
-func (w *writer) admitSpec(ctx context.Context, spec contract.TaskSpec) (contract.WorkTypeRef, declaration, *Refusal, error) {
+// type it names exists, is no preview, and takes the spec, whose workdir lies under a root of source, the client
+// that submitted it. It names the current declaration to pin, or why not.
+func (w *writer) admitSpec(ctx context.Context, spec contract.TaskSpec, source contract.Actor) (contract.WorkTypeRef, declaration, *Refusal, error) {
 	var none contract.WorkTypeRef
 	ref, decl, alias, found, err := w.currentWorkType(ctx, spec.WorkType)
 	if err != nil {
@@ -285,7 +287,7 @@ func (w *writer) admitSpec(ctx context.Context, spec contract.TaskSpec) (contrac
 	if decl.decl.Status == contract.WorkTypeStatusPreview {
 		return none, decl, refusePreview(ref.Name, decl.decl.Gaps), nil
 	}
-	if refusal := w.checkSpec(spec, ref.Name, decl, alias); refusal != nil {
+	if refusal := w.checkSpec(spec, ref.Name, decl, alias, source); refusal != nil {
 		return none, decl, refusal, nil
 	}
 	return ref, decl, nil, nil
@@ -297,9 +299,10 @@ func (w *writer) admitIntake(
 	ctx context.Context,
 	spec contract.TaskSpec,
 	submit contract.SHA256,
+	source contract.Actor,
 ) (contract.EventPayloadTaskSubmitted, declaration, *Refusal, error) {
 	var none contract.EventPayloadTaskSubmitted
-	ref, decl, refusal, err := w.admitSpec(ctx, spec)
+	ref, decl, refusal, err := w.admitSpec(ctx, spec, source)
 	if err != nil || refusal != nil {
 		return none, decl, refusal, err
 	}
@@ -340,6 +343,7 @@ func (w *writer) checkSpec(
 	workType contract.Key,
 	decl declaration,
 	alias *contract.WorkTypeIntakeAliasesElem,
+	source contract.Actor,
 ) *Refusal {
 	invalid := func(detail string) *Refusal { return refuse(contract.ErrorCodeSchemaInvalid, detail) }
 	if err := task.ValidateSpec(spec); err != nil {
@@ -384,6 +388,9 @@ func (w *writer) checkSpec(
 	}
 	if spec.Options != nil && spec.Options.Web != nil && *spec.Options.Web && !declHasWebStage(decl.decl) {
 		return refuse(contract.ErrorCodeOptionNotAllowed, "no agent stage of this work type declares web")
+	}
+	if refusal := w.refuseWorkdir(spec, decl.decl, source); refusal != nil {
+		return refusal
 	}
 	if refusal := w.refuseRoles(spec, workType, decl.decl); refusal != nil {
 		return refusal
@@ -479,6 +486,39 @@ func declHasWebStage(decl contract.WorkType) bool {
 		}
 	}
 	return false
+}
+
+// declHasWorkdirStage reports whether decl declares an agent stage whose zero-repo workspace is workdir: the only
+// stages a task's workdir means anything to.
+func declHasWorkdirStage(decl contract.WorkType) bool {
+	for _, s := range decl.Stages {
+		if s.Agent != nil && s.Agent.Workspace.Zero != nil && *s.Agent.Workspace.Zero == contract.WorkspaceKindWorkdir {
+			return true
+		}
+	}
+	return false
+}
+
+// refuseWorkdir is the refusal of a spec's workdir: option_not_allowed where no stage takes one, else
+// workdir_refused unless it is a canonical directory strictly under a root of source, the submitting client.
+func (w *writer) refuseWorkdir(spec contract.TaskSpec, decl contract.WorkType, source contract.Actor) *Refusal {
+	if spec.Workdir == nil {
+		return nil
+	}
+	if !declHasWorkdirStage(decl) {
+		return refuse(contract.ErrorCodeOptionNotAllowed, "no agent stage of this work type takes a workdir")
+	}
+	roots := task.WorkdirRoots(w.cfg, source)
+	granted := make([]string, len(roots))
+	for i, r := range roots {
+		granted[i] = string(r)
+	}
+	if _, err := decode.Granted(granted, string(*spec.Workdir)); err != nil {
+		r := refuse(contract.ErrorCodeWorkdirRefused, err.Error())
+		r.Details = []contract.ErrorDetailsElem{{Path: "/workdir", Keyword: "workdir", Message: err.Error()}}
+		return r
+	}
+	return nil
 }
 
 func aliasAllows(alias *contract.WorkTypeIntakeAliasesElem, count contract.RepoCount) bool {

@@ -77,7 +77,7 @@ func isCopyFromStage(field string) bool { return strings.HasPrefix(field, "--fro
 // testdata/upstream.toml, each checked against its recorded sha256 or sha512 before use, nothing else (no key,
 // model or installer fetched unpinned); every git fetch names a full commit and checks HEAD against it after the
 // fetch. Models and venvs come from the read-only mount, never the image: the image itself sets no
-// ENGINE_MODELS_DIR. The pinned Node it downloads is the one on its PATH.
+// ENGINE_MODELS_DIR. Node, FFmpeg and HyperFrames' browser are the agent image's (TestVideoImageInheritsTheAgentsPins).
 func TestVideoToolchainImagePinsItsDownloads(t *testing.T) {
 	row, recipe := videoImage(t)
 	image := parseContainerfile(recipe)
@@ -113,11 +113,6 @@ func TestVideoToolchainImagePinsItsDownloads(t *testing.T) {
 		if fields := strings.Fields(line); len(fields) > 0 && fields[0] == "ENV" && strings.Contains(line, "ENGINE_MODELS_DIR") {
 			t.Errorf("images/%s/Containerfile sets ENGINE_MODELS_DIR itself; the models mount sets it", row.Dir)
 		}
-	}
-	node := image.args["NODE_VERSION"]
-	if node == "" || !strings.Contains(recipe, "/opt/video-node/v"+node+"/bin") &&
-		!strings.Contains(recipe, "/opt/video-node/v${NODE_VERSION}/bin") {
-		t.Errorf("the video image's PATH does not hold its pinned Node %q at /opt/video-node/v<version>/bin", node)
 	}
 }
 

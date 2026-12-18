@@ -41,8 +41,11 @@ git, a fake podman (`image exists` fails for the ref in `bin/missing`) and a fak
   `curl ... -o <path> <url>` and its check `echo "<digest>  <path>" | sha256sum -c -` (`sha512sum` for npm).
   `testdata/upstream.toml` is the publishers' digests, each read from its `from` URL; a re-pin changes it and the
   Containerfile together.
-- The video Containerfile names its pins `ARG NODE_VERSION`, `UV_VERSION`, `GO_VERSION`, `OPENSPEC_VERSION`, `PG_MAJOR`,
-  `HF_CHROME_VERSION` and `PW_CHROME_REVISION`, as the draft does. A URL may be an argument (`"${FFMPEG_URL}"`). The
+- The video Containerfile names its pins `ARG UV_VERSION`, `GO_VERSION`, `OPENSPEC_VERSION`, `PG_MAJOR` and
+  `PW_CHROME_REVISION`. The agent Containerfile owns `ARG NODE_VERSION`, `FFMPEG_URL` and `HF_CHROME_VERSION`, which
+  the video image inherits, and `ARG HYPERFRAMES_VERSION` (studio's 0.10.44), named in its header and installed as
+  `<package>@${HYPERFRAMES_VERSION}`; `HYPERFRAMES_BROWSER_PATH` and `PRODUCER_HEADLESS_SHELL_PATH` name its browser.
+  A URL may be an argument (`"${FFMPEG_URL}"`). The
   PGDG key is no download: Debian's `postgresql-common` ships it (`/usr/share/postgresql-common/pgdg/`).
 - `-tags realproc` builds with the host's podman and network and runs the gate tests with the host's module cache
   mounted read-only: run `go mod download` (or `make check`) on the host first.

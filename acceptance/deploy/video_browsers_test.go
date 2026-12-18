@@ -14,47 +14,59 @@ func cftURL(version string) string {
 	return "https://storage.googleapis.com/chrome-for-testing-public/" + version + "/linux64/chrome-headless-shell-linux64.zip"
 }
 
-// videoBrowsers is where the video image bakes its two browsers, read from its Containerfile: hfVar is the ENV
-// variable naming the HyperFrames chrome-headless-shell, set to hfValue (its binary, or a directory holding the
-// unpacked browser); hfBinary is that binary; pwRoot is PLAYWRIGHT_BROWSERS_PATH. A missing piece fails the test.
+// videoBrowsers is where the video image's two browsers are baked: hfVar is the ENV variable naming the HyperFrames
+// chrome-headless-shell, set to hfValue (its binary, or a directory holding the unpacked browser), and hfBinary is
+// that binary, all read from the agent image's Containerfile, which owns that browser and the video image inherits;
+// pwRoot is PLAYWRIGHT_BROWSERS_PATH and env the video image's own ENV, read from its Containerfile. A missing piece
+// fails the test.
 type videoBrowsers struct {
 	hfVar, hfValue, hfBinary, pwRoot string
 	env                              map[string]string
 }
 
-func bakedBrowsers(t *testing.T, recipe string) videoBrowsers {
+// unpackedAt is the directory recipe unzips the Chrome for Testing download of version into, empty without one.
+func unpackedAt(recipe, version string) string {
+	image := parseContainerfile(recipe)
+	unzips := unzipTargets(recipe, image.args)
+	for path, url := range image.downloads {
+		if url == cftURL(version) {
+			return unzips[path]
+		}
+	}
+	return ""
+}
+
+// hyperFramesBrowser is the agent image's HyperFrames chrome-headless-shell: the binary it unpacks at its
+// HF_CHROME_VERSION and the first ENV variable, by name, that names it or a directory holding it.
+func hyperFramesBrowser(t *testing.T, agentRecipe string) (variable, value, binary string) {
+	t.Helper()
+	args := parseContainerfile(agentRecipe).args
+	hfDir := unpackedAt(agentRecipe, args["HF_CHROME_VERSION"])
+	if args["HF_CHROME_VERSION"] == "" || hfDir == "" {
+		t.Fatalf("the agent image unpacks no chrome-headless-shell at its HF_CHROME_VERSION %q", args["HF_CHROME_VERSION"])
+	}
+	binary = filepath.Join(hfDir, "chrome-headless-shell-linux64", "chrome-headless-shell")
+	env := envAssignments(agentRecipe, args)
+	for _, name := range slices.Sorted(maps.Keys(env)) {
+		value := env[name]
+		if value == "/" || filepath.Dir(value) == "/" {
+			continue
+		}
+		if value == binary || strings.HasPrefix(hfDir+"/", value+"/") {
+			return name, value, binary
+		}
+	}
+	t.Fatalf("no ENV of the agent image names the HyperFrames chrome-headless-shell %s (unpacked at %s)", binary, hfDir)
+	return "", "", ""
+}
+
+func bakedBrowsers(t *testing.T, agentRecipe, recipe string) videoBrowsers {
 	t.Helper()
 	image := parseContainerfile(recipe)
 	env := envAssignments(recipe, image.args)
-	unzips := unzipTargets(recipe, image.args)
-	unpacked := func(version string) string {
-		for path, url := range image.downloads {
-			if url == cftURL(version) {
-				return unzips[path]
-			}
-		}
-		return ""
-	}
 	b := videoBrowsers{pwRoot: env["PLAYWRIGHT_BROWSERS_PATH"], env: env}
-	hfDir := unpacked(image.args["HF_CHROME_VERSION"])
-	if image.args["HF_CHROME_VERSION"] == "" || hfDir == "" {
-		t.Fatalf("the video image unpacks no chrome-headless-shell at its HF_CHROME_VERSION %q", image.args["HF_CHROME_VERSION"])
-	}
-	b.hfBinary = filepath.Join(hfDir, "chrome-headless-shell-linux64", "chrome-headless-shell")
-	for _, name := range slices.Sorted(maps.Keys(env)) {
-		value := env[name]
-		if name == "PLAYWRIGHT_BROWSERS_PATH" || value == "/" || filepath.Dir(value) == "/" {
-			continue
-		}
-		if value == b.hfBinary || strings.HasPrefix(hfDir+"/", value+"/") {
-			b.hfVar, b.hfValue = name, value
-			break
-		}
-	}
-	if b.hfVar == "" {
-		t.Fatalf("no ENV of the video image names the HyperFrames chrome-headless-shell %s (unpacked at %s)", b.hfBinary, hfDir)
-	}
-	pwDir := unpacked(image.args["PW_CHROME_VERSION"])
+	b.hfVar, b.hfValue, b.hfBinary = hyperFramesBrowser(t, agentRecipe)
+	pwDir := unpackedAt(recipe, image.args["PW_CHROME_VERSION"])
 	if want := filepath.Join(b.pwRoot, "chromium_headless_shell-"+image.args["PW_CHROME_REVISION"]); b.pwRoot == "" || pwDir != want {
 		t.Fatalf("Playwright's chrome-headless-shell is unpacked at %q, want %q under PLAYWRIGHT_BROWSERS_PATH %q",
 			pwDir, want, b.pwRoot)
@@ -63,15 +75,16 @@ func bakedBrowsers(t *testing.T, recipe string) videoBrowsers {
 }
 
 // Both browsers a video check runs are baked into the image at fixed paths its ENV names, so no check downloads one
-// into HOME (on the check's /scratch): the HyperFrames chrome-headless-shell, at the version HF_CHROME_VERSION pins,
-// is unpacked at a path holding that version, outside HOME, /scratch and /opt/video-home (the tree with-video-home
-// links into HOME), and an ENV variable names it; Playwright's is unpacked as chromium_headless_shell-<revision>
+// into HOME (on the check's /scratch): the HyperFrames chrome-headless-shell, the agent image's at the version its
+// HF_CHROME_VERSION pins, is unpacked at a path holding that version, outside HOME, /scratch and /opt/video-home (the
+// tree with-video-home links into HOME), and an ENV variable names it; Playwright's is unpacked as chromium_headless_shell-<revision>
 // under PLAYWRIGHT_BROWSERS_PATH, also outside HOME and /scratch, with PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1, so a
 // revision the image lacks fails at first use instead of downloading.
 func TestVideoImageBakesItsBrowsersAtFixedPaths(t *testing.T) {
 	_, recipe := videoImage(t)
-	b := bakedBrowsers(t, recipe)
-	version := parseContainerfile(recipe).args["HF_CHROME_VERSION"]
+	agent := agentContainerfile(t)
+	b := bakedBrowsers(t, agent, recipe)
+	version := parseContainerfile(agent).args["HF_CHROME_VERSION"]
 	if !strings.Contains(b.hfBinary, version) {
 		t.Errorf("the HyperFrames browser %s is at a path that does not hold its pinned version %s", b.hfBinary, version)
 	}

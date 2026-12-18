@@ -46,7 +46,7 @@ A role SHALL be `roles/<id>/role.yaml` in agent-skills with its ordered instruct
 - **THEN** faro fetches its clone at most once a minute and resolves `agent_skills.ref` (a branch, default `main`, or a commit) when a task is taken or a stage prepared, so the next stage uses the push with no restart and records its commit; the last fetched commit stands; only the broken role is left out; the removed role's work waits and the other work keeps scheduling
 
 ### Requirement: Workspaces by repo count
-An agent stage SHALL declare its workspace kind per repo count, `dir`, `ro-main` or `ro-main-set` for 0, 1 or 2+ repos or `rw-main` for one, a slot non-null exactly when `intake.repos` takes its count, each checkout independent, pinned and read-only but `rw-main`'s; a deliver stage's workspace SHALL be `dir`, its Deliverer working in the target's clone.
+An agent stage SHALL declare its workspace kind per repo count, `dir` or `workdir` for 0, `ro-main` for 1, `ro-main-set` for 2+ repos or `rw-main` for one, a slot non-null exactly when `intake.repos` takes its count, each checkout independent, pinned and read-only but `rw-main`'s; `workdir` sits in slot zero alone; a deliver stage's workspace SHALL be `dir`, its Deliverer working in the target's clone.
 
 #### Scenario: Repo sets (step8: TestPrepareChecksOutRepoSet, TestPrepareValidatesPinnedExtraRepoContract)
 - **WHEN** a run names a primary and an extra repo; the extra repo's contract is invalid
@@ -239,7 +239,7 @@ Every declaration in `work_types_dir` SHALL validate against `work-type.v2` and 
 - **THEN** each but the last fails naming the stage; the last loads active
 
 ### Requirement: Stage permissions within the role's ceiling (FR-20)
-A run SHALL get exactly its stage's declared permissions, each within its role's ceiling: a stage permission outside the ceiling SHALL fail config load and a task role whose ceiling lacks one SHALL be refused at intake (`role_incompatible`); `ro` reads its checkouts, `rw` writes only its run's fresh `rw-main` checkout, whose writes leave the host only as a commit Faro builds; no agent stage SHALL get push, deploy, container mutations, sudo or writes to a live checkout.
+A run SHALL get exactly its stage's declared permissions, each within its role's ceiling: one outside it SHALL fail config load and a task role whose ceiling lacks one SHALL be refused at intake (`role_incompatible`); `ro` reads its checkouts, `rw` writes only its run's writable workspace, a fresh `rw-main` checkout (whose writes leave the host only as a commit Faro builds) or the task's workdir; no agent stage SHALL get push, deploy, container mutations, sudo or writes to a live checkout.
 
 #### Scenario: Read-only research turns (step10: TestResearchTurnsKeepTheContainerDefaults, TestPayloadAgentIsolationSettings)
 - **WHEN** a research turn launches
@@ -252,6 +252,10 @@ A run SHALL get exactly its stage's declared permissions, each within its role's
 #### Scenario: Writable checkout only (step10: TestRwTurnMountsTheWholeCheckoutWritable)
 - **WHEN** an `rw` turn launches
 - **THEN** its own fresh checkout is the only writable host path besides its CLI directory
+
+#### Scenario: Rw pairs with a writable workspace (declaration: TestRwPairsWithAWritableWorkspace)
+- **WHEN** a declaration pairs `rw` with a `dir`, `workdir` without `rw`, `workdir` in slot one or many, or `workdir` on the repo toolchain
+- **THEN** the loader refuses it; `rw` alone on `workdir` loads
 
 ### Requirement: Web is a declared permission
 An agent stage MAY declare permission `web`, within its role's ceiling like any permission, and each of its turns SHALL pre-approve the CLI's own web tools; no turn SHALL deny a tool. A task's `options.web` SHALL be accepted only for a work type with an agent stage declaring `web`, and refused `option_not_allowed` otherwise.
@@ -436,7 +440,7 @@ A read-only job whose stage has an earlier succeeded run on another output SHALL
 - **THEN** it is accepted with no gate, as `faro/result.implement.v6` (v5's shape, new descriptions) says: Faro's check and integrate stages re-run the full suite themselves; a task pinned to v10 keeps v5
 
 ### Requirement: The agent.run work type
-`agent.run` v1 (zero repos, `notify_on_end` false, `intake.client_result` true, `ends_on_failure` `invalid_output`, gate kinds `failure` alone) SHALL run one `execute` stage (capacity `agent`, image `agent`, `ro`, workspace `dir`, role `agent-run`, role override allowed) on `faro/result.agent-run.v1`, `done` ending `succeeded` and `declined` ending `declined`, with terminal outcomes `succeeded`, `declined` and `failed`.
+`agent.run` v3 (zero repos, `notify_on_end` false, `intake.client_result` true, `ends_on_failure` `invalid_output`, gate kinds `failure` alone) SHALL run one `execute` stage (capacity `agent`, image `agent`, `rw` and `web`, workspace `workdir`, role `agent-run`, role override allowed) on `faro/result.agent-run.v1`, `done` ending `succeeded` and `declined` ending `declined`, with terminal outcomes `succeeded`, `declined` and `failed`.
 
 #### Scenario: Declined presence (step10: TestAgentRunDeclinedIsPresentExactlyWhenDeclined)
 A result's `declined` is present exactly when its `status` is `declined`, as its `output` exactly when `done`.
@@ -445,7 +449,7 @@ A result's `declined` is present exactly when its `status` is `declined`, as its
 
 #### Scenario: Declaration (declaration: TestAgentRunDeclaresOneExecuteStageWithoutDelivery)
 - **WHEN** the shipped declaration loads
-- **THEN** it holds the stage, edges, outcomes and intake above, its stage declares no `web`, and its envelope's `output` and `declined` are nullable members
+- **THEN** it holds the stage, edges, outcomes and intake above, its stage declares `rw` and `web` on `workdir`, and its envelope's `output` and `declined` are nullable members
 
 #### Scenario: Loader rules (declaration: TestEndsOnFailureNeedsAFailedEndAndNoWait)
 - **WHEN** a declaration lists `ends_on_failure` without the terminal outcome `failed`, or lists `limit`
@@ -504,7 +508,7 @@ Core SHALL carry each rule of an execute run's stage in its start job: `allowed`
 - **THEN** the first is `invalid_output`; the second answers the return, `implement` runs on the rerun side with `done` `empty_commit`
 
 ### Requirement: The shipped declarations declare their outcome rules
-`dev.repo` v9, `dev.repo-lite` v9, `research` v7 and `agent.run` v2 SHALL ship today's outcome behaviour as declared rules, and each released version SHALL keep its digest.
+`dev.repo` v9, `dev.repo-lite` v9, `research` v7 and `agent.run` v3 SHALL ship today's outcome behaviour as declared rules, and each released version SHALL keep its digest, `agent.run` v2's included.
 
 #### Scenario: Shipped rules (declaration: TestShippedDeclarationsDeclareTodaysOutcomeRules, TestShippedDeclarationsKeepTheirReleasedDigests)
 - **WHEN** the shipped declarations load
@@ -635,3 +639,22 @@ A routing candidate SHALL declare `data_use` (`none`, `retains`, `trains`) when 
 #### Scenario: Refusals (deploy: TestValidateRefusesRoutingRowWithOnlyDataUseCandidates, TestValidateAdmitsAnOpencodeAccountByItsHome, TestNoShippedWorkTypeRoutesToOpencode; opencode: TestCheckRoleRefusesDefaultModelWithDataUse)
 - **WHEN** a row lists only candidates with `data_use`, an opencode account is named by its home, the shipped work types are read, a role default declares `data_use`
 - **THEN** the row and the role are refused, the account admitted, and no shipped work type routes to opencode
+
+### Requirement: A client's working folder
+A task spec MAY carry `workdir` only for a work type with an agent stage on workspace `workdir` (`option_not_allowed` elsewhere): a canonical existing directory strictly under a `workdir_roots` root of its submitting client, else `422 workdir_refused` at `/workdir` and nothing recorded, judged again at release against the submitter's roots. It SHALL be hashed into `submit_sha256`, and the job SHALL carry it with those roots as `paths.workdir`.
+
+#### Scenario: A workdir under the client's root (agentrun: TestAgentRunTakesAWorkdirUnderTheClientsRoot)
+- **WHEN** a client's `agent.run` task names a folder under its root; another names none
+- **THEN** the first is stored with its workdir and its job runs `rw` and `web` on `workdir` with `paths.workdir` naming the folder and the client's roots; the second's job names none
+
+#### Scenario: Refused at intake (agentrun: TestAgentRunIntakeRefusesAWorkdirOutsideTheClientsRoot, TestOtherWorkTypesRefuseAWorkdir)
+- **WHEN** a task names a folder outside every root, through a symlink out of the root or inside it, missing, a file, the root itself, another client's root, or any folder from a client with no row; a `research` task names one
+- **THEN** each agent.run task is `422 workdir_refused` at `/workdir` and nothing is recorded; research is `422 option_not_allowed`
+
+#### Scenario: Release checks the submitter's roots (agentrun: TestReleaseChecksTheWorkdirAgainstTheSubmittersRoots)
+- **WHEN** the owner releases a backlog task of client A; a task whose folder was removed meanwhile is released
+- **THEN** the first is queued; the second is `workdir_refused` and stays in backlog
+
+#### Scenario: The path rule (agentrun: TestGrantedDirGrantsACanonicalDirStrictlyUnderARoot)
+- **WHEN** `GrantedDir` judges a folder under a root, a deeper one, a relative or unclean path, a sibling whose name extends a root's, a symlink or a path through one, a missing folder, a file, a root itself, and any folder with no roots
+- **THEN** it returns the granting root for the first three and refuses the rest with its reason

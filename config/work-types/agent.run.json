@@ -1,8 +1,8 @@
 {
   "schema": "faro.work-type.v2",
   "name": "agent.run",
-  "version": 2,
-  "summary": "One agent turn for a client service: a brief, a role and input files in; an output the task's own result_schema checks, read over the API.",
+  "version": 3,
+  "summary": "One isolated agent turn for a client service, with the web and, when the task names one, the client's working folder: a brief, a role and input files in; files left in the folder and an output the task's own result_schema checks, read over the API.",
   "notify_on_end": false,
   "ends_on_failure": ["invalid_output"],
   "intake": {
@@ -23,11 +23,11 @@
       "agent": {
         "role": "agent-run",
         "role_override": true,
-        "permissions": ["ro"],
-        "workspace": {"zero": "dir", "one": null, "many": null},
+        "permissions": ["rw", "web"],
+        "workspace": {"zero": "workdir", "one": null, "many": null},
         "image": "agent",
         "result_schema": "faro/result.agent-run.v1",
-        "guidance": "Do what the brief asks, reading the files under inputs/ that the prompt names, offline and within the permissions this run was granted. Finish with exactly one result: status done with output, the object the task's result schema describes, and declined null; or status declined with the reason you cannot, and output null.",
+        "guidance": "Do what the brief asks, reading the files the prompt names. When the prompt names a working folder, work in it and leave there what you make; name those files relative to it in output when the task's result schema asks. Use the web freely to look things up and read documentation. Finish with exactly one result: status done with output, the object the task's result schema describes, and declined null; or status declined with the reason you cannot, and output null.",
         "outcomes": {"done": {"required_members": ["output"]}, "declined": {"required_members": ["declined"]}},
         "params": {}
       },

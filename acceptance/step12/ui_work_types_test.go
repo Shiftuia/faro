@@ -272,7 +272,7 @@ func TestUIWorkTypesStripShowsEveryStageWithWhatRunsIt(t *testing.T) {
 			{runs: "vault", cpu: "1 cpu"},
 		}},
 		{"agent.run", []string{"execute"}, []boxCase{
-			{role: "agent-run", permission: "ro", routes: primary("primary-model")},
+			{role: "agent-run", permission: "rw, web", routes: primary("primary-model")},
 		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -289,7 +289,8 @@ func TestUIWorkTypesStripShowsEveryStageWithWhatRunsIt(t *testing.T) {
 					continue
 				}
 				words := rowWords(box)
-				for _, w := range []string{expected.role, expected.permission} {
+				// A stage with several permissions shows each one as its own word.
+				for _, w := range append([]string{expected.role}, strings.FieldsFunc(expected.permission, notKeyRune)...) {
 					if !slices.Contains(words, w) {
 						t.Errorf("stage %s does not show %s: %q", c.stages[i], w, visible(box))
 					}

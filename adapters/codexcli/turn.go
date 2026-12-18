@@ -69,7 +69,7 @@ func (r *Runner) Turn(in worker.Invocation) (worker.Turn, error) {
 	t := &turn{
 		output: agent.Result.ID, stageRunID: in.Job.StageRunID,
 		home:      homeOf(string(agent.TokenFile)),
-		workspace: filepath.Clean(string(in.Job.Paths.Workspace)),
+		workspace: filepath.Clean(string(in.Job.Paths.TurnDir())),
 		stdin:     in.Stdin, stdout: in.Stdout, stderr: in.Stderr,
 	}
 	runCLI := filepath.Join(string(in.Job.Paths.RunDir), "cli")

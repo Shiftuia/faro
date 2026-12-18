@@ -56,10 +56,11 @@ sha256 = "44fb9fb3de611c98ea42a1f5b5fc016952044f69afafd392b86f867b64291def"
 from = "https://github.com/anomalyco/homebrew-tap/blob/main/Formula/opencode-v2.rb"
 
 # The video toolchain image (images/toolchain-video, video-studio's check), pinned 2026-12-08 from the draft
-# video-studio main 981dc005 measured green. Where the publisher states no digest, `from` names the record the pin
+# video-studio main 981dc005 measured green. Node, FFmpeg and HyperFrames' chrome-headless-shell are the agent
+# image's since agent.run v3 renders HyperFrames in its turn; the video image inherits them. Where the publisher states no digest, `from` names the record the pin
 # was read from: video-studio's engine/runtime/models.lock.json, the engine's one owner of these pins.
 [[artifact]]
-image = "video"
+image = "agent"
 url = "https://nodejs.org/dist/v26.8.2/node-v26.8.2-linux-x64.tar.xz"
 sha256 = "40e1d3225c1c9ae9a2671c98ecb9857e4d5555026394f348645676798840d5c5"
 from = "https://nodejs.org/dist/v26.8.2/SHASUMS256.txt"
@@ -71,14 +72,14 @@ sha256 = "f68d291c75783122dad58ab77def0e13f3233f358731db5d6d7e8715603b928f"
 from = "https://github.com/astral-sh/uv/releases/download/0.13.5/uv-x86_64-unknown-linux-gnu.tar.gz.sha256"
 
 [[artifact]]
-image = "video"
+image = "agent"
 url = "https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-08-31-13-27/ffmpeg-n9.0.1-11-ge47273f4d9-linux64-gpl-9.0.tar.xz"
 sha256 = "182c1b509720e939bb47bfb47dc29cc0c298640401128e3dce8627d10707eb5a"
 from = "video-studio@981dc005:engine/runtime/models.lock.json"
 
 # HyperFrames' chrome-headless-shell; Chrome for Testing states no digest.
 [[artifact]]
-image = "video"
+image = "agent"
 url = "https://storage.googleapis.com/chrome-for-testing-public/152.0.7977.30/linux64/chrome-headless-shell-linux64.zip"
 sha256 = "1b150320178ecabe39726bcf3198ebb896ba2b7a07d870db1710914c42d55221"
 from = "video-studio@981dc005:engine/runtime/models.lock.json"

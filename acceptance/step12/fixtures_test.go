@@ -264,7 +264,7 @@ func suiteRoles() *skillstest.Roles {
 	tests.DefaultModel = &contract.Candidate{CLI: "subscription", Model: "tests-model", Effort: "high"}
 	return skillstest.New(string(commitSHA()), map[string]contract.RoleBridge{
 		"research":    skillstest.RO("research"),
-		"agent-run":   skillstest.RO("agent.run"),
+		"agent-run":   skillstest.Bridge([]contract.Permission{contract.PermissionRo, contract.PermissionRw, contract.PermissionWeb}, "agent.run"),
 		"test-author": tests,
 		"dev":         skillstest.Bridge(rw, "dev.repo", "dev.repo-lite"),
 		"reviewer":    skillstest.RO("dev.repo"),

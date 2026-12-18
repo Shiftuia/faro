@@ -85,7 +85,7 @@ func (e *Engine) ReleaseTask(
 			current := agg.state.Task.Record.WorkType
 			if agg.state.Task.Record.State == contract.TaskStateBacklog {
 				spec := agg.state.Task.Record.Spec
-				ref, _, refusal, err := w.admitSpec(ctx, spec)
+				ref, _, refusal, err := w.admitSpec(ctx, spec, agg.state.Task.Record.Source)
 				if err != nil || refusal != nil {
 					return nil, refusal, err
 				}

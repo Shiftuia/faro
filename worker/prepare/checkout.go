@@ -113,7 +113,7 @@ func (c *checkout) run(ctx context.Context, job contract.Job, pins Pins) error {
 			}
 		}
 		return nil
-	case contract.WorkspaceKindDir, contract.WorkspaceKindRwMain:
+	case contract.WorkspaceKindDir, contract.WorkspaceKindRwMain, contract.WorkspaceKindWorkdir:
 		return errors.New("worker/prepare: no repo checkout is built for a " + string(job.WorkspaceKind) + " workspace")
 	default:
 		return errors.New("worker/prepare: unknown workspace kind " + string(job.WorkspaceKind))
@@ -311,7 +311,7 @@ func resolve(dir, path string) string {
 func ChooseTempRoot(ctx context.Context, job contract.Job, pins Pins, gitTimeout time.Duration) error {
 	switch job.WorkspaceKind {
 	case contract.WorkspaceKindRoMain, contract.WorkspaceKindRoMainSet:
-	case contract.WorkspaceKindDir, contract.WorkspaceKindRwMain:
+	case contract.WorkspaceKindDir, contract.WorkspaceKindRwMain, contract.WorkspaceKindWorkdir:
 		return nil
 	default:
 		return errors.New("worker/prepare: unknown workspace kind " + string(job.WorkspaceKind))

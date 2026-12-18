@@ -707,7 +707,7 @@
     "an integrate stage declares a task_primary repo_lease, so at most one integrate run per repo is admitted at a time, and needs intake.repos to be exactly one",
     "repo_lease from task_primary has a null repo_id and needs intake.repos without zero; from config names a repo_id; a deliver stage has a repo_lease",
     "status active names no gaps; status preview names at least one",
-    "an agent stage declaring permission rw, workspace kind rw-main or image key repo-toolchain declares all three, with rw-main in slot one and slots zero and many null",
+    "an agent stage declares permission rw exactly when its workspace slot one is rw-main or its slot zero is workdir; an agent stage declaring workspace kind rw-main or image key repo-toolchain declares both, with rw-main in slot one and slots zero and many null; workdir sits only in slot zero, with slots one and many null",
     "config load, active declarations only: capacity and image name config rows; each permission is within the role's ceiling. Serve startup, active declarations only: a from-config repo_lease names a configured repo, deliver.target a built Deliverer that accepts its params and sources, and a workspace kind accepts its agent params"
   ]
 }

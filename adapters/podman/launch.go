@@ -17,7 +17,8 @@ import (
 // mounted read-only among them). No OAuth token file is ever mounted (ADR
 // 0029): the OAuth token value reaches the container only through podman
 // exec. A turn that keeps its account in a home directory names it in homes,
-// mounted read-write at its own path, the one exception (ADR 0033). The mount source and destination are
+// mounted read-write at its own path, the one exception (ADR 0033), and a job
+// naming a workdir mounts that folder read-write at its own path. The mount source and destination are
 // the same host path: the runner's own paths, read from the job, stay valid
 // unchanged inside the container. The entrypoint is Faro's own tini
 // supervising an idle command, like checkCreateArgs: the image's own
@@ -51,6 +52,10 @@ func createArgs(name string, job contract.Job, homes ...string) []string {
 	)
 	for _, home := range homes {
 		args = append(args, "--volume", home+":"+home+":rw")
+	}
+	if w := job.Paths.Workdir; w != nil {
+		// A client's working folder, the one place besides the CLI's own directories a turn may write.
+		args = append(args, "--volume", string(w.Path)+":"+string(w.Path)+":rw")
 	}
 	if tmp == "/scratch" {
 		args = appendScratch(args, job.Dev)

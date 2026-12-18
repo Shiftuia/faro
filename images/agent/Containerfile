@@ -4,6 +4,13 @@
 # H5 resolves and refreshes this digest when it rebuilds the image. tini is
 # PID 1 so every podman exec turn is reaped correctly; it supervises an idle
 # command, since the container runs only through podman exec.
+#
+# The image also holds what an agent.run turn needs to make a HyperFrames video on CPU with no network: Node, FFmpeg
+# with ffprobe and HyperFrames' chrome-headless-shell, each pinned by ARG and checked against its publisher's digest
+# (acceptance/deploy/testdata/upstream.toml), and the HyperFrames CLI itself. HYPERFRAMES_VERSION is the one pin of
+# that CLI: it is the version video-studio renders with (its engine/node_modules), so a turn's lint, snapshot and
+# render match the final render; the toolchain-video image inherits all of these and pins none of them. A re-pin
+# moves the ARG and its upstream.toml row in one commit.
 FROM docker.io/library/debian:13-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS agent
 
 ARG CLAUDE_CODE_VERSION=2.1.332
@@ -17,9 +24,23 @@ ARG AGY_SHA512=b14aeb6be86ba4111ed327e18c6b7b624bb17d34dbf9d72b9e3abb77af7caf110
 # of the linux x64 baseline archive (no AVX2 needed), which anomalyco/homebrew-tap's Formula/opencode-v2.rb states.
 ARG OPENCODE_VERSION=2.5.1
 ARG OPENCODE_SHA256=44fb9fb3de611c98ea42a1f5b5fc016952044f69afafd392b86f867b64291def
+# engine/runtime/models.lock.json entries of video-studio (url, sha256): its one owner of the Node, FFmpeg and
+# HyperFrames browser pins. HYPERFRAMES_VERSION needs Node >= 22.19.0 (its package's engines.node).
+ARG NODE_VERSION=26.8.2
+ARG NODE_SHA256=40e1d3225c1c9ae9a2671c98ecb9857e4d5555026394f348645676798840d5c5
+ARG FFMPEG_URL=https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-08-31-13-27/ffmpeg-n9.0.1-11-ge47273f4d9-linux64-gpl-9.0.tar.xz
+ARG FFMPEG_SHA256=182c1b509720e939bb47bfb47dc29cc0c298640401128e3dce8627d10707eb5a
+ARG HF_CHROME_VERSION=152.0.7977.30
+ARG HF_CHROME_SHA256=1b150320178ecabe39726bcf3198ebb896ba2b7a07d870db1710914c42d55221
+ARG HYPERFRAMES_VERSION=0.10.44
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates curl gnupg nodejs npm tini \
+    && apt-get install -y --no-install-recommends ca-certificates curl gnupg nodejs npm tini xz-utils unzip fontconfig \
+       fonts-dejavu-core fonts-dejavu-mono fonts-freefont-ttf fonts-ipafont-gothic fonts-liberation \
+       fonts-noto-color-emoji fonts-tlwg-loma-otf fonts-unifont fonts-wqy-zenhei \
+       libnss3 libnspr4 libatk1.0-0t64 libatk-bridge2.0-0t64 libcups2t64 libdrm2 libgbm1 libxkbcommon0 \
+       libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libxext6 libx11-6 libxcb1 libpango-1.0-0 libcairo2 \
+       libasound2t64 libdbus-1-3 libexpat1 libgomp1 \
     && npm install -g @anthropic-ai/claude-code@${CLAUDE_CODE_VERSION} @openai/codex@${CODEX_VERSION} \
     && curl -fsSL -o /tmp/agy.tgz https://storage.googleapis.com/antigravity-public/antigravity-cli/${AGY_VERSION}-${AGY_BUILD}/linux-x64/cli_linux_x64.tar.gz \
     && echo "${AGY_SHA512}  /tmp/agy.tgz" | sha512sum -c - \
@@ -31,8 +52,29 @@ RUN apt-get update \
     && tar -C /tmp -xzf /tmp/opencode.tgz opencode \
     && install -m 0755 /tmp/opencode /usr/local/bin/opencode \
     && rm -f /tmp/opencode.tgz /tmp/opencode \
+    && curl -fsSL -o /tmp/node.txz https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-x64.tar.xz \
+    && echo "${NODE_SHA256}  /tmp/node.txz" | sha256sum -c - \
+    && mkdir -p /opt/node/v${NODE_VERSION} \
+    && tar -C /opt/node/v${NODE_VERSION} --strip-components=1 -xJf /tmp/node.txz \
+    && curl -fsSL -o /tmp/ffmpeg.txz "${FFMPEG_URL}" \
+    && echo "${FFMPEG_SHA256}  /tmp/ffmpeg.txz" | sha256sum -c - \
+    && mkdir -p /opt/ffmpeg \
+    && tar -C /opt/ffmpeg --strip-components=1 -xJf /tmp/ffmpeg.txz --wildcards '*/bin/ffmpeg' '*/bin/ffprobe' '*/LICENSE.txt' \
+    && curl -fsSL -o /tmp/hf-chrome.zip https://storage.googleapis.com/chrome-for-testing-public/${HF_CHROME_VERSION}/linux64/chrome-headless-shell-linux64.zip \
+    && echo "${HF_CHROME_SHA256}  /tmp/hf-chrome.zip" | sha256sum -c - \
+    && mkdir -p /opt/hyperframes-chrome/linux-${HF_CHROME_VERSION} \
+    && unzip -q /tmp/hf-chrome.zip -d /opt/hyperframes-chrome/linux-${HF_CHROME_VERSION} \
+    && test -x /opt/hyperframes-chrome/linux-${HF_CHROME_VERSION}/chrome-headless-shell-linux64/chrome-headless-shell \
+    && PATH=/opt/node/v${NODE_VERSION}/bin:${PATH} npm install -g hyperframes@${HYPERFRAMES_VERSION} \
     && apt-get purge -y curl gnupg \
     && apt-get clean \
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* /tmp/* /root/.npm
+
+# The pinned Node first on PATH, so `hyperframes` (installed into that Node's own global prefix) and `npx hyperframes`
+# run on it and never fetch a package. The browser variables name the one chrome-headless-shell, outside /tmp, which a
+# turn's container mounts fresh.
+ENV PATH=/opt/node/v${NODE_VERSION}/bin:/opt/ffmpeg/bin:${PATH} \
+    PRODUCER_HEADLESS_SHELL_PATH=/opt/hyperframes-chrome/linux-${HF_CHROME_VERSION}/chrome-headless-shell-linux64/chrome-headless-shell \
+    HYPERFRAMES_BROWSER_PATH=/opt/hyperframes-chrome/linux-${HF_CHROME_VERSION}/chrome-headless-shell-linux64/chrome-headless-shell
 
 ENTRYPOINT ["/usr/bin/tini", "-s", "--", "sleep", "infinity"]

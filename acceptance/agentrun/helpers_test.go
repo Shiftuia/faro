@@ -133,6 +133,7 @@ func agentRunConfig(t *testing.T, dir string) contract.Config {
 	cfg.Clients[0].Actor = contract.Actor{Kind: "human", ID: "reviewer"}
 	cfg.Routing.Accounts[0].MaxConcurrent = 1
 	cfg.Limits.ClientFailureAlertAfter = 5
+	cfg.Roles.RwAllowed = append(cfg.Roles.RwAllowed, agentRoleIDs...)
 	return cfg
 }
 
@@ -142,12 +143,21 @@ func newFixture(t *testing.T) *fixture { return newFixtureWith(t, "held", func(*
 var fixtureCommit = skillstest.Commit40('a')
 
 // agentRunRoles are the roles agent-skills holds for the fixture: research's, and the agent-run role and a client
-// role ("critic") bound to agent.run, all read-only. No config names any of them.
+// role ("critic") bound to agent.run, each with the ceiling agent.run v3's stage needs (agentRole).
 func agentRunRoles() map[string]contract.RoleBridge {
 	return skillstest.With(skillstest.Research(), map[string]contract.RoleBridge{
-		"agent-run": skillstest.RO("agent.run"), "critic": skillstest.RO("agent.run"),
+		"agent-run": agentRole(), "critic": agentRole(),
 	})
 }
+
+// agentRole is a role bridge serving agent.run whose ceiling holds what its v3 stage declares, rw and web, beside ro.
+func agentRole() contract.RoleBridge {
+	return skillstest.Bridge([]contract.Permission{contract.PermissionRo, contract.PermissionRw, contract.PermissionWeb}, "agent.run")
+}
+
+// agentRoleIDs are the agent.run roles the suite's fixtures use; config's roles.rw_allowed lists them, as an rw
+// ceiling needs.
+var agentRoleIDs = []contract.Key{"agent-run", "critic", "designer", "illustrator", "gemini-critic"}
 
 // withAgentSink adds the agent sink, which takes every template: the chat takes no per-event notification
 // (task 15686), so a notification is counted on the agent sink.
@@ -522,4 +532,6 @@ func declined(reason string) object {
 	return object{"status": "declined", "summary": "Declined.", "output": nil, "declined": object{"reason": reason}}
 }
 
-func validOutput() object { return object{"title": "Harbour at dusk", "tags": []any{"harbour", "dusk"}} }
+func validOutput() object {
+	return object{"title": "Harbour at dusk", "tags": []any{"harbour", "dusk"}}
+}

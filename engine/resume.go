@@ -37,8 +37,8 @@ func (e *Engine) ResumeTask(
 		return contract.IntakeResponse{}, err
 	}
 	return e.createTask(ctx, actor, intake{key: req.IdempotencyKey, submit: submit, spec: ended,
-		admit: func(ctx context.Context, w *writer) (contract.EventPayloadTaskSubmitted, declaration, *Refusal, error) {
-			return w.admitResume(ctx, taskID, req, submit)
+		admit: func(ctx context.Context, w *writer, source contract.Actor) (contract.EventPayloadTaskSubmitted, declaration, *Refusal, error) {
+			return w.admitResume(ctx, taskID, req, submit, source)
 		}}, nil)
 }
 
@@ -75,6 +75,7 @@ func (w *writer) admitResume(
 	taskID contract.UUID,
 	req contract.ResumeRequest,
 	submit contract.SHA256,
+	source contract.Actor,
 ) (contract.EventPayloadTaskSubmitted, declaration, *Refusal, error) {
 	var none contract.EventPayloadTaskSubmitted
 	agg, err := w.loadTaskForRead(ctx, string(taskID))
@@ -107,7 +108,7 @@ func (w *writer) admitResume(
 	if req.NotifyRef != nil {
 		spec.NotifyRef = req.NotifyRef
 	}
-	ref, decl, refusal, err := w.admitSpec(ctx, spec)
+	ref, decl, refusal, err := w.admitSpec(ctx, spec, source)
 	if err != nil || refusal != nil {
 		return none, decl, refusal, err
 	}

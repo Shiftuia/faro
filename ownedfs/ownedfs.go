@@ -1,8 +1,9 @@
-// Package ownedfs removes a directory a run owns: the one operation both the
-// worker (right after a run's end) and maintenance (past the retention) apply
-// to a run's workspace or temp directory, so the owner marker, the root bound
-// and the permission handling have one owner. It depends on nothing but the
-// standard library.
+// Package ownedfs holds the paths a run owns or is granted. It removes a
+// directory a run owns: the one operation both the worker (right after a run's
+// end) and maintenance (past the retention) apply to a run's workspace or temp
+// directory, so the owner marker, the root bound and the permission handling
+// have one owner. It also names the check of a granted folder (GrantedDir).
+// Besides the standard library it depends on contract/decode alone.
 package ownedfs
 
 import (
@@ -12,6 +13,8 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+
+	"github.com/Shiftuia/faro/contract/decode"
 )
 
 // OwnerFile names the run a workspace or temp directory belongs to, the marker
@@ -24,6 +27,13 @@ const OwnerFile = ".faro-owner"
 func UnderRoot(root, path string) bool {
 	rel, err := filepath.Rel(filepath.Clean(root), filepath.Clean(path))
 	return err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+// GrantedDir returns the root that grants path, or why none does: the worker's Prepare asks it before a
+// run mounts a client's folder. The rule itself is decode.Granted, which intake asks too, so the two
+// cannot disagree.
+func GrantedDir(roots []string, path string) (root string, err error) {
+	return decode.Granted(roots, path)
 }
 
 // readOwner returns the run dir's marker names, empty when it holds none or

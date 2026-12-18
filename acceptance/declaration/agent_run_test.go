@@ -1,12 +1,11 @@
 package declaration_test
 
-// agent-run-work-type: the shipped agent.run v2 (v1 with its outcome rules) is one read-only execute stage whose
-// envelope carries the client's output, ends on its result alone and ends the task on a client failure (ends_on_failure). The loader keeps an
+// agent-run-work-type: the shipped agent.run v3 (v2 with a client's working folder and web) is one execute stage, rw
+// and web on a workdir workspace, whose envelope carries the client's output, ends on its result alone and ends the task on a client failure (ends_on_failure). The loader keeps an
 // ends_on_failure end reachable (failed among terminal_outcomes) and never ends a task on a limit, which is a wait.
 
 import (
 	"encoding/json"
-	"slices"
 	"strings"
 	"testing"
 
@@ -66,11 +65,9 @@ func TestAgentRunDeclaresOneExecuteStageWithoutDelivery(t *testing.T) {
 	a := s.Agent
 	equal(t, "role", a.Role, contract.Key("agent-run"))
 	equal(t, "role_override", a.RoleOverride, true)
-	equal(t, "permissions", encodedText(t, a.Permissions), `["ro"]`)
-	if slices.Contains(a.Permissions, contract.PermissionWeb) {
-		t.Error("agent.run declares web")
-	}
-	equal(t, "workspace", encodedText(t, a.Workspace), `{"many":null,"one":null,"zero":"dir"}`)
+	equal(t, "version", d.Ref.Version, 3)
+	equal(t, "permissions", encodedText(t, a.Permissions), `["rw","web"]`)
+	equal(t, "workspace", encodedText(t, a.Workspace), `{"many":null,"one":null,"zero":"workdir"}`)
 	equal(t, "image", a.Image, contract.Key("agent"))
 	equal(t, "result_schema", a.ResultSchema, contract.OutputContract("faro/result.agent-run.v1"))
 
@@ -145,4 +142,38 @@ func TestEndsOnFailureNeedsAFailedEndAndNoWait(t *testing.T) {
 func encodedText(t testing.TB, v any) string {
 	t.Helper()
 	return string(encode(t, v))
+}
+
+// AC-2: rw goes with a writable workspace: an agent stage declares rw exactly when its slot one is rw-main or its
+// slot zero is workdir, and workdir sits in slot zero alone. agent.run with rw alone on workdir loads; the loader
+// refuses workdir without rw, rw on a dir workspace, workdir in slot one or many, and workdir on the repo toolchain.
+func TestRwPairsWithAWritableWorkspace(t *testing.T) {
+	agent := func(d map[string]any) map[string]any {
+		return d["stages"].([]any)[0].(map[string]any)["agent"].(map[string]any)
+	}
+	workspace := func(zero, one, many any) map[string]any {
+		return map[string]any{"zero": zero, "one": one, "many": many}
+	}
+	rwAlone := agentRunDeclaration(t)
+	agent(rwAlone)["permissions"] = []any{"rw"}
+	_, err := loadAgentRun(t, rwAlone)
+	must(t, err)
+
+	for name, edit := range map[string]func(a map[string]any){
+		"workdir without rw": func(a map[string]any) { a["permissions"] = []any{"ro", "web"} },
+		"rw on a dir":        func(a map[string]any) { a["workspace"] = workspace("dir", nil, nil) },
+		"workdir in slot one": func(a map[string]any) {
+			a["workspace"] = workspace(nil, "workdir", nil)
+		},
+		"workdir in slot many": func(a map[string]any) {
+			a["workspace"] = workspace("workdir", nil, "workdir")
+		},
+		"workdir on the repo toolchain": func(a map[string]any) { a["image"] = "repo-toolchain" },
+	} {
+		d := agentRunDeclaration(t)
+		edit(agent(d))
+		if _, err := loadAgentRun(t, d); err == nil {
+			t.Errorf("%s: agent.run loaded, want the loader's refusal", name)
+		}
+	}
 }

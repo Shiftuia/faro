@@ -202,7 +202,7 @@ Each entry of an `[images.<key>]` row's `caches` SHALL name a variable once per 
 - **THEN** validate exits 1 naming the value with an empty state dir; the `cache_env` refusal names `cache_env` and `caches`, and serve refuses with it
 
 ### Requirement: Config reload on SIGHUP
-On SIGHUP `faro serve` SHALL apply only routing, `roles.rw_allowed`, the agent-skills ref and each repo's `check_cpu_tokens` and `check_mem_mib` to later inputs, after serve's validation of them beside the running restart-only sections, recording one `config.applied`; an invalid result SHALL change nothing, and any other changed section SHALL stay as it was and be named.
+On SIGHUP `faro serve` SHALL apply only routing, `roles.rw_allowed`, the agent-skills ref, each repo's `check_cpu_tokens` and `check_mem_mib` and `workdir_roots` to later inputs, after serve's validation of them beside the running restart-only sections, recording one `config.applied`; an invalid result SHALL change nothing, and any other changed section SHALL stay as it was and be named.
 
 #### Scenario: Reload (daemon: TestReloadAddsARoutableAccountWithoutDisturbingARunningRun, TestReloadRemovedAccountTakesNoNewWorkButKeepsItsRun)
 - **WHEN** an account is added to the file and faro receives SIGHUP while a run holds the only account; then an account is removed that a run holds
@@ -220,3 +220,10 @@ On SIGHUP `faro serve` SHALL apply only routing, `roles.rw_allowed`, the agent-s
 #### Scenario: Failure on a removed account (step12: TestRunOnARemovedAccountFailsWithoutStoppingTheDaemonOrARestart, TestRestartWhileARunHoldsARemovedAccountStarts)
 - **WHEN** a run past admission holds an account a reload removed or disabled, then fails
 - **THEN** a restart meanwhile starts with the run on its account; at its end a session loss retries unpinned and a transient or limit end with no other route opens the failure gate; scheduling and a restart go on
+
+### Requirement: Client workdir roots in config
+Each `workdir_roots` row SHALL name a configured client and a root that is an existing canonical directory (absolute, no symlink component) neither equal to, inside nor containing `server.state_dir`, the run, workspace, temp or cache roots or `transcripts_dir`, else load fails naming `workdir_roots`; a client with no row may name no workdir, and no row at all loads as none.
+
+#### Scenario: Roots (step5: TestConfigWorkdirRootsAreAClientsExistingCanonicalDirs)
+- **WHEN** a config holds a row for a configured client and an existing folder; then a row naming an unknown client, a relative, missing, symlinked or file root, the state dir, a folder inside the run root or one containing Faro's roots
+- **THEN** the first loads; each of the others fails naming `workdir_roots`

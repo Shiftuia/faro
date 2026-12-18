@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"unicode/utf8"
 
@@ -81,11 +82,15 @@ func (agentStage) Prompt(ctx context.Context, job contract.Job, instructions Ins
 	fmt.Fprintf(&b, "%s\n\n%s\n\n", role, agent.Guidance)
 	fmt.Fprintf(&b, "# Task %d: %s\n\n%s\n\n", agent.Task.Seq, agent.Task.Title, agent.Task.BriefMD)
 	if len(agent.Task.Inputs) > 0 {
-		b.WriteString("## Input files\n\nThe task's files are read-only under `inputs/` in your workspace:\n\n")
+		// Absolute, so the turn reads them whatever its working directory is.
+		b.WriteString("## Input files\n\nThe task's files are read-only:\n\n")
 		for _, in := range agent.Task.Inputs {
-			fmt.Fprintf(&b, "- `inputs/%s` (%d bytes)\n", in.Name, in.SizeBytes)
+			fmt.Fprintf(&b, "- `%s` (%d bytes)\n", filepath.Join(string(job.Paths.Workspace), inputsDir, string(in.Name)), in.SizeBytes)
 		}
 		b.WriteString("\n")
+	}
+	if w := job.Paths.Workdir; w != nil {
+		fmt.Fprintf(&b, "## Working folder\n\nYou work in `%s`, writable. What you leave there stays there, however this run ends.\n\n", w.Path)
 	}
 	b.WriteString("## Acceptance criteria\n\n")
 	for _, item := range agent.Task.Acceptance {

@@ -24,15 +24,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends build-essential
 
 FROM ${AGENT_IMAGE}
 
-# engine/runtime/models.lock.json entries (url, sha256): the engine's one owner of these pins.
-ARG NODE_VERSION=26.8.2
-ARG NODE_SHA256=40e1d3225c1c9ae9a2671c98ecb9857e4d5555026394f348645676798840d5c5
+# Node, FFmpeg and HyperFrames' chrome-headless-shell (with the Chrome libraries and fonts) are the agent image's pins,
+# inherited here: engine/runtime/models.lock.json entries (url, sha256), the engine's one owner of these pins.
 ARG UV_VERSION=0.13.5
 ARG UV_SHA256=f68d291c75783122dad58ab77def0e13f3233f358731db5d6d7e8715603b928f
-ARG FFMPEG_URL=https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-08-31-13-27/ffmpeg-n9.0.1-11-ge47273f4d9-linux64-gpl-9.0.tar.xz
-ARG FFMPEG_SHA256=182c1b509720e939bb47bfb47dc29cc0c298640401128e3dce8627d10707eb5a
-ARG HF_CHROME_VERSION=152.0.7977.30
-ARG HF_CHROME_SHA256=1b150320178ecabe39726bcf3198ebb896ba2b7a07d870db1710914c42d55221
 # Playwright 1.63.0 (studio/ui/package-lock.json) runs chromium-headless-shell revision 1243 = Chrome for Testing
 # 153.0.8010.12. Google states an MD5 (x-goog-hash) for it, checked here too; the SHA-256 is the one measured when this
 # was pinned.
@@ -54,12 +49,7 @@ ARG PGDG_KEY=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates curl gnupg git make xz-utils unzip procps psmisc \
-       python3 fontconfig postgresql-common \
-       fonts-dejavu-core fonts-dejavu-mono fonts-freefont-ttf fonts-ipafont-gothic fonts-liberation \
-       fonts-noto-color-emoji fonts-tlwg-loma-otf fonts-unifont fonts-wqy-zenhei \
-       libnss3 libnspr4 libatk1.0-0t64 libatk-bridge2.0-0t64 libcups2t64 libdrm2 libgbm1 libxkbcommon0 \
-       libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libxext6 libx11-6 libxcb1 libpango-1.0-0 libcairo2 \
-       libasound2t64 libdbus-1-3 libexpat1 libgomp1 \
+       python3 postgresql-common \
        jq rsync zstd sqlite3 e2fsprogs \
     && gpg --show-keys --with-colons ${PGDG_KEY} | cut -d: -f1,10 | grep -Fx "fpr:${PGDG_FINGERPRINT}" \
     && install -D -m 0644 ${PGDG_KEY} /etc/apt/keyrings/pgdg.asc \
@@ -67,22 +57,9 @@ RUN apt-get update \
        > /etc/apt/sources.list.d/pgdg.list \
     && apt-get update \
     && apt-get install -y --no-install-recommends postgresql-${PG_MAJOR}=${PG_VERSION} postgresql-client-${PG_MAJOR}=${PG_VERSION} \
-    && curl -fsSL -o /tmp/node.txz https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-x64.tar.xz \
-    && echo "${NODE_SHA256}  /tmp/node.txz" | sha256sum -c - \
-    && mkdir -p /opt/video-node/v${NODE_VERSION} \
-    && tar -C /opt/video-node/v${NODE_VERSION} --strip-components=1 -xJf /tmp/node.txz \
     && curl -fsSL -o /tmp/uv.tgz https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-x86_64-unknown-linux-gnu.tar.gz \
     && echo "${UV_SHA256}  /tmp/uv.tgz" | sha256sum -c - \
     && tar -C /usr/local/bin --strip-components=1 -xzf /tmp/uv.tgz \
-    && curl -fsSL -o /tmp/ffmpeg.txz "${FFMPEG_URL}" \
-    && echo "${FFMPEG_SHA256}  /tmp/ffmpeg.txz" | sha256sum -c - \
-    && mkdir -p /opt/ffmpeg \
-    && tar -C /opt/ffmpeg --strip-components=1 -xJf /tmp/ffmpeg.txz --wildcards '*/bin/ffmpeg' '*/bin/ffprobe' '*/LICENSE.txt' \
-    && curl -fsSL -o /tmp/hf-chrome.zip https://storage.googleapis.com/chrome-for-testing-public/${HF_CHROME_VERSION}/linux64/chrome-headless-shell-linux64.zip \
-    && echo "${HF_CHROME_SHA256}  /tmp/hf-chrome.zip" | sha256sum -c - \
-    && mkdir -p /opt/hyperframes-chrome/linux-${HF_CHROME_VERSION} \
-    && unzip -q /tmp/hf-chrome.zip -d /opt/hyperframes-chrome/linux-${HF_CHROME_VERSION} \
-    && test -x /opt/hyperframes-chrome/linux-${HF_CHROME_VERSION}/chrome-headless-shell-linux64/chrome-headless-shell \
     && curl -fsSL -o /tmp/pw-chrome.zip https://storage.googleapis.com/chrome-for-testing-public/${PW_CHROME_VERSION}/linux64/chrome-headless-shell-linux64.zip \
     && echo "${PW_CHROME_MD5}  /tmp/pw-chrome.zip" | md5sum -c - \
     && echo "${PW_CHROME_SHA256}  /tmp/pw-chrome.zip" | sha256sum -c - \
@@ -95,7 +72,7 @@ RUN apt-get update \
     && tar -C /usr/local -xzf /tmp/go.tgz \
     && curl -fsSL -o /tmp/openspec.tgz https://registry.npmjs.org/@fission-ai/openspec/-/openspec-${OPENSPEC_VERSION}.tgz \
     && echo "${OPENSPEC_SHA512}  /tmp/openspec.tgz" | sha512sum -c - \
-    && /opt/video-node/v${NODE_VERSION}/bin/npm install -g --prefix /opt/openspec /tmp/openspec.tgz \
+    && npm install -g --prefix /opt/openspec /tmp/openspec.tgz \
     && apt-get purge -y gnupg \
     && apt-get autoremove -y \
     && apt-get clean \
@@ -109,19 +86,17 @@ RUN mkdir -p /opt/video-home/.hermes/tools/ffmpeg-9.0.1-linux-x64 \
 
 # HOME is on the check's /scratch; the image is read-only. with-video-home seeds it with links to the image's pinned
 # tools that the engine looks up under ~ (the pinned FFmpeg), then runs its argv. Both browsers are baked in at fixed
-# paths named by ENV below, never found or downloaded under HOME.
+# paths named by ENV (HyperFrames' by the agent image's, Playwright's below), never found or downloaded under HOME.
 COPY --chmod=0755 with-video-home /usr/local/bin/with-video-home
 
-# The pinned Node first on PATH: with ENGINE_EXECUTION=container engine/scripts/lib/node-pin.sh checks the `node` PATH
-# finds against the lock (NODE_PIN_ROOT serves a run without it). uv uses the image's CPython 3.13, never a download.
+# The agent image's pinned Node is already first on PATH: with ENGINE_EXECUTION=container
+# engine/scripts/lib/node-pin.sh checks the `node` PATH finds against the lock (NODE_PIN_ROOT serves a run without it). uv uses the image's CPython 3.13, never a download.
 # /usr/sbin last: Debian's e2fsprogs installs mke2fs there, and automation's tests call it by name.
 # The image sets no ENGINE_MODELS_DIR: the models mount's row sets it.
-ENV PATH=/opt/video-node/v${NODE_VERSION}/bin:/usr/local/go/bin:/opt/openspec/bin:/opt/ffmpeg/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin \
+ENV PATH=/usr/local/go/bin:/opt/openspec/bin:${PATH}:/usr/sbin \
     HOME=/scratch/home \
-    NODE_PIN_ROOT=/opt/video-node \
+    NODE_PIN_ROOT=/opt/node \
     HS_FFMPEG_PIN_DIR=/opt/ffmpeg/bin \
-    PRODUCER_HEADLESS_SHELL_PATH=/opt/hyperframes-chrome/linux-${HF_CHROME_VERSION}/chrome-headless-shell-linux64/chrome-headless-shell \
-    HYPERFRAMES_BROWSER_PATH=/opt/hyperframes-chrome/linux-${HF_CHROME_VERSION}/chrome-headless-shell-linux64/chrome-headless-shell \
     PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright \
     PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 \
     UV_PYTHON_DOWNLOADS=never \

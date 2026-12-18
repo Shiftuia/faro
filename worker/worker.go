@@ -271,6 +271,7 @@ type Turn interface {
 	Env() []string
 	// Inherit names variables taken from the host, never a secret's name.
 	Inherit() []string
+	// Workspace is the directory the turn runs in: the job's TurnDir.
 	Workspace() string
 	// Mounts are the absolute host directories a container runtime mounts read-write at their
 	// own path, for a CLI that keeps its account's state in a home directory it refreshes in

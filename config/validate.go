@@ -91,6 +91,9 @@ func validateSemantics(cfg contract.Config) error {
 	if err := validateNodes(cfg); err != nil {
 		return err
 	}
+	if err := validateWorkdirRoots(cfg); err != nil {
+		return err
+	}
 	return validateWallBudgets(cfg.Limits.WallBudgetS)
 }
 

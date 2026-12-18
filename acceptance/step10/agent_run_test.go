@@ -61,6 +61,10 @@ type agentRun struct {
 	afterIntake func(t *testing.T, cfg contract.Config, task contract.UUID)
 	// mcpServers is the spec's mcp_servers; nil leaves the member out.
 	mcpServers []map[string]any
+	// workdir is the spec's workdir; empty leaves the member out.
+	workdir string
+	// root is the client's one workdir_roots row; empty gives it none.
+	root string
 }
 
 type agentRunOutcome struct {
@@ -78,10 +82,11 @@ func agentRunSchema() map[string]any {
 		}}
 }
 
-// postAgentRun submits the agent.run spec with files and MCP servers as multipart through the write API and returns
-// the task.
-func postAgentRun(t *testing.T, handler http.Handler, files []inputFile, mcpServers []map[string]any) contract.UUID {
+// postAgentRun submits run's agent.run spec, with its files, MCP servers and workdir, as multipart through the write
+// API and returns the task.
+func postAgentRun(t *testing.T, handler http.Handler, run agentRun) contract.UUID {
 	t.Helper()
+	files, mcpServers := run.files, run.mcpServers
 	entries := []any{}
 	for _, f := range files {
 		sum := sha256.Sum256(f.content)
@@ -92,6 +97,9 @@ func postAgentRun(t *testing.T, handler http.Handler, files []inputFile, mcpServ
 		"priority_class": "p2", "tier": "S", "result_schema": agentRunSchema(), "inputs": entries}
 	if mcpServers != nil {
 		spec["mcp_servers"] = mcpServers
+	}
+	if run.workdir != "" {
+		spec["workdir"] = run.workdir
 	}
 	var body bytes.Buffer
 	w := multipart.NewWriter(&body)
@@ -175,6 +183,10 @@ func runAgentRun(t *testing.T, f runFixture, run agentRun) agentRunOutcome {
 	t.Cleanup(func() { writableTrees(string(cfg.Server.RunRoot), string(cfg.Server.WorkspaceRoot)) })
 	sum := sha256.Sum256([]byte(agentRunToken))
 	cfg.Clients[0].TokenSHA256 = contract.SHA256(hex.EncodeToString(sum[:]))
+	cfg.Roles.RwAllowed = append(cfg.Roles.RwAllowed, "agent-run")
+	if run.root != "" {
+		cfg.WorkdirRoots = []contract.ConfigWorkdirRootsElem{{Client: cfg.Clients[0].Name, Root: contract.AbsPath(run.root)}}
+	}
 	rev := contract.GitSHA(strings.Repeat("a", 40))
 	local := broker.NewNone()
 	writer := engine.NewWithBroker(db, cfg, suiteRoles(), fixtureClock, nil, local)
@@ -184,7 +196,7 @@ func runAgentRun(t *testing.T, f runFixture, run agentRun) agentRunOutcome {
 	decls, err := worktype.Load(files)
 	must(t, err)
 	must(t, writer.ApplyConfig(ctx, rev, []engine.WorkTypeBody{{Ref: decls[0].Ref, JSON: files["agent.run.json"], Schemas: decls[0].Schemas}}))
-	task := postAgentRun(t, api.NewWriteHandler(writer, cfg), run.files, run.mcpServers)
+	task := postAgentRun(t, api.NewWriteHandler(writer, cfg), run)
 	if run.afterIntake != nil {
 		run.afterIntake(t, cfg, task)
 	}

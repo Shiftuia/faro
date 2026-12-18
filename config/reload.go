@@ -11,13 +11,14 @@ import (
 
 // takeLive copies the only parts of the configuration a running daemon applies: the routing (accounts,
 // the routing table and the review candidates in it), the roles' rw_allowed, the agent-skills ref
-// the roles are read at, since a role added on a new commit must be usable, and each repo's check size, which
-// the next admission reads. Every other section is
+// the roles are read at, since a role added on a new commit must be usable, the clients' workdir_roots, which
+// the next intake reads, and each repo's check size, which the next admission reads. Every other section is
 // bound at start into a listener, the database, an adapter, a checkout or a loop, or is read from a
 // copy a consumer keeps, so it needs a restart (task 20274): a section added to the schema is
 // restart-only until it is named here.
 func takeLive(from contract.Config, to *contract.Config) {
 	to.Routing, to.Roles, to.AgentSkills.Ref = from.Routing, from.Roles, from.AgentSkills.Ref
+	to.WorkdirRoots = from.WorkdirRoots
 	// A copy: to may share its repos with the file the daemon started on. A repo only from has is new and
 	// restart-only, so it stays out.
 	to.Repos = slices.Clone(to.Repos)

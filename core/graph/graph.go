@@ -553,19 +553,31 @@ func validateAgent(
 	return nil
 }
 
-// checkRwPairing enforces the x-faro-loader-rule "rw, rw-main and repo-toolchain come only
-// together": a stage naming any of permission rw, workspace rw-main in slot one, or image
-// repo-toolchain takes all three, with workspace slots zero and many both null.
+// checkRwPairing enforces the x-faro-loader-rule on rw: permission rw goes with a writable workspace (slot
+// one rw-main or slot zero workdir), rw-main goes with image repo-toolchain, and a writable slot leaves the
+// other two null; workdir sits in slot zero alone.
 func checkRwPairing(s contract.WorkTypeStage, a *contract.StageAgent) error {
-	hasRw := slices.Contains(a.Permissions, contract.PermissionRw)
-	oneIsRwMain := a.Workspace.One != nil && *a.Workspace.One == contract.WorkspaceKindRwMain
-	isToolchain := a.Image == unbuiltImageKey
-	if !hasRw && !oneIsRwMain && !isToolchain {
-		return nil
+	is := func(kind *contract.WorkspaceKind, want contract.WorkspaceKind) bool {
+		return kind != nil && *kind == want
 	}
-	if !hasRw || !oneIsRwMain || !isToolchain || a.Workspace.Zero != nil || a.Workspace.Many != nil {
-		return errors.New("graph: stage " + string(s.ID) +
-			" pairs permission rw, workspace rw-main and image repo-toolchain only together, with workspace slots zero and many null")
+	rwMain := is(a.Workspace.One, contract.WorkspaceKindRwMain)
+	workdir := is(a.Workspace.Zero, contract.WorkspaceKindWorkdir)
+	stray := is(a.Workspace.One, contract.WorkspaceKindWorkdir) || is(a.Workspace.Many, contract.WorkspaceKindWorkdir)
+	var err string
+	switch {
+	case stray:
+		err = "workspace workdir only in slot zero"
+	case slices.Contains(a.Permissions, contract.PermissionRw) != (rwMain || workdir):
+		err = "permission rw exactly with workspace rw-main in slot one or workdir in slot zero"
+	case rwMain != (a.Image == unbuiltImageKey):
+		err = "workspace rw-main exactly with image repo-toolchain"
+	case rwMain && (a.Workspace.Zero != nil || a.Workspace.Many != nil):
+		err = "workspace rw-main with slots zero and many null"
+	case workdir && (a.Workspace.One != nil || a.Workspace.Many != nil):
+		err = "workspace workdir with slots one and many null"
+	}
+	if err != "" {
+		return errors.New("graph: stage " + string(s.ID) + " pairs " + err)
 	}
 	return nil
 }
@@ -1170,7 +1182,7 @@ func validRepoCount(c contract.RepoCount) bool {
 
 func validWorkspaceKind(k contract.WorkspaceKind) bool {
 	switch k {
-	case contract.WorkspaceKindDir, contract.WorkspaceKindRoMain, contract.WorkspaceKindRoMainSet, contract.WorkspaceKindRwMain:
+	case contract.WorkspaceKindDir, contract.WorkspaceKindRoMain, contract.WorkspaceKindRoMainSet, contract.WorkspaceKindRwMain, contract.WorkspaceKindWorkdir:
 		return true
 	default:
 		return false

@@ -281,7 +281,7 @@ func (s suite) credentials(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(t, len(turn.Command()) > 0, "a turn with no command")
-	check(t, turn.Workspace() == filepath.Clean(string(job.Paths.Workspace)), "workspace %q", turn.Workspace())
+	check(t, turn.Workspace() == filepath.Clean(string(job.Paths.TurnDir())), "workspace %q", turn.Workspace())
 	for _, secret := range secrets {
 		check(t, secret.Name != "" && secret.Value != "", "an empty secret")
 		check(t, !slices.Contains(turn.Inherit(), secret.Name), "the turn inherits %s", secret.Name)

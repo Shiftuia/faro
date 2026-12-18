@@ -483,6 +483,10 @@ deps:
       - coreGraph
       - jcs
       - resultschema
+  # GrantedDir is contractDecode's workdir rule under the worker's name; the rest is the standard library.
+  ownedfs:
+    mayDependOn:
+      - contractDecode
   store:
     mayDependOn:
       - contract

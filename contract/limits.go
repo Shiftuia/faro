@@ -19,3 +19,12 @@ func (r ConfigRoles) RwRefusal(id string, ceiling []Permission) string {
 	}
 	return ""
 }
+
+// TurnDir is the directory an agent turn runs in: the task's workdir when the job names one, else Faro's own
+// workspace. Every Runner reads it, so a turn's cwd, PWD and session path follow one rule.
+func (p JobPaths) TurnDir() AbsPath {
+	if p.Workdir != nil {
+		return p.Workdir.Path
+	}
+	return p.Workspace
+}

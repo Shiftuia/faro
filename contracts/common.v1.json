@@ -512,7 +512,7 @@
         "rw",
         "web"
       ],
-      "description": "ro: read-only workspace; rw: the run's own fresh rw-main checkout, writable inside its container; web: the CLI's own web tools, pre-approved for each turn."
+      "description": "ro: read-only workspace; rw: the run's writable workspace: its fresh rw-main checkout or the task's workdir, writable inside its container; web: the CLI's own web tools, pre-approved for each turn."
     },
     "tree_policy": {
       "enum": [
@@ -528,9 +528,10 @@
         "ro-main",
         "ro-main-set",
         "dir",
-        "rw-main"
+        "rw-main",
+        "workdir"
       ],
-      "description": "Agent workspaces by repo count; dir also serves a deliver stage, which builds no checkout. rw-main: one repo's fresh independent clone, writable by an rw stage."
+      "description": "Agent workspaces by repo count; dir also serves a deliver stage, which builds no checkout. rw-main: one repo's fresh independent clone, writable by an rw stage. workdir: zero repos: the dir workspace plus, when the task names a workdir, that folder rw as the turn's directory."
     },
     "output_mode": {
       "enum": [

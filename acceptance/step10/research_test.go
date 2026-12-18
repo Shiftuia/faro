@@ -174,7 +174,7 @@ func suiteRoles() *skillstest.Roles {
 		"writer":      skillstest.Bridge([]contract.Permission{contract.PermissionRw}, "research"),
 		"dev":         skillstest.RW(devProbe),
 		"test-author": skillstest.RW(devProbe),
-		"agent-run":   skillstest.RO("agent.run"),
+		"agent-run":   skillstest.Bridge([]contract.Permission{contract.PermissionRo, contract.PermissionRw, contract.PermissionWeb}, "agent.run"),
 	})
 }
 

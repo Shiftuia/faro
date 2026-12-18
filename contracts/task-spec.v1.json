@@ -73,6 +73,10 @@
       "maxItems": 8,
       "description": "MCP servers the client provides for this task's agent turns, opaque to faro: only for a work type whose intake takes a client result (option_not_allowed elsewhere); names unique, each name, url and token by its rule (semantic rules, schema_invalid at the entry); and every candidate route of the execute stage must run on a CLI whose runner gives a turn MCP servers, else option_not_allowed at /mcp_servers naming the CLI. Absent or empty, the turns get no MCP server."
     },
+    "workdir": {
+      "$ref": "common.v1.json#/$defs/abs_path",
+      "description": "The host folder the turn works in, mounted rw at its own path as its working directory: only for a work type with an agent stage whose workspace slot zero is workdir (option_not_allowed elsewhere). It must be an existing directory, absolute and canonical with no symlink component, strictly under a config workdir_roots root of the submitting client, else workdir_refused at /workdir. What the turn leaves there stays, however it ends."
+    },
     "result_schema": {
       "type": "object",
       "description": "The JSON Schema the agent's output must satisfy: required by, and only allowed for, a work type whose intake takes a client result. An object node of faro's agent keyword profile (every object closed with additionalProperties false; no pattern, format, oneOf or bare $ref), at most 65536 bytes in RFC 8785 form; anything else is result_schema_invalid. It lives on the task, never among faro's registered result schemas."

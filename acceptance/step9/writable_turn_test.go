@@ -1,6 +1,8 @@
 package step9_test
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -124,4 +126,47 @@ func withoutSchema(args []string) []string {
 		out[i+1] = "<schema>"
 	}
 	return out
+}
+
+// A job naming a workdir runs its turn there: the CLI's working directory is the workdir, not Faro's own workspace,
+// and Claude adds that workspace with --add-dir so its tools still reach the inputs/ the prompt names. A job without
+// one keeps the workspace as its directory and adds none.
+func TestClaudeRunnerRunsAWorkdirTurnInTheWorkdir(t *testing.T) {
+	requireLinuxRunner(t)
+	withProductionRunner(t, func(t *testing.T) {
+		capture := research(t, forSession(fixture(t, "structured-ok"), "a1"))
+		f := fakeClaude(t, replay{stdout: capture}, replay{stdout: capture})
+		in := invocation(t, f)
+		workdir := filepath.Join(t.TempDir(), "client", "episode-7")
+		must(t, os.MkdirAll(workdir, 0o700))
+		in.Job.WorkspaceKind = contract.WorkspaceKindWorkdir
+		in.Job.Spec.Agent.Permissions = []contract.Permission{contract.PermissionRw, contract.PermissionWeb}
+		in.Job.Paths.Workdir = &contract.JobPathsWorkdir{Path: contract.AbsPath(workdir),
+			Roots: []contract.AbsPath{contract.AbsPath(filepath.Dir(workdir))}}
+		got, err := bind().run(f.testContext(t), in)
+		must(t, err)
+		if got.Failure != nil || got.Result == nil {
+			t.Fatalf("workdir turn: failure %v, candidate %t", got.Failure, got.Result != nil)
+		}
+		eq(t, "cwd", string(f.call(t, 1, "cwd")), workdir)
+		argv := withoutSchema(f.argv(t, 1))
+		if !slices.Contains(toolList(argv, "--add-dir"), filepath.Clean(string(in.Job.Paths.Workspace))) {
+			t.Errorf("workdir turn adds no --add-dir %s: %q", in.Job.Paths.Workspace, argv)
+		}
+		for _, tool := range []string{"Bash", "Edit", "Write", "WebSearch", "WebFetch"} {
+			if !slices.Contains(toolList(argv, "--allowedTools"), tool) {
+				t.Errorf("workdir turn pre-approves no %s: %q", tool, argv)
+			}
+		}
+
+		in = invocation(t, f)
+		in.Job.WorkspaceKind = contract.WorkspaceKindWorkdir
+		in.Job.Spec.Agent.Permissions = []contract.Permission{contract.PermissionRw, contract.PermissionWeb}
+		_, err = bind().run(f.testContext(t), in)
+		must(t, err)
+		eq(t, "cwd without a workdir", string(f.call(t, 2, "cwd")), filepath.Clean(string(in.Job.Paths.Workspace)))
+		if added := toolList(withoutSchema(f.argv(t, 2)), "--add-dir"); len(added) != 0 {
+			t.Errorf("a turn in its own workspace adds %q", added)
+		}
+	})
 }

@@ -768,6 +768,7 @@ func makeStartJobCommand(
 		return Command{}, err
 	}
 
+	paths.Workdir = workdirOf(env.Config, taskRec, wsKind)
 	job := contract.Job{
 		Schema:        "faro.job.v1",
 		StageRunID:    run.ID,
@@ -943,8 +944,8 @@ func buildExecuteJob(
 				previous, deltaBase = earlierRound(s.Runs[:rIdx], stageDef, taskRec.Resume != nil, &src.Output.Commit, repos[0].Checkout.DiffBase)
 				repos[0].Checkout.DeltaBase = deltaBase
 			}
-		case contract.WorkspaceKindDir, contract.WorkspaceKindRoMainSet:
-			// Neither ever has exactly one repo (work-type.v2's checkRwPairing and the ro-main-set
+		case contract.WorkspaceKindDir, contract.WorkspaceKindWorkdir, contract.WorkspaceKindRoMainSet:
+			// None ever has exactly one repo (work-type.v2's checkRwPairing and the ro-main-set
 			// workspace rule), so this switch never reaches them; listed only to stay exhaustive.
 		}
 	}

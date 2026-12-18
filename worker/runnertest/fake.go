@@ -211,7 +211,7 @@ func (f *Fake) Turn(in worker.Invocation) (worker.Turn, error) {
 		return nil, fmt.Errorf("runnertest: %w: unsupported output mode %q", worker.ErrRefused, agent.OutputMode)
 	}
 	home := filepath.Join(string(in.Job.Paths.RunDir), "cli")
-	workspace := filepath.Clean(string(in.Job.Paths.Workspace))
+	workspace := filepath.Clean(string(in.Job.Paths.TurnDir()))
 	session := agent.Session.SessionID
 	var sessionFallback bool
 	switch agent.Session.Mode {

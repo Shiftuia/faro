@@ -363,7 +363,7 @@ Startup SHALL list every container Podman records, stopped ones included, and re
 - **AND** X-61 residual: a second Faro data directory on the same rootless Podman would remove the other's containers; the owner runs one daemon
 
 ### Requirement: Faro ships its images
-Faro SHALL ship, as a build directory under `images/` listed in `images/images.toml`, each image a shipped declaration or its own repo contract can name, every image but `agent` built from the agent image. The Go toolchain image SHALL carry every tool Faro's own `make check` runs, each download checked against its publisher's digest, and Faro's repo contract SHALL develop Faro there. The video image SHALL carry its checks' browsers at pinned versions on fixed paths its ENV names, outside HOME.
+Faro SHALL ship, as a build directory under `images/` listed in `images/images.toml`, each image a shipped declaration or its own repo contract can name, every image but `agent` built from the agent image. The Go toolchain image SHALL carry every tool Faro's own `make check` runs, each download checked against its publisher's digest, and Faro's repo contract SHALL develop Faro there. The video image SHALL have its browsers on fixed paths its ENV names, outside HOME.
 
 #### Scenario: Image manifest (deploy: TestImageManifestCoversEveryShippedImageKey, TestImageManifestDirectoriesStayUnderImages)
 - **WHEN** the shipped declarations and Faro's repo contract are read with the manifest
@@ -380,7 +380,7 @@ Faro SHALL ship, as a build directory under `images/` listed in `images/images.t
 
 #### Scenario: Browsers baked into the video image (deploy: TestVideoImageBakesItsBrowsersAtFixedPaths, TestDeployerBuildsTheVideoToolchain)
 - **WHEN** the video Containerfile is read; under `realproc` the built image runs as a check container offline, before anything makes HOME
-- **THEN** the HyperFrames chrome-headless-shell is unpacked at a path holding `HF_CHROME_VERSION`, outside HOME, `/scratch`, `/tmp` and `/opt/video-home`, and an ENV variable names it; Playwright's is `$PLAYWRIGHT_BROWSERS_PATH/chromium_headless_shell-<PW_CHROME_REVISION>` with `PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1`; on the host both are present and executable
+- **THEN** the HyperFrames chrome-headless-shell, the agent image's, is unpacked at a path holding `HF_CHROME_VERSION`, outside HOME, `/scratch`, `/tmp` and `/opt/video-home`, and an ENV variable names it; Playwright's is `$PLAYWRIGHT_BROWSERS_PATH/chromium_headless_shell-<PW_CHROME_REVISION>` with `PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1`; on the host both are present and executable
 - **AND** each archive is checked against its recorded digest at build, and a version the image lacks fails at first use rather than downloading into HOME
 
 ### Requirement: Protected outputs match exactly
@@ -485,7 +485,7 @@ The harvest and an integrate snapshot SHALL succeed whatever the repo's ignore r
 - **THEN** the run ends `failed(protocol_error)` with validator error keyword `scanner`, or `update-ref`, and the two signatures differ
 
 ### Requirement: Task input files in the turn
-A run of a task with input files SHALL find each, its bytes checked against the manifest's `sha256`, read-only at `inputs/<name>` in its workspace, its prompt naming every one after the brief; no host directory SHALL be mounted for them, and a file missing or changed in the task's input dir SHALL end the run `failed(spawn_error)` before any container.
+A run of a task with input files SHALL find each, its bytes checked against the manifest's `sha256`, read-only at `<workspace>/inputs/<name>`, its prompt naming every one after the brief by that absolute path, whatever the turn's directory; no host directory SHALL be mounted for them, and a file missing or changed in the task's input dir SHALL end the run `failed(spawn_error)` before any container.
 
 #### Scenario: Inputs reach the turn (step10: TestAgentRunInputsAreFilesTheTurnReads)
 - **WHEN** a task carries a binary file and a text file; then one file of its input dir is changed
@@ -605,3 +605,25 @@ Every harvest check that reasons about what a run changed (gitlinks, protected p
 #### Scenario: What the run took from main (harvest: TestHarvestLeavesOutWhatTheRunTookFromMain, TestHarvestStillJudgesTheRunsOwnChangeAfterItTookMain, TestHarvestOfARebasedRunThatTookANewerMain; step10: TestAReturnFromARedMergedCheckThatTookMainsProtectedEditLands, TestARedMergedChecksReturnedImplementsOwnProtectedChangeIsStillRefused)
 - **WHEN** a run, after a red merged check or any other return, merges main that changed a protected guide, a sensitive workflow and a test, and adds a note; or also edits a protected path itself
 - **THEN** the first is recorded on its base with no refusal, no `Faro-Sensitive` trailer and no weakening for main's files; the second fails `permission_violation` with reason `protected` for its own path only
+
+### Requirement: A client's folder is the one extra writable mount
+A run whose job names `paths.workdir` SHALL mount that folder read-write at its own path beside its read-only workspace and make it the turn's directory; nothing else of the host SHALL become writable. Prepare SHALL judge the folder again against the job's roots before any container and end the run `failed(spawn_error)` when it is gone, a symlink or no longer under a root; Faro SHALL never claim, harvest or remove it, so what the turn leaves there stays however the run ends.
+
+#### Scenario: The workdir mount (step10: TestAgentRunWorkdirIsTheTurnsWritableDirectory)
+- **WHEN** an `agent.run` task naming a workdir runs; another names none
+- **THEN** the container binds the folder `<wd>:<wd>:rw` and the workspace `:ro`, the workdir the only writable path the first adds; the turn's `--workdir` is the folder, `Bash`, `Edit`, `Write`, `WebSearch` and `WebFetch` are pre-approved, and the prompt names the folder and each input by absolute path
+
+#### Scenario: What the turn leaves stays (step10: TestAgentRunWorkdirKeepsTheTurnsFilesWhenTheRunFails)
+- **WHEN** a turn leaves a file and its run succeeds; another ends `failed(invalid_output)`
+- **THEN** the file is in the folder after each
+
+#### Scenario: Swapped after intake (step10: TestAgentRunWorkdirSwappedForASymlinkAfterIntakeIsASpawnError)
+- **WHEN** the folder is replaced by a symlink after intake
+- **THEN** the run ends `failed(spawn_error)`, no container is created and the symlink's target is untouched
+
+### Requirement: The agent image carries HyperFrames
+The agent image SHALL carry what a HyperFrames turn needs on CPU and offline: Node, FFmpeg with ffprobe, HyperFrames' chrome-headless-shell with its libraries and fonts, and the HyperFrames CLI at the one pin `HYPERFRAMES_VERSION`, the version studio renders with; the video image SHALL inherit them and pin none of them.
+
+#### Scenario: HyperFrames in the agent image (deploy: TestAgentImagePinsHyperFramesOnce, TestAgentImageBakesHyperFramesBrowserFFmpegAndNode, TestVideoImageInheritsTheAgentsPins, TestAgentImageRunsHyperFramesOffline)
+- **WHEN** the agent Containerfile is read; under `realproc` its image runs as an agent container (read-only, fresh `/tmp`, keep-id, no network, a folder read-write)
+- **THEN** `HYPERFRAMES_VERSION` is its one pin, named in its header; Node, FFmpeg and the browser are checked against their recorded digests, the browser unpacked outside `/tmp` and named by `HYPERFRAMES_BROWSER_PATH` and `PRODUCER_HEADLESS_SHELL_PATH`; the video image declares none of those pins; on the host `npx hyperframes --version` answers the pin, `ffprobe` runs and `npx hyperframes snapshot` writes a PNG into the folder

@@ -40,7 +40,7 @@ func (r *Runner) Transcript(job contract.Job, ref contract.TranscriptRef, sessio
 	}
 	path := string(ref.Path)
 	home := filepath.Join(string(job.Paths.RunDir), "cli")
-	workspace := filepath.Clean(string(job.Paths.Workspace))
+	workspace := filepath.Clean(string(job.Paths.TurnDir()))
 	if path != TranscriptPath(home, workspace, session) {
 		return nil
 	}

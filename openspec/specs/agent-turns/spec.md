@@ -118,7 +118,7 @@ A job naming `agent.mcp_servers` SHALL give every turn of its run those servers 
 - **THEN** the turn is refused before any process starts, and the runner registry's MCP CLIs hold Claude's alone
 
 ### Requirement: Writable turns
-A turn of an `rw` run SHALL run the CLI non-interactively with `Bash`, `Edit` and `Write` pre-approved and no MCP server it was not given, never bypassing permissions: the container is the boundary (ADR 0026). An `ro` turn SHALL keep its arguments.
+A turn of a run whose stage declares `rw` SHALL run the CLI non-interactively with `Bash`, `Edit` and `Write` pre-approved and no MCP server it was not given, never bypassing permissions: the container is the boundary (ADR 0026). A turn without `rw` SHALL keep its arguments.
 
 #### Scenario: Writable turn replay (step9: TestClaudeRunnerReplaysAWritableTurn)
 - **WHEN** the Claude runner plans an `rw` turn over a recorded tool-use capture, then an `ro` turn of the same job
@@ -285,3 +285,10 @@ The account of a CLI that keeps its sign-in in a HOME directory SHALL be checked
 #### Scenario: A home (opencode: TestOpencodeAccountIsItsHomeCheckedNeverHandedOver, TestOpencodeAccountHomeIsMountedNeverCopied; agy: TestAgyAccountIsItsHomeCheckedNeverHandedOver)
 - **WHEN** a missing, file, link or relative path is named as an account
 - **THEN** it is refused without naming what a home holds, and a valid home is mounted read-write and never copied
+
+### Requirement: A turn runs in the job's turn directory
+Every Runner SHALL run its turn in the job's turn directory, the task's workdir when it names one and Faro's workspace otherwise; Claude SHALL add the workspace with `--add-dir` when they differ, so its tools still reach `inputs/`.
+
+#### Scenario: A turn in a workdir (step9: TestClaudeRunnerRunsAWorkdirTurnInTheWorkdir; step10: TestAgentRunWorkdirIsTheTurnsWritableDirectory)
+- **WHEN** the Claude runner plans a turn of a job naming a workdir, then one that names none
+- **THEN** the first runs with the workdir as its directory and `--add-dir <workspace>` and pre-approves `Bash`, `Edit`, `Write`, `WebSearch` and `WebFetch`; the second runs in the workspace and adds no directory

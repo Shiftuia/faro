@@ -62,7 +62,7 @@ func (r *Runner) Turn(in worker.Invocation) (worker.Turn, error) {
 	t := &turn{
 		output: agent.Result.ID, stageRunID: in.Job.StageRunID,
 		home:      filepath.Join(string(in.Job.Paths.RunDir), "cli"),
-		workspace: filepath.Clean(string(in.Job.Paths.Workspace)),
+		workspace: filepath.Clean(string(in.Job.Paths.TurnDir())),
 		stdin:     in.Stdin, stdout: in.Stdout, stderr: in.Stderr,
 	}
 	if !filepath.IsAbs(t.home) || !filepath.IsAbs(t.workspace) {
@@ -108,16 +108,20 @@ func (r *Runner) Turn(in worker.Invocation) (worker.Turn, error) {
 		"-p", "--output-format", "stream-json", "--verbose", "--json-schema", agent.Result.Wire,
 		"--model", string(agent.Route.Model), "--effort", string(agent.Route.Effort),
 	}
-	// A writable (rw-main) turn pre-approves edits and shell inside the container, the run's own
+	// A writable (rw) turn pre-approves edits and shell inside the container, the run's own
 	// isolation boundary (ADR 0026): the CLI never bypasses permissions on its own. A stage
 	// declaring permission web pre-approves the CLI's own web tools the same way, beside rw's when
 	// both apply. A turn given MCP servers pre-approves their tools, one mcp__<name> per server,
 	// which the CLI takes as all of that server's tools; a non-interactive turn would otherwise
 	// refuse every MCP call. No turn denies a tool.
 	var allowed []string
-	rw := in.Job.WorkspaceKind == contract.WorkspaceKindRwMain
+	rw := slices.Contains(agent.Permissions, contract.PermissionRw)
 	if rw {
 		allowed = append(allowed, writableTools)
+	}
+	// A turn in a client's folder still reads Faro's own workspace, where the prompt names its inputs.
+	if workspace := filepath.Clean(string(in.Job.Paths.Workspace)); workspace != t.workspace {
+		t.args = append(t.args, "--add-dir", workspace)
 	}
 	// Strict, so the CLI reads no MCP server beyond the ones the job names (--mcp-config) or, for an rw turn
 	// that names none, no server at all.

@@ -12,7 +12,7 @@ own images.
    `executable` when set), `git`, `harvest.gitleaks`, `owner`, each repo's `id`, `path`, `remote`,
    `live_path`, `agent_skills`, `work_types_dir`, `capacity`, `images` (each row's `caches` and
    `private_env` when its toolchain declares them), `roles.rw_allowed`, each account's `id`, `cli`,
-   `token_file`, `enabled`, `clients`, `notify.target`, `notify.discord`, `notify.agent`,
+   `token_file`, `enabled`, `clients`, `workdir_roots` (a client's folder root, when it may name a workdir), `notify.target`, `notify.discord`, `notify.agent`,
    `gates.allowed_actors` and `dev` (`git_read_token_file`, `private_module_prefixes`) when dev
    containers fetch a private module. Every other tunable takes `config.v1`'s documented default.
 3. **Validate before restart.** Run `<faro_versioned_binary> config validate <rendered path>`.

@@ -32,7 +32,7 @@ func (w *Worker) pinRepos(ctx context.Context, job contract.Job) (prepare.Pins, 
 	pins := prepare.Pins{}
 	switch job.WorkspaceKind {
 	case contract.WorkspaceKindRoMain, contract.WorkspaceKindRoMainSet:
-	case contract.WorkspaceKindDir, contract.WorkspaceKindRwMain:
+	case contract.WorkspaceKindDir, contract.WorkspaceKindRwMain, contract.WorkspaceKindWorkdir:
 		return pins, nil
 	default:
 		return nil, errors.New("worker: unknown workspace kind " + string(job.WorkspaceKind))

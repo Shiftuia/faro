@@ -13,9 +13,9 @@ const videoRef = "localhost/faro-toolchain-video@sha256:dddddddddddddddddddddddd
 // withVideo adds the video image row.
 func withVideo(cfg *contract.Config) { cfg.Images["video"] = contract.ImageRow{Ref: videoRef} }
 
-// designer is a read-only role bound to agent.run whose role.yaml declares image.
+// designer is an agent.run role whose role.yaml declares image.
 func designer(image contract.Key) contract.RoleBridge {
-	b := skillstest.RO("agent.run")
+	b := agentRole()
 	b.Image = &image
 	return b
 }
@@ -38,7 +38,7 @@ func (f *fixture) startJob(task contract.UUID) (image, permissions, workspace, d
 }
 
 // AC-1: a role whose role.yaml declares image = "video" runs its agent.run turn on the video image's ref, with the
-// stage's isolation unchanged (ro, a dir workspace, no repo and no dev block); a role without one, the default
+// stage's isolation unchanged (rw and web on a workdir workspace, no repo and no dev block); a role without one, the default
 // agent-run or another client role, stays on the declared agent image.
 func TestAgentRunInARoleWithAnImageLaunchesOnThatImage(t *testing.T) {
 	f := newFixtureOn(t, "held", designerRoles(), withVideo)
@@ -46,8 +46,8 @@ func TestAgentRunInARoleWithAnImageLaunchesOnThatImage(t *testing.T) {
 	s["role"] = "designer"
 	image, permissions, workspace, dev := f.startJob(f.created(clientAToken, s))
 	want(t, "designer image", image, videoRef)
-	want(t, "designer permissions", permissions, `["ro"]`)
-	want(t, "designer workspace", workspace, "dir")
+	want(t, "designer permissions", permissions, `["rw","web"]`)
+	want(t, "designer workspace", workspace, "workdir")
 	want(t, "designer dev block", dev, "absent")
 
 	// One fixture per role: the fixture's one account slot admits one run at a time.

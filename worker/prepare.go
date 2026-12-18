@@ -102,11 +102,14 @@ func (h *handling) publishJob(ctx context.Context, runDir string, raw []byte) er
 
 // prepareWorkspace claims the workspace, fills it and returns the pins it was filled at, which
 // the repo contracts are read at too, and for an ro-main review job, the patch its prompt carries.
-// A dir workspace (a deliver job) builds no checkout; it only makes sure its target's clone
+// A dir or workdir workspace builds no checkout (a workdir job's folder is checked, never claimed); it only makes sure its target's clone
 // exists, which its Deliverer fetches and reads at its own pin.
 func (h *handling) prepareWorkspace(ctx context.Context, job contract.Job) (prepare.Pins, *reviewDiff, error) {
 	switch job.WorkspaceKind {
-	case contract.WorkspaceKindDir:
+	case contract.WorkspaceKindDir, contract.WorkspaceKindWorkdir:
+		if err := checkWorkdir(job); err != nil {
+			return nil, nil, err
+		}
 		if err := prepare.ClaimWorkspace(job); err != nil {
 			return nil, nil, err
 		}
