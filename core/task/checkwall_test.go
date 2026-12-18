@@ -26,7 +26,7 @@ func TestACheckRunsWallBudgetOutlastsAnyRepoCheckTimeoutInEveryTier(t *testing.T
 			for _, kind := range []contract.StageKind{contract.StageKindCheck} {
 				walls := map[int]bool{}
 				for tier := range tiers {
-					got, err := startJobTimeouts(env, tier, kind)
+					got, err := startJobTimeouts(env, tier, kind, 0)
 					if err != nil {
 						t.Fatalf("%s timeouts of a %s task: %v", kind, tier, err)
 					}
@@ -41,7 +41,7 @@ func TestACheckRunsWallBudgetOutlastsAnyRepoCheckTimeoutInEveryTier(t *testing.T
 				}
 			}
 			for tier, want := range tiers {
-				got, err := startJobTimeouts(env, tier, contract.StageKindExecute)
+				got, err := startJobTimeouts(env, tier, contract.StageKindExecute, 0)
 				if err != nil || got.WallS != want {
 					t.Errorf("an agent run of a %s task: wall %d s, %v; want the tier's %d s", tier, got.WallS, err, want)
 				}

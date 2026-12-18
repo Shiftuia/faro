@@ -562,7 +562,7 @@ A task SHALL pin its work type's name, version and bundle hash at intake, unaffe
 - **THEN** its hash changes, and equals the bundle formula
 
 ### Requirement: The integrate stage lands a checked tree
-`dev.repo` v15 SHALL end with an `integrate` stage after `deliver`, on the `light` capacity with no container and the task's repo lease. It SHALL squash the checked change onto the remote's main and push it, the `live_path` and the branch deletion only when that tree is exactly the passed check's, storing `faro/result.integrate.v4`: `landed` naming that check as `checked_by`, `skipped`, `conflict`, `conflict_protected` (where routed) or `unchecked`.
+`dev.repo` v16 SHALL end with an `integrate` stage after `deliver`, on the `light` capacity with no container and the task's repo lease. It SHALL squash the checked change onto the remote's main and push it, the `live_path` and the branch deletion only when that tree is exactly the passed check's, storing `faro/result.integrate.v4`: `landed` naming that check as `checked_by`, `skipped`, `conflict`, `conflict_protected` (where routed) or `unchecked`.
 
 #### Scenario: Two tasks land in sequence (step10: TestTwoTasksOnOneRepoLandOnMainInSequence)
 - **WHEN** two tasks of one repo run in parallel and both pass check, review and delivery
@@ -612,7 +612,7 @@ The integrate message's summary SHALL be that of the newest run of the change's 
 - **THEN** the second integrate's message carries the change's own summary, neither the question's nor the rerun's
 
 ### Requirement: The merged check stage
-`dev.repo` v15 SHALL declare `merged_check`, a check-kind stage on the `check` capacity reading integrate: `unchecked` goes to it at most three times, `passed` back to `integrate`, `failed` to `implement` once. Its run SHALL check out the merged commit integrate recorded and be placed like the check stage.
+`dev.repo` v16 SHALL declare `merged_check`, a check-kind stage on the `check` capacity reading integrate: `unchecked` goes to it at most three times, `passed` back to `integrate`, `failed` to `implement` once. Its run SHALL check out the merged commit integrate recorded and be placed like the check stage.
 
 #### Scenario: The merged check is a placed check (step6: TestAMergedCheckIsPlacedOnTheFirstNodeThatFits, TestAMergedCheckNoNodeFitsWaitsInTheHostQueueOnOneRun)
 - **WHEN** an integrate ends `unchecked` and the merged check is admitted with a node that fits, and with none

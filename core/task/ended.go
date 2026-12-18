@@ -371,8 +371,9 @@ func recordRunFailed(
 	rec.FailureClass = ptr(class)
 	rec.FailureSignature = copyPtr(sig)
 	rec.FailureDetail = nil
-	// The worker sets it on a limit end only; the class this run ends as may differ (a limit with no route or reset
-	// left counts as protocol_error), and the stage's work is still its partial.
+	// The worker sets it on the ends that keep a tree (limit, budget_exhausted, a size-refused harvest); the class this
+	// run ends as may differ (a limit with no route or reset left counts as protocol_error), and the stage's work is
+	// still its partial.
 	if p.Failure != nil {
 		rec.PartialOutput = clonePartial(p.Failure.PartialOutput)
 	}
@@ -973,6 +974,14 @@ func applyRetryLadder(
 		// What the refusal named (the count or bytes that tripped and the limit) is what the owner acts on.
 		if class == contract.FailureClassHarvestRefused && cur.FailureDetail != nil {
 			question += ": " + *cur.FailureDetail
+		}
+		// The owner extends a budget only knowing what the run spent of it.
+		if class == contract.FailureClassBudgetExhausted {
+			wallS, err := wallBudgetForTier(env.Config.Limits.WallBudgetS, s.Task.Record.Spec.Tier)
+			if err != nil {
+				return Output{}, err
+			}
+			question += " after " + strconv.Itoa(cur.RunningS) + " s of its " + strconv.Itoa(wallS+extendedBudgetS(s, rIdx)) + " s budget"
 		}
 		if findings := secretFindings(in, class); len(findings) > 0 {
 			ctx.SecretFindings = findings

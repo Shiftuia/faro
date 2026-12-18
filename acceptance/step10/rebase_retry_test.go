@@ -160,6 +160,12 @@ func openFailureGate(detail contract.TaskDetail) *contract.GateRecord {
 
 func answerFailureGate(t *testing.T, writer *engine.Engine, g contract.GateRecord, option contract.Key) {
 	t.Helper()
+	answerFailureGateExtending(t, writer, g, option, nil)
+}
+
+// answerFailureGateExtending is answerFailureGate carrying extendS (extend_budget's seconds; nil for any other option).
+func answerFailureGateExtending(t *testing.T, writer *engine.Engine, g contract.GateRecord, option contract.Key, extendS *int) {
+	t.Helper()
 	offered := false
 	for _, o := range g.Options {
 		offered = offered || o.ID == option
@@ -170,7 +176,7 @@ func answerFailureGate(t *testing.T, writer *engine.Engine, g contract.GateRecor
 	reason := contract.ReasonText("the fix is on main")
 	_, err := writer.AnswerGate(t.Context(), contract.Actor{Kind: "human", ID: "reviewer"}, g.ID,
 		contract.AnswerRequest{Schema: "faro.answer-request.v1", IdempotencyKey: contract.IdempotencyKey("answer-" + string(g.ID)),
-			Option: option, Reason: &reason})
+			Option: option, Reason: &reason, ExtendBudgetS: extendS})
 	must(t, err)
 }
 

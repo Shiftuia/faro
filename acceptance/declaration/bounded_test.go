@@ -350,7 +350,9 @@ func TestWritesProtectedPathsOnlyWhereItsOutputIsProtected(t *testing.T) {
 // reuse the passed check: integrate runs no check and holds the light capacity; a main that moved since the check ends
 // it unchecked, its merged commit checked by the merged_check stage (kind check, input integrate) before integrate runs
 // again; a red merged check returns to implement once, then ends integrate_failed, and implement's rerun runs the merged
-// check again. INV-3
+// check again. Version 16 (task 68561) ends on no failure class: a run stopped by its time budget keeps its tree as a
+// partial and opens the failure gate, so the owner may retry or extend the budget from it; failed is no longer one of
+// its terminal outcomes. INV-3
 func TestDevRepoShipsActive(t *testing.T) {
 	decls, err := worktype.Load(shipped.AllWorkTypes(t))
 	must(t, err)
@@ -365,13 +367,14 @@ func TestDevRepoShipsActive(t *testing.T) {
 	equal(t, "entry", dev.Graph.Entry(), contract.Key("write_tests"))
 	outcomes := slices.Clone(dev.Decl.TerminalOutcomes)
 	slices.Sort(outcomes)
-	wantOutcomes := []contract.OutcomeCode{"check_exhausted", "checked", "conflict_exhausted", "failed", "integrate_failed",
+	// No failure class ends v16, so failed is no reachable end and no terminal outcome.
+	wantOutcomes := []contract.OutcomeCode{"check_exhausted", "checked", "conflict_exhausted", "integrate_failed",
 		"landed", "review_exhausted", "test_return_exhausted", "unchecked_exhausted"}
 	if !slices.Equal(outcomes, wantOutcomes) {
 		t.Fatalf("terminal outcomes %v, want %v", dev.Decl.TerminalOutcomes, wantOutcomes)
 	}
-	if !slices.Equal(dev.Decl.EndsOnFailure, []contract.FailureClass{contract.FailureClassBudgetExhausted}) {
-		t.Fatalf("ends_on_failure %v, want budget_exhausted alone", dev.Decl.EndsOnFailure)
+	if len(dev.Decl.EndsOnFailure) != 0 {
+		t.Fatalf("ends_on_failure %v, want none: budget_exhausted opens the failure gate (task 68561)", dev.Decl.EndsOnFailure)
 	}
 
 	writer := func(id contract.Key, role contract.Key, schema contract.OutputContract, input []contract.Key, protects []contract.Key) {

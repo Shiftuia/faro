@@ -728,7 +728,7 @@ func makeStartJobCommand(
 ) (Command, error) {
 	taskRec := s.Task.Record
 	run := s.Runs[rIdx].Record
-	timeouts, err := startJobTimeouts(env, taskRec.Spec.Tier, run.Kind)
+	timeouts, err := startJobTimeouts(env, taskRec.Spec.Tier, run.Kind, extendedBudgetS(s, rIdx))
 	if err != nil {
 		return Command{}, err
 	}
@@ -812,12 +812,14 @@ const (
 // not bound a real wait. A run that executes the repo's check (a check stage's, the merged check too) holds for what the
 // repo contract's check costs, which is the repo's to declare and never the task's size: its wall
 // budget is the contract's largest timeout plus a margin whatever the tier, so no repo's check can
-// outlast it. The tier bounds only the agent's turns (task 7548).
-func startJobTimeouts(env Env, tier contract.Tier, kind contract.StageKind) (contract.JobTimeouts, error) {
+// outlast it. The tier bounds only the agent's turns (task 7548), and extendS, the seconds an extend_budget answer
+// added for the run, lengthens that bound.
+func startJobTimeouts(env Env, tier contract.Tier, kind contract.StageKind, extendS int) (contract.JobTimeouts, error) {
 	wallS, err := wallBudgetForTier(env.Config.Limits.WallBudgetS, tier)
 	if err != nil {
 		return contract.JobTimeouts{}, err
 	}
+	wallS += extendS
 	if kind == contract.StageKindCheck {
 		wallS = checkWallBudgetS
 	}
@@ -1505,6 +1507,19 @@ func repoRemote(cfgRepos []contract.ConfigReposElem, repoID contract.Key) (strin
 		}
 	}
 	return "", errors.New("task: repo " + string(repoID) + " not in config")
+}
+
+// extendedBudgetS is the seconds an extend_budget answer added to the wall budget of the execute run at rIdx: the
+// extension its inherited answer carries, the same one its inputs hand the agent (buildAgentInputs).
+func extendedBudgetS(s State, rIdx int) int {
+	if s.Runs[rIdx].Record.Kind != contract.StageKindExecute {
+		return 0
+	}
+	g, _ := inheritedGate(s, rIdx, s.Runs[rIdx].Record.Stage)
+	if g == nil || g.Answer == nil || g.Answer.ExtendBudgetS == nil {
+		return 0
+	}
+	return *g.Answer.ExtendBudgetS
 }
 
 func wallBudgetForTier(b contract.ConfigLimitsWallBudgetS, tier contract.Tier) (int, error) {

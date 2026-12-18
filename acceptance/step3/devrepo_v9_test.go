@@ -456,10 +456,15 @@ func (d *devWorld) submitWith(edit func(*contract.TaskSpec)) contract.UUID {
 	return d.last()
 }
 
-// An implement run that runs out of its wall budget ends a v9 task done(failed) in its failure's transaction, with no
-// gate and no retry; a task whose spec lists budget_exhausted in gate_on_failure opens the failure gate instead, as a
-// v8 task does.
+// An implement run that runs out of its wall budget ends a task of a declaration listing budget_exhausted in
+// ends_on_failure (v9 to v15; the frozen v14 here, since the shipped v16 gates it, task 68561) done(failed) in its
+// failure's transaction, with no gate and no retry; a task whose spec lists budget_exhausted in gate_on_failure opens
+// the failure gate instead, as a v8 task does.
 func TestDevRepoV9BudgetExhaustedEndsTheTaskUnlessItsSpecAsksForTheGate(t *testing.T) {
+	endsOnBudget := func(t *testing.T) *devWorld {
+		t.Helper()
+		return newDevWorldOf(t, "dev.repo", shipped.Released(t, "dev.repo", 14))
+	}
 	toBudget := func(d *devWorld, tests contract.UUID) contract.UUID {
 		d.admit(tests)
 		d.finish(tests, testsSchema, contract.StageOutcomeDone, testsBody("done"), output(tests, sha("b"), sha("1")))
@@ -469,7 +474,7 @@ func TestDevRepoV9BudgetExhaustedEndsTheTaskUnlessItsSpecAsksForTheGate(t *testi
 		return impl
 	}
 	t.Run("the declaration ends it", func(t *testing.T) {
-		d := newDevWorldV9(t)
+		d := endsOnBudget(t)
 		impl := toBudget(d, d.submit())
 		if g := d.openGate(); g != nil {
 			t.Fatalf("budget_exhausted opened gate %+v, want the task ended", *g)
@@ -481,7 +486,7 @@ func TestDevRepoV9BudgetExhaustedEndsTheTaskUnlessItsSpecAsksForTheGate(t *testi
 		}
 	})
 	t.Run("the spec asks for the gate", func(t *testing.T) {
-		d := newDevWorldV9(t)
+		d := endsOnBudget(t)
 		impl := toBudget(d, d.submitWith(func(s *contract.TaskSpec) {
 			s.GateOnFailure = []contract.FailureClass{contract.FailureClassBudgetExhausted}
 		}))

@@ -1,10 +1,9 @@
 {
   "schema": "faro.work-type.v2",
   "name": "dev.repo",
-  "version": 15,
+  "version": 16,
   "status": "active",
   "summary": "One change to one repo: an M or L task designed first, then tests written, implemented (a protected change goes to the test author), checked, reviewed against the design and landed as one squash commit whose exact tree a check passed (a merged check when main moved).",
-  "ends_on_failure": ["budget_exhausted"],
   "notify_on_end": true,
   "intake": {
     "acceptance_min": 1,
@@ -199,5 +198,5 @@
     {"from": "merged_check", "on": "failed", "to": {"stage": "implement", "gate": null, "end": null},
       "max_traversals": 1, "exhausted": {"gate": null, "end": "integrate_failed"}}
   ],
-  "terminal_outcomes": ["check_exhausted", "checked", "conflict_exhausted", "failed", "integrate_failed", "landed", "review_exhausted", "test_return_exhausted", "unchecked_exhausted"]
+  "terminal_outcomes": ["check_exhausted", "checked", "conflict_exhausted", "integrate_failed", "landed", "review_exhausted", "test_return_exhausted", "unchecked_exhausted"]
 }

@@ -133,6 +133,13 @@ When an `rw-main` run's harvest is refused `harvest_refused` (`limit`), the payl
 - **WHEN** a run exceeds `max_changed_files`, retries to its gate, and resumes after the limit is raised; exceeds `max_changed_files` with a secret; exceeds `max_file_bytes` or `max_changed_bytes`; ends `no_change` or `gitlink`
 - **THEN** the first keeps each refused tree as a partial, names the count and limit on the gate, and continues across both retries; the secret keeps no partial or ref and retries fresh; the byte limits keep their partial and name bytes and limit on the gate; `no_change` and `gitlink` keep no partial or ref and retry fresh
 
+### Requirement: A budget stop keeps its tree
+When an `rw-main` agent run ends `failed(budget_exhausted)`, the payload SHALL keep its tree as a limit end's is kept (`partial_output` on its out ref, tree policy `any` without size limits, the secret scan enforced), the end's class staying `budget_exhausted`, so the stage's next attempt, an `extend_budget` or `retry` answer's included, continues from it.
+
+#### Scenario: A budget partial is kept or not (step10: TestABudgetStoppedRunsPartialIsContinuedAfterExtendBudget, TestABudgetStopWithASecretOrNoChangeRetriesFresh)
+- **WHEN** a run edits its tree and outlives its wall budget, and the failure gate is answered `extend_budget`; a stopped tree holds a secret; a stopped tree is unchanged
+- **THEN** the first records a `partial_output` and no `output`, and the next attempt continues from it with the extension added to its wall budget and lands one commit from the original base; the others keep no ref and no partial, end `budget_exhausted` and retry fresh
+
 ### Requirement: A stage continues from its partial
 When the newest earlier run of a stage failed holding a `partial_output`, the stage's next `rw-main` agent attempt, on any route, SHALL check out that commit with a `continuation` naming its base, start, cli and model and no rebase; Prepare SHALL publish that base and start as `dev.base` and `dev.start`, so its harvest holds the whole stage change from the original base, and SHALL refuse a continuation that also rebases. Any other end of the newest run starts fresh.
 

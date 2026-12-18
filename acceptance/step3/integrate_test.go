@@ -116,7 +116,7 @@ func stagesOf(d *devWorld) []contract.Key {
 	return stages
 }
 
-// The shipped dev.repo is v15 (task 48775): integrate follows deliver, kind integrate with only the light capacity,
+// The shipped dev.repo is v16 (v15's landing, task 48775): integrate follows deliver, kind integrate with only the light capacity,
 // holding the task's repo lease, its input the check or the merged check; merged_check is a check stage on the check
 // capacity whose input is integrate; implement takes integrate's and merged_check's results as input. landed ends
 // landed, skipped ends checked, unchecked goes to merged_check at most three times, then ends unchecked_exhausted; a
@@ -127,7 +127,7 @@ func TestShippedDevRepoIntegratesAfterItsDelivery(t *testing.T) {
 	if err := json.Unmarshal(shipped.WorkType(t, "dev.repo"), &decl); err != nil {
 		t.Fatal(err)
 	}
-	equal(t, "dev.repo version", decl.Version, 15)
+	equal(t, "dev.repo version", decl.Version, 16)
 	stages := map[contract.Key]contract.WorkTypeStage{}
 	for _, s := range decl.Stages {
 		stages[s.ID] = s

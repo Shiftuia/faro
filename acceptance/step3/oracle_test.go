@@ -562,7 +562,11 @@ func (o *oracle) checkCommands() {
 				!sameSeq(j.FencingToken, run.RepoLeaseFencingToken) {
 				o.errorf("start_job job identity (schema, run, task, stage, kind, attempt, interruptible, fencing_token) does not match the run")
 			}
-			o.checkJobTimeouts(j.Kind, j.Timeouts)
+			var extendS *int
+			if j.Spec.Agent != nil {
+				extendS = j.Spec.Agent.Inputs.ExtendBudgetS
+			}
+			o.checkJobTimeouts(j.Kind, j.Timeouts, extendS)
 		case contract.CommandKindRunMaintenance, contract.CommandKindSendNotification:
 			o.errorf("core/task emitted %s", r.Kind)
 		}
@@ -587,13 +591,17 @@ func (o *oracle) checkCommands() {
 // checkJobTimeouts is README rule 1 for the part of the job step 3 builds: job.v1 timeouts are the config limits,
 // each within the schema's 1..2^63-1. The wall budget is the task tier's for a run that takes agent turns; a run that
 // executes the repo's check (check, integrate) holds for what that check costs, the repo's and not the tier's (task
-// 7548), so here it is only schema-bounded and the step-10 suite pins it against a repo's check timeout.
-func (o *oracle) checkJobTimeouts(kind contract.StageKind, got contract.JobTimeouts) {
+// 7548), so here it is only schema-bounded and the step-10 suite pins it against a repo's check timeout. A run an
+// extend_budget answer resumes (its inputs carry extend_budget_s) has the tier's budget plus the extension (task 68561).
+func (o *oracle) checkJobTimeouts(kind contract.StageKind, got contract.JobTimeouts, extendS *int) {
 	o.t.Helper()
 	l := o.env.Config.Limits
 	wall := map[contract.Tier]int{contract.TierS: l.WallBudgetS.S, contract.TierM: l.WallBudgetS.M, contract.TierL: l.WallBudgetS.L}
 	want := contract.JobTimeouts{WallS: wall[o.out.State.Task.Record.Spec.Tier], StallS: l.StallS, ExitGraceS: l.ExitGraceS,
 		StopGraceS: l.StopGraceS, ResumeMinS: l.ResumeMinS}
+	if extendS != nil {
+		want.WallS += *extendS
+	}
 	if kind == contract.StageKindCheck || kind == contract.StageKindIntegrate {
 		want.WallS = got.WallS
 	}

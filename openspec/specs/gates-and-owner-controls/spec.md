@@ -33,7 +33,7 @@ A gate SHALL carry a question (1..4000 characters), options (ids 1..64, labels 1
 
 #### Scenario: extend_budget (step3: TestExtendBudgetReachesTheResumedRun, TestOneMoreTraversalTakesNoBudget)
 - **WHEN** a `failure` gate is answered `extend_budget` with `extend_budget_s` 60..86400; another option carries the value
-- **THEN** the resumed run gets the extension; `schema_invalid`, the gate stays open
+- **THEN** the resumed run gets the extension, its job's wall budget the tier's plus it; `schema_invalid`, the gate stays open
 
 ### Requirement: Allowed actors from config
 A gate's actors SHALL come from config `gates.allowed_actors.{decision,failure}` (names under the `actor-name` rule), stored on the gate at opening, and a human answer from anyone else SHALL be `not_allowed_actor`; no actor name SHALL appear in code, schema or DDL.

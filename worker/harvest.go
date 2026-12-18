@@ -36,11 +36,12 @@ func (w *Worker) deleteOutRefs(ctx context.Context, job contract.Job) {
 	}
 }
 
-// keepsPartialTree is whether a run's end keeps its tree as a partial commit: a quota limit stops the run
-// midway, and the stage's next attempt, on any route, continues from what it did (run-isolation: "A stage continues
-// from its partial"). Every other failure retries fresh. With keepsRefusedTree, the two predicates that name the class.
+// keepsPartialTree is whether a run's end keeps its tree as a partial commit: a quota limit or the time budget stops
+// the run midway, and the stage's next attempt, on any route, continues from what it did (run-isolation: "A stage
+// continues from its partial", "A budget stop keeps its tree"). Every other failure retries fresh. With
+// keepsRefusedTree, the two predicates that name the class.
 func keepsPartialTree(cause *contract.EventPayloadStageRunEndedFailure) bool {
-	return cause != nil && cause.Class == contract.FailureClassLimit
+	return cause != nil && (cause.Class == contract.FailureClassLimit || cause.Class == contract.FailureClassBudgetExhausted)
 }
 
 // keepsRefusedTree is whether a refused harvest keeps its tree as a partial: one refused for size did the work the
@@ -54,7 +55,7 @@ func keepsRefusedTree(refusal *harvest.Refusal) bool {
 // limits that refuse a harvest (or that the owner may raise at the gate) never refuse keeping it.
 var partialLimits = harvest.Limits{MaxChangedFiles: math.MaxInt, MaxChangedBytes: math.MaxInt, MaxFileBytes: math.MaxInt}
 
-// keepPartial harvests the tree of a run that ended without landing it, a limit end or a size-refused harvest, into a
+// keepPartial harvests the tree of a run that ended without landing it, a limit or budget end or a size-refused harvest, into a
 // partial commit on its own out ref and writes pending's exit.json with it as failure.partial_output; the end's class,
 // signature and detail stay as pending holds them. The tree is checked as any harvest's but for the size limits (tree
 // policy any: gitlink, protected paths, secret scan); a refusal or a failed step keeps nothing, never replaces the

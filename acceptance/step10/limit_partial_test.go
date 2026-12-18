@@ -43,14 +43,15 @@ import (
 // stoppedWork is what the limited agent had written when its route ran out.
 const stoppedWork = "notes/partial.txt"
 
-// turnEnd is how an attempt's agent turn ends: the recorded five-hour 429, the recorded SIGTERM (protocol_error), or
-// a done result.
+// turnEnd is how an attempt's agent turn ends: the recorded five-hour 429, the recorded SIGTERM (protocol_error), a
+// done result, or silence past a one-second wall budget, which the wall watchdog stops (budget_exhausted).
 type turnEnd int
 
 const (
 	endLimit turnEnd = iota
 	endKilled
 	endDone
+	endBudget
 )
 
 // limitAttempt is one implement attempt: the agent's edit of its checkout (nil: none) and how its turn ends.
@@ -60,11 +61,14 @@ type limitAttempt struct {
 }
 
 // limitFlow is one devDeclaration task whose implement attempts run in turn; an attempt past them ends done with
-// addNote. secondAccount configures a second enabled account of the same CLI, so a limit moves on to it at once.
+// addNote. secondAccount configures a second enabled account of the same CLI, so a limit moves on to it at once. A
+// failure gate is answered once with answer (retry when empty), carrying extendS.
 type limitFlow struct {
 	repo          contract.ConfigReposElem
 	attempts      []limitAttempt
 	secondAccount bool
+	answer        contract.Key
+	extendS       *int
 }
 
 type limitOutcome struct {
@@ -85,16 +89,26 @@ func recordedStream(t *testing.T, name, sid string, job contract.Job) string {
 		[]byte(job.Spec.Agent.Session.SessionID)))
 }
 
-// putTurn makes the fake CLI's turns end as end for job.
+// putTurn makes the fake CLI's turns end as end for job. endBudget rewrites job's run directory job.json to a
+// one-second wall budget and holds the silent turn far past it, so the wall watchdog stops it.
 func putTurn(t *testing.T, f runFixture, job contract.Job, end turnEnd) {
 	t.Helper()
-	stream, code := string(devTurn(t, job, nil)), ""
+	stream, code, hold := string(devTurn(t, job, nil)), "", ""
 	switch end {
 	case endLimit:
 		stream, code = recordedStream(t, "v1-five-hour-429", "b2", job), "1"
 	case endKilled:
 		stream, code = recordedStream(t, "sigterm", "a7", job), "143"
+	case endBudget:
+		job.Timeouts.WallS, job.Timeouts.StallS = 1, 60
+		writeJSON(t, filepath.Join(string(job.Paths.RunDir), "job.json"), job)
+		stream, hold = "", "30s"
 	case endDone:
+	}
+	if hold != "" {
+		f.fake.put(t, "hold-turn", hold)
+	} else if err := os.Remove(filepath.Join(f.fake.root, "hold-turn")); err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
 	}
 	f.fake.put(t, "turn-false", stream)
 	f.fake.put(t, "turn-true", stream)
@@ -189,7 +203,11 @@ func runLimitFlow(t *testing.T, f runFixture, flow limitFlow) limitOutcome {
 		if open == nil || answered {
 			break
 		}
-		answerFailureGate(t, writer, *open, "retry")
+		answer := flow.answer
+		if answer == "" {
+			answer = "retry"
+		}
+		answerFailureGateExtending(t, writer, *open, answer, flow.extendS)
 		answered = true
 		must(t, writer.Schedule(ctx))
 	}
