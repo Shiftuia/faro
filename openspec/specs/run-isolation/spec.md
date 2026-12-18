@@ -158,6 +158,10 @@ A check run SHALL use one fresh rootless container under the agent run's naming 
 - **WHEN** a check job declares `[dev] scratch_mib`, the same condition that mounts `/scratch`; one that does not
 - **THEN** its exec's `TMPDIR` is `/scratch`; `/tmp`
 
+#### Scenario: Agent turns share the check TMPDIR rule (podman: TestAgentAndCheckContainersShareOneTMPDIRRule)
+- **WHEN** an agent job declares `[dev] scratch_mib`, the same condition that mounts `/scratch`, or does not; any workspace kind
+- **THEN** its container create, its turn exec and a check run's exec carry the same `TMPDIR`: `/scratch` when declared, `/tmp` otherwise; each container mounts `/scratch` exactly then
+
 ### Requirement: A check on a node
 A check placed on a node SHALL run its container there instead, as the host's check container otherwise: with no placement check against the host, its toolchain image moved by `podman save` and `load`, its workspace pushed by `rsync -a --delete`, and the startup sweep run on the node. ssh's own exit 255 is a spawn failure, so a check that itself exits 255 on a node is retried as one.
 

@@ -27,7 +27,7 @@ func createArgs(name string, job contract.Job, homes ...string) []string {
 	workspace := string(job.Paths.Workspace)
 	cliDir := filepath.Join(string(job.Paths.RunDir), "cli")
 	skillsDir := filepath.Join(cliDir, "skills")
-	tmp := agentTMPDIR(job)
+	tmp := containerTMPDIR(job)
 	args := []string{
 		"create", "--name", name, "--pull", "never",
 		"--runtime", "crun", "--cgroups", "disabled",
@@ -101,13 +101,13 @@ func appendDevLaunch(args []string, dev *contract.DevSpec) []string {
 	return args
 }
 
-// agentTMPDIR is /scratch when an rw-main job declares a `[dev] scratch_mib`, the same condition
-// under which createArgs mounts it as a tmpfs of that size; otherwise /tmp, the container's
-// bounded default. turn.go's own exec uses the same rule, so a turn's commands (the agent's own
-// build and test runs among them) reach the same scratch space its container was given, not the
-// much smaller /tmp.
-func agentTMPDIR(job contract.Job) string {
-	if job.WorkspaceKind == contract.WorkspaceKindRwMain && job.Dev != nil && job.Dev.ScratchMiB != nil {
+// containerTMPDIR is /scratch when job declares a `[dev] scratch_mib`, the same condition under
+// which a container mounts it as a tmpfs of that size (or its scratch dir); otherwise /tmp, the
+// container's bounded default (run-isolation: "One container per check run"). Every container's
+// create and every turn or check exec use it, so a turn's `make check` reaches the same scratch
+// the check stage gets instead of the much smaller /tmp.
+func containerTMPDIR(job contract.Job) string {
+	if job.Dev != nil && job.Dev.ScratchMiB != nil {
 		return "/scratch"
 	}
 	return "/tmp"

@@ -33,27 +33,47 @@ func withScratch(job contract.Job, mib int) contract.Job {
 	return job
 }
 
-func TestDevTMPDIRPointsAtScratchOnlyWhenDeclared(t *testing.T) {
-	job := scratchJob()
-	if got := checkTMPDIR(job); got != "/tmp" {
-		t.Errorf("checkTMPDIR with no scratch declared = %q, want /tmp", got)
+// TestAgentAndCheckContainersShareOneTMPDIRRule pins that an agent turn's container and a check
+// container decide TMPDIR by one rule: for every workspace kind, with and without a declared
+// scratch_mib, the check's exec, the agent container's create and a turn's exec carry the same
+// TMPDIR, and each container mounts /scratch exactly when that TMPDIR is /scratch. So `make check`
+// inside a turn sees the scratch the check stage's own run sees.
+func TestAgentAndCheckContainersShareOneTMPDIRRule(t *testing.T) {
+	kinds := []contract.WorkspaceKind{
+		contract.WorkspaceKindRwMain, contract.WorkspaceKindRoMain, contract.WorkspaceKindRoMainSet,
+		contract.WorkspaceKindDir, contract.WorkspaceKindWorkdir,
 	}
-	if got := agentTMPDIR(job); got != "/tmp" {
-		t.Errorf("agentTMPDIR with no scratch declared = %q, want /tmp", got)
-	}
-	scratch := withScratch(job, 1024)
-	if got := checkTMPDIR(scratch); got != "/scratch" {
-		t.Errorf("checkTMPDIR with scratch declared = %q, want /scratch", got)
-	}
-	if got := agentTMPDIR(scratch); got != "/scratch" {
-		t.Errorf("agentTMPDIR with scratch declared = %q, want /scratch", got)
-	}
-	// agentTMPDIR only applies to an rw-main run: a read-only run never mounts /scratch, even if
-	// its job somehow carried a Dev block with ScratchMiB set.
-	ro := scratch
-	ro.WorkspaceKind = contract.WorkspaceKindRoMain
-	if got := agentTMPDIR(ro); got != "/tmp" {
-		t.Errorf("agentTMPDIR of a non rw-main job = %q, want /tmp", got)
+	for _, kind := range kinds {
+		for _, declared := range []bool{false, true} {
+			job := scratchJob()
+			if declared {
+				job = withScratch(job, 2048)
+			}
+			job.WorkspaceKind = kind
+			checkCreate := checkCreateArgs("faro-check", job, localPlan(job))
+			check := envValue(checkExecArgs("faro-check", job), "TMPDIR")
+			create := createArgs("faro-run", job)
+			agent := envValue(create, "TMPDIR")
+			turn := envValue(turnExecArgs("faro-run", job, fakeTurn{workspace: "/workspaces/run"}, nil), "TMPDIR")
+			if check != agent || agent != turn {
+				t.Errorf("%s scratch=%v: TMPDIR check %q, agent create %q, turn exec %q, want one value", kind, declared, check, agent, turn)
+			}
+			if got, want := hasTmpfsPrefix(checkCreate, "/scratch:"), check == "/scratch"; got != want {
+				t.Errorf("%s scratch=%v: check mounts /scratch %v with TMPDIR %q", kind, declared, got, check)
+			}
+			if got, want := hasTmpfsPrefix(create, "/scratch:"), agent == "/scratch"; got != want {
+				t.Errorf("%s scratch=%v: agent container mounts /scratch %v with TMPDIR %q", kind, declared, got, agent)
+			}
+			if kind == contract.WorkspaceKindRwMain {
+				want := "/tmp"
+				if declared {
+					want = "/scratch"
+				}
+				if agent != want {
+					t.Errorf("rw-main scratch=%v: agent TMPDIR %q, want %q", declared, agent, want)
+				}
+			}
+		}
 	}
 }
 
@@ -146,6 +166,20 @@ func hasOption(args []string, flag, value string) bool {
 		}
 	}
 	return false
+}
+
+// envValue is the value of the last --env name=value args sets for name, "" when none does: the
+// last one is the one podman gives the process.
+func envValue(args []string, name string) string {
+	value := ""
+	for i, a := range args {
+		if a == "--env" && i+1 < len(args) {
+			if n, v, ok := strings.Cut(args[i+1], "="); ok && n == name {
+				value = v
+			}
+		}
+	}
+	return value
 }
 
 // hasTmpfsPrefix reports whether args holds a --tmpfs value starting with prefix.

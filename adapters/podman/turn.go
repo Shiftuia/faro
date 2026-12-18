@@ -55,14 +55,14 @@ func (r *Runtime) runTurn(
 }
 
 // turnExecArgs is the podman exec command of one CLI turn of job in name: the turn's own workdir
-// and env, then TMPDIR by agentTMPDIR (the same rule createArgs used for the container's own
+// and env, then TMPDIR by containerTMPDIR (the same rule createArgs used for the container's own
 // create), each secret's bare name, the container's name and the turn's command.
 func turnExecArgs(name string, job contract.Job, turn worker.Turn, secrets []worker.Secret) []string {
 	args := []string{"exec", "--interactive", "--workdir", turn.Workspace()}
 	for _, kv := range turn.Env() {
 		args = append(args, "--env", kv)
 	}
-	args = append(args, "--env", "TMPDIR="+agentTMPDIR(job))
+	args = append(args, "--env", "TMPDIR="+containerTMPDIR(job))
 	for _, s := range secrets {
 		// Bare, never "=<value>": podman reads the name from its own process
 		// environment (cmd.Env below) and passes it through, so no secret

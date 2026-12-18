@@ -140,23 +140,11 @@ func checkCreateArgs(name string, job contract.Job, plan checkPlan) []string {
 		"--entrypoint", checkEntrypoint,
 		"--volume", workspace+":"+workspace+":rw",
 	)
-	if checkTMPDIR(job) == "/scratch" {
+	if containerTMPDIR(job) == "/scratch" {
 		args = appendScratch(args, job.Dev)
 	}
 	args = appendDevLaunch(args, job.Dev)
 	return append(append(args, plan.image), checkEntrypointArgs...)
-}
-
-// checkTMPDIR is /scratch when job declares a `[dev] scratch_mib`, the same condition under
-// which checkCreateArgs mounts it as a tmpfs of that size; otherwise /tmp, the container's
-// bounded default. A declared scratch is the toolchain's own working space (run-isolation: "One
-// container per check run"): Go's build and module caches, test temp dirs and any other scratch
-// a check's argv needs all belong there instead of the much smaller /tmp.
-func checkTMPDIR(job contract.Job) string {
-	if job.Dev != nil && job.Dev.ScratchMiB != nil {
-		return "/scratch"
-	}
-	return "/tmp"
 }
 
 // execCheckCommand runs job's check argv once by podman exec, bounded by its own timeout_s
@@ -202,11 +190,11 @@ func (r *Runtime) launchFailed(code int) bool {
 }
 
 // checkExecArgs is the podman exec command that runs job's check argv once in name
-// (run-isolation: "One container per check run"): TMPDIR by checkTMPDIR, then the contract's own
-// env, each a literal NAME=value, and the exec ends with the argv.
+// (run-isolation: "One container per check run"): TMPDIR by containerTMPDIR, then the contract's
+// own env, each a literal NAME=value, and the exec ends with the argv.
 func checkExecArgs(name string, job contract.Job) []string {
 	spec := job.Spec.Check
-	args := []string{"exec", "--workdir", string(job.Paths.Workspace), "--env", "TMPDIR=" + checkTMPDIR(job)}
+	args := []string{"exec", "--workdir", string(job.Paths.Workspace), "--env", "TMPDIR=" + containerTMPDIR(job)}
 	for _, e := range spec.Env {
 		args = append(args, "--env", e.Name+"="+e.Value)
 	}
