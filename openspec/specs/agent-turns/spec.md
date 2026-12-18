@@ -102,11 +102,16 @@ Each turn SHALL run through the Runner its route's `cli` selects from one regist
 - **THEN** the same typed results; that runner's command; startup fails, a job naming it ends `protocol_error` with no process
 
 ### Requirement: MCP servers of a task
-A job naming `agent.mcp_servers` SHALL give every turn of its run those servers and no other, as `--mcp-config` with `--strict-mcp-config`, a token never in an argv; a runner whose CLI gives a turn no MCP servers SHALL refuse such a job before any process starts. A job naming none SHALL get no `--mcp-config`.
+A job naming `agent.mcp_servers` SHALL give every turn of its run those servers and no other, as `--mcp-config` with `--strict-mcp-config` and one `mcp__<server>` entry per server in `--allowedTools`, a token never in an argv; a runner whose CLI gives a turn no MCP servers SHALL refuse such a job before any process starts. A job naming none SHALL get no `--mcp-config` and no `mcp__` entry.
 
 #### Scenario: The turn's servers (step10: TestAgentRunTurnGetsTheTasksMCPServersAndNoOther; agentrun: TestAgentRunMCPServersReachTheJobByTokenFile)
-- **WHEN** an `agent.run` task names a server and its Claude turn runs
+- **WHEN** an `agent.run` task names a server and its Claude `ro` or `rw` turn runs; a task names none
 - **THEN** its job names the server's `token_file`, never the token; the runner writes a streamable HTTP config naming that server alone, with its bearer header, to a `0600` file under the run's CLI directory for the life of the process; no argv holds the token
+- **AND** the turn's `--allowedTools` holds `mcp__studio-media` with `--strict-mcp-config`, beside `Bash`, `Edit` and `Write` on an `rw` turn and nothing else; a task naming none has no `mcp__` entry
+
+#### Scenario: MCP tools are pre-approved (step9: TestClaudeRunnerPreapprovesTheTurnsMCPServers)
+- **WHEN** Claude turns with and without MCP servers run `ro` and `rw`
+- **THEN** each server contributes one `mcp__<server>` entry to `--allowedTools` beside `--strict-mcp-config`, the other pre-approved tools are those of the same turn without servers, and a job naming none has no `mcp__` entry
 
 #### Scenario: A runner without MCP (agy: TestAgyGivesNoMCPServersAndRefusesAJobNamingOne)
 - **WHEN** an agy job names a server

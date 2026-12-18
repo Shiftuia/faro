@@ -111,7 +111,9 @@ func (r *Runner) Turn(in worker.Invocation) (worker.Turn, error) {
 	// A writable (rw-main) turn pre-approves edits and shell inside the container, the run's own
 	// isolation boundary (ADR 0026): the CLI never bypasses permissions on its own. A stage
 	// declaring permission web pre-approves the CLI's own web tools the same way, beside rw's when
-	// both apply. No turn denies a tool.
+	// both apply. A turn given MCP servers pre-approves their tools, one mcp__<name> per server,
+	// which the CLI takes as all of that server's tools; a non-interactive turn would otherwise
+	// refuse every MCP call. No turn denies a tool.
 	var allowed []string
 	rw := in.Job.WorkspaceKind == contract.WorkspaceKindRwMain
 	if rw {
@@ -127,6 +129,9 @@ func (r *Runner) Turn(in worker.Invocation) (worker.Turn, error) {
 			return nil, err
 		}
 		t.args = append(t.args, "--mcp-config", t.mcp.path)
+		for _, s := range agent.McpServers {
+			allowed = append(allowed, "mcp__"+string(s.Name))
+		}
 	}
 	if slices.Contains(agent.Permissions, contract.PermissionWeb) {
 		allowed = append(allowed, webTools)

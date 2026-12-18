@@ -61,10 +61,11 @@ func filesHolding(t *testing.T, root, secret string) []string {
 }
 
 // AC-1, AC-2, AC-3: the turn of an agent.run task naming an MCP server runs Claude with --mcp-config and
-// --strict-mcp-config; while it runs, that config is an owner-only file holding the task's server alone, as a
+// --strict-mcp-config, and pre-approves that server's tools in --allowedTools as mcp__<server> alone, so the
+// non-interactive ro turn can call them; while it runs, that config is an owner-only file holding the task's server alone, as a
 // streamable HTTP server with its token as a bearer Authorization header. No podman argv names the token, and
 // once the run and its task have ended no file under faro's roots holds it, the config included. A task naming
-// none gets no --mcp-config.
+// none gets no --mcp-config and no mcp__ entry.
 func TestAgentRunTurnGetsTheTasksMCPServersAndNoOther(t *testing.T) {
 	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
@@ -72,7 +73,7 @@ func TestAgentRunTurnGetsTheTasksMCPServersAndNoOther(t *testing.T) {
 			t.Parallel()
 			f := preparedRun(t)
 			out := runAgentRun(t, f, agentRun{output: validAgentRunOutput(),
-				mcpServers: []map[string]any{{"name": "studio", "url": mcpURL, "bearer_token": mcpToken}}})
+				mcpServers: []map[string]any{{"name": "studio-media", "url": mcpURL, "bearer_token": mcpToken}}})
 			if r := onlyRun(t, out.detail); r.State != contract.StageRunStateSucceeded {
 				t.Fatalf("run %v, want succeeded", ended(out.detail.StageRuns))
 			}
@@ -83,6 +84,9 @@ func TestAgentRunTurnGetsTheTasksMCPServersAndNoOther(t *testing.T) {
 			for _, call := range turns {
 				if option(call, "--mcp-config") == "" || !slices.Contains(call, "--strict-mcp-config") {
 					t.Errorf("turn %q, want --mcp-config with --strict-mcp-config", call)
+				}
+				if allowed := toolArgs(call, "--allowedTools"); !slices.Equal(allowed, []string{"mcp__studio-media"}) {
+					t.Errorf("turn pre-approves %q, want mcp__studio-media alone: %q", allowed, call)
 				}
 			}
 			for _, call := range f.fake.calls(t) {
@@ -100,12 +104,12 @@ func TestAgentRunTurnGetsTheTasksMCPServersAndNoOther(t *testing.T) {
 				}
 				var cfg claudeMCPConfig
 				must(t, json.Unmarshal([]byte(snap.Body), &cfg))
-				if names := slices.Sorted(maps.Keys(cfg.MCPServers)); !slices.Equal(names, []string{"studio"}) {
-					t.Fatalf("the config names servers %v, want studio alone", names)
+				if names := slices.Sorted(maps.Keys(cfg.MCPServers)); !slices.Equal(names, []string{"studio-media"}) {
+					t.Fatalf("the config names servers %v, want studio-media alone", names)
 				}
-				s := cfg.MCPServers["studio"]
+				s := cfg.MCPServers["studio-media"]
 				if s.Type != "http" || s.URL != mcpURL || s.Headers["Authorization"] != "Bearer "+mcpToken {
-					t.Errorf("studio config %+v, want type http, the task's url and its bearer token", s)
+					t.Errorf("studio-media config %+v, want type http, the task's url and its bearer token", s)
 				}
 				if _, err := os.Lstat(snap.Path); !errors.Is(err, fs.ErrNotExist) {
 					t.Errorf("the MCP config %s outlived its run (%v)", snap.Path, err)
@@ -133,6 +137,11 @@ func TestAgentRunTurnGetsTheTasksMCPServersAndNoOther(t *testing.T) {
 			for _, call := range turns {
 				if slices.ContainsFunc(call, func(arg string) bool { return strings.HasPrefix(arg, "--mcp-config") }) {
 					t.Errorf("turn %q of a task naming no MCP server has --mcp-config", call)
+				}
+				for _, tool := range toolArgs(call, "--allowedTools") {
+					if strings.HasPrefix(tool, "mcp__") {
+						t.Errorf("turn of a task naming no MCP server pre-approves %q", tool)
+					}
 				}
 			}
 			if out.published.Spec.Agent.McpServers != nil {
