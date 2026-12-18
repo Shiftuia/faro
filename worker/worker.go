@@ -345,8 +345,8 @@ type Dependencies struct {
 	// Empty supplies none.
 	GitCredentialHelper string
 	Now                 func() time.Time
-	// Revision is the faro build recorded in manifests.
-	Revision contract.GitSHA
+	// Build is the faro build recorded on every run's start and, as its commit, in manifests.
+	Build contract.FaroBuild
 	// Executable is the faro binary a unit runs.
 	Executable string
 	// Runners is the payload's one registry of Runner adapters by route cli

@@ -77,7 +77,10 @@ func TestCLIReadCommands(t *testing.T) {
 		{[]string{"queue"}, "/v1/queue", ""},
 		{[]string{"events"}, "/v1/events", ""},
 		{[]string{"events", "--since", "2", "--task", task, "--limit", "3"}, "/v1/events", "limit=3&since=2&task=" + task},
-		{[]string{"insights", "cost", "--from", "2026-11-26T00:00:00Z", "--to", "2026-11-27T00:00:00Z"}, "/v1/insights/cost", window},
+		{[]string{"insights", "usage", "--from", "2026-11-26T00:00:00Z", "--to", "2026-11-27T00:00:00Z"}, "/v1/insights/usage", window},
+		// AC-3: --group-by passes the dimensions through in order as one group_by parameter.
+		{[]string{"insights", "usage", "--from", "2026-11-26T00:00:00Z", "--to", "2026-11-27T00:00:00Z", "--group-by", "billing,model"},
+			"/v1/insights/usage", window + "&group_by=billing,model"},
 		{[]string{"insights", "time", "--from", "2026-11-26T00:00:00Z", "--to", "2026-11-27T00:00:00Z"}, "/v1/insights/time", window},
 		{[]string{"insights", "failure_rate", "--from", "2026-11-26T00:00:00Z", "--to", "2026-11-27T00:00:00Z"}, "/v1/insights/failure_rate", window},
 		{[]string{"health"}, "/v1/health", ""},
@@ -182,8 +185,8 @@ func TestCLIUsageErrorsSendNothing(t *testing.T) {
 		{}, {"bogus"}, {"task"}, {"task", "bogus"}, {"task", "show"}, {"task", "show", "a", "b"}, {"task", "list", "--bogus"},
 		{"task", "list", "--limit"}, {"task", "list", "--limit", "x"}, {"task", "list", "--state", "bogus"},
 		{"stage-run", "show"}, {"queue", "extra"}, {"events", "--since", "-1"}, {"events", "--task", "nope"},
-		{"insights"}, {"insights", "cost"}, {"insights", "bogus", "--from", "2026-11-26T00:00:00Z", "--to", "2026-11-27T00:00:00Z"},
-		{"insights", "cost", "--from", "yesterday", "--to", "2026-11-27T00:00:00Z"}, {"health", "--limit", "2"},
+		{"insights"}, {"insights", "usage"}, {"insights", "cost", "--from", "2026-11-26T00:00:00Z", "--to", "2026-11-27T00:00:00Z"}, {"insights", "bogus", "--from", "2026-11-26T00:00:00Z", "--to", "2026-11-27T00:00:00Z"},
+		{"insights", "usage", "--from", "yesterday", "--to", "2026-11-27T00:00:00Z"}, {"health", "--limit", "2"},
 	} {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
 			l.seen = nil

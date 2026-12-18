@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Shiftuia/faro/acceptance/internal/shipped"
+	"github.com/Shiftuia/faro/store"
 	"modernc.org/sqlite"
 )
 
@@ -131,11 +132,6 @@ func namedSQL(t *testing.T, file, name string) (statement, mode string) {
 	return "", ""
 }
 
-func migration(t *testing.T) string {
-	t.Helper()
-	return string(repoFile(t, "db/migrations/0001_init.sql"))
-}
-
 func openDB(t *testing.T, path string) *sql.DB {
 	t.Helper()
 	db, err := sql.Open("sqlite", path)
@@ -151,7 +147,11 @@ func openDB(t *testing.T, path string) *sql.DB {
 func database(t *testing.T) *sql.DB {
 	t.Helper()
 	db := openDB(t, ":memory:")
-	execSQL(t, db, migration(t))
+	// Every shipped migration, so a query that reads a later column (InsightUsage's
+	// stage_runs.faro_version) probes the schema it runs against.
+	if err := store.MigrateUp(t.Context(), db); err != nil {
+		t.Fatal(err)
+	}
 	shipped.SeedVocabulary(t, db)
 	return db
 }

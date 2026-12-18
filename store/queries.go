@@ -119,13 +119,14 @@ func (q *Queries) HealthCounts(ctx context.Context, now, dayAgo string) (sqlcgen
 	})
 }
 
-// InsightCost returns raw per-invocation token and cost rows ended within [from, to].
-func (q *Queries) InsightCost(ctx context.Context, from, to string) ([]sqlcgen.InsightCostRow, error) {
+// InsightUsage returns raw per-invocation token and cost rows, with the usage insight's grouping values, of the
+// runs ended within [from, to].
+func (q *Queries) InsightUsage(ctx context.Context, from, to string) ([]sqlcgen.InsightUsageRow, error) {
 	f, t, err := canonicalRange(from, to)
 	if err != nil {
 		return nil, err
 	}
-	return q.gen.InsightCost(ctx, sqlcgen.InsightCostParams{FromTs: f, ToTs: t})
+	return q.gen.InsightUsage(ctx, sqlcgen.InsightUsageParams{FromTs: f, ToTs: t})
 }
 
 // InsightModels returns raw per-invocation rows of the agent runs ended within [from, to].

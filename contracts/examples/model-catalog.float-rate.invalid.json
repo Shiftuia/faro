@@ -1,0 +1,7 @@
+{
+  "schema": "faro/model-catalog.v1",
+  "valid": false,
+  "why": "a rate is an exact decimal string, never a float",
+  "base": "model-catalog.seed.json",
+  "patch": {"prices": [{"model": "gpt-5.5-codex", "effective_from": "2026-11-01", "source": "https://example.test/openai-pricing", "note": "list price", "usd_per_mtok": {"input": 1.25, "output": "10"}}]}
+}

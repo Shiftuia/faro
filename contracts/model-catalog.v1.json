@@ -1,0 +1,124 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "faro/model-catalog.v1",
+  "title": "Model catalog (config/models.toml)",
+  "description": "Faro's one catalog of models and their dated list prices, a TOML file config.model_catalog_file names. Loaded with the configuration at start and on every reload; a refused row refuses the load and is named. Semantic rules: model ids and aliases are unique across the file; a price names a known model; (model, effective_from) is unique. Prices are append-only by convention: a new price is a new row.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "models",
+    "prices"
+  ],
+  "properties": {
+    "models": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/catalog_model"
+      }
+    },
+    "prices": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/catalog_price"
+      }
+    }
+  },
+  "$defs": {
+    "catalog_model": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "provider"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "common.v1.json#/$defs/model_id",
+          "description": "The canonical model id, as the provider names the model."
+        },
+        "provider": {
+          "$ref": "common.v1.json#/$defs/key",
+          "description": "Open: the provider that prices the model (data only)."
+        },
+        "aliases": {
+          "type": "array",
+          "items": {
+            "$ref": "common.v1.json#/$defs/model_id"
+          },
+          "description": "Other names routes and CLIs use for the model; each resolves to id by exact match."
+        }
+      }
+    },
+    "catalog_price": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "model",
+        "effective_from",
+        "source",
+        "note",
+        "usd_per_mtok"
+      ],
+      "properties": {
+        "model": {
+          "$ref": "common.v1.json#/$defs/model_id",
+          "description": "A canonical model id of models."
+        },
+        "effective_from": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "description": "UTC date YYYY-MM-DD; the price is in force from 00:00Z that day until the model's next row (semantic rule)."
+        },
+        "source": {
+          "type": "string",
+          "minLength": 9,
+          "maxLength": 2048,
+          "description": "The https URL of the provider's own pricing page (semantic rule)."
+        },
+        "note": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500,
+          "description": "As-of note: what the price is and when it was checked."
+        },
+        "usd_per_mtok": {
+          "$ref": "#/$defs/price_rates"
+        }
+      }
+    },
+    "price_rates": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "input",
+        "output"
+      ],
+      "properties": {
+        "input": {
+          "$ref": "#/$defs/price_rate"
+        },
+        "output": {
+          "$ref": "#/$defs/price_rate"
+        },
+        "cache_read": {
+          "$ref": "#/$defs/price_rate"
+        },
+        "cache_write": {
+          "$ref": "#/$defs/price_rate"
+        },
+        "reasoning": {
+          "$ref": "#/$defs/price_rate",
+          "description": "Only when reasoning is priced apart from output."
+        }
+      },
+      "description": "USD per million tokens, one member per common.v1 token_class. A token class without a rate prices its tokens at nothing and marks the estimate a lower bound."
+    },
+    "price_rate": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 32,
+      "description": "A non-negative exact decimal literal such as \"0.5\" or \"15\", never a float (semantic rule)."
+    }
+  }
+}

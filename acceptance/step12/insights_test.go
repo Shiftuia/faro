@@ -72,22 +72,25 @@ func rowFor(t *testing.T, doc object, workType, stage string, class any) object 
 	return nil
 }
 
-// TestInsightCost pins AC-6: cost sums exactly over every invocation of the
-// runs that ended inside the window, per work type and stage, ordered by work
-// type then stage; a stage whose runs have no invocation has null usage.
+// TestInsightUsageByWorkTypeAndStage pins AC-3 (the usage insight replacing
+// cost, AC-6's sums kept): grouped by work_type then stage, the reported usage
+// sums exactly over every invocation of the runs that ended inside the window,
+// runs count each run once however many invocations it has, and a group whose
+// runs have no invocation has null usage. With no catalog the route's model is
+// listed unresolved and nothing is priced.
 // INV-8
-func TestInsightCost(t *testing.T) {
+func TestInsightUsageByWorkTypeAndStage(t *testing.T) {
 	h := insightFixture(t).reads(at(plus(72 * time.Hour)))
-	doc := read(t, h, insightPath("cost", windowFrom, windowTo), schemaInsight)
+	doc := read(t, h, insightPath("usage", windowFrom, windowTo)+"&group_by=work_type,stage", schemaInsight)
 	want(t, doc["schema"], any("faro.api.v1.insight"))
-	want(t, doc["name"], any("cost"))
+	want(t, doc["name"], any("usage"))
+	want(t, encoded(t, doc["group_by"]), `["work_type","stage"]`)
 	want(t, len(list(t, doc["rows"])), 2)
-	first, second := list(t, doc["rows"])[0].(object), list(t, doc["rows"])[1].(object)
-	want(t, first["stage"], any("deliver"))
-	want(t, second["stage"], any("execute"))
 
-	exec := rowFor(t, doc, "research", "execute", nil)
+	exec := usageRow(t, doc, "research", "execute")
+	want(t, encoded(t, exec["group"]), `[{"dimension":"work_type","value":"research"},{"dimension":"stage","value":"execute"}]`)
 	want(t, integer(t, exec["runs"]), 3)
+	want(t, integer(t, exec["invocations"]), 3)
 	usage := exec["usage"].(object)
 	wantCost(t, usage["cost_usd"], "1.0")
 	want(t, integer(t, usage["input_tokens"]), 30)
@@ -96,13 +99,15 @@ func TestInsightCost(t *testing.T) {
 	want(t, integer(t, usage["cache_write_tokens"]), 3)
 	want(t, usage["reasoning_tokens"], nil)
 	want(t, usage["partial"], any(false))
+	wantEstimate(t, exec["estimate"], "", false, unpriced{"pinned-model", "unresolved"})
 	for _, k := range []string{"running_s_p50", "running_s_p90", "waited_s", "wait", "broker_waited_ms",
-		"model", "tier", "first_attempts", "first_pass", "landed", "rounds_to_land"} {
+		"failure_class", "first_attempts", "first_pass", "landed", "rounds_to_land"} {
 		want(t, exec[k], nil)
 	}
 
-	deliver := rowFor(t, doc, "research", "deliver", nil)
+	deliver := usageRow(t, doc, "research", "deliver")
 	want(t, integer(t, deliver["runs"]), 1)
+	want(t, integer(t, deliver["invocations"]), 0)
 	want(t, deliver["usage"], nil)
 }
 
@@ -114,6 +119,8 @@ func TestInsightTime(t *testing.T) {
 	doc := read(t, h, insightPath("time", windowFrom, windowTo), schemaInsight)
 	want(t, doc["name"], any("time"))
 	want(t, len(list(t, doc["rows"])), 2)
+	// AC-3: grouping and estimates belong to the usage insight alone.
+	want(t, doc["group_by"], nil)
 
 	exec := rowFor(t, doc, "research", "execute", nil)
 	want(t, integer(t, exec["runs"]), 3)
@@ -123,6 +130,9 @@ func TestInsightTime(t *testing.T) {
 	want(t, encoded(t, exec["wait"]), encoded(t, object{"paused_s": 10, "retry_backoff_s": 25, "contention_s": 75}))
 	want(t, integer(t, exec["broker_waited_ms"]), 1500)
 	want(t, exec["usage"], nil)
+	for _, k := range []string{"group", "invocations", "estimate"} {
+		want(t, exec[k], nil)
+	}
 
 	deliver := rowFor(t, doc, "research", "deliver", nil)
 	want(t, integer(t, deliver["running_s_p50"]), 5)
@@ -201,7 +211,7 @@ func TestInsightWindow(t *testing.T) {
 		want(t, parsed.Equal(instant("2026-11-26T00:00:00Z")) || parsed.Equal(instant("2026-11-26T01:00:00Z")), true)
 	}
 
-	empty := read(t, h, insightPath("cost", "2030-01-01T00:00:00Z", "2030-01-02T00:00:00Z"), schemaInsight)
+	empty := read(t, h, insightPath("usage", "2030-01-01T00:00:00Z", "2030-01-02T00:00:00Z")+"&group_by=model", schemaInsight)
 	want(t, encoded(t, empty["rows"]), "[]")
 }
 
@@ -210,7 +220,7 @@ func TestInsightWindow(t *testing.T) {
 // INV-3
 func TestInsightRejectsBadQueries(t *testing.T) {
 	h := insightFixture(t).reads(at(plus(72 * time.Hour)))
-	base := "/v1/insights/cost?"
+	base := "/v1/insights/usage?"
 	for _, q := range []string{
 		"", "from=" + windowFrom, "to=" + windowTo, "from=yesterday&to=" + windowTo, "from=" + windowFrom + "&to=tomorrow",
 		"from=2026-11-26&to=2026-11-27", "from=" + windowTo + "&to=" + windowFrom, "from=&to=",
@@ -222,7 +232,7 @@ func TestInsightRejectsBadQueries(t *testing.T) {
 		})
 	}
 	// A zero-width window is valid.
-	read(t, h, insightPath("cost", windowFrom, windowFrom), schemaInsight)
+	read(t, h, insightPath("usage", windowFrom, windowFrom), schemaInsight)
 	var _ contract.UUID
 }
 
@@ -320,6 +330,7 @@ func TestInsightModels(t *testing.T) {
 	doc := read(t, h, insightPath("models", windowFrom, windowTo), schemaInsight)
 	want(t, doc["schema"], any("faro.api.v1.insight"))
 	want(t, doc["name"], any("models"))
+	want(t, doc["group_by"], nil)
 	want(t, len(list(t, doc["rows"])), 2)
 
 	rowA := modelRowFor(t, doc, "model-a", "execute", "M")

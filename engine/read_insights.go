@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/core/pricing"
 	"github.com/Shiftuia/faro/store"
 )
 
@@ -15,6 +16,11 @@ import (
 type InsightQuery struct {
 	Name     contract.InsightName
 	From, To time.Time
+	// GroupBy is the usage insight's dimensions in request order; empty is one total row.
+	GroupBy []contract.UsageDimension
+	// Config is the configuration in force, which the billing dimension reads, and Catalog the prices in force.
+	Config  contract.Config
+	Catalog pricing.Catalog
 }
 
 // Insight computes one saved query over the runs that ended and the decisions
@@ -31,8 +37,9 @@ func Insight(ctx context.Context, db *sql.DB, query InsightQuery) (contract.Insi
 		q := store.New(tx)
 		var err error
 		switch query.Name {
-		case contract.InsightNameCost:
-			out.Rows, err = costRows(ctx, q, out.From, out.To)
+		case contract.InsightNameUsage:
+			out.GroupBy = append([]contract.UsageDimension{}, query.GroupBy...)
+			out.Rows, err = usageRows(ctx, q, out.From, out.To, query.GroupBy, query.Config, query.Catalog)
 		case contract.InsightNameModels:
 			out.Rows, err = modelRows(ctx, q, out.From, out.To)
 		case contract.InsightNameTime:
@@ -46,55 +53,6 @@ func Insight(ctx context.Context, db *sql.DB, query InsightQuery) (contract.Insi
 	})
 	if err != nil {
 		return contract.Insight{}, fmt.Errorf("engine: insight %s: %w", query.Name, err)
-	}
-	return out, nil
-}
-
-func costRows(ctx context.Context, q *store.Queries, from, to contract.Timestamp) ([]contract.InsightRow, error) {
-	rows, err := q.InsightCost(ctx, string(from), string(to))
-	if err != nil {
-		return nil, err
-	}
-	type group struct {
-		workType, stage string
-		runs            map[string]bool
-		sum             usageSum
-	}
-	var groups []*group
-	for _, r := range rows {
-		var g *group
-		if n := len(groups); n > 0 && groups[n-1].workType == r.WorkType && groups[n-1].stage == r.Stage {
-			g = groups[n-1]
-		} else {
-			g = &group{workType: r.WorkType, stage: r.Stage, runs: map[string]bool{}}
-			groups = append(groups, g)
-		}
-		g.runs[r.StageRunID] = true
-		if !r.InvocationN.Valid {
-			continue
-		}
-		usage := contract.Usage{
-			InputTokens: int(r.InputTokens), OutputTokens: int(r.OutputTokens),
-			CacheReadTokens: int(r.CacheReadTokens), CacheWriteTokens: int(r.CacheWriteTokens),
-			ReasoningTokens: optionalInt[int](r.ReasoningTokens), CostUSD: optional[contract.Decimal](r.CostUsd),
-			Partial: r.UsagePartial == 1,
-		}
-		if err := g.sum.add(usage); err != nil {
-			return nil, err
-		}
-	}
-	out := []contract.InsightRow{}
-	for _, g := range groups {
-		work, stage := contract.Key(g.workType), contract.Key(g.stage)
-		row := contract.InsightRow{WorkType: &work, Stage: &stage, Runs: len(g.runs)}
-		if g.sum.counted > 0 {
-			usage, err := g.sum.usage()
-			if err != nil {
-				return nil, err
-			}
-			row.Usage = &usage
-		}
-		out = append(out, row)
 	}
 	return out, nil
 }

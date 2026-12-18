@@ -115,10 +115,11 @@ func TestBoundInsightTimestamps(t *testing.T) {
 		// Distinct endpoints exercise SQL parameter order. Each wire spelling needs
 		// normalization at its inclusive boundary.
 		const to = "2026-11-26T00:00:00.60Z"
-		cost, err := q.InsightCost(t.Context(), wireHalf, to)
+		// Runs without an invocation still give one row each.
+		usage, err := q.InsightUsage(t.Context(), wireHalf, to)
 		check(t, err)
-		if len(cost) != 2 || cost[0].StageRunID != id(21) || cost[1].StageRunID != id(22) {
-			t.Errorf("InsightCost = %+v, want runs %s and %s", cost, id(21), id(22))
+		if len(usage) != 2 || usage[0].StageRunID != id(21) || usage[1].StageRunID != id(22) {
+			t.Errorf("InsightUsage = %+v, want runs %s and %s", usage, id(21), id(22))
 		}
 		runs, err := q.InsightRunTimes(t.Context(), wireHalf, to)
 		check(t, err)
@@ -170,8 +171,8 @@ func TestTimestampQueriesRejectInvalidParameters(t *testing.T) {
 			a, b := args[0], args[1]
 			_, err = q.HealthCounts(ctx, a, b)
 			reject("HealthCounts", err)
-			_, err = q.InsightCost(ctx, a, b)
-			reject("InsightCost", err)
+			_, err = q.InsightUsage(ctx, a, b)
+			reject("InsightUsage", err)
 			_, err = q.InsightRunTimes(ctx, a, b)
 			reject("InsightRunTimes", err)
 			_, err = q.InsightWaits(ctx, a, b)

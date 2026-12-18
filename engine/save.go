@@ -219,6 +219,10 @@ func (w *writer) insertRun(ctx context.Context, rec contract.StageRunRecord, der
 }
 
 func (w *writer) updateRun(ctx context.Context, rec contract.StageRunRecord, in task.Input) error {
+	var version, commit sql.NullString
+	if b := rec.FaroBuild; b != nil {
+		version, commit = nullable(&b.Version), nullable(&b.Commit)
+	}
 	arg := store.UpdateStageRunParams{
 		ID:                    string(rec.ID),
 		State:                 string(rec.State),
@@ -232,6 +236,8 @@ func (w *writer) updateRun(ctx context.Context, rec contract.StageRunRecord, in 
 		SessionID:             nullable(rec.SessionID),
 		CliVersion:            nullable(rec.CLIVersion),
 		CliVersionUntested:    flag(rec.CLIVersionUntested),
+		FaroVersion:           version,
+		FaroCommit:            commit,
 		Unit:                  nullable(rec.Unit),
 		RunDir:                nullable(rec.RunDir),
 		WorkspacePath:         nullable(rec.WorkspacePath),

@@ -1,0 +1,7 @@
+{
+  "schema": "faro/config.v1",
+  "valid": false,
+  "why": "billing is subscription, metered or free",
+  "base": "config.example.json",
+  "patch": {"routing": {"accounts": [{"id": "primary-account", "cli": "subscription", "token_file": "/home/shiftuia/.config/faro/accounts/primary.token", "max_concurrent": 3, "enabled": true, "billing": "prepaid"}]}}
+}

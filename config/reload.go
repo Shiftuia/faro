@@ -19,6 +19,8 @@ import (
 func takeLive(from contract.Config, to *contract.Config) {
 	to.Routing, to.Roles, to.AgentSkills.Ref = from.Routing, from.Roles, from.AgentSkills.Ref
 	to.WorkdirRoots = from.WorkdirRoots
+	// The catalog file is re-read on each reload, like the work types, so a price can be corrected live.
+	to.ModelCatalogFile = from.ModelCatalogFile
 	// A copy: to may share its repos with the file the daemon started on. A repo only from has is new and
 	// restart-only, so it stays out.
 	to.Repos = slices.Clone(to.Repos)

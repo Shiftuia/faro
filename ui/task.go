@@ -60,7 +60,8 @@ func buildTask(detail contract.TaskDetail) taskView {
 	v := taskView{
 		ID: string(t.ID), Title: t.Spec.Title, WorkType: string(t.WorkType.Name), Tier: tierText(t.Spec.Tier), State: taskStateWords(t.State),
 		Created: timeOf(t.CreatedAt, now), Updated: timeOf(t.UpdatedAt, now), RerunOfTaskID: uuidOrEmpty(t.RerunOfTaskID),
-		Cost: taskCost(detail.Totals.Usage), Running: exactDuration(detail.Totals.RunningS), Legend: legendCircles(),
+		Cost: taskCost(detail.Totals.Usage), Estimate: estimateCost(detail.Totals.Estimate), Unpriced: unpricedNames(detail.Totals.Estimate),
+		Running: exactDuration(detail.Totals.RunningS), Legend: legendCircles(),
 	}
 	if t.Outcome != nil {
 		v.Outcome = string(t.Outcome.Code)

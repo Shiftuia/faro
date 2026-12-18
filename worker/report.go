@@ -48,7 +48,7 @@ func (h *handling) startedReport(
 	if err != nil {
 		return contract.EventRecord{}, err
 	}
-	tempPath, workspace := contract.AbsPath(temp), job.Paths.Workspace
+	tempPath, workspace, build := contract.AbsPath(temp), job.Paths.Workspace, h.w.deps.Build
 	payload := contract.EventPayloadStageRunStarted{
 		Unit:          unitName(job),
 		RunDir:        contract.RelPath("runs/" + filepath.Base(string(job.Paths.RunDir))),
@@ -56,6 +56,7 @@ func (h *handling) startedReport(
 		Process:       process,
 		WorkspacePath: &workspace,
 		TempDir:       &tempPath,
+		FaroBuild:     &build,
 	}
 	if len(now.run.Ref) > 0 {
 		payload.BrokerRef = &now.run.Ref
@@ -141,7 +142,7 @@ func (w *Worker) writeManifest(ctx context.Context, job contract.Job) error {
 		return err
 	}
 	manifest := contract.RunManifest{
-		Schema: "faro.run-manifest.v1", FaroRevision: w.deps.Revision,
+		Schema: "faro.run-manifest.v1", FaroRevision: w.deps.Build.Commit,
 		WrittenAt: w.timestamp(), StageRun: record,
 	}
 	if agent := job.Spec.Agent; agent != nil {

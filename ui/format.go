@@ -66,6 +66,25 @@ func moneyOrDash(costUSD *contract.Decimal, partial bool) string {
 	return prefix + "$" + twoDecimals(string(*costUSD))
 }
 
+// estimateCost renders a list-price estimate: "—" while no part was priced, a ">=" prefix while the true figure
+// may be higher.
+func estimateCost(e contract.CostEstimate) string {
+	text := moneyOrDash(e.USD, false)
+	if e.USD != nil && e.LowerBound {
+		return ">=" + text
+	}
+	return text
+}
+
+// unpricedNames lists each model an estimate could not price with why, so an unknown name is shown, never guessed.
+func unpricedNames(e contract.CostEstimate) string {
+	parts := make([]string, len(e.Unpriced))
+	for i, m := range e.Unpriced {
+		parts[i] = string(m.Name) + " " + string(m.Reason)
+	}
+	return strings.Join(parts, ", ")
+}
+
 // runCost renders a run's usage so far: "—" while the run has none.
 func runCost(u *contract.Usage) string {
 	if u == nil {

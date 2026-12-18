@@ -112,7 +112,7 @@ func runCodexStage(t *testing.T, f *fakeCodex, job contract.Job, options ...func
 	deps := worker.Dependencies{
 		State: state, Systemd: u, Launcher: launcher.(broker.Launcher), Process: worker.HostProcess{},
 		Runners: map[contract.CLI]worker.Runner{contract.CLISubscription: claudecli.New(), contract.CLICodex: codexcli.New()},
-		Now:     time.Now, Executable: filepath.Join(f.root, "faro"), Revision: contract.GitSHA(strings.Repeat("a", 40)),
+		Now:     time.Now, Executable: filepath.Join(f.root, "faro"), Build: contract.FaroBuild{Version: "v0.0.0-test", Commit: contract.GitSHA(strings.Repeat("a", 40))},
 		Instructions: func(context.Context, contract.Job) (string, error) { return "Pinned role instruction.", nil },
 	}
 	for _, option := range options {

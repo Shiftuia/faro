@@ -521,6 +521,7 @@
         "routing_key",
         "failure_class",
         "usage",
+        "estimate",
         "route",
         "model_reported",
         "limit"
@@ -614,6 +615,17 @@
               "type": "null"
             }
           ]
+        },
+        "estimate": {
+          "anyOf": [
+            {
+              "$ref": "common.v1.json#/$defs/cost_estimate"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The run's list-price estimate, beside the CLI-reported usage.cost_usd; null exactly when usage is null."
         },
         "route": {
           "anyOf": [
@@ -725,7 +737,8 @@
           "required": [
             "running_s",
             "waited_s",
-            "usage"
+            "usage",
+            "estimate"
           ],
           "properties": {
             "running_s": {
@@ -741,6 +754,10 @@
             },
             "usage": {
               "$ref": "common.v1.json#/$defs/usage"
+            },
+            "estimate": {
+              "$ref": "common.v1.json#/$defs/cost_estimate",
+              "description": "The task's list-price estimate summed over every invocation, beside usage.cost_usd as the CLIs reported it."
             }
           }
         }
@@ -1030,6 +1047,7 @@
         "name",
         "from",
         "to",
+        "group_by",
         "rows"
       ],
       "properties": {
@@ -1038,11 +1056,25 @@
         },
         "name": {
           "enum": [
-            "cost",
+            "usage",
             "time",
             "failure_rate",
             "models"
           ]
+        },
+        "group_by": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "$ref": "common.v1.json#/$defs/usage_dimension"
+              }
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "usage: the group_by dimensions in request order, empty for one total row; null for every other insight."
         },
         "from": {
           "$ref": "common.v1.json#/$defs/timestamp"
@@ -1057,7 +1089,7 @@
           }
         }
       },
-      "description": "Saved read queries: cost and time per work type × stage, failure rate per stage kind × class, models per model × stage × tier."
+      "description": "Saved read queries: usage grouped by any usage dimensions, time per work type × stage, failure rate per stage kind × class, models per model × stage × tier."
     },
     "insight_row": {
       "type": "object",
@@ -1068,6 +1100,9 @@
         "failure_class",
         "model",
         "tier",
+        "group",
+        "invocations",
+        "estimate",
         "runs",
         "failed",
         "first_attempts",
@@ -1206,7 +1241,64 @@
               "type": "null"
             }
           ],
-          "description": "cost: summed over invocations."
+          "description": "usage: the CLI-reported usage summed over the group's invocations as recorded, by the same rules as a run's usage; null when the group has no invocation."
+        },
+        "group": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "dimension",
+                  "value"
+                ],
+                "properties": {
+                  "dimension": {
+                    "$ref": "common.v1.json#/$defs/usage_dimension"
+                  },
+                  "value": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "minLength": 1,
+                    "maxLength": 128,
+                    "description": "The group's value of the dimension; null when the run or task has none (no model, an account without billing, an open task's outcome, a run without a recorded build)."
+                  }
+                }
+              }
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "usage: the row's value of each group_by dimension, in group_by order; null for every other insight."
+        },
+        "invocations": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9223372036854775807
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "usage: the group's invocations; null for every other insight."
+        },
+        "estimate": {
+          "anyOf": [
+            {
+              "$ref": "common.v1.json#/$defs/cost_estimate"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "usage: the list-price estimate summed over the group's invocations, beside usage.cost_usd and never merged with it; null for every other insight."
         },
         "running_s_p50": {
           "type": [

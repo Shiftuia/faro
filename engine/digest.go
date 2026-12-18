@@ -8,13 +8,13 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
-	"math/big"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/core/graph"
+	"github.com/Shiftuia/faro/core/money"
 	"github.com/Shiftuia/faro/core/queue"
 	"github.com/Shiftuia/faro/notify"
 	"github.com/Shiftuia/faro/store"
@@ -138,15 +138,15 @@ func (w *writer) digestCost(ctx context.Context, after, until string) (string, b
 	if err != nil {
 		return "", false, fmt.Errorf("engine: digest costs: %w", err)
 	}
-	sum := decimal{mantissa: new(big.Int)}
+	sum := money.Zero()
 	for _, c := range costs {
-		value, err := parseDecimal(c.String)
+		value, err := money.Parse(c.String)
 		if err != nil {
 			return "", false, err
 		}
-		sum = sum.plus(value)
+		sum = sum.Plus(value)
 	}
-	return sum.wholeDollars(), sum.mantissa.Sign() > 0, nil
+	return sum.WholeDollars(), sum.Positive(), nil
 }
 
 // digestStuck groups the tasks whose current stage, open gate or queued state

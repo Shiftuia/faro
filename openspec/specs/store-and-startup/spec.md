@@ -227,3 +227,14 @@ Each `workdir_roots` row SHALL name a configured client and a root that is an ex
 #### Scenario: Roots (step5: TestConfigWorkdirRootsAreAClientsExistingCanonicalDirs)
 - **WHEN** a config holds a row for a configured client and an existing folder; then a row naming an unknown client, a relative, missing, symlinked or file root, the state dir, a folder inside the run root or one containing Faro's roots
 - **THEN** the first loads; each of the others fails naming `workdir_roots`
+
+### Requirement: The model catalog is a faro-owned file loaded with the config
+`model_catalog_file` SHALL name a TOML file of `faro/model-catalog.v1`, read strictly at start, on every reload and by config validate: a bad row refuses start and validate and keeps the old config and prices on reload, naming the row; none named is the empty catalog.
+
+#### Scenario: Bad rows and reloads (daemon: TestServeRefusesABadCatalogRowNamingIt, TestReloadRefusesABadCatalogAndKeepsTheOldPrices, TestReloadWithAFixedPriceRepricesAnOldInvocation, TestServeWithoutACatalogLeavesEveryModelUnresolved)
+- **WHEN** a row has a negative or float rate, an unknown model or a duplicate date; a fixed row is reloaded; no catalog is named
+- **THEN** the refusals name the row; the old prices stay on a refused reload and health reports `failed`; the stored run re-prices exactly; every estimate is null with its model unresolved
+
+#### Scenario: The loader and the shipped file (usage: TestLoadModelCatalogReadsTOMLStrictly, TestCatalogRefusesABadRowNamingIt, TestTheShippedCatalogLoadsAndPricesEveryShippedRoute)
+- **WHEN** the file has a float rate, an unknown key, a missing member, an impossible date, an alias another model owns or a source that is no https URL; `config/models.toml` is loaded
+- **THEN** each refusal names its row or key; the shipped file loads and every model in it has a price in force from an https source with a note

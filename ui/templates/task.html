@@ -24,7 +24,7 @@
 <strong>{{.State}}</strong>{{if .Outcome}} &middot; {{.Outcome}}{{end}}
 {{if .RerunOfTaskID}} &middot; rerun of <a href="../tasks/{{.RerunOfTaskID}}">{{.RerunOfTaskID}}</a>{{end}}</p>
 <p class="meta">created {{template "when" .Created}} &middot; updated {{template "when" .Updated}}{{if .Closed.Text}} &middot; closed {{template "when" .Closed}}{{end}}</p>
-<p class="meta">cost {{.Cost}} &middot; running {{.Running}}{{if .Delivery.Text}} &middot; delivered <span title="{{.Delivery.Title}}">{{.Delivery.Text}}</span>{{end}}</p>{{end}}</section>
+<p class="meta">Reported by CLI {{.Cost}} &middot; Estimate (list price) {{.Estimate}}{{if .Unpriced}} <span class="tag">{{.Unpriced}}</span>{{end}} &middot; running {{.Running}}{{if .Delivery.Text}} &middot; delivered <span title="{{.Delivery.Title}}">{{.Delivery.Text}}</span>{{end}}</p>{{end}}</section>
 {{if not .Error}}
 <section id="pipeline">{{if .Unavailable}}{{template "unavailable" .Unavailable}}{{else}}{{template "steps" .Pipeline}}{{end}}</section>
 {{if .Gate}}<section id="gate">

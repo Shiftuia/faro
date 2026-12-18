@@ -320,7 +320,8 @@ func (b *lab) bootWithWorker(deps worker.Dependencies) {
 		}
 		return roleText, nil
 	}
-	deps.Now, deps.Revision, deps.Executable = time.Now, revision, "faro"
+	deps.Now, deps.Executable = time.Now, "faro"
+	deps.Build = contract.FaroBuild{Version: "v0.0.0-test", Commit: revision}
 	deps.Repos = shipped.Remotes(b.cfg)
 	w := worker.New(deps)
 	b.worker = w

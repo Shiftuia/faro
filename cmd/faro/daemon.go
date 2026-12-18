@@ -41,7 +41,7 @@ func checkStartupIntegrity(ctx context.Context, db *sql.DB, cfg contract.Config)
 func registerVocabulary(
 	ctx context.Context, db *sql.DB, cfg contract.Config, skills engine.Roles, bodies []engine.WorkTypeBody,
 ) error {
-	return engine.New(db, cfg, skills, time.Now, nil).ApplyConfig(ctx, revision(), bodies)
+	return engine.New(db, cfg, skills, time.Now, nil).ApplyConfig(ctx, build().Commit, bodies)
 }
 
 // buildNotifier composes the configured chat Notifier adapter, refusing an

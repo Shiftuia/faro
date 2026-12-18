@@ -146,7 +146,7 @@ func checkTimestampQueries(t *testing.T) {
 		legacyWrite   string
 		legacyRow     string
 	}{
-		{"InsightCost", "input_tokens", 10, 12, "UPDATE stage_runs SET ended_at = ? WHERE id = ?", uuid(10)},
+		{"InsightUsage", "input_tokens", 10, 12, "UPDATE stage_runs SET ended_at = ? WHERE id = ?", uuid(10)},
 		{"InsightRunTimes", "running_s", 10, 12, "UPDATE stage_runs SET ended_at = ? WHERE id = ?", uuid(10)},
 		{"InsightWaits", "decisions", 1, 1, "UPDATE events SET ts = ? WHERE id = ?", uuid(20)},
 		{"InsightFailureRate", "runs", 1, 1, "UPDATE stage_runs SET ended_at = ? WHERE id = ?", uuid(10)},

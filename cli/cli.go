@@ -516,18 +516,26 @@ func resolveTaskSeq(ctx context.Context, seq string, env Env) (string, error) {
 
 func parseInsights(args []string) (request, error) {
 	if len(args) == 0 {
-		return request{}, usageErr("insights takes cost, time, failure_rate or models")
+		return request{}, usageErr("insights takes usage, time, failure_rate or models")
 	}
 	switch contract.InsightName(args[0]) {
-	case contract.InsightNameCost, contract.InsightNameTime, contract.InsightNameFailureRate, contract.InsightNameModels:
+	case contract.InsightNameUsage, contract.InsightNameTime, contract.InsightNameFailureRate, contract.InsightNameModels:
 	default:
 		return request{}, usageErr("unknown insight %q", args[0])
 	}
-	flags, err := parseFlags(args[1:], "from", "to")
+	allowed := []string{"from", "to"}
+	usage := contract.InsightName(args[0]) == contract.InsightNameUsage
+	if usage {
+		allowed = append(allowed, "group-by")
+	}
+	flags, err := parseFlags(args[1:], allowed...)
 	if err != nil {
 		return request{}, err
 	}
 	query := url.Values{}
+	if by, ok := flags["group-by"]; ok {
+		query.Set("group_by", by)
+	}
 	for _, name := range []string{"from", "to"} {
 		value, ok := flags[name]
 		if !ok || !isTimestamp(value) {
@@ -668,8 +676,8 @@ func isTimestamp(s string) bool {
 func fetch(ctx context.Context, req request, env Env) ([]byte, error) {
 	target := strings.TrimRight(env.Base, "/") + req.path
 	if len(req.query) > 0 {
-		// A colon is legal in a query and keeps a timestamp readable in logs.
-		target += "?" + strings.ReplaceAll(req.query.Encode(), "%3A", ":")
+		// A colon and a comma are legal in a query and keep a timestamp and a group_by list readable in logs.
+		target += "?" + strings.NewReplacer("%3A", ":", "%2C", ",").Replace(req.query.Encode())
 	}
 	method, payload := http.MethodGet, io.Reader(nil)
 	if req.post {

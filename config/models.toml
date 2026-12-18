@@ -1,0 +1,135 @@
+# Faro's model catalog (faro/model-catalog.v1): canonical models, the aliases routes and CLIs use for them, and
+# dated list prices in USD per million tokens. A price is a new row, never an edit; a wrong value is fixed in its
+# row. `config.model_catalog_file` names this file; a SIGHUP re-reads it and re-prices history with no migration.
+
+[[models]]
+id = "claude-fable-5-2"
+provider = "anthropic"
+aliases = []
+
+[[models]]
+id = "claude-opus-5-5"
+provider = "anthropic"
+aliases = ["opus"]
+
+[[models]]
+id = "claude-opus-5"
+provider = "anthropic"
+aliases = []
+
+[[models]]
+id = "claude-sonnet-5-5"
+provider = "anthropic"
+aliases = ["sonnet"]
+
+[[models]]
+id = "claude-sonnet-4-6"
+provider = "anthropic"
+aliases = []
+
+[[models]]
+id = "claude-sonnet-4-5"
+provider = "anthropic"
+aliases = ["claude-sonnet-4-5-20250929"]
+
+[[models]]
+id = "claude-haiku-5-5"
+provider = "anthropic"
+aliases = ["haiku"]
+
+[[models]]
+id = "claude-haiku-4-5"
+provider = "anthropic"
+aliases = ["claude-haiku-4-5-20251001"]
+
+[[models]]
+id = "gpt-5"
+provider = "openai"
+aliases = ["gpt-5-codex"]
+
+[[models]]
+id = "gpt-5.2-codex"
+provider = "openai"
+aliases = []
+
+[[models]]
+id = "gemini-3.1-pro-preview"
+provider = "google"
+aliases = ["gemini-3.1-pro-high", "gemini-3.1-pro-low", "gemini-3-pro"]
+
+[[prices]]
+model = "claude-fable-5-2"
+effective_from = "2025-01-01"
+source = "https://platform.claude.com/docs/en/about-claude/pricing"
+note = "list price, read from the provider page on 2026-12-18; cache_write is the 5-minute rate; effective_from is the start of the price history the page states no launch date for"
+usd_per_mtok = { input = "8", output = "40", cache_read = "0.20", cache_write = "10" }
+
+[[prices]]
+model = "claude-opus-5-5"
+effective_from = "2025-01-01"
+source = "https://platform.claude.com/docs/en/about-claude/pricing"
+note = "list price, read from the provider page on 2026-12-18; cache_write is the 5-minute rate; effective_from is the start of the price history the page states no launch date for"
+usd_per_mtok = { input = "4", output = "20", cache_read = "0.20", cache_write = "5" }
+
+[[prices]]
+model = "claude-opus-5"
+effective_from = "2025-01-01"
+source = "https://platform.claude.com/docs/en/about-claude/pricing"
+note = "list price, read from the provider page on 2026-12-18; cache_write is the 5-minute rate; effective_from is the start of the price history the page states no launch date for"
+usd_per_mtok = { input = "5", output = "25", cache_read = "0.50", cache_write = "6.25" }
+
+[[prices]]
+model = "claude-sonnet-5-5"
+effective_from = "2025-01-01"
+source = "https://platform.claude.com/docs/en/about-claude/pricing"
+note = "list price, read from the provider page on 2026-12-18; cache_write is the 5-minute rate; effective_from is the start of the price history the page states no launch date for"
+usd_per_mtok = { input = "2", output = "10", cache_read = "0.10", cache_write = "2.50" }
+
+[[prices]]
+model = "claude-sonnet-4-6"
+effective_from = "2025-01-01"
+source = "https://platform.claude.com/docs/en/about-claude/pricing"
+note = "list price, read from the provider page on 2026-12-18; cache_write is the 5-minute rate; effective_from is the start of the price history the page states no launch date for"
+usd_per_mtok = { input = "3", output = "15", cache_read = "0.30", cache_write = "3.75" }
+
+[[prices]]
+model = "claude-sonnet-4-5"
+effective_from = "2025-01-01"
+source = "https://platform.claude.com/docs/en/about-claude/pricing"
+note = "list price, read from the provider page on 2026-12-18; cache_write is the 5-minute rate; effective_from is the start of the price history the page states no launch date for"
+usd_per_mtok = { input = "3", output = "15", cache_read = "0.30", cache_write = "3.75" }
+
+[[prices]]
+model = "claude-haiku-5-5"
+effective_from = "2025-01-01"
+source = "https://platform.claude.com/docs/en/about-claude/pricing"
+note = "list price, read from the provider page on 2026-12-18; cache_write is the 5-minute rate; effective_from is the start of the price history the page states no launch date for; the page prices a prompt over 100000 tokens higher, which is per request and not modelled, so a figure for such requests is a lower bound"
+usd_per_mtok = { input = "0.10", output = "0.50", cache_read = "0.01", cache_write = "0.125" }
+
+[[prices]]
+model = "claude-haiku-4-5"
+effective_from = "2025-01-01"
+source = "https://platform.claude.com/docs/en/about-claude/pricing"
+note = "list price, read from the provider page on 2026-12-18; cache_write is the 5-minute rate; effective_from is the start of the price history the page states no launch date for"
+usd_per_mtok = { input = "1", output = "5", cache_read = "0.10", cache_write = "1.25" }
+
+[[prices]]
+model = "gpt-5"
+effective_from = "2025-01-01"
+source = "https://developers.openai.com/api/docs/models/gpt-5"
+note = "list price, Standard tier, read from the provider's model page on 2026-12-18; effective_from is the start of the price history, the page states no launch date; gpt-5-codex shows the same rates on its own page"
+usd_per_mtok = { input = "1.25", output = "10", cache_read = "0.125" }
+
+[[prices]]
+model = "gpt-5.2-codex"
+effective_from = "2025-01-01"
+source = "https://developers.openai.com/api/docs/models/gpt-5.2-codex"
+note = "list price, Standard tier, read from the provider's model page on 2026-12-18; effective_from is the start of the price history, the page states no launch date"
+usd_per_mtok = { input = "1.75", output = "14", cache_read = "0.175" }
+
+[[prices]]
+model = "gemini-3.1-pro-preview"
+effective_from = "2025-01-01"
+source = "https://ai.google.dev/gemini-api/docs/pricing"
+note = "list price, paid tier, read from the provider page on 2026-12-18 (prompt <= 200000 tokens); a prompt over 200000 tokens is priced higher (input 4, output 18, cache_read 0.40), not modelled, so such requests are a lower bound; gemini-3-pro and the gemini-3.1-pro-high and -low names are agy route labels; the retired gemini-3-pro-preview is not an alias"
+usd_per_mtok = { input = "2", output = "12", cache_read = "0.20" }

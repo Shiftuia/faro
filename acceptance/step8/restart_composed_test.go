@@ -316,7 +316,7 @@ func daemonLab(t *testing.T) (*lab, *restartSystemd, func(), contract.UUID) {
 	task := b.intake("production-daemon-entry")
 	systemd := &restartSystemd{unitFake: b.units}
 	deps := worker.Dependencies{
-		Systemd: systemd, Process: b.process, Now: time.Now, Revision: revision, Executable: "faro",
+		Systemd: systemd, Process: b.process, Now: time.Now, Build: contract.FaroBuild{Version: "v0.0.0-test", Commit: revision}, Executable: "faro",
 		Deliverers: map[contract.Key]worker.Deliverer{"vault": b.deliverer}, Runners: step8Runners(b.t),
 		Instructions: func(context.Context, contract.Job) (string, error) {
 			return roleText, nil

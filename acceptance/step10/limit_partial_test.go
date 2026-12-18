@@ -142,7 +142,7 @@ func runLimitFlow(t *testing.T, f runFixture, flow limitFlow) limitOutcome {
 	units := &quietUnit{}
 	deps := worker.Dependencies{
 		State: writer, Systemd: units, Launcher: local.(broker.Launcher), Process: forbiddenHostProcess{},
-		Now: fixtureClock, Revision: rev, Executable: "/fixture/faro", Checkout: pinnedCheckout, Repos: shipped.Remotes(cfg),
+		Now: fixtureClock, Build: contract.FaroBuild{Version: "v0.0.0-test", Commit: rev}, Executable: "/fixture/faro", Checkout: pinnedCheckout, Repos: shipped.Remotes(cfg),
 		Instructions:   func(context.Context, contract.Job) (string, error) { return "Fixture role", nil },
 		SensitivePaths: sensitive, SecretScanner: gitleaks.New(string(cfg.Harvest.Gitleaks)),
 	}

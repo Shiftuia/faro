@@ -111,7 +111,7 @@ func (b *writerLab) worker(state worker.State, units *unitFake, process worker.P
 	b.t.Helper()
 	w := worker.New(worker.Dependencies{
 		State: state, Systemd: units, Launcher: b.capacity.(broker.Launcher), Process: process, Runners: bind().runners,
-		Now: func() time.Time { return b.now }, Revision: writerRevision, Executable: "faro",
+		Now: func() time.Time { return b.now }, Build: writerBuild, Executable: "faro",
 		Instructions: func(context.Context, contract.Job) (string, error) {
 			return "Pinned role.", nil
 		},

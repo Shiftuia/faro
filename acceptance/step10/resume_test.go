@@ -155,7 +155,7 @@ func (r *resumeRig) drive(steps []agentStep, exits []string) {
 	units := &quietUnit{}
 	deps := worker.Dependencies{
 		State: r.writer, Systemd: units, Launcher: r.local.(broker.Launcher), Process: forbiddenHostProcess{},
-		Now: fixtureClock, Revision: contract.GitSHA(strings.Repeat("a", 40)), Executable: "/fixture/faro",
+		Now: fixtureClock, Build: contract.FaroBuild{Version: "v0.0.0-test", Commit: contract.GitSHA(strings.Repeat("a", 40))}, Executable: "/fixture/faro",
 		Checkout: pinnedCheckout, Repos: shipped.Remotes(r.cfg),
 		Instructions:   func(context.Context, contract.Job) (string, error) { return "Fixture role", nil },
 		SensitivePaths: sensitive, SecretScanner: gitleaks.New(string(r.cfg.Harvest.Gitleaks)),

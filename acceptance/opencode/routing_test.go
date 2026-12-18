@@ -336,7 +336,7 @@ func startDaemonLab(
 
 	deps := worker.Dependencies{
 		Systemd: lab.units, Process: worker.HostProcess{}, AgentRuntime: hostAgentRuntime{},
-		Now: lab.clock, Revision: labRevision,
+		Now: lab.clock, Build: contract.FaroBuild{Version: "v0.0.0-test", Commit: labRevision},
 		Executable: "faro", Runners: runners, SecretScanner: cleanScanner{}, GitTimeout: 30 * time.Second,
 		Instructions: func(context.Context, contract.Job) (string, error) { return "Fixture instructions.", nil },
 	}

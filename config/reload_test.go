@@ -86,8 +86,8 @@ func TestReloadNamesAnOptionalRestartOnlyTableTheFileDropped(t *testing.T) {
 
 // liveSections are the only top-level sections a reload applies (task 20274 AC-1): routing (accounts, the
 // routing table and with it the review candidates) and roles (rw_allowed), with the agent-skills ref the roles
-// are read at, and the clients' workdir_roots. Every other section is restart-only.
-var liveSections = []string{"agent_skills", "roles", "routing", "workdir_roots"}
+// are read at, the clients' workdir_roots and the model catalog file, re-read on each reload. Every other section is restart-only.
+var liveSections = []string{"agent_skills", "model_catalog_file", "roles", "routing", "workdir_roots"}
 
 // exampleDoc is a fresh copy of the shipped example configuration as a JSON document, so each case edits
 // its own maps.
@@ -166,6 +166,7 @@ func liveEdits(d map[string]any) {
 	roles["rw_allowed"] = append(roles["rw_allowed"].([]any), "reviewer")
 	d["agent_skills"].(section)["ref"] = "v2"
 	d["workdir_roots"] = []any{section{"client": "another", "root": "/srv/clients/another"}}
+	d["model_catalog_file"] = "/srv/faro/models.toml"
 }
 
 func topLevelKeys() []string {
@@ -202,6 +203,7 @@ func TestReloadAppliesOnlyRoutingAndRoles(t *testing.T) {
 	}
 	want := running
 	want.Routing, want.Roles, want.AgentSkills.Ref, want.WorkdirRoots = next.Routing, next.Roles, next.AgentSkills.Ref, next.WorkdirRoots
+	want.ModelCatalogFile = next.ModelCatalogFile
 	if !reflect.DeepEqual(got, want) {
 		gotJSON, _ := json.Marshal(got)
 		wantJSON, _ := json.Marshal(want)

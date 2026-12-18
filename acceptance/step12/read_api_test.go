@@ -60,7 +60,8 @@ func readPaths(task, run contract.UUID) []struct{ path, schema string } {
 		{"/v1/quota", schemaQuota},
 		{"/v1/nodes", schemaNodes},
 		{"/v1/events", schemaEvents},
-		{"/v1/insights/cost?from=2026-11-26T00:00:00Z&to=2026-11-27T00:00:00Z", schemaInsight},
+		{"/v1/insights/usage?from=2026-11-26T00:00:00Z&to=2026-11-27T00:00:00Z", schemaInsight},
+		{"/v1/insights/usage?from=2026-11-26T00:00:00Z&to=2026-11-27T00:00:00Z&group_by=billing,model", schemaInsight},
 		{"/v1/insights/time?from=2026-11-26T00:00:00Z&to=2026-11-27T00:00:00Z", schemaInsight},
 		{"/v1/insights/failure_rate?from=2026-11-26T00:00:00Z&to=2026-11-27T00:00:00Z", schemaInsight},
 		{"/v1/insights/models?from=2026-11-26T00:00:00Z&to=2026-11-27T00:00:00Z", schemaInsight},
@@ -165,7 +166,8 @@ func TestReadAuthAndSchemas(t *testing.T) {
 }
 
 // TestReadUnknownEntities pins AC-1: an id that names nothing is a typed 404
-// whether or not it is well formed, and a bad insight name is not found.
+// whether or not it is well formed, and a bad insight name, the retired cost
+// insight included, is not found (AC-3).
 func TestReadUnknownEntities(t *testing.T) {
 	f := setup(t)
 	h := f.reads(at(minute))
@@ -175,6 +177,8 @@ func TestReadUnknownEntities(t *testing.T) {
 		{"/v1/stage-runs/not-a-uuid", "not_found"},
 		{"/v1/tasks/" + id(999), "unknown_task"},
 		{"/v1/insights/latency?from=2026-11-26T00:00:00Z&to=2026-11-27T00:00:00Z", "not_found"},
+		// The cost insight is gone; usage replaced it.
+		{"/v1/insights/cost?from=2026-11-26T00:00:00Z&to=2026-11-27T00:00:00Z", "not_found"},
 	} {
 		refuse(t, h, p.path, bearer, http.StatusNotFound, p.code)
 	}

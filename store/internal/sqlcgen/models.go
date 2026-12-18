@@ -247,6 +247,8 @@ type StageRun struct {
 	NormalizedSha256      sql.NullString
 	NormalizedBytes       sql.NullInt64
 	TranscriptNormalizer  sql.NullString
+	FaroVersion           sql.NullString
+	FaroCommit            sql.NullString
 }
 
 type StrandedSince struct {

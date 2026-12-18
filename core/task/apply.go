@@ -649,6 +649,7 @@ func applyStarted(s State, in Input, p contract.EventPayloadStageRunStarted, ids
 	r.Record.SessionID = copyPtr(p.SessionID)
 	r.Record.CLIVersion = copyPtr(p.CLIVersion)
 	r.Record.CLIVersionUntested = p.CLIVersionUntested
+	r.Record.FaroBuild = copyPtr(p.FaroBuild)
 	r.Record.PromptSHA256 = copyPtr(p.PromptSHA256)
 	r.Record.AgentSkillsCommit = copyPtr(p.AgentSkillsCommit)
 	s.Task.Record.UpdatedAt = in.Event.Ts

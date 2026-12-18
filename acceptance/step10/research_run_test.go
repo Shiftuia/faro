@@ -45,7 +45,7 @@ func runPreparedResearch(t *testing.T, f runFixture, repo *contract.ConfigReposE
 	units := &quietUnit{}
 	w := containerWorker(f.settings, worker.Dependencies{
 		State: writer, Systemd: units, Launcher: local.(broker.Launcher), Process: forbiddenHostProcess{},
-		Now: fixtureClock, Revision: rev, Executable: "/fixture/faro", Instructions: instructions, Checkout: pinnedCheckout,
+		Now: fixtureClock, Build: contract.FaroBuild{Version: "v0.0.0-test", Commit: rev}, Executable: "/fixture/faro", Instructions: instructions, Checkout: pinnedCheckout,
 		Repos: shipped.Remotes(cfg),
 	})
 	units.start = func(ctx context.Context, spec worker.UnitSpec) {

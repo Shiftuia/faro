@@ -302,6 +302,46 @@
       ],
       "description": "Derived: sum over invocations."
     },
+    "estimate": {
+      "anyOf": [
+        {
+          "$ref": "common.v1.json#/$defs/cost_estimate"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Derived at read time: the list-price estimate summed over invocation_estimates, beside the CLI-reported usage.cost_usd and never merged with it. null when the run has no invocation; absent or null in a run manifest, so stored records still decode."
+    },
+    "invocation_estimates": {
+      "anyOf": [
+        {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "n",
+              "estimate"
+            ],
+            "properties": {
+              "n": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9223372036854775807
+              },
+              "estimate": {
+                "$ref": "common.v1.json#/$defs/cost_estimate"
+              }
+            }
+          }
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Derived at read time: one estimate per invocation, by its n, in invocation order. Absent or null in a run manifest, so stored records still decode."
+    },
     "invocations": {
       "type": "array",
       "items": {
@@ -386,6 +426,17 @@
         }
       ],
       "description": "The partial commit a failed run's end carried (an rw-main run stopped at its route's limit with a changed tree): the stage's next attempt continues from it. Never the stage's output; absent or null for every other run, so stored records still decode."
+    },
+    "faro_build": {
+      "anyOf": [
+        {
+          "$ref": "common.v1.json#/$defs/faro_build"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "The faro build its stage_run.started recorded; absent or null for a run not started or started before builds were recorded, so stored records still decode."
     },
     "resumed_from": {
       "anyOf": [

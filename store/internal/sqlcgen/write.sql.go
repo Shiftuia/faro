@@ -1575,27 +1575,29 @@ SET state = ?1,
     session_id = ?15,
     cli_version = ?16,
     cli_version_untested = ?17,
-    unit = ?18,
-    run_dir = ?19,
-    workspace_path = ?20,
-    temp_dir = ?21,
-    broker_ref = coalesce(?22, broker_ref),
-    started_at = ?23,
-    ended_at = ?24,
-    running_s = ?25,
-    transcript_path = ?26,
-    transcript_sha256 = ?27,
-    transcript_bytes = ?28,
-    transcript_offset_start = ?29,
-    transcript_offset_end = ?30,
-    result_schema = ?31,
-    result_json = ?32,
-    routing_key = ?33,
-    tree_sha = ?34,
-    output_json = ?35,
-    partial_output_json = ?36,
-    limit_windows_json = coalesce(?37, limit_windows_json)
-WHERE id = ?38
+    faro_version = ?18,
+    faro_commit = ?19,
+    unit = ?20,
+    run_dir = ?21,
+    workspace_path = ?22,
+    temp_dir = ?23,
+    broker_ref = coalesce(?24, broker_ref),
+    started_at = ?25,
+    ended_at = ?26,
+    running_s = ?27,
+    transcript_path = ?28,
+    transcript_sha256 = ?29,
+    transcript_bytes = ?30,
+    transcript_offset_start = ?31,
+    transcript_offset_end = ?32,
+    result_schema = ?33,
+    result_json = ?34,
+    routing_key = ?35,
+    tree_sha = ?36,
+    output_json = ?37,
+    partial_output_json = ?38,
+    limit_windows_json = coalesce(?39, limit_windows_json)
+WHERE id = ?40
 `
 
 type UpdateStageRunParams struct {
@@ -1616,6 +1618,8 @@ type UpdateStageRunParams struct {
 	SessionID             sql.NullString
 	CliVersion            sql.NullString
 	CliVersionUntested    int64
+	FaroVersion           sql.NullString
+	FaroCommit            sql.NullString
 	Unit                  sql.NullString
 	RunDir                sql.NullString
 	WorkspacePath         sql.NullString
@@ -1660,6 +1664,8 @@ func (q *Queries) UpdateStageRun(ctx context.Context, arg UpdateStageRunParams) 
 		arg.SessionID,
 		arg.CliVersion,
 		arg.CliVersionUntested,
+		arg.FaroVersion,
+		arg.FaroCommit,
 		arg.Unit,
 		arg.RunDir,
 		arg.WorkspacePath,

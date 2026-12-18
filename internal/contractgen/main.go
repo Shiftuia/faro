@@ -42,6 +42,7 @@ var rootTypeNames = map[string]string{
 	"event.v1.json":                 "EventRecord",
 	"gate.v1.json":                  "GateRecord",
 	"job.v1.json":                   "Job",
+	"model-catalog.v1.json":         "ModelCatalog",
 	"repo-contract.v1.json":         "RepoContract",
 	"result.check.v1.json":          "CheckResult",
 	"result.integrate.v4.json":      "IntegrateResult",

@@ -39,6 +39,7 @@ var mapObjects = map[string][]string{
 	"examples/config.example.json":       {"/roles", "/capacity", "/images"},
 	"examples/config.pilot.json":         {"/roles", "/capacity", "/images"},
 	"examples/config.opencode.json":      {"/roles", "/capacity", "/images"},
+	"examples/config.billing.json":       {"/roles", "/capacity", "/images"},
 	"examples/event.config-applied.json": {"/payload/config/roles", "/payload/config/capacity", "/payload/config/images"},
 }
 

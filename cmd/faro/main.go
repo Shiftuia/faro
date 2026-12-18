@@ -66,7 +66,7 @@ func commandTable() []command {
 		{name: "cli on", args: "<cli> [--reason text]", local: true},
 		{name: "switch list"},
 		{name: "events", args: "[--since N] [--task ID] [--limit N]"},
-		{name: "insights", args: "cost|time|failure_rate|models --from T --to T"},
+		{name: "insights", args: "usage|time|failure_rate|models --from T --to T [--group-by a,b]"},
 		{name: "health"},
 		{name: "work-type list"},
 		{name: "maintenance gc", args: "[--wait-s N]", local: true},

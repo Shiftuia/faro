@@ -8,6 +8,7 @@ import (
 	"fmt"
 
 	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/core/pricing"
 	"github.com/Shiftuia/faro/core/queue"
 	"github.com/Shiftuia/faro/store"
 )
@@ -57,9 +58,11 @@ func TaskDetailWith(
 	return detail, found, nil
 }
 
-// StageRunRead reads one run's document, with its usage, from a single snapshot.
-// It reports false for a run that does not exist.
-func StageRunRead(ctx context.Context, db *sql.DB, cfg contract.Config, runID contract.UUID) (contract.StageRunRecord, bool, error) {
+// StageRunRead reads one run's document, with its usage and the estimate the catalog in force derives from it,
+// from a single snapshot. It reports false for a run that does not exist.
+func StageRunRead(
+	ctx context.Context, db *sql.DB, cfg contract.Config, catalog pricing.Catalog, runID contract.UUID,
+) (contract.StageRunRecord, bool, error) {
 	var found contract.StageRunRecord
 	ok := false
 	err := store.ReadTx(ctx, db, func(tx *sql.Tx) error {
@@ -78,6 +81,7 @@ func StageRunRead(ctx context.Context, db *sql.DB, cfg contract.Config, runID co
 		for _, run := range agg.state.Runs {
 			if run.Record.ID == runID {
 				found, err = withUsage(run.Record)
+				found = withEstimate(found, catalog)
 				ok = err == nil
 				return err
 			}
@@ -136,6 +140,27 @@ func withUsage(rec contract.StageRunRecord) (contract.StageRunRecord, error) {
 	return rec, nil
 }
 
+// withEstimate fills a run's derived estimates, per invocation and summed, beside its reported usage; they stay
+// absent while the run has no invocation.
+func withEstimate(rec contract.StageRunRecord, catalog pricing.Catalog) contract.StageRunRecord {
+	if len(rec.Invocations) == 0 {
+		return rec
+	}
+	var routeModel contract.Key
+	if rec.Route != nil {
+		routeModel = rec.Route.Model
+	}
+	parts := make([]contract.CostEstimate, len(rec.Invocations))
+	rec.InvocationEstimates = make([]contract.StageRunRecordInvocationEstimatesElem, len(rec.Invocations))
+	for i, inv := range rec.Invocations {
+		parts[i] = catalog.Estimate(routeModel, inv)
+		rec.InvocationEstimates[i] = contract.StageRunRecordInvocationEstimatesElem{N: inv.N, Estimate: parts[i]}
+	}
+	total := pricing.Sum(parts...)
+	rec.Estimate = &total
+	return rec
+}
+
 func (w *writer) taskDetail(ctx context.Context, agg aggregate, now contract.Timestamp) (contract.TaskDetail, error) {
 	record := agg.state.Task.Record
 	out := contract.TaskDetail{
@@ -156,16 +181,21 @@ func (w *writer) taskDetail(ctx context.Context, agg aggregate, now contract.Tim
 	}
 	facts := make([]pipelineFact, 0, len(agg.state.Runs))
 	var total usageSum
+	var estimates []contract.CostEstimate
 	for _, run := range agg.state.Runs {
 		rec, err := withUsage(run.Record)
 		if err != nil {
 			return out, err
 		}
+		rec = withEstimate(rec, w.live.Catalog)
 		facts = append(facts, pipelineFact{stage: rec.Stage, attempt: rec.Attempt, state: rec.State, failure: rec.FailureClass})
 		for _, inv := range rec.Invocations {
 			if err := total.add(inv.Usage); err != nil {
 				return out, err
 			}
+		}
+		for _, e := range rec.InvocationEstimates {
+			estimates = append(estimates, e.Estimate)
 		}
 		out.StageRuns = append(out.StageRuns, rec)
 		admitted := rows[rec.ID]
@@ -174,7 +204,7 @@ func (w *writer) taskDetail(ctx context.Context, agg aggregate, now contract.Tim
 			Stage: rec.Stage, StageRunID: rec.ID, Attempt: rec.Attempt, State: rec.State,
 			CreatedAt: rec.CreatedAt, StartedAt: rec.StartedAt, EndedAt: rec.EndedAt,
 			WaitedS: admitted.waitedS, Wait: admitted.wait, RunningS: runningS,
-			RoutingKey: rec.RoutingKey, FailureClass: rec.FailureClass, Usage: rec.Usage,
+			RoutingKey: rec.RoutingKey, FailureClass: rec.FailureClass, Usage: rec.Usage, Estimate: rec.Estimate,
 			Route: rec.Route, ModelReported: modelReported(rec), Limit: limitOf(rec, limits),
 		})
 		out.Totals.RunningS += runningS
@@ -183,6 +213,7 @@ func (w *writer) taskDetail(ctx context.Context, agg aggregate, now contract.Tim
 	if out.Totals.Usage, err = total.usage(); err != nil {
 		return out, err
 	}
+	out.Totals.Estimate = pricing.Sum(estimates...)
 	out.Pipeline, out.PipelineUnavailable = []contract.PipelineNode{}, agg.unavailable
 	if agg.unavailable == nil {
 		out.Pipeline = pipelineNodes(agg.view, facts)

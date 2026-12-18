@@ -132,8 +132,8 @@ func TestDecimalExponentAndCarry(t *testing.T) {
 				wantCost(t, doc["totals"].(object)["usage"].(object)["cost_usd"], c.total)
 			})
 			t.Run("insight", func(t *testing.T) {
-				doc := read(t, h, insightPath("cost", windowFrom, windowTo), schemaInsight)
-				wantCost(t, rowFor(t, doc, "research", "execute", nil)["usage"].(object)["cost_usd"], c.total)
+				doc := read(t, h, insightPath("usage", windowFrom, windowTo), schemaInsight)
+				wantCost(t, usageRow(t, doc)["usage"].(object)["cost_usd"], c.total)
 			})
 		})
 	}
@@ -196,7 +196,7 @@ func TestHugeExponentCost(t *testing.T) {
 			for _, path := range []string{
 				"/v1/tasks/" + string(mixed),
 				"/v1/stage-runs/" + string(mixedRuns[0]),
-				insightPath("cost", windowFrom, windowTo),
+				insightPath("usage", windowFrom, windowTo),
 				"/v1/queue",
 				"/v1/tasks",
 			} {
@@ -223,7 +223,7 @@ func TestUnrepresentableDecimalSum(t *testing.T) {
 		doc := read(t, h, "/v1/stage-runs/"+string(runs[i]), schemaStageRun)
 		wantCost(t, doc["usage"].(object)["cost_usd"], literal)
 	}
-	for _, path := range []string{"/v1/tasks/" + string(task), insightPath("cost", windowFrom, windowTo)} {
+	for _, path := range []string{"/v1/tasks/" + string(task), insightPath("usage", windowFrom, windowTo)} {
 		refuse(t, h, path, "Bearer "+token, http.StatusInternalServerError, "internal")
 	}
 }

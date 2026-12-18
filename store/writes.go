@@ -14,6 +14,7 @@ type (
 	ClientResultOutcomesParams   = sqlcgen.ClientResultOutcomesParams
 	BrokerRunRow                 = sqlcgen.BrokerRunRow
 	InsertAlertParams            = sqlcgen.InsertAlertParams
+	InsightUsageRow              = sqlcgen.InsightUsageRow
 	InsertQuotaObservationParams = sqlcgen.InsertQuotaObservationParams
 	UpsertQuotaWindowParams      = sqlcgen.UpsertQuotaWindowParams
 	QuotaWindow                  = sqlcgen.QuotaWindow

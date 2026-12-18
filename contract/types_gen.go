@@ -33,6 +33,9 @@ type Accepted struct {
 }
 
 type Account struct {
+	// How the account is paid. Absent reads as null in usage reads; never defaulted.
+	Billing *BillingMode `json:"billing,omitzero"`
+
 	// CLI corresponds to the JSON schema field "cli".
 	CLI CLI `json:"cli"`
 
@@ -391,6 +394,12 @@ type AutoDefaultOption string
 
 const AutoDefaultOptionCancel AutoDefaultOption = "cancel"
 
+type BillingMode string
+
+const BillingModeFree BillingMode = "free"
+const BillingModeMetered BillingMode = "metered"
+const BillingModeSubscription BillingMode = "subscription"
+
 // A one-shot broker warning or alert event. Identity (host_id, event_id):
 // idempotency key `broker:<host_id>:<event_id>`.
 type BrokerEventRef struct {
@@ -514,6 +523,36 @@ type CapacityRow struct {
 
 	// MemMiB corresponds to the JSON schema field "mem_mib".
 	MemMiB int `json:"mem_mib"`
+}
+
+type CatalogModel struct {
+	// Other names routes and CLIs use for the model; each resolves to id by exact
+	// match.
+	Aliases []Key `json:"aliases,omitzero"`
+
+	// The canonical model id, as the provider names the model.
+	ID Key `json:"id"`
+
+	// Open: the provider that prices the model (data only).
+	Provider Key `json:"provider"`
+}
+
+type CatalogPrice struct {
+	// UTC date YYYY-MM-DD; the price is in force from 00:00Z that day until the
+	// model's next row (semantic rule).
+	EffectiveFrom string `json:"effective_from"`
+
+	// A canonical model id of models.
+	Model Key `json:"model"`
+
+	// As-of note: what the price is and when it was checked.
+	Note string `json:"note"`
+
+	// The https URL of the provider's own pricing page (semantic rule).
+	Source string `json:"source"`
+
+	// USDPerMtok corresponds to the JSON schema field "usd_per_mtok".
+	USDPerMtok PriceRates `json:"usd_per_mtok"`
 }
 
 // A check run's verdict, stored by the worker as the run's result; produced by
@@ -777,6 +816,11 @@ type Config struct {
 	// Faro schedules no maintenance: an operator-owned timer outside it runs GC and
 	// backups. Nothing reads `gc_every_s` or `backup_every_s`.
 	Maintenance ConfigMaintenance `json:"maintenance,omitzero"`
+
+	// The faro/model-catalog.v1 TOML file of canonical models, aliases and dated
+	// prices; read at start and on every reload, a bad row refusing the load. Absent
+	// means an empty catalog: every estimate is null and names its model unresolved.
+	ModelCatalogFile *AbsPath `json:"model_catalog_file,omitzero"`
 
 	// `[[nodes]]`: LAN machines faro may run a check stage's container on, beside its
 	// own host; ids are unique (semantic rule). Absent or empty: every check runs on
@@ -1345,6 +1389,25 @@ const ContextSourceEdgeBound ContextSource = "edge_bound"
 const ContextSourceProtectedEdit ContextSource = "protected_edit"
 const ContextSourceProtectedPartial ContextSource = "protected_partial"
 const ContextSourceRetryLadder ContextSource = "retry_ladder"
+
+// A list-price estimate derived on each read, never stored; it stands beside the
+// CLI-reported cost_usd and is never merged with it.
+type CostEstimate struct {
+	// true when the true figure may be higher: a part's usage is partial, a class
+	// with tokens has no rate, or a part is unpriced while usd is not null.
+	LowerBound bool `json:"lower_bound"`
+
+	// The distinct unpriced names with their reasons, sorted by name then reason.
+	Unpriced []UnpricedModel `json:"unpriced"`
+
+	// Exact USD derived at read time from the stored token counts and the catalog
+	// price in force at each invocation's start; null when no part was priced.
+	USD CostEstimateUSD `json:"usd"`
+}
+
+// Exact USD derived at read time from the stored token counts and the catalog
+// price in force at each invocation's start; null when no part was priced.
+type CostEstimateUSD = *Decimal
 
 type DataUse string
 
@@ -2283,6 +2346,10 @@ type EventPayloadStageRunStarted struct {
 	// CLIVersionUntested corresponds to the JSON schema field "cli_version_untested".
 	CLIVersionUntested bool `json:"cli_version_untested"`
 
+	// The faro build that started the run (or recovered its start). Absent on events
+	// recorded before builds were recorded.
+	FaroBuild *FaroBuild `json:"faro_build,omitzero"`
+
 	// null when no unit is live (recovered after exit, or reported by the stop
 	// handler).
 	Process *EventPayloadStageRunStartedProcess `json:"process"`
@@ -2541,6 +2608,17 @@ const FailureClassStalled FailureClass = "stalled"
 const FailureClassToolchainMissing FailureClass = "toolchain_missing"
 const FailureClassTransient FailureClass = "transient"
 const FailureClassUnreconciled FailureClass = "unreconciled"
+
+// The faro build that ran a stage run: its version and the commit it was built
+// from.
+type FaroBuild struct {
+	// Commit corresponds to the JSON schema field "commit".
+	Commit GitSHA `json:"commit"`
+
+	// The binary's main module version as built: a tag, a pseudo-version, either with
+	// +dirty, or (devel).
+	Version string `json:"version"`
+}
 
 // A file under the run root, e.g. `runs/<hex>/inv-1.stdout`.
 type FileRef struct {
@@ -3009,11 +3087,15 @@ type ImageRow struct {
 // digits, '.', '-' and '_' only, not starting with '.' (byte loop, semantic rule).
 type InputName string
 
-// Saved read queries: cost and time per work type × stage, failure rate per stage
-// kind × class, models per model × stage × tier.
+// Saved read queries: usage grouped by any usage dimensions, time per work type ×
+// stage, failure rate per stage kind × class, models per model × stage × tier.
 type Insight struct {
 	// From corresponds to the JSON schema field "from".
 	From Timestamp `json:"from"`
+
+	// usage: the group_by dimensions in request order, empty for one total row;
+	// null for every other insight.
+	GroupBy []UsageDimension `json:"group_by"`
 
 	// Name corresponds to the JSON schema field "name".
 	Name InsightName `json:"name"`
@@ -3030,16 +3112,20 @@ type Insight struct {
 
 type InsightName string
 
-const InsightNameCost InsightName = "cost"
 const InsightNameFailureRate InsightName = "failure_rate"
 const InsightNameModels InsightName = "models"
 const InsightNameTime InsightName = "time"
+const InsightNameUsage InsightName = "usage"
 
 // One row shape for the four insights; the fields an insight does not compute are
 // null.
 type InsightRow struct {
 	// time: summed over the settled capacity observations of the ended runs.
 	BrokerWaitedMs InsightRowBrokerWaitedMs `json:"broker_waited_ms"`
+
+	// usage: the list-price estimate summed over the group's invocations, beside
+	// usage.cost_usd and never merged with it; null for every other insight.
+	Estimate *CostEstimate `json:"estimate"`
 
 	// Failed corresponds to the JSON schema field "failed".
 	Failed int `json:"failed"`
@@ -3052,6 +3138,13 @@ type InsightRow struct {
 	// models: attempt-1 runs that succeeded with no attempt 2 of that task's stage
 	// at read time.
 	FirstPass *int `json:"first_pass"`
+
+	// usage: the row's value of each group_by dimension, in group_by order; null
+	// for every other insight.
+	Group []InsightRowGroupElem `json:"group"`
+
+	// usage: the group's invocations; null for every other insight.
+	Invocations *int `json:"invocations"`
 
 	// models: succeeded runs that are the stage's last attempt on a task now done.
 	Landed *int `json:"landed"`
@@ -3077,7 +3170,9 @@ type InsightRow struct {
 	// models: the task's tier.
 	Tier *Tier `json:"tier"`
 
-	// cost: summed over invocations.
+	// usage: the CLI-reported usage summed over the group's invocations as
+	// recorded, by the same rules as a run's usage; null when the group has no
+	// invocation.
 	Usage *Usage `json:"usage"`
 
 	// time: summed once per claim/admit decision.
@@ -3091,6 +3186,21 @@ type InsightRow struct {
 
 // time: summed over the settled capacity observations of the ended runs.
 type InsightRowBrokerWaitedMs *int
+
+type InsightRowGroupElem struct {
+	// Dimension corresponds to the JSON schema field "dimension".
+	Dimension UsageDimension `json:"dimension"`
+
+	// The group's value of the dimension; null when the run or task has none (no
+	// model, an account without billing, an open task's outcome, a run without a
+	// recorded build).
+	Value InsightRowGroupElemValue `json:"value"`
+}
+
+// The group's value of the dimension; null when the run or task has none (no
+// model, an account without billing, an open task's outcome, a run without a
+// recorded build).
+type InsightRowGroupElemValue *string
 
 type InsightRowRunningSP50 *int
 
@@ -3819,6 +3929,20 @@ type McpServerName string
 // rootless network, the host itself as host.containers.internal.
 type McpServerURL string
 
+// Faro's one catalog of models and their dated list prices, a TOML file
+// config.model_catalog_file names. Loaded with the configuration at start and on
+// every reload; a refused row refuses the load and is named. Semantic rules: model
+// ids and aliases are unique across the file; a price names a known model; (model,
+// effective_from) is unique. Prices are append-only by convention: a new price is
+// a new row.
+type ModelCatalog struct {
+	// Models corresponds to the JSON schema field "models".
+	Models []CatalogModel `json:"models"`
+
+	// Prices corresponds to the JSON schema field "prices".
+	Prices []CatalogPrice `json:"prices"`
+}
+
 // The test author's reasons that the task needs no new or changed test, so a later
 // stage, the review above all, can judge them.
 type NoTests struct {
@@ -4194,6 +4318,30 @@ type PipelineUnavailable struct {
 	// Why the declaration could not be read, naming the member that is missing or
 	// invalid; a screen shows it as the marker's title.
 	Reason string `json:"reason"`
+}
+
+// A non-negative exact decimal literal such as "0.5" or "15", never a float
+// (semantic rule).
+type PriceRate string
+
+// USD per million tokens, one member per common.v1 token_class. A token class
+// without a rate prices its tokens at nothing and marks the estimate a lower
+// bound.
+type PriceRates struct {
+	// CacheRead corresponds to the JSON schema field "cache_read".
+	CacheRead *PriceRate `json:"cache_read,omitzero"`
+
+	// CacheWrite corresponds to the JSON schema field "cache_write".
+	CacheWrite *PriceRate `json:"cache_write,omitzero"`
+
+	// Input corresponds to the JSON schema field "input".
+	Input PriceRate `json:"input"`
+
+	// Output corresponds to the JSON schema field "output".
+	Output PriceRate `json:"output"`
+
+	// Only when reasoning is priced apart from output.
+	Reasoning *PriceRate `json:"reasoning,omitzero"`
 }
 
 type PriorityClass string
@@ -4987,6 +5135,12 @@ type StageRunRecord struct {
 
 	EndedAt *Timestamp `json:"ended_at"`
 
+	// Derived at read time: the list-price estimate summed over invocation_estimates,
+	// beside the CLI-reported usage.cost_usd and never merged with it. null when the
+	// run has no invocation; absent or null in a run manifest, so stored records
+	// still decode.
+	Estimate *CostEstimate `json:"estimate,omitzero"`
+
 	FailureClass *FailureClass `json:"failure_class"`
 
 	// What an invalid_output, permission_violation or harvest_refused end named for
@@ -5001,8 +5155,16 @@ type StageRunRecord struct {
 	// invalid_output, or when its metadata was invalid.
 	FailureSignature *SHA256 `json:"failure_signature"`
 
+	// The faro build its stage_run.started recorded; absent or null for a run not
+	// started or started before builds were recorded, so stored records still decode.
+	FaroBuild *FaroBuild `json:"faro_build,omitzero"`
+
 	// ID corresponds to the JSON schema field "id".
 	ID UUID `json:"id"`
+
+	// Derived at read time: one estimate per invocation, by its n, in invocation
+	// order. Absent or null in a run manifest, so stored records still decode.
+	InvocationEstimates []StageRunRecordInvocationEstimatesElem `json:"invocation_estimates,omitzero"`
 
 	// Invocations corresponds to the JSON schema field "invocations".
 	Invocations []Invocation `json:"invocations"`
@@ -5080,6 +5242,14 @@ type StageRunRecord struct {
 
 	// `<workspace_root>/<32 hex>`; removed by run_maintenance(gc).
 	WorkspacePath *AbsPath `json:"workspace_path"`
+}
+
+type StageRunRecordInvocationEstimatesElem struct {
+	// Estimate corresponds to the JSON schema field "estimate".
+	Estimate CostEstimate `json:"estimate"`
+
+	// N corresponds to the JSON schema field "n".
+	N int `json:"n"`
 }
 
 type StageRunRecordResult map[string]interface{}
@@ -5223,6 +5393,10 @@ type TaskDetail struct {
 }
 
 type TaskDetailTotals struct {
+	// The task's list-price estimate summed over every invocation, beside
+	// usage.cost_usd as the CLIs reported it.
+	Estimate CostEstimate `json:"estimate"`
+
 	// The sum of the timeline rows' running_s.
 	RunningS int `json:"running_s"`
 
@@ -5817,6 +5991,10 @@ type TimelineRow struct {
 
 	EndedAt *Timestamp `json:"ended_at"`
 
+	// The run's list-price estimate, beside the CLI-reported usage.cost_usd; null
+	// exactly when usage is null.
+	Estimate *CostEstimate `json:"estimate"`
+
 	FailureClass *FailureClass `json:"failure_class"`
 
 	// Pool and reset instant recorded for a limit failure; null for any other run
@@ -5864,6 +6042,14 @@ type TimelineRow struct {
 // RFC 3339 UTC (`Z`) from the injected clock; display and deadlines only, order
 // comes from seq.
 type Timestamp string
+
+type TokenClass string
+
+const TokenClassCacheRead TokenClass = "cache_read"
+const TokenClassCacheWrite TokenClass = "cache_write"
+const TokenClassInput TokenClass = "input"
+const TokenClassOutput TokenClass = "output"
+const TokenClassReasoning TokenClass = "reasoning"
 
 // One persistent package cache of a toolchain image: <cache_root>/<key>/<dir>,
 // made 0700 by Prepare, shared by every run on the image, kept across restarts and
@@ -6088,6 +6274,20 @@ type UnknownForm struct {
 // The document exactly as the release that stored it wrote it.
 type UnknownFormUnknownForm map[string]interface{}
 
+type UnpricedModel struct {
+	// The model name as reported by the CLI, else the route's model; never rewritten.
+	Name Key `json:"name"`
+
+	// unresolved: the name is no model id or alias in the catalog; no_price: the
+	// model has no price in force at the invocation's start.
+	Reason UnpricedModelReason `json:"reason"`
+}
+
+type UnpricedModelReason string
+
+const UnpricedModelReasonNoPrice UnpricedModelReason = "no_price"
+const UnpricedModelReasonUnresolved UnpricedModelReason = "unresolved"
+
 type Usage struct {
 	// CacheReadTokens corresponds to the JSON schema field "cache_read_tokens".
 	CacheReadTokens int `json:"cache_read_tokens"`
@@ -6095,7 +6295,8 @@ type Usage struct {
 	// CacheWriteTokens corresponds to the JSON schema field "cache_write_tokens".
 	CacheWriteTokens int `json:"cache_write_tokens"`
 
-	// CostUSD corresponds to the JSON schema field "cost_usd".
+	// The cost the CLI itself reported, as recorded; null when it reported none.
+	// Never merged with a cost_estimate.
 	CostUSD UsageCostUSD `json:"cost_usd"`
 
 	// InputTokens corresponds to the JSON schema field "input_tokens".
@@ -6107,12 +6308,31 @@ type Usage struct {
 	// No terminal event: summed from typed stream events.
 	Partial bool `json:"partial"`
 
-	// ReasoningTokens corresponds to the JSON schema field "reasoning_tokens".
+	// The reasoning share of output_tokens: part of output_tokens, never added to it.
+	// null when the CLI reports none.
 	ReasoningTokens UsageReasoningTokens `json:"reasoning_tokens"`
 }
 
+// The cost the CLI itself reported, as recorded; null when it reported none. Never
+// merged with a cost_estimate.
 type UsageCostUSD = *Decimal
 
+type UsageDimension string
+
+const UsageDimensionAccount UsageDimension = "account"
+const UsageDimensionBilling UsageDimension = "billing"
+const UsageDimensionCLI UsageDimension = "cli"
+const UsageDimensionFaroVersion UsageDimension = "faro_version"
+const UsageDimensionModel UsageDimension = "model"
+const UsageDimensionOutcome UsageDimension = "outcome"
+const UsageDimensionRepo UsageDimension = "repo"
+const UsageDimensionRunState UsageDimension = "run_state"
+const UsageDimensionStage UsageDimension = "stage"
+const UsageDimensionTier UsageDimension = "tier"
+const UsageDimensionWorkType UsageDimension = "work_type"
+
+// The reasoning share of output_tokens: part of output_tokens, never added to it.
+// null when the CLI reports none.
 type UsageReasoningTokens *int
 
 // Open vocabularies by domain, each value a reference row (a ref_* table,

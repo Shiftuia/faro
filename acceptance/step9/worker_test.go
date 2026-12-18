@@ -226,7 +226,7 @@ func startWorkerWith(
 	cmd.Payload = parseObject(t, encode(t, map[string]any{"job": job}))
 	deps := worker.Dependencies{
 		State: state, Systemd: units, Launcher: launcher.(broker.Launcher), Process: process, Runners: runners,
-		Now: time.Now, Executable: filepath.Join(f.root, "faro"), Revision: contract.GitSHA(strings.Repeat("a", 40)),
+		Now: time.Now, Executable: filepath.Join(f.root, "faro"), Build: contract.FaroBuild{Version: "v0.0.0-test", Commit: contract.GitSHA(strings.Repeat("a", 40))},
 		Instructions: func(context.Context, contract.Job) (string, error) {
 			return "Pinned role instruction.", nil
 		},

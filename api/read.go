@@ -12,12 +12,14 @@ import (
 	"net/url"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 	"unicode/utf8"
 
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/contract/decode"
 	"github.com/Shiftuia/faro/core/node"
+	"github.com/Shiftuia/faro/core/pricing"
 	"github.com/Shiftuia/faro/engine"
 )
 
@@ -61,6 +63,9 @@ type ReadDeps struct {
 	// Config answers the configuration in force at each request, so a reload reaches the
 	// handlers; nil means the fixed configuration the handler was built with.
 	Config func() contract.Config
+	// Catalog answers the model catalog in force at each request, like Config; nil is the empty catalog, which
+	// prices nothing.
+	Catalog func() pricing.Catalog
 	// Roles is the agent-skills port the waits and the work types' routed models read the roles from; nil
 	// means no role is known to a read.
 	Roles engine.Roles
@@ -105,6 +110,13 @@ type reader struct {
 	deps ReadDeps
 }
 
+func (r reader) catalog() pricing.Catalog {
+	if r.deps.Catalog == nil {
+		return pricing.Catalog{}
+	}
+	return r.deps.Catalog()
+}
+
 func (r reader) now() time.Time {
 	if r.deps.Now != nil {
 		return r.deps.Now().UTC()
@@ -117,7 +129,7 @@ func (r reader) timestamp() contract.Timestamp {
 }
 
 func (r reader) live() engine.Live {
-	live := engine.Live{Nodes: r.deps.Nodes, Roles: r.deps.Roles}
+	live := engine.Live{Nodes: r.deps.Nodes, Roles: r.deps.Roles, Catalog: r.catalog()}
 	if r.deps.BrokerSample != nil {
 		live.Sample = func(ctx context.Context, run contract.UUID) (engine.BrokerSample, bool) {
 			sample, ok := r.deps.BrokerSample(ctx, run)
@@ -187,7 +199,7 @@ func (r reader) taskResult(w http.ResponseWriter, req *http.Request) {
 }
 
 func (r reader) stageRun(w http.ResponseWriter, req *http.Request) {
-	run, found, err := engine.StageRunRead(req.Context(), r.db, r.cfg(), contract.UUID(req.PathValue("id")))
+	run, found, err := engine.StageRunRead(req.Context(), r.db, r.cfg(), r.catalog(), contract.UUID(req.PathValue("id")))
 	if err != nil {
 		fail(w, req, err)
 		return
@@ -421,12 +433,23 @@ func (r reader) insight(w http.ResponseWriter, req *http.Request) {
 		fail(w, req, &engine.Refusal{Code: contract.ErrorCodeNotFound, Detail: "unknown insight"})
 		return
 	}
-	q, err := newQuery(req, "from", "to")
+	// group_by belongs to the usage insight alone; any other refuses it as an unknown parameter.
+	allowed := []string{"from", "to"}
+	if name == contract.InsightNameUsage {
+		allowed = append(allowed, "group_by")
+	}
+	q, err := newQuery(req, allowed...)
 	if err != nil {
 		fail(w, req, invalid(err))
 		return
 	}
-	query := engine.InsightQuery{Name: name}
+	query := engine.InsightQuery{Name: name, Config: r.cfg(), Catalog: r.catalog()}
+	if text, ok := q.get("group_by"); ok {
+		if query.GroupBy, err = usageDimensions(text); err != nil {
+			fail(w, req, invalid(err))
+			return
+		}
+	}
 	if query.From, err = q.instant("from"); err != nil {
 		fail(w, req, invalid(err))
 		return
@@ -445,6 +468,22 @@ func (r reader) insight(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	answer(w, req, doc)
+}
+
+// usageDimensions reads group_by: a comma list of dimensions, each known and given once, in request order.
+func usageDimensions(text string) ([]contract.UsageDimension, error) {
+	var out []contract.UsageDimension
+	for _, part := range strings.Split(text, ",") {
+		d := contract.UsageDimension(part)
+		if !slices.Contains(engine.UsageDimensions, d) {
+			return nil, errors.New("group_by names no usage dimension: " + strconv.Quote(part))
+		}
+		if slices.Contains(out, d) {
+			return nil, errors.New("group_by repeats " + part)
+		}
+		out = append(out, d)
+	}
+	return out, nil
 }
 
 // health is open to probes: it checks no credential and serves nothing that is
@@ -497,7 +536,7 @@ var (
 		contract.TaskStateDone, contract.TaskStateCancelled,
 	}
 	insightNames = []contract.InsightName{
-		contract.InsightNameCost, contract.InsightNameTime, contract.InsightNameFailureRate, contract.InsightNameModels,
+		contract.InsightNameUsage, contract.InsightNameTime, contract.InsightNameFailureRate, contract.InsightNameModels,
 	}
 )
 

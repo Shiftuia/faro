@@ -1,0 +1,16 @@
+{
+  "schema": "faro/model-catalog.v1",
+  "valid": true,
+  "why": "a canonical model with the alias its route uses, and two dated price rows: the second re-prices invocations from its date on",
+  "instance": {
+    "models": [
+      {"id": "claude-opus-5-5", "provider": "anthropic", "aliases": ["opus"]},
+      {"id": "gpt-5.5-codex", "provider": "openai"}
+    ],
+    "prices": [
+      {"model": "claude-opus-5-5", "effective_from": "2026-11-24", "source": "https://example.test/anthropic-pricing", "note": "list price, checked 2026-12-18", "usd_per_mtok": {"input": "5", "output": "25", "cache_read": "0.5", "cache_write": "6.25"}},
+      {"model": "claude-opus-5-5", "effective_from": "2026-12-10", "source": "https://example.test/anthropic-pricing", "note": "price cut, checked 2026-12-18", "usd_per_mtok": {"input": "3", "output": "15", "cache_read": "0.3", "cache_write": "3.75"}},
+      {"model": "gpt-5.5-codex", "effective_from": "2026-11-01", "source": "https://example.test/openai-pricing", "note": "list price, checked 2026-12-18", "usd_per_mtok": {"input": "1.25", "output": "10", "cache_read": "0.125", "reasoning": "10"}}
+    ]
+  }
+}

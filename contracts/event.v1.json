@@ -1342,6 +1342,10 @@
                 "type": "null"
               }
             ]
+          },
+          "faro_build": {
+            "$ref": "common.v1.json#/$defs/faro_build",
+            "description": "The faro build that started the run (or recovered its start). Absent on events recorded before builds were recorded."
           }
         },
         "description": "What Prepare made, read back from the run dir. Accepted once per run, in `starting` or `stopping`; causation = the start_job attempt, or the stop_job that found a prepared run with started_at null, so no metadata stays NULL. A stopping run takes it from its stop_job alone. It is never sent for a run that already has started_at. broker_ref is the resolved reservation: the run's current broker reference, or one an earlier accepted capacity observation carried; null only when the broker confirmed that the request never landed."

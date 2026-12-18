@@ -68,7 +68,7 @@ func checkCLIReads(t *testing.T, f *fixture, reply *contract.IntakeResponse, tit
 	}) {
 		t.Errorf("events did not contain task.submitted at seq %d for %s", reply.Seq, id)
 	}
-	for _, name := range []string{"cost", "time", "failure_rate"} {
+	for _, name := range []string{"usage", "time", "failure_rate"} {
 		out := f.cliOK(t, nil, nil, "insights", name, "--from", "2000-01-01T00:00:00Z", "--to", "2100-01-01T00:00:00Z")
 		readDocument(t, "insight", out)
 	}

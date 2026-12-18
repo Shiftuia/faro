@@ -38,7 +38,7 @@ func TestH2_AC_2_ExactCostUSDStorage(t *testing.T) {
 		args []any
 	}{
 		{"TaskTotals", []any{sql.Named("task_id", taskID)}},
-		{"InsightCost", []any{sql.Named("from_ts", at), sql.Named("to_ts", at)}},
+		{"InsightUsage", []any{sql.Named("from_ts", at), sql.Named("to_ts", at)}},
 	} {
 		t.Run(probe.name, func(t *testing.T) {
 			q, _ := namedSQL(t, "read_api", probe.name)
@@ -161,12 +161,17 @@ func TestH2_AC_6_OpenCapacityAndPartialIndex(t *testing.T) {
 	}
 	q, _ := namedSQL(t, "queue", "OpenBrokerRuns")
 	equal(t, "reservations to observe", column(t, readRows(t, db, q), "id"), open)
+	// On the shipped schema the planner may pick either partial index whose
+	// predicate the query implies; both keep settled runs out of the read.
+	plan := column(t, readRows(t, db, "EXPLAIN QUERY PLAN "+q), "detail")
 	var usesIndex bool
-	for _, detail := range column(t, readRows(t, db, "EXPLAIN QUERY PLAN "+q), "detail") {
-		usesIndex = usesIndex || strings.Contains(detail.(string), "stage_runs_open_broker")
+	for _, detail := range plan {
+		for _, index := range []string{"stage_runs_open_broker", "stage_runs_broker_work"} {
+			usesIndex = usesIndex || strings.Contains(detail.(string), "USING INDEX "+index)
+		}
 	}
 	if !usesIndex {
-		t.Error("OpenBrokerRuns query plan does not use stage_runs_open_broker")
+		t.Errorf("OpenBrokerRuns query plan %v uses no open-broker partial index", plan)
 	}
 }
 

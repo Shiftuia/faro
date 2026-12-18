@@ -8,6 +8,7 @@ import (
 
 	"github.com/Shiftuia/faro/config"
 	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/core/pricing"
 	"github.com/Shiftuia/faro/dispatch"
 	"github.com/Shiftuia/faro/roles"
 	"github.com/Shiftuia/faro/worker"
@@ -19,6 +20,7 @@ import (
 type validated struct {
 	cfg          contract.Config
 	types        []config.WorkType
+	catalog      pricing.Catalog
 	runners      map[contract.CLI]worker.Runner
 	sinks        dispatch.Sinks
 	systemd      worker.Systemd
@@ -41,6 +43,10 @@ func validateServe(ctx context.Context, path string, data []byte) (validated, er
 // will run.
 func validateServeAs(ctx context.Context, path string, data []byte, merge func(contract.Config) (contract.Config, error)) (validated, error) {
 	cfg, types, err := config.LoadDataWithTypesAs(path, data, merge)
+	if err != nil {
+		return validated{}, &codedError{codeSchemaInvalid, err}
+	}
+	catalog, err := loadCatalog(cfg)
 	if err != nil {
 		return validated{}, &codedError{codeSchemaInvalid, err}
 	}
@@ -93,9 +99,18 @@ func validateServeAs(ctx context.Context, path string, data []byte, merge func(c
 		return validated{}, err
 	}
 	return validated{
-		cfg: cfg, types: types, runners: runners, sinks: dispatch.Sinks{Chat: chatNotifier, Agent: agentNotifier},
+		cfg: cfg, types: types, catalog: catalog, runners: runners, sinks: dispatch.Sinks{Chat: chatNotifier, Agent: agentNotifier},
 		systemd: systemdPort, agentRuntime: agentRuntime, executable: executable,
 	}, nil
+}
+
+// loadCatalog reads the model catalog the configuration names; none named is the empty catalog, whose every
+// estimate is null and names its model unresolved.
+func loadCatalog(cfg contract.Config) (pricing.Catalog, error) {
+	if cfg.ModelCatalogFile == nil {
+		return pricing.Catalog{}, nil
+	}
+	return config.LoadModelCatalog(string(*cfg.ModelCatalogFile))
 }
 
 // runConfigValidate is faro config validate [path]: path, else FARO_CONFIG, else serve's default.

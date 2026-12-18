@@ -585,7 +585,7 @@ func (q *Queries) EventsSince(ctx context.Context, arg EventsSinceParams) ([]Eve
 }
 
 const getStageRun = `-- name: GetStageRun :one
-SELECT id, task_id, stage, kind, attempt, state, created_seq, retry_after, failure_class, failure_signature, stop_cause, resolved_cli, resolved_model, resolved_effort, account_id, route_source, role, prompt_sha256, agent_skills_commit, session_id, cli_version, cli_version_untested, unit, run_dir, workspace_path, temp_dir, pid, pid_start_time, boot_id, broker_ref, broker_pending, broker_status, broker_reason, broker_version, broker_settled, broker_waited_ms, broker_usage, repo_lease_repo_id, repo_lease_fencing_token, resumed_from, created_at, started_at, ended_at, running_s, transcript_path, transcript_sha256, transcript_bytes, transcript_offset_start, transcript_offset_end, result_schema, result_json, routing_key, tree_sha, limit_windows_json, output_json, failure_detail, release_failed, partial_output_json, normalized_sha256, normalized_bytes, transcript_normalizer FROM stage_runs WHERE id = ?1
+SELECT id, task_id, stage, kind, attempt, state, created_seq, retry_after, failure_class, failure_signature, stop_cause, resolved_cli, resolved_model, resolved_effort, account_id, route_source, role, prompt_sha256, agent_skills_commit, session_id, cli_version, cli_version_untested, unit, run_dir, workspace_path, temp_dir, pid, pid_start_time, boot_id, broker_ref, broker_pending, broker_status, broker_reason, broker_version, broker_settled, broker_waited_ms, broker_usage, repo_lease_repo_id, repo_lease_fencing_token, resumed_from, created_at, started_at, ended_at, running_s, transcript_path, transcript_sha256, transcript_bytes, transcript_offset_start, transcript_offset_end, result_schema, result_json, routing_key, tree_sha, limit_windows_json, output_json, failure_detail, release_failed, partial_output_json, normalized_sha256, normalized_bytes, transcript_normalizer, faro_version, faro_commit FROM stage_runs WHERE id = ?1
 `
 
 func (q *Queries) GetStageRun(ctx context.Context, id string) (StageRun, error) {
@@ -653,6 +653,8 @@ func (q *Queries) GetStageRun(ctx context.Context, id string) (StageRun, error) 
 		&i.NormalizedSha256,
 		&i.NormalizedBytes,
 		&i.TranscriptNormalizer,
+		&i.FaroVersion,
+		&i.FaroCommit,
 	)
 	return i, err
 }
@@ -767,73 +769,6 @@ func (q *Queries) HealthCounts(ctx context.Context, arg HealthCountsParams) (Hea
 		&i.RunningRuns,
 	)
 	return i, err
-}
-
-const insightCost = `-- name: InsightCost :many
-SELECT w.name AS work_type, s.stage, s.id AS stage_run_id, i.n AS invocation_n,
-       coalesce(i.input_tokens, 0) AS input_tokens, coalesce(i.output_tokens, 0) AS output_tokens,
-       coalesce(i.cache_read_tokens, 0) AS cache_read_tokens, coalesce(i.cache_write_tokens, 0) AS cache_write_tokens,
-       i.reasoning_tokens, i.cost_usd, coalesce(i.usage_partial, 0) AS usage_partial
-FROM stage_runs s JOIN tasks t ON t.id = s.task_id JOIN work_types w ON w.sha256 = t.work_type_sha256
-LEFT JOIN invocations i ON i.stage_run_id = s.id
-WHERE s.ended_at BETWEEN CAST(?1 AS TEXT) AND CAST(?2 AS TEXT)
-ORDER BY w.name, s.stage, s.created_seq, i.n
-`
-
-type InsightCostParams struct {
-	FromTs string
-	ToTs   string
-}
-
-type InsightCostRow struct {
-	WorkType         string
-	Stage            string
-	StageRunID       string
-	InvocationN      sql.NullInt64
-	InputTokens      int64
-	OutputTokens     int64
-	CacheReadTokens  int64
-	CacheWriteTokens int64
-	ReasoningTokens  sql.NullInt64
-	CostUsd          sql.NullString
-	UsagePartial     int64
-}
-
-// return per-invocation rows with raw cost_usd text for exact decimal aggregation in Go. A run without invocation
-// is one row whose invocation_n is NULL, so a missing usage stays distinguishable from a zero one.
-func (q *Queries) InsightCost(ctx context.Context, arg InsightCostParams) ([]InsightCostRow, error) {
-	rows, err := q.db.QueryContext(ctx, insightCost, arg.FromTs, arg.ToTs)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []InsightCostRow{}
-	for rows.Next() {
-		var i InsightCostRow
-		if err := rows.Scan(
-			&i.WorkType,
-			&i.Stage,
-			&i.StageRunID,
-			&i.InvocationN,
-			&i.InputTokens,
-			&i.OutputTokens,
-			&i.CacheReadTokens,
-			&i.CacheWriteTokens,
-			&i.ReasoningTokens,
-			&i.CostUsd,
-			&i.UsagePartial,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
 }
 
 const insightFailureRate = `-- name: InsightFailureRate :many
@@ -1002,6 +937,97 @@ func (q *Queries) InsightRunTimes(ctx context.Context, arg InsightRunTimesParams
 			&i.RunningS,
 			&i.BrokerSettled,
 			&i.BrokerWaitedMs,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const insightUsage = `-- name: InsightUsage :many
+SELECT w.name AS work_type, s.stage, s.state AS run_state, s.id AS stage_run_id,
+       s.resolved_cli, s.resolved_model, s.account_id, s.faro_version,
+       t.tier, t.primary_repo, t.outcome_code,
+       i.n AS invocation_n, i.started_at AS invocation_started_at, i.model_reported,
+       coalesce(i.input_tokens, 0) AS input_tokens, coalesce(i.output_tokens, 0) AS output_tokens,
+       coalesce(i.cache_read_tokens, 0) AS cache_read_tokens, coalesce(i.cache_write_tokens, 0) AS cache_write_tokens,
+       i.reasoning_tokens, i.cost_usd, coalesce(i.usage_partial, 0) AS usage_partial
+FROM stage_runs s JOIN tasks t ON t.id = s.task_id JOIN work_types w ON w.sha256 = t.work_type_sha256
+LEFT JOIN invocations i ON i.stage_run_id = s.id
+WHERE s.ended_at BETWEEN CAST(?1 AS TEXT) AND CAST(?2 AS TEXT)
+ORDER BY s.created_seq, i.n
+`
+
+type InsightUsageParams struct {
+	FromTs string
+	ToTs   string
+}
+
+type InsightUsageRow struct {
+	WorkType            string
+	Stage               string
+	RunState            string
+	StageRunID          string
+	ResolvedCli         sql.NullString
+	ResolvedModel       sql.NullString
+	AccountID           sql.NullString
+	FaroVersion         sql.NullString
+	Tier                string
+	PrimaryRepo         sql.NullString
+	OutcomeCode         sql.NullString
+	InvocationN         sql.NullInt64
+	InvocationStartedAt sql.NullString
+	ModelReported       sql.NullString
+	InputTokens         int64
+	OutputTokens        int64
+	CacheReadTokens     int64
+	CacheWriteTokens    int64
+	ReasoningTokens     sql.NullInt64
+	CostUsd             sql.NullString
+	UsagePartial        int64
+}
+
+// return per-invocation rows with raw cost_usd text for exact decimal aggregation in Go, with every value the
+// usage insight groups by. A run without invocation is one row whose invocation_n is NULL, so a missing usage
+// stays distinguishable from a zero one. The estimate is derived in Go from these tokens and the catalog.
+func (q *Queries) InsightUsage(ctx context.Context, arg InsightUsageParams) ([]InsightUsageRow, error) {
+	rows, err := q.db.QueryContext(ctx, insightUsage, arg.FromTs, arg.ToTs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []InsightUsageRow{}
+	for rows.Next() {
+		var i InsightUsageRow
+		if err := rows.Scan(
+			&i.WorkType,
+			&i.Stage,
+			&i.RunState,
+			&i.StageRunID,
+			&i.ResolvedCli,
+			&i.ResolvedModel,
+			&i.AccountID,
+			&i.FaroVersion,
+			&i.Tier,
+			&i.PrimaryRepo,
+			&i.OutcomeCode,
+			&i.InvocationN,
+			&i.InvocationStartedAt,
+			&i.ModelReported,
+			&i.InputTokens,
+			&i.OutputTokens,
+			&i.CacheReadTokens,
+			&i.CacheWriteTokens,
+			&i.ReasoningTokens,
+			&i.CostUsd,
+			&i.UsagePartial,
 		); err != nil {
 			return nil, err
 		}
@@ -2105,7 +2131,7 @@ func (q *Queries) TaskRejectedWindows(ctx context.Context, taskID string) ([]Tas
 }
 
 const taskStageRuns = `-- name: TaskStageRuns :many
-SELECT id, task_id, stage, kind, attempt, state, created_seq, retry_after, failure_class, failure_signature, stop_cause, resolved_cli, resolved_model, resolved_effort, account_id, route_source, role, prompt_sha256, agent_skills_commit, session_id, cli_version, cli_version_untested, unit, run_dir, workspace_path, temp_dir, pid, pid_start_time, boot_id, broker_ref, broker_pending, broker_status, broker_reason, broker_version, broker_settled, broker_waited_ms, broker_usage, repo_lease_repo_id, repo_lease_fencing_token, resumed_from, created_at, started_at, ended_at, running_s, transcript_path, transcript_sha256, transcript_bytes, transcript_offset_start, transcript_offset_end, result_schema, result_json, routing_key, tree_sha, limit_windows_json, output_json, failure_detail, release_failed, partial_output_json, normalized_sha256, normalized_bytes, transcript_normalizer FROM stage_runs WHERE task_id = ?1 ORDER BY created_seq
+SELECT id, task_id, stage, kind, attempt, state, created_seq, retry_after, failure_class, failure_signature, stop_cause, resolved_cli, resolved_model, resolved_effort, account_id, route_source, role, prompt_sha256, agent_skills_commit, session_id, cli_version, cli_version_untested, unit, run_dir, workspace_path, temp_dir, pid, pid_start_time, boot_id, broker_ref, broker_pending, broker_status, broker_reason, broker_version, broker_settled, broker_waited_ms, broker_usage, repo_lease_repo_id, repo_lease_fencing_token, resumed_from, created_at, started_at, ended_at, running_s, transcript_path, transcript_sha256, transcript_bytes, transcript_offset_start, transcript_offset_end, result_schema, result_json, routing_key, tree_sha, limit_windows_json, output_json, failure_detail, release_failed, partial_output_json, normalized_sha256, normalized_bytes, transcript_normalizer, faro_version, faro_commit FROM stage_runs WHERE task_id = ?1 ORDER BY created_seq
 `
 
 func (q *Queries) TaskStageRuns(ctx context.Context, taskID string) ([]StageRun, error) {
@@ -2179,6 +2205,8 @@ func (q *Queries) TaskStageRuns(ctx context.Context, taskID string) ([]StageRun,
 			&i.NormalizedSha256,
 			&i.NormalizedBytes,
 			&i.TranscriptNormalizer,
+			&i.FaroVersion,
+			&i.FaroCommit,
 		); err != nil {
 			return nil, err
 		}

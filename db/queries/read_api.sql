@@ -280,17 +280,21 @@ FROM events e
 WHERE e.kind = 'command.finished' AND json_extract(e.payload_json, '$.kind') = 'send_notification'
 ORDER BY e.seq DESC LIMIT 1;
 
--- name: InsightCost :many
--- return per-invocation rows with raw cost_usd text for exact decimal aggregation in Go. A run without invocation
--- is one row whose invocation_n is NULL, so a missing usage stays distinguishable from a zero one.
-SELECT w.name AS work_type, s.stage, s.id AS stage_run_id, i.n AS invocation_n,
+-- name: InsightUsage :many
+-- return per-invocation rows with raw cost_usd text for exact decimal aggregation in Go, with every value the
+-- usage insight groups by. A run without invocation is one row whose invocation_n is NULL, so a missing usage
+-- stays distinguishable from a zero one. The estimate is derived in Go from these tokens and the catalog.
+SELECT w.name AS work_type, s.stage, s.state AS run_state, s.id AS stage_run_id,
+       s.resolved_cli, s.resolved_model, s.account_id, s.faro_version,
+       t.tier, t.primary_repo, t.outcome_code,
+       i.n AS invocation_n, i.started_at AS invocation_started_at, i.model_reported,
        coalesce(i.input_tokens, 0) AS input_tokens, coalesce(i.output_tokens, 0) AS output_tokens,
        coalesce(i.cache_read_tokens, 0) AS cache_read_tokens, coalesce(i.cache_write_tokens, 0) AS cache_write_tokens,
        i.reasoning_tokens, i.cost_usd, coalesce(i.usage_partial, 0) AS usage_partial
 FROM stage_runs s JOIN tasks t ON t.id = s.task_id JOIN work_types w ON w.sha256 = t.work_type_sha256
 LEFT JOIN invocations i ON i.stage_run_id = s.id
 WHERE s.ended_at BETWEEN CAST(sqlc.arg(from_ts) AS TEXT) AND CAST(sqlc.arg(to_ts) AS TEXT)
-ORDER BY w.name, s.stage, s.created_seq, i.n;
+ORDER BY s.created_seq, i.n;
 
 -- name: InsightModels :many
 -- return per-invocation rows of the agent runs (a resolved cli) that ended in the window, with what the models

@@ -34,13 +34,14 @@ func makeBoundedDecoder[T any](schemaKey string) boundedDecoder {
 }
 
 var staticDecoders = map[string]boundedDecoder{
-	// Root object schemas (16)
+	// Root object schemas (17)
 	"faro/command.v1":               makeBoundedDecoder[contract.CommandRecord]("faro/command.v1"),
 	"faro/config.v1":                makeBoundedDecoder[contract.Config]("faro/config.v1"),
 	"faro/delivery.v2":              makeBoundedDecoder[contract.DeliveryResult]("faro/delivery.v2"),
 	"faro/event.v1":                 makeBoundedDecoder[contract.EventRecord]("faro/event.v1"),
 	"faro/gate.v1":                  makeBoundedDecoder[contract.GateRecord]("faro/gate.v1"),
 	"faro/job.v1":                   makeBoundedDecoder[contract.Job]("faro/job.v1"),
+	"faro/model-catalog.v1":         makeBoundedDecoder[contract.ModelCatalog]("faro/model-catalog.v1"),
 	"faro/repo-contract.v1":         makeBoundedDecoder[contract.RepoContract]("faro/repo-contract.v1"),
 	"faro/result.check.v1":          makeBoundedDecoder[contract.CheckResult]("faro/result.check.v1"),
 	"faro/result.integrate.v4":      makeBoundedDecoder[contract.IntegrateResult]("faro/result.integrate.v4"),

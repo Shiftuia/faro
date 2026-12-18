@@ -412,6 +412,9 @@ func (w *writer) loadRuns(ctx context.Context, taskID string) ([]task.Run, error
 			TreeSHA:               optional[contract.GitSHA](r.TreeSha),
 			Invocations:           []contract.Invocation{},
 		}
+		if r.FaroVersion.Valid && r.FaroCommit.Valid {
+			rec.FaroBuild = &contract.FaroBuild{Version: r.FaroVersion.String, Commit: contract.GitSHA(r.FaroCommit.String)}
+		}
 		if r.AccountID.Valid {
 			rec.Route = &contract.Route{
 				AccountID: contract.Key(r.AccountID.String),

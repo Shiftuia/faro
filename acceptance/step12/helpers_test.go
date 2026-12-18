@@ -340,6 +340,10 @@ type invSeed struct {
 	cost      any
 	reasoning any
 	partial   bool
+	// model is the model the CLI reported, a string or nil; started is its
+	// start where it is not epoch.
+	model   any
+	started string
 }
 
 // runSeed is one stored stage run with its invocations. A terminal run gets a
@@ -357,6 +361,9 @@ type runSeed struct {
 	started string
 	// kind is the stage's kind where it differs from its id.
 	kind string
+	// cli, model and account replace the route's subscription, pinned-model
+	// and primary-account where set.
+	cli, model, account string
 }
 
 func (f *fixture) seedRun(t *testing.T, s runSeed) {
@@ -382,6 +389,15 @@ func (f *fixture) seedRun(t *testing.T, s runSeed) {
 	}
 	if terminal || s.routed {
 		cli, model, effort, source, account = "subscription", "pinned-model", "high", "routing_table", "primary-account"
+		if s.cli != "" {
+			cli = s.cli
+		}
+		if s.model != "" {
+			model = s.model
+		}
+		if s.account != "" {
+			account = s.account
+		}
 	}
 	var started any
 	if s.started != "" {
@@ -406,10 +422,14 @@ func (f *fixture) seedRun(t *testing.T, s runSeed) {
 		if i > 0 {
 			kind = "repair"
 		}
-		write(t, f.db, `INSERT INTO invocations(stage_run_id,n,kind,started_at,ended_at,terminal_event,input_tokens,output_tokens,
+		started := epoch
+		if inv.started != "" {
+			started = inv.started
+		}
+		write(t, f.db, `INSERT INTO invocations(stage_run_id,n,kind,started_at,ended_at,terminal_event,model_reported,input_tokens,output_tokens,
  cache_read_tokens,cache_write_tokens,reasoning_tokens,cost_usd,usage_partial,stdout_sha256,stdout_bytes,stderr_sha256,stderr_bytes,event_id)
- VALUES(?,?,?,?,?,1,10,5,2,1,?,?,?,?,0,?,0,?)`,
-			id(s.n), i+1, kind, epoch, epoch, inv.reasoning, inv.cost, inv.partial, hash, hash, id(1))
+ VALUES(?,?,?,?,?,1,?,10,5,2,1,?,?,?,?,0,?,0,?)`,
+			id(s.n), i+1, kind, started, started, inv.model, inv.reasoning, inv.cost, inv.partial, hash, hash, id(1))
 	}
 }
 

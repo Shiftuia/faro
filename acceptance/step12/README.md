@@ -34,7 +34,7 @@ func Run(ctx context.Context, args []string, env Env) (status int)
 
 ## Choices and defaults
 - The CLI is a package `cli`, not a `cmd/faro` subpackage: `main` packages cannot be imported by tests, and a leaf package keeps the engine out of the client.
-- Command names pinned: `task list [--state S] [--limit N] [--before-seq N]`, `task show ID`, `stage-run show ID`, `queue`, `events [--since N] [--task ID] [--limit N]`, `insights cost|time|failure_rate --from T --to T`, `health`. Output is the server's JSON document unchanged (`task list` with `--json`; its default is one line per task, see `acceptance/backlog`). Exit 0 ok, 1 server or transport failure (code on stderr), 2 usage error (nothing sent).
+- Command names pinned: `task list [--state S] [--limit N] [--before-seq N]`, `task show ID`, `stage-run show ID`, `queue`, `events [--since N] [--task ID] [--limit N]`, `insights usage|time|failure_rate --from T --to T [--group-by d,...]` (`--group-by` usage only), `health`. Output is the server's JSON document unchanged (`task list` with `--json`; its default is one line per task, see `acceptance/backlog`). Exit 0 ok, 1 server or transport failure (code on stderr), 2 usage error (nothing sent).
 - Host facts, broker samples and the clock reach the handler through `ReadDeps`; how the daemon fills them is not pinned. Health status: any open alert is yellow, an incompatible or unreachable broker is red.
 - Percentiles are nearest rank. An insight sum that is one huge exponent literal may be served as that literal or refused with `internal`; a sum that cannot be written in 32 characters is refused.
 - Query errors are `422 schema_invalid`; unknown ids `404` (`unknown_task` for tasks, `not_found` otherwise).

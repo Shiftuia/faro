@@ -1,0 +1,7 @@
+{
+  "schema": "faro/config.v1",
+  "valid": true,
+  "why": "an account carries its billing mode, and the model catalog file is configured",
+  "base": "config.example.json",
+  "patch": {"model_catalog_file": "/home/shiftuia/.config/faro/models.toml", "routing": {"accounts": [{"id": "primary-account", "cli": "subscription", "token_file": "/home/shiftuia/.config/faro/accounts/primary.token", "max_concurrent": 3, "enabled": true, "billing": "subscription"}]}}
+}

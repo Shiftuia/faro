@@ -292,3 +292,10 @@ Every Runner SHALL run its turn in the job's turn directory, the task's workdir 
 #### Scenario: A turn in a workdir (step9: TestClaudeRunnerRunsAWorkdirTurnInTheWorkdir; step10: TestAgentRunWorkdirIsTheTurnsWritableDirectory)
 - **WHEN** the Claude runner plans a turn of a job naming a workdir, then one that names none
 - **THEN** the first runs with the workdir as its directory and `--add-dir <workspace>` and pre-approves `Bash`, `Edit`, `Write`, `WebSearch` and `WebFetch`; the second runs in the workspace and adds no directory
+
+### Requirement: Each run records the faro build that started it
+A stage run SHALL record the faro build (version and commit) its `stage_run.started` carried, null for a run started before builds were recorded or not yet started; the run manifest's `faro_revision` is that commit.
+
+#### Scenario: A started run (step9: TestAStartedRunRecordsTheFaroBuildThatRanIt)
+- **WHEN** a worker built as version `v1.4.1-0.20261218090000-aaaaaaaaaaaa+dirty` starts a run
+- **THEN** the event, the run's `faro_build` and the manifest's `faro_revision` carry that version and commit

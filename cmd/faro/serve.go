@@ -12,6 +12,7 @@ import (
 	"runtime/debug"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/Shiftuia/faro/adapters/hostres"
@@ -94,7 +95,7 @@ func serve(ctx context.Context) error {
 	}
 	defer owned.release()
 
-	reload := newReloader(path, cfg, data)
+	reload := newReloader(path, cfg, data, ok.catalog)
 	cfg, err = config.ResolveRoots(cfg)
 	if err != nil {
 		return err
@@ -113,7 +114,7 @@ func serve(ctx context.Context) error {
 		Systemd: systemdPort, AgentRuntime: agentRuntime, Process: worker.HostProcess{}, Runners: runners,
 		Normalizers:  buildNormalizers(),
 		Instructions: instructionsFor(reload.config(cfg), string(cfg.AgentSkills.Path)),
-		Now:          time.Now, Revision: revision(),
+		Now:          time.Now, Build: build(),
 		Transcripts: transcripts.New(string(cfg.Server.TranscriptsDir)),
 	}
 	deps.Executable = executable
@@ -133,7 +134,7 @@ func serve(ctx context.Context) error {
 	started := time.Now()
 	open := func(ctx context.Context, writer *engine.Engine) (daemon.Loop, error) {
 		handler := routes(
-			api.NewReadHandlerWith(reader, cfg, api.ReadDeps{Host: hostFacts(cfg, started, reload.health(cfg)), Nodes: writer.NodeBook, Config: writer.Config, Roles: skills}),
+			api.NewReadHandlerWith(reader, cfg, api.ReadDeps{Host: hostFacts(cfg, started, reload.health(cfg)), Nodes: writer.NodeBook, Config: writer.Config, Catalog: reload.catalog, Roles: skills}),
 			api.NewWriteHandler(writer, cfg),
 		)
 		servers, err := listeners(cfg, handler)
@@ -392,19 +393,36 @@ func checkPlaintextListen(cfg contract.Config) error {
 
 const zeroRevision = "0000000000000000000000000000000000000000"
 
-// revision is the commit this binary was built from, or zeros when the build
-// recorded none.
-func revision() contract.GitSHA {
+// build is the identity of this binary: its main module version as built (a tag, a pseudo-version, either with
+// +dirty, or (devel)) and the commit it was built from, zeros when the build recorded none.
+func build() contract.FaroBuild {
+	out := contract.FaroBuild{Version: "(devel)", Commit: zeroRevision}
 	info, ok := debug.ReadBuildInfo()
-	if ok {
-		for _, setting := range info.Settings {
-			if setting.Key == "vcs.revision" && len(setting.Value) == len(zeroRevision) {
-				return contract.GitSHA(setting.Value)
-			}
+	if !ok {
+		return out
+	}
+	if v := info.Main.Version; v != "" {
+		out.Version = v
+	}
+	modified := false
+	for _, setting := range info.Settings {
+		switch {
+		case setting.Key == "vcs.revision" && len(setting.Value) == len(zeroRevision):
+			out.Commit = contract.GitSHA(setting.Value)
+		case setting.Key == "vcs.modified":
+			modified = setting.Value == "true"
 		}
 	}
-	return zeroRevision
+	if modified && out.Version != "(devel)" && !strings.HasSuffix(out.Version, "+dirty") {
+		out.Version += "+dirty"
+	}
+	// The schema bounds the version; a longer one is cut rather than refused, as it only labels the build.
+	out.Version = out.Version[:min(len(out.Version), maxBuildVersionBytes)]
+	return out
 }
+
+// maxBuildVersionBytes is faro_build.version's length bound in common.v1.
+const maxBuildVersionBytes = 128
 
 // hostFacts answers what /v1/health asks of the host. The broker none is always
 // reachable and compatible; no runner CLI is wired yet.
@@ -421,7 +439,7 @@ func hostFacts(cfg contract.Config, started time.Time, configFacts func() (contr
 		}
 		free := min(uint64(stat.Bavail)*uint64(stat.Bsize)>>20, uint64(1<<31-1))
 		return api.HostFacts{
-			Revision: revision(),
+			Revision: build().Commit,
 			Broker: contract.HealthBroker{
 				Compatible: true, Reachable: true, Health: ptr(contract.HealthBrokerHealthOk), Since: since,
 			},

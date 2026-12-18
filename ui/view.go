@@ -200,17 +200,17 @@ type historyRow struct {
 // taskView is the whole /ui/tasks/{id} page: Error non-empty means the
 // task's own read failed, so the blocks show that message and nothing else.
 type taskView struct {
-	Error                            string
-	ID, Title, WorkType, Tier, Repos string
-	State, Outcome                   string
-	RerunOfTaskID                    string
-	Created, Updated, Closed         timeCell
-	Delivery                         timeCell
-	Cost, Running                    string
-	Pipeline, Legend                 []circleView
-	Unavailable                      string
-	Gate                             *gateView
-	Log                              *logView
-	History                          []historyRow
-	Waits                            []waitLine
+	Error                             string
+	ID, Title, WorkType, Tier, Repos  string
+	State, Outcome                    string
+	RerunOfTaskID                     string
+	Created, Updated, Closed          timeCell
+	Delivery                          timeCell
+	Cost, Estimate, Unpriced, Running string
+	Pipeline, Legend                  []circleView
+	Unavailable                       string
+	Gate                              *gateView
+	Log                               *logView
+	History                           []historyRow
+	Waits                             []waitLine
 }

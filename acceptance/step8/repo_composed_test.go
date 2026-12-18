@@ -39,7 +39,7 @@ func TestPrepareChecksOutPinnedRepo(t *testing.T) {
 		must(t, err)
 
 		deps := worker.Dependencies{
-			Systemd: b.units, Process: b.process, Now: time.Now, Revision: revision, Executable: "faro",
+			Systemd: b.units, Process: b.process, Now: time.Now, Build: contract.FaroBuild{Version: "v0.0.0-test", Commit: revision}, Executable: "faro",
 			Runners: step8Runners(b.t),
 			Instructions: func(context.Context, contract.Job) (string, error) {
 				return roleText, nil

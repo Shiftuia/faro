@@ -15,6 +15,7 @@ import (
 
 	"github.com/Shiftuia/faro/config"
 	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/core/pricing"
 	"github.com/Shiftuia/faro/daemon"
 	"github.com/Shiftuia/faro/engine"
 )
@@ -32,11 +33,15 @@ type reloader struct {
 	writer atomic.Pointer[engine.Engine]
 	// last is the outcome of the newest read of the file, replaced whole by each; the health read serves it.
 	last atomic.Pointer[contract.HealthConfigLastRead]
+	// prices is the model catalog in force: swapped whole after a reload that read a valid one, so a refused
+	// file leaves the old prices.
+	prices atomic.Pointer[pricing.Catalog]
 }
 
 // newReloader records the read of data, the bytes of path the daemon started on, as outcome started.
-func newReloader(path string, started contract.Config, data []byte) *reloader {
+func newReloader(path string, started contract.Config, data []byte, prices pricing.Catalog) *reloader {
 	r := &reloader{path: path, started: started}
+	r.prices.Store(&prices)
 	r.record(data, contract.HealthConfigLastReadOutcomeStarted, nil, nil)
 	return r
 }
@@ -72,6 +77,9 @@ func (r *reloader) health(initial contract.Config) func() (contract.HealthConfig
 		return contract.HealthConfig{LiveSHA256: live, LastRead: *r.last.Load()}, nil
 	}
 }
+
+// catalog is the model catalog in force.
+func (r *reloader) catalog() pricing.Catalog { return *r.prices.Load() }
 
 // config is the configuration in force: the engine's once it exists, the one started with until then.
 func (r *reloader) config(initial contract.Config) func() contract.Config {
@@ -147,10 +155,11 @@ func (r *reloader) apply(ctx context.Context, writer *engine.Engine, data []byte
 	for _, t := range ok.types {
 		bodies = append(bodies, engine.WorkTypeBody{Ref: t.Ref, JSON: t.JSON, Schemas: t.Schemas})
 	}
-	sum, err := writer.Reload(ctx, ok.cfg, revision(), bodies)
+	sum, err := writer.Reload(ctx, ok.cfg, build().Commit, bodies)
 	if err != nil {
 		return nil, err
 	}
+	r.prices.Store(&ok.catalog)
 	if len(restart) > 0 {
 		slog.WarnContext(ctx, "config_reload_needs_restart", "fields", strings.Join(restart, ","))
 	}

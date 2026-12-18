@@ -318,7 +318,7 @@ func TestPrepareCreatesCLIDirWithoutTouchingCheckout(t *testing.T) {
 				GitTimeout:      livewait.Bound(t),
 				GitFetchTimeout: livewait.Bound(t),
 				Now:             func() time.Time { return time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC) },
-				Revision:        contract.GitSHA(strings.Repeat("a", 40)),
+				Build:           contract.FaroBuild{Version: "v0.0.0-test", Commit: contract.GitSHA(strings.Repeat("a", 40))},
 				Executable:      "/nonexistent/faro",
 			})
 

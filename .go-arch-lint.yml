@@ -45,6 +45,12 @@ components:
     in: core/quota
   coreOps:
     in: core/ops
+  # Exact decimals, a stdlib leaf: costs, prices and their sums.
+  coreMoney:
+    in: core/money
+  # The model catalog and the derived cost estimate, in core's own words (ADR 0030).
+  corePricing:
+    in: core/pricing
   coreQueue:
     in: core/queue
   notify:
@@ -176,6 +182,10 @@ deps:
   coreQuota:
     mayDependOn:
       - contract
+  corePricing:
+    mayDependOn:
+      - contract
+      - coreMoney
   coreTask:
     mayDependOn:
       - contract
@@ -218,6 +228,8 @@ deps:
       - coreTask
       - coreOps
       - coreQueue
+      - coreMoney
+      - corePricing
       - notify
       - store
       - resultschema
@@ -226,6 +238,7 @@ deps:
       - contract
       - contractDecode
       - coreNode
+      - corePricing
       - engine
       - worktype
   # *engine.Engine reaches dispatch only through the NotifyWriter interface the
@@ -456,6 +469,7 @@ deps:
       - contractDecode
       - coreNode
       - coreQuota
+      - corePricing
       - coreTask
       - daemon
       - dbMigrations
@@ -499,6 +513,7 @@ deps:
       - contract
       - contractDecode
       - coreNode
+      - corePricing
       - worktype
       - resultschema
     canUse:

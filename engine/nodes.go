@@ -11,6 +11,7 @@ import (
 
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/core/node"
+	"github.com/Shiftuia/faro/core/pricing"
 	"github.com/Shiftuia/faro/core/queue"
 	"github.com/Shiftuia/faro/core/task"
 	"github.com/Shiftuia/faro/store"
@@ -29,6 +30,8 @@ type Live struct {
 	Nodes func() node.Book
 	// Roles answers the agent-skills port: without it a read judges every role as one agent-skills lacks.
 	Roles Roles
+	// Catalog answers the model catalog in force, which derives the estimates a read shows; empty without one.
+	Catalog pricing.Catalog
 }
 
 // skills is the port's reading for a read, empty without a port.

@@ -94,10 +94,10 @@ Tokens and `cost_usd` SHALL be summed exactly in Go per run, stage, task and ins
 - **THEN** exact sums; null; partial kept; the read ends at once within an allocation budget
 
 ### Requirement: Insights (FR-73)
-`GET /v1/insights/{cost,time,failure_rate,models}` SHALL answer over a closed `from`/`to` window compared as instants: cost per work type and stage, time with nearest-rank p50 and p90 and settled broker wait, each claim or admit decision counted once, failure rate per stage kind and class, and models per resolved model, stage and task tier.
+`GET /v1/insights/{usage,time,failure_rate,models}` SHALL answer over a closed `from`/`to` window compared as instants: usage by work type and stage or any other dimension, time with nearest-rank p50 and p90 and settled broker wait, each claim or admit decision counted once, failure rate per stage kind and class, and models per resolved model, stage and task tier; `cost` no longer exists.
 
 #### Scenario: Insight queries (step12: TestInsightTimePercentileRanks, TestInsightFailureRate, TestInsightModels)
-- **WHEN** each insight is read; bounds are missing or reversed; another name is asked
+- **WHEN** each insight is read; bounds are missing or reversed; another name or `cost` is asked
 - **THEN** the defined figures; `422 schema_invalid`; `404 not_found`
 
 #### Scenario: Model statistics (step12: TestInsightModels, TestCLIInsightsModels)
@@ -443,3 +443,21 @@ Under each account row the screen SHALL show one line per pool: its most constra
 #### Scenario: Pool lines (step12: TestUIQuotaShowsProbePoolsWithPercentResetAndFreshness)
 - **WHEN** an agy account has `gemini` blocked with its 5h window not applying and `3p` at 17.3 %; another has both pools blocked; another's probe has reset
 - **THEN** the first has one line per pool, the blocked one red with its limit and no 0 % for the window that does not apply, and its row is not at its limit; the second's row says `limit reached` and its lines their age; the third's line says `unknown`
+
+### Requirement: Estimates are derived at read time from the catalog in force
+An invocation's list-price estimate SHALL be derived on each read from its stored tokens and the catalog price in force at its start, never stored and never merged into the CLI-reported `cost_usd`: null with the name shown when the model is unresolved or unpriced, a lower bound when usage is partial or a class has no rate.
+
+#### Scenario: Pricing rules (usage: TestAnAliasAndTheReportedNameResolveToOneModel, TestAnUnresolvedReportedNameIsShownNeverGuessed, TestAPriceChangeOnDayDRepricesOnlyFromD, TestNoPriceInForceGivesNull, TestPartialUsageGivesALowerBound, TestEstimateIsExact, TestReasoningIsPricedApartOnlyWhenTheRowSaysSo, TestSumMarksALowerBoundAndListsUnpriced, TestACodexInvocationWithoutReportedCostGetsAnEstimate)
+- **WHEN** a route alias and a reported name, an unknown reported name, a price changing on a day, a date before the first row, partial usage, one token at 0.3 per million, a reasoning rate and mixed sums are priced
+- **THEN** one model and price; null with `unresolved`; only invocations from that day re-priced; `no_price`; a lower bound; exactly 0.0000003; reasoning priced apart only where the row says so; a lower bound listing each unpriced name once; a codex invocation priced with `cost_usd` null
+
+#### Scenario: Reads (step12: TestCodexAndAgyRunsGetAnEstimateWithoutAReportedCost, TestReportedCostAndEstimateStandSideBySide, TestAnUnknownModelIsShownUnpricedNeverGuessed, TestPartialUsageMakesTheEstimateALowerBound, TestAPriceChangeRepricesOnlyInvocationsStartedFromItsDay, TestASwappedCatalogRepricesTheStoredInvocation, TestUITaskHeaderShowsReportedCostBesideTheEstimate)
+- **WHEN** a stage run, a task and the task page are read, with the catalog swapped between reads
+- **THEN** each shows the reported cost and the estimate side by side, labelled, a lower bound prefixed `>=` and unpriced names with their reason; the swapped catalog re-prices with no write
+
+### Requirement: Usage grouped by any dimension
+`GET /v1/insights/usage?group_by=` SHALL group the runs that ended in the window by a comma list of `work_type`, `stage`, `model`, `cli`, `account`, `billing`, `repo`, `tier`, `faro_version`, `outcome` and `run_state`, each row giving its runs, invocations, reported usage and estimate; an unknown or repeated dimension is `422 schema_invalid`.
+
+#### Scenario: Grouping (step12: TestUsageInsightGroupsByBilling, TestUsageInsightGroupValuesFollowTheRequestOrder, TestUsageInsightGroupsByFaroVersionAndModel, TestUsageInsightRefusesABadGroupBy, TestInsightUsageByWorkTypeAndStage, TestReadUnknownEntities, TestCLIReadCommands)
+- **WHEN** usage is grouped by billing, by cli and account in either order, by faro version and by model; a bad `group_by` is sent; `cost` is asked
+- **THEN** rows sum exactly and a run without invocations still counts in `runs`; billing is the account's mode in the configuration in force, null when unset; a model is its canonical id, else its name as recorded; `422 schema_invalid`; `cost` is `404 not_found`
