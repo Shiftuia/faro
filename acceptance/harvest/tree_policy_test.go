@@ -86,10 +86,10 @@ func TestHarvestTreePolicies(t *testing.T) {
 	}
 }
 
-// With DropProtected (the outcome's rule returns protected edits, task 20166) the harvest leaves every protected path
-// the tree changes out of its commit and reports it in Dropped: a path under the repo contract's protected_paths (a
+// In drop mode (the outcome's rule returns protected edits, task 20166) the harvest leaves every protected path
+// the tree changes out of its commit and reports it in ProtectedEdits: a path under the repo contract's protected_paths (a
 // contract, matched by component) as much as a protected output's exact path (a test); the commit records the rest of
-// the tree. Without DropProtected each one is refused permission_violation naming it.
+// the tree. Refusing protected edits, each one is refused permission_violation naming it.
 func TestHarvestDropsEveryProtectedPathWhenTheRuleReturns(t *testing.T) {
 	const test, apiContract = "acceptance/a_test.go", "contracts/api.json"
 	written := map[string]string{test: "package acceptance // want 2\n", apiContract: "{\"version\": 1}\n"}
@@ -104,25 +104,28 @@ func TestHarvestDropsEveryProtectedPathWhenTheRuleReturns(t *testing.T) {
 		{"a contract under protected_paths", true, map[string]string{apiContract: "{\"version\": 2}\n"}, []string{apiContract}, ""},
 		{"both at once", true, map[string]string{test: "package acceptance // want 1\n", apiContract: "{\"version\": 2}\n"},
 			[]string{test, apiContract}, ""},
-		{"a contract refused without DropProtected", false, map[string]string{apiContract: "{\"version\": 2}\n"}, nil, apiContract},
-		{"a test refused without DropProtected", false, map[string]string{test: "package acceptance // want 1\n"}, nil, test},
+		{"a contract refused in refuse mode", false, map[string]string{apiContract: "{\"version\": 2}\n"}, nil, apiContract},
+		{"a test refused in refuse mode", false, map[string]string{test: "package acceptance // want 1\n"}, nil, test},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t, written)
 			writeFiles(t, f.ws, map[string]string{"src/main.go": "package main // the code\n"})
 			writeFiles(t, f.ws, tc.edits)
 			req := f.request(t)
-			req.Protected, req.ProtectedExact, req.DropProtected = []contract.RelPath{"contracts"}, []contract.RelPath{test}, tc.drop
+			req.Protected, req.ProtectedExact = []contract.RelPath{"contracts"}, []contract.RelPath{test}
+			if tc.drop {
+				req.OnProtected = harvest.DropProtected
+			}
 			out, err := harvest.Harvest(livewait.Context(t), req)
 			if tc.refusal != "" {
 				r := refused(t, f, out, err, contract.FailureClassPermissionViolation, "protected")
 				equal(t, "the refused path", r.Path, tc.refusal)
 				return
 			}
-			if err != nil || out == nil || out.Dropped == nil {
+			if err != nil || out == nil || out.ProtectedEdits == nil {
 				t.Fatalf("harvest = %+v, %v; want the code recorded and the protected edits dropped", out, err)
 			}
-			got := slices.Clone(out.Dropped.Paths)
+			got := slices.Clone(out.ProtectedEdits.Paths)
 			slices.Sort(got)
 			want := slices.Clone(tc.dropped)
 			slices.Sort(want)
@@ -130,8 +133,8 @@ func TestHarvestDropsEveryProtectedPathWhenTheRuleReturns(t *testing.T) {
 				t.Errorf("dropped %v, want %v", got, want)
 			}
 			for path, content := range tc.edits {
-				if line := "+" + strings.TrimSuffix(content, "\n"); !strings.Contains(out.Dropped.Diff, line) {
-					t.Errorf("the dropped diff %q lacks %s's edit %q", out.Dropped.Diff, path, line)
+				if line := "+" + strings.TrimSuffix(content, "\n"); !strings.Contains(out.ProtectedEdits.Diff, line) {
+					t.Errorf("the dropped diff %q lacks %s's edit %q", out.ProtectedEdits.Diff, path, line)
 				}
 			}
 			tree := treeOf(t, f.clone, string(out.Commit))
@@ -151,13 +154,13 @@ func TestHarvestOfAProtectedEditAloneRecordsAnEmptyCommitWithTheDrop(t *testing.
 	f := newFixture(t, map[string]string{apiContract: "{\"version\": 1}\n"})
 	writeFiles(t, f.ws, map[string]string{apiContract: "{\"version\": 2}\n"})
 	req := f.request(t)
-	req.Protected, req.DropProtected = []contract.RelPath{"contracts"}, true
+	req.Protected, req.OnProtected = []contract.RelPath{"contracts"}, harvest.DropProtected
 	out, err := harvest.Harvest(livewait.Context(t), req)
-	if err != nil || out == nil || out.Dropped == nil {
+	if err != nil || out == nil || out.ProtectedEdits == nil {
 		t.Fatalf("harvest = %+v, %v; want an empty commit with the contract edit dropped", out, err)
 	}
-	if !slices.Equal(out.Dropped.Paths, []string{apiContract}) || !strings.Contains(out.Dropped.Diff, "+{\"version\": 2}") {
-		t.Errorf("dropped %+v, want %s with its edit", *out.Dropped, apiContract)
+	if !slices.Equal(out.ProtectedEdits.Paths, []string{apiContract}) || !strings.Contains(out.ProtectedEdits.Diff, "+{\"version\": 2}") {
+		t.Errorf("dropped %+v, want %s with its edit", *out.ProtectedEdits, apiContract)
 	}
 	equal(t, "the empty commit's tree", git(t, f.clone, "rev-parse", string(out.Commit)+"^{tree}"),
 		git(t, f.clone, "rev-parse", string(f.base)+"^{tree}"))

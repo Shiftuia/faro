@@ -71,7 +71,7 @@ func (w *Worker) rebaseOntoMain(
 	if len(conflicted) > 0 {
 		return "", errRebaseConflict
 	}
-	return w.holdRebase(ctx, job, repo, tree, mainPin, outRefOf(job.StageRunID))
+	return w.holdCommit(ctx, job, repo, tree, mainPin, outRefOf(job.StageRunID), rebaseMessage(job, repo, mainPin))
 }
 
 // startRefOf is the run's start ref, which holds a rebased run's start commit (run-isolation: "A conflict return
@@ -95,15 +95,20 @@ func (w *Worker) rebaseStart(ctx context.Context, job contract.Job, repo contrac
 			return "", fmt.Errorf("worker: protected path %s conflicts on %s: %w", path, rb.Onto, errRebaseConflict)
 		}
 	}
-	return w.holdRebase(ctx, job, repo, tree, rb.Onto, startRefOf(job.StageRunID))
+	return w.holdCommit(ctx, job, repo, tree, rb.Onto, startRefOf(job.StageRunID), rebaseMessage(job, repo, rb.Onto))
 }
 
-// holdRebase commits tree on parent as the run's rebase of its checkout and points ref at it. No old value: a Prepare
-// that ran before and did not finish leaves its own ref, which this one replaces.
-func (w *Worker) holdRebase(
-	ctx context.Context, job contract.Job, repo contract.JobReposElem, tree string, parent contract.GitSHA, ref string,
+// rebaseMessage is the message of the commit that puts repo's checkout on parent.
+func rebaseMessage(job contract.Job, repo contract.JobReposElem, parent contract.GitSHA) string {
+	return fmt.Sprintf("Rebase %s onto %s\n\nFaro-Task: %s\nFaro-Run: %s\n", repo.Checkout.Commit, parent, job.TaskID, job.StageRunID)
+}
+
+// holdCommit commits tree on parent as a commit Prepare built for the run (a rebase of its checkout, the owner's
+// verdict on a protected partial) and points ref at it. No old value: a Prepare that ran before and did not finish
+// leaves its own ref, which this one replaces.
+func (w *Worker) holdCommit(
+	ctx context.Context, job contract.Job, repo contract.JobReposElem, tree string, parent contract.GitSHA, ref, message string,
 ) (contract.GitSHA, error) {
-	message := fmt.Sprintf("Rebase %s onto %s\n\nFaro-Task: %s\nFaro-Run: %s\n", repo.Checkout.Commit, parent, job.TaskID, job.StageRunID)
 	commit, err := w.commitTree(ctx, string(repo.ClonePath), job.Dev.Harvest.Author, tree, parent, message)
 	if err != nil {
 		return "", err

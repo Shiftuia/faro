@@ -64,7 +64,7 @@ func implementResult(status string, testWrong map[string]any) *contract.EventPay
 
 // dropped is a harvest output that left paths out of its commit with diff, keeping changed.
 func dropped(diff string, changed []string, paths ...string) *harvest.Output {
-	return &harvest.Output{Dropped: &harvest.Dropped{Paths: paths, Diff: diff}, Changed: changed}
+	return &harvest.Output{ProtectedEdits: &harvest.ProtectedEdits{Paths: paths, Diff: diff}, Changed: changed}
 }
 
 // handed is the protected-edit result of a done run that dropped the edits of paths with diff, after requiring one.
@@ -122,7 +122,7 @@ func TestALongProtectedDiffIsCutAndSanitised(t *testing.T) {
 	}
 }
 
-// A rule that returns no protected edit carries none, so the harvest refuses the edit instead.
+// A rule that returns no protected edit carries none, so the harvest keeps the edit for the owner instead.
 func TestNoHandoffWhereTheRuleReturnsNone(t *testing.T) {
 	job := returnJob(implementSchema(t))
 	done := job.Spec.Agent.Outcomes["done"]
@@ -130,6 +130,27 @@ func TestNoHandoffWhereTheRuleReturnsNone(t *testing.T) {
 	job.Spec.Agent.Outcomes["done"] = done
 	if got, ok := protectedEditOf(job, implementResult("done", nil), dropped(returnDiff, nil, returnTest)); ok {
 		t.Errorf("protectedEditOf under a rule without protected_edit = %v, true; want none", got)
+	}
+}
+
+// A kept protected edit's evidence is sanitised and cut to its bounds as a handed edit's is, with the run's summary as its
+// reason; evidence no partial_output can hold (no path, too many, a path outside the checkout) keeps nothing.
+func TestAKeptProtectedEditsEvidenceIsBoundedOrKeepsNothing(t *testing.T) {
+	long := strings.Repeat("x", maxProtectedDiffRunes) + "tail\x00"
+	edit, ok := protectedPartialEdit(&harvest.ProtectedEdits{Paths: []string{returnTest}, Diff: long},
+		strings.Repeat("r", maxProtectedReasonRunes+5)+"\x1b")
+	if !ok || !edit.Truncated || utf8.RuneCountInString(edit.Diff) != maxProtectedDiffRunes ||
+		utf8.RuneCountInString(edit.Reason) != maxProtectedReasonRunes || string(edit.Paths[0]) != returnTest {
+		t.Fatalf("protectedPartialEdit = %+v, %v; want its diff and reason cut to their bounds", edit, ok)
+	}
+	many := make([]string, maxProtectedPaths+1)
+	for i := range many {
+		many[i] = "p" + strconv.Itoa(i)
+	}
+	for name, paths := range map[string][]string{"none": nil, "too many": many, "outside": {"../etc/passwd"}} {
+		if got, ok := protectedPartialEdit(&harvest.ProtectedEdits{Paths: paths, Diff: returnDiff}, returnReason); ok {
+			t.Errorf("%s: protectedPartialEdit = %+v, true; want none", name, got)
+		}
 	}
 }
 

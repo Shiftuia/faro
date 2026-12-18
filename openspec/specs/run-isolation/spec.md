@@ -533,19 +533,19 @@ An `rw-main` run's harvest SHALL apply the `tree_policy` its job resolved for th
 - **THEN** its output is an empty commit on the newest tests output, the check passes on it and no job names a return
 
 ### Requirement: A protected edit is handed on by declared rule
-A run whose outcome's rule says `protected_edit = "return"` SHALL NOT fail on an edit of a path the harvest protects: the harvest leaves every such edit out of its commit and the worker stores `faro/result.protected-edit.v1`, routing key `protected_edit`, in place of the agent's result, holding that result, the edits' paths and their diff. The declaration's `protected_return` edge routes it. A rule without `return` refuses the edit `permission_violation`.
+A run whose outcome's rule says `protected_edit = "return"` SHALL NOT fail on an edit of a path the harvest protects: the harvest leaves every such edit out of its commit and the worker stores `faro/result.protected-edit.v1`, routing key `protected_edit`, in place of the agent's result, holding that result, the edits' paths and their diff. The declaration's `protected_return` edge routes it. A rule without `return` keeps the tree for the owner (A protected refusal keeps its tree).
 
 #### Scenario: Unchanged tree after an answer (step3: TestTestRightKeepsTheTestsAndRunsImplementFresh, TestQuestionDuringAReturnKeepsItOutstanding; step10: TestFixedTestReachesTheCheckThroughAnUnchangedDone)
 - **WHEN** the run after an answer ends `done` without changing its tree, after fixed tests, after `test_right`, and after a question during the return
 - **THEN** each output is one commit on the checkout with the checkout's tree under the run's out ref, and the check passes on that commit
 
-#### Scenario: A protected edit is handed on (worker: TestAProtectedEditKeepsTheAgentsResultAndCarriesItsDiff; harvest: TestHarvestDropsEveryProtectedPathWhenTheRuleReturns, TestHarvestOfAProtectedEditAloneRecordsAnEmptyCommitWithTheDrop; step10: TestAnImplementersProtectedEditGoesToTheTestAuthorWhoAppliesIt, TestTheTestAuthorMayRefuseAHandedProtectedEdit, TestAnImplementersProtectedContractEditIsStillRefused)
+#### Scenario: A protected edit is handed on (worker: TestAProtectedEditKeepsTheAgentsResultAndCarriesItsDiff; harvest: TestHarvestDropsEveryProtectedPathWhenTheRuleReturns, TestHarvestOfAProtectedEditAloneRecordsAnEmptyCommitWithTheDrop; step10: TestAnImplementersProtectedEditGoesToTheTestAuthorWhoAppliesIt, TestTheTestAuthorMayRefuseAHandedProtectedEdit, TestApproveProtectedLandsTheEditWithTheCode)
 - **WHEN** an implementer ends `done` with its code and an edit of a protected contract, test or both, and the author applies the change or refuses it with an unchanged `done`; under a rule that returns none the same edit
-- **THEN** the run succeeds on `protected_edit` with no gate, its output holding the code alone, the diff taken against the run's start and the rest of the tree kept, and the author's job carries the diff and the implementer's own result; the next `implement` continues from the author's tree, its unchanged `done` an empty commit the check passes; the other rule fails `permission_violation` naming the contract, with no output
+- **THEN** the run succeeds on `protected_edit` with no gate, its output holding the code alone, the diff taken against the run's start and the rest of the tree kept, and the author's job carries the diff and the implementer's own result; the next `implement` continues from the author's tree, its unchanged `done` an empty commit the check passes; the other rule fails `permission_violation` naming the contract, with no output and its tree kept as a partial
 
 #### Scenario: Bounds of the result (worker: TestALongProtectedDiffIsCutAndSanitised, TestNoHandoffWhereTheRuleReturnsNone, TestAProtectedEditNoResultCanCarryIsRefusedAndItsOutRefGoes; step10: TestAnOversizedProtectedDiffIsCutAndMarked)
 - **WHEN** the protected diff is longer than 16384 characters or holds control characters and invalid bytes; the rule returns nothing; more paths changed than the schema holds
-- **THEN** the diff is cut to its first 16384 characters, sanitised and marked `truncated`; the edit is refused `permission_violation`, as is the one too wide for the result, whose out ref goes
+- **THEN** the diff is cut to its first 16384 characters, sanitised and marked `truncated`; the edit is kept for the owner; the one too wide for the result is refused `permission_violation`, whose out ref goes
 
 #### Scenario: Every protected path (harvest: TestDropProtectedDropsATestAndAContract)
 - **WHEN** the run changes a test under a protected output's exact path and a contract under a protected prefix
@@ -627,3 +627,25 @@ The agent image SHALL carry what a HyperFrames turn needs on CPU and offline: No
 #### Scenario: HyperFrames in the agent image (deploy: TestAgentImagePinsHyperFramesOnce, TestAgentImageBakesHyperFramesBrowserFFmpegAndNode, TestVideoImageInheritsTheAgentsPins, TestAgentImageRunsHyperFramesOffline)
 - **WHEN** the agent Containerfile is read; under `realproc` its image runs as an agent container (read-only, fresh `/tmp`, keep-id, no network, a folder read-write)
 - **THEN** `HYPERFRAMES_VERSION` is its one pin, named in its header; Node, FFmpeg and the browser are checked against their recorded digests, the browser unpacked outside `/tmp` and named by `HYPERFRAMES_BROWSER_PATH` and `PRODUCER_HEADLESS_SHELL_PATH`; the video image declares none of those pins; on the host `npx hyperframes --version` answers the pin, `ffprobe` runs and `npx hyperframes snapshot` writes a PNG into the folder
+
+### Requirement: A protected refusal keeps its tree
+When an `rw-main` agent run ends with edits of protected paths its outcome's rule does not return, the harvest SHALL record the whole tree, the edits included, as a partial commit on the run's out ref, every other check unchanged, and the run SHALL fail `permission_violation` with `partial_output.protected_edit {paths, diff, truncated, reason}`: the diff sanitised and cut to 16384 characters, the reason the result's summary to 4000. Evidence the schema cannot hold keeps nothing.
+
+#### Scenario: The tree is kept (harvest: TestKeepModeRecordsTheWholeTreeWithItsProtectedEdits, TestKeepModeWithoutAProtectedEditIsAnOrdinaryHarvest; step10: TestApproveProtectedLandsTheEditWithTheCode)
+- **WHEN** an implementer ends `done` with its code and an edit of a protected contract under a rule that returns none
+- **THEN** the run fails `permission_violation` naming the contract with no output; its out ref survives the end and the gate and holds one commit on the base with the code and the edit; `protected_edit` names the path, its diff and the run's summary
+
+#### Scenario: Another refusal keeps nothing (harvest: TestKeepModeStillRefusesASecretAGitlinkOrTheLimits; step10: TestAProtectedEditBesideAnotherRefusalKeepsNothing, TestRwOutRefGoesWithAFailedEnd)
+- **WHEN** the same tree also holds a secret, a nested repository or more than its limits
+- **THEN** it ends as before, `secret_in_output`, `harvest_refused` `gitlink` or `limit`, with no `protected_edit`, and the secret and gitlink keep no out ref
+
+#### Scenario: Paths taken from a commit (harvest: TestOverlayTakesThePathsFromOneCommitOntoAnother)
+- **WHEN** `Overlay` takes an edited, an added and a deleted path from one commit onto another
+- **THEN** the tree holds each as the first commit has it and every other path as the second; no commit or ref is written
+
+### Requirement: The owner's verdict decides a protected continuation
+A partial holding `protected_edit` SHALL continue with `continuation.protected {verdict, paths}`: `approve` only when the newest answered gate on that run chose `approve_protected`, else `reject`. On `approve` Prepare SHALL publish as `dev.start` a commit holding the paths as the partial has them, on the run's start ref, and check out the partial; on `reject` it SHALL check out the partial with the paths as its start (else base) has them.
+
+#### Scenario: The owner's verdict is executed (step3: TestApproveProtectedContinuesFromThePartialWithTheEditsApproved, TestRejectProtectedContinuesFromThePartialWithTheEditsReverted, TestTheProtectedVerdictIsTheNewestAnswerOnTheContinuedRun; step10: TestApproveProtectedLandsTheEditWithTheCode, TestRejectProtectedContinuesWithTheEditReverted)
+- **WHEN** a protected gate is answered `approve_protected`, or `reject_protected` with a reason; a rejected continuation then ends at a limit
+- **THEN** the approved run finds the edit in its checkout and a `dev.start` that changes only the edit, and its unchanged `done` lands one commit from the base with code and edit; the rejected run finds the edit reverted and the reason as `gate_answer`, and lands the code alone; the limit's continuation carries no verdict

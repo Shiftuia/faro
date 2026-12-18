@@ -1,0 +1,7 @@
+{
+  "schema": "faro/event.v1",
+  "valid": false,
+  "why": "a partial's protected_edit names the protected paths it holds",
+  "base": "event.stage-run-ended-protected-partial.json",
+  "patch": {"payload": {"failure": {"partial_output": {"protected_edit": {"paths": null}}}}}
+}

@@ -1335,7 +1335,7 @@ func latestSucceededAmong(runs []Run, inputFrom []contract.Key) *contract.StageR
 // rwMainCheckout is the checkout of a writable-tree run: the stopped run's partial (continuationOf), else the newest
 // output of the stage's inputs, else a resumed task's commit.
 func rwMainCheckout(s State, rIdx int, stageDef contract.WorkTypeStage) *contract.JobReposElemCheckout {
-	if c := continuationOf(s.Runs[:rIdx], stageDef.ID); c != nil {
+	if c := continuationOf(s.Runs[:rIdx], s.Gates, stageDef.ID); c != nil {
 		return c
 	}
 	if src := latestOutputAmong(s.Runs, stageDef.InputFrom); src != nil {

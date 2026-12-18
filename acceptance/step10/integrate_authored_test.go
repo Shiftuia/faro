@@ -199,9 +199,9 @@ func TestAReturnedRebaseOverMainsAndTheTestAuthorsProtectedEditsLands(t *testing
 }
 
 // The same return, but the rebased guide also carries a hunk of the implementer's own, in a section neither main nor
-// the test author changed: the declaration's implement rules return no protected edit, so the harvest refuses the run as permission_violation with no output or out ref, its one retry (task 8796) refused the
-// same way opens the gate, nothing is delivered or landed again, and the remote's and the live_path's main stay where
-// they were.
+// the test author changed: the declaration's implement rules return no protected edit, so the harvest refuses the run
+// as permission_violation with no output, keeping its tree as a protected partial whose gate asks the owner at once
+// (task 70469); nothing is delivered or landed again, and the remote's and the live_path's main stay where they were.
 func TestAReturnedImplementsOwnHunkInAFileMainAndTheTestAuthorChangedIsRefused(t *testing.T) {
 	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
@@ -212,23 +212,13 @@ func TestAReturnedImplementsOwnHunkInAFileMainAndTheTestAuthorChangedIsRefused(t
 			contractsAt: authorsLine, usageAt: implementersLine, statusAt: mainsStatusLine,
 		})}
 		steps := authoredSteps(own)
-		steps = append(steps, steps[len(steps)-1])
 		out := runLandingFlow(t, f, landingFlow{repo: repo, declaration: authoredDeclaration(t), testAuthor: true,
 			tasks:           []landingTask{{title: "Edit the program", steps: steps}},
 			beforeIntegrate: mainMovesWithAStatusHunk(t, repo, &m1)})
-		runs := wantStages(t, out.details[0], "write_tests", "implement", "check", "deliver", "integrate", "implement",
-			"implement")
+		runs := wantStages(t, out.details[0], "write_tests", "implement", "check", "deliver", "integrate", "implement")
 		integrateOutcome(t, runs[4], contract.IntegrateStatusConflict)
 		wantReturnedInput(t, out, runs[5], runs[4])
-		refused := runs[5]
-		if refused.State != contract.StageRunStateFailed ||
-			optional(refused.FailureClass) != string(contract.FailureClassPermissionViolation) || refused.Output != nil {
-			t.Fatalf("the returned implement run ended %s(%s) with output %v, want failed(permission_violation) and none",
-				refused.State, optional(refused.FailureClass), refused.Output)
-		}
-		equal(t, "the refused run's out ref", refIn(t, repo.Path, outRefOf(refused.ID)), "")
-		wantRetried(t, out.jobs, out.details[0], repo, runs[5], runs[6], contract.FailureClassPermissionViolation,
-			"docs/guide.md", "protected")
+		wantKeptForTheOwner(t, out.details[0], repo, runs[5], "docs/guide.md")
 		if o := out.details[0].Task.Outcome; o != nil && o.Code == "landed" {
 			t.Fatalf("outcome %+v, want the task not landed", o)
 		}

@@ -1312,6 +1312,7 @@ type Context struct {
 
 	// source protected_edit: the paths of the run's result as stored, a
 	// protected_edit's protected paths or a conflict_protected's conflicted paths.
+	// source protected_partial: the failed run's partial_output.protected_edit paths.
 	ProtectedPaths []RelPath `json:"protected_paths,omitzero"`
 
 	// source retry_ladder, class secret_in_output: the first 50 findings of the
@@ -1323,7 +1324,12 @@ type Context struct {
 	// protected_edit: a protected_return edge's outcome (protected_edit or
 	// conflict_protected) whose target is this decision gate, on the run that
 	// produced it; the question is faro's, built from protected_paths and, for
-	// protected_edit, as much of the result's diff as fits.
+	// protected_edit, as much of the result's diff as fits. protected_partial: a
+	// failed(permission_violation) end of an rw-main run whose harvest refused
+	// nothing but protected-path edits and kept its whole tree as partial_output with
+	// protected_edit, on that run; this failure gate opens at once instead of the
+	// retry ladder, and its question is faro's, the paths and the run's reason first,
+	// then as much of the diff as fits.
 	Source ContextSource `json:"source"`
 
 	// StageRunID corresponds to the JSON schema field "stage_run_id".
@@ -1337,6 +1343,7 @@ const ContextSourceCheck ContextSource = "check"
 const ContextSourceDeliver ContextSource = "deliver"
 const ContextSourceEdgeBound ContextSource = "edge_bound"
 const ContextSourceProtectedEdit ContextSource = "protected_edit"
+const ContextSourceProtectedPartial ContextSource = "protected_partial"
 const ContextSourceRetryLadder ContextSource = "retry_ladder"
 
 type DataUse string
@@ -3503,10 +3510,36 @@ type JobReposElemCheckoutContinuation struct {
 	// The model of the stopped run's route, which the prompt names.
 	Model Key `json:"model"`
 
+	// Present only when from_run's partial_output holds protected_edit: the owner's
+	// verdict on its protected edits, which the prompt states instead of the limit
+	// sentence.
+	Protected *JobReposElemCheckoutContinuationProtected `json:"protected,omitzero"`
+
 	// The stopped run's partial_output start, when it had one: Prepare publishes it
 	// as dev.start. Absent otherwise.
 	Start *GitSHA `json:"start,omitzero"`
 }
+
+// Present only when from_run's partial_output holds protected_edit: the owner's
+// verdict on its protected edits, which the prompt states instead of the limit
+// sentence.
+type JobReposElemCheckoutContinuationProtected struct {
+	// The stopped run's partial_output.protected_edit paths.
+	Paths []RelPath `json:"paths"`
+
+	// approve only when the newest answered gate on from_run chose approve_protected:
+	// Prepare publishes as dev.start a commit holding paths as the partial has them
+	// on the stopped run's start (else base) and checks out the partial, so those
+	// edits are no longer the run's own change. reject otherwise: Prepare checks out
+	// the partial with paths as its start (else base) holds them, keeping base and
+	// start.
+	Verdict JobReposElemCheckoutContinuationProtectedVerdict `json:"verdict"`
+}
+
+type JobReposElemCheckoutContinuationProtectedVerdict string
+
+const JobReposElemCheckoutContinuationProtectedVerdictApprove JobReposElemCheckoutContinuationProtectedVerdict = "approve"
+const JobReposElemCheckoutContinuationProtectedVerdictReject JobReposElemCheckoutContinuationProtectedVerdict = "reject"
 
 // Tagged object: exactly the field named by type is non-null (semantic rule).
 type JobSpec struct {
@@ -3974,10 +4007,12 @@ type Option struct {
 
 type OptionsFailure string
 
+const OptionsFailureApproveProtected OptionsFailure = "approve_protected"
 const OptionsFailureCancel OptionsFailure = "cancel"
 const OptionsFailureExtendBudget OptionsFailure = "extend_budget"
 const OptionsFailureOneMoreTraversal OptionsFailure = "one_more_traversal"
 const OptionsFailureRebaseRetry OptionsFailure = "rebase_retry"
+const OptionsFailureRejectProtected OptionsFailure = "reject_protected"
 const OptionsFailureRetry OptionsFailure = "retry"
 
 type Outcome struct {
@@ -4068,9 +4103,11 @@ type OutputMode string
 const OutputModeFile OutputMode = "file"
 const OutputModeNative OutputMode = "native"
 
-// What an rw-main run that ended failed(limit) with a changed tree left behind:
-// never the stage's accepted output, never delivered or reviewed. The stage's next
-// attempt checks out commit and continues from it, keeping base and start.
+// What an rw-main run that ended failed(limit), failed(budget_exhausted),
+// failed(harvest_refused) for size or failed(permission_violation) for
+// protected-path edits alone with a changed tree left behind: never the stage's
+// accepted output, never delivered or reviewed. The stage's next attempt checks
+// out commit and continues from it, keeping base and start.
 type PartialOutput struct {
 	// The stage's original base: the run's published dev.base, the parent of commit.
 	Base GitSHA `json:"base"`
@@ -4078,6 +4115,13 @@ type PartialOutput struct {
 	// The commit Faro built from the stopped run's tree, in the repo's clone, after
 	// the same checks as any harvest.
 	Commit GitSHA `json:"commit"`
+
+	// Present only on a failed(permission_violation) end whose harvest refused
+	// nothing but protected-path edits (semantic rule, enforced by core): commit then
+	// holds the whole tree, protected edits included, and the owner's answer on the
+	// failure gate it opens decides whether the next attempt keeps them
+	// (approve_protected) or continues with them reverted (reject_protected).
+	ProtectedEdit *PartialOutputProtectedEdit `json:"protected_edit,omitzero"`
 
 	// The clone's ref holding commit: the run's own out ref.
 	Ref string `json:"ref"`
@@ -4088,6 +4132,29 @@ type PartialOutput struct {
 	// The run's published dev.start, when it had one (a rebase's start commit);
 	// absent otherwise.
 	Start *GitSHA `json:"start,omitzero"`
+}
+
+// Present only on a failed(permission_violation) end whose harvest refused nothing
+// but protected-path edits (semantic rule, enforced by core): commit then holds
+// the whole tree, protected edits included, and the owner's answer on the failure
+// gate it opens decides whether the next attempt keeps them (approve_protected) or
+// continues with them reverted (reject_protected).
+type PartialOutputProtectedEdit struct {
+	// The protected edits as git diff prints them against the run's start (start,
+	// else base), sanitised as faro/result.protected-edit.v1's diff, its first 16384
+	// characters.
+	Diff string `json:"diff"`
+
+	// Every protected path the run's own change touched, in git's order: the edits
+	// commit holds that its harvest would have refused.
+	Paths []RelPath `json:"paths"`
+
+	// The run's own account of the edits, its result's summary, sanitised as diff and
+	// cut to its bound.
+	Reason string `json:"reason"`
+
+	// true when diff was cut to its bound.
+	Truncated bool `json:"truncated"`
 }
 
 type PendingIntent string

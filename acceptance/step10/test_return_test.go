@@ -26,7 +26,7 @@ package step10_test
 // author `done` refuses it, implement continuing on its own output; a third `protected_edit` opens the edge-bound
 // failure gate on that run; a protected diff over 16384 characters reaches the author cut to its first 16384 with
 // `truncated` true. Under `returnDeclaration` (v8, whose frozen copy now declares no `protected_edit` return) a
-// contract edit still fails `permission_violation` naming it in `exit.json`. The conversion's variants (the test
+// contract edit fails `permission_violation` keeping its tree as a protected partial (`protected_partial_test.go`). The conversion's variants (the test
 // alone, an implementer's own `test_wrong` beside its fix, a diff past the evidence bound, the schema's bounds and a
 // schema that cannot carry the return) are `worker`'s `testreturn_test.go`.
 
@@ -144,6 +144,10 @@ type returnFlow struct {
 	// it names by schemas/<file>, instead of the shipped tests and implement schemas.
 	declaration []byte
 	schemas     map[string][]byte
+	// failureAnswer, when set, answers the first open failure gate once with failureReason; any other failure gate
+	// ends the flow.
+	failureAnswer contract.Key
+	failureReason string
 }
 
 type returnOutcome struct {
@@ -250,6 +254,7 @@ func runReturnFlow(t *testing.T, f runFixture, flow returnFlow) returnOutcome {
 		return d
 	}
 	// Each round starts what is admitted; a quiet round answers the open decision gate, and nothing open ends it.
+	failureAnswered := false
 	for round, answers := 0, 0; round < 20; round++ {
 		started := 0
 		must(t, dispatch.Once(ctx, db, stamp, 20, writer.ClaimCommandAttempt, func(cmd contract.CommandRecord, attempt int64) error {
@@ -269,7 +274,8 @@ func runReturnFlow(t *testing.T, f runFixture, flow returnFlow) returnOutcome {
 		}
 		var open *contract.GateRecord
 		for _, g := range detail().Gates {
-			if g.State == contract.GateStateOpen && g.Kind == contract.GateKindDecision {
+			if g.State == contract.GateStateOpen && (g.Kind == contract.GateKindDecision ||
+				g.Kind == contract.GateKindFailure && flow.failureAnswer != "" && !failureAnswered) {
 				open = &g
 			}
 		}
@@ -277,10 +283,13 @@ func runReturnFlow(t *testing.T, f runFixture, flow returnFlow) returnOutcome {
 			break
 		}
 		answers++
-		reason := contract.ReasonText("ours")
+		option, reason := contract.Key("ours"), contract.ReasonText("ours")
+		if open.Kind == contract.GateKindFailure {
+			option, reason, failureAnswered = flow.failureAnswer, contract.ReasonText(flow.failureReason), true
+		}
 		_, err := writer.AnswerGate(ctx, contract.Actor{Kind: "human", ID: "reviewer"}, open.ID,
 			contract.AnswerRequest{Schema: "faro.answer-request.v1", IdempotencyKey: contract.IdempotencyKey("answer-" + string(open.ID)),
-				Option: "ours", Reason: &reason})
+				Option: option, Reason: &reason})
 		must(t, err)
 		must(t, writer.Schedule(ctx))
 	}

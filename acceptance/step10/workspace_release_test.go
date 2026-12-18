@@ -11,7 +11,7 @@ package step10_test
 // other suite's fake answers true, so nothing there is removed) and `(*worker.Worker).ReleaseWorkspaces(ctx) error`,
 // which the daemon runs once a gate is answered or a task ends: once the writer commits an rw-main run's end, the
 // run's workspace and recorded temp dir are gone when `Handle` returns, unless a gate is open on it; a gated run keeps
-// both through a release until its gate is answered (`retry`) or its task ends (`cancel`), then a release removes
+// both through a release until its gate is answered (`reject_protected`) or its task ends (`cancel`), then a release removes
 // them; a workspace whose `.faro-owner` names another run stays while the run's temp dir goes; the run dir and out ref
 // stay, and the check still runs on the output. A test that reads a run's workspace does so in `afterExec`, before the
 // end.
@@ -230,9 +230,20 @@ func requireKept(t *testing.T, what string, run contract.UUID, got left) {
 	}
 }
 
-// editProtected is an agent's edit of the guide under the fixture contract's protected paths: the harvest refuses it.
+// editProtected is an agent's edit of the guide under the fixture contract's protected paths: the harvest keeps it as
+// a protected partial and the run's end opens a protected_partial failure gate on it.
 func editProtected(t *testing.T, ws string) {
 	writeTree(t, ws, map[string]string{"docs/guide.md": "rewritten\n"})
+}
+
+// addNestedRepo is an agent's nested repository under vendor/sub: the harvest refuses it as a gitlink, keeping nothing,
+// and the ladder retries the stage once without a gate.
+func addNestedRepo(t *testing.T, ws string) {
+	sub := filepath.Join(ws, "vendor", "sub")
+	writeTree(t, sub, map[string]string{"lib.go": "package lib\n"})
+	git(t, sub, "init", "-q")
+	git(t, sub, "add", "-A")
+	git(t, sub, "commit", "-qm", "nested")
 }
 
 // The implement run's harvest is recorded and its workspace and temp dir are gone once its end commits, before the
@@ -263,9 +274,10 @@ func TestHarvestedRunsWorkspaceGoesOnceItsEndCommits(t *testing.T) {
 	})
 }
 
-// A refused harvest that the ladder retries leaves no gate on its run, so that run's directories go at once; the
-// retry's refusal opens a failure gate on the retry, whose directories stay through a release with the gate open and
-// go once the gate is answered retry. The third run's harvest succeeds, and its directories go with its end.
+// A refused harvest that the ladder retries (a gitlink) leaves no gate on its run, so that run's directories go at
+// once; the retry's protected-only refusal opens a protected_partial failure gate on the retry at once, whose
+// directories stay through a release with the gate open and go once the gate is answered reject_protected. The third
+// run continues from the partial without the protected edit, its harvest succeeds, and its directories go with its end.
 func TestGatedRunKeepsItsWorkspaceUntilTheGateIsAnswered(t *testing.T) {
 	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
@@ -274,15 +286,24 @@ func TestGatedRunKeepsItsWorkspaceUntilTheGateIsAnswered(t *testing.T) {
 		f := preparedRun(t)
 		withGit(t, f, gitPath)
 		out := runReleaseFlow(t, f, releaseFlow{declaration: devDeclaration(t), repo: repo,
-			edits:   []func(*testing.T, string){editProtected, editProtected, addNote},
-			answers: []contract.Key{"retry"}})
+			edits:   []func(*testing.T, string){addNestedRepo, editProtected, addNote},
+			answers: []contract.Key{"reject_protected"}})
 		runs := out.detail.StageRuns
 		if len(runs) != 3 || runs[0].State != contract.StageRunStateFailed || runs[1].State != contract.StageRunStateFailed ||
 			runs[2].State != contract.StageRunStateSucceeded || runs[2].Output == nil {
 			t.Fatalf("runs %q, want two refused runs and a succeeded third", ended(runs))
 		}
+		if optional(runs[0].FailureClass) != string(contract.FailureClassHarvestRefused) ||
+			optional(runs[1].FailureClass) != string(contract.FailureClassPermissionViolation) {
+			t.Fatalf("runs %q, want a harvest_refused first run and a permission_violation second", ended(runs))
+		}
 		if len(out.gated) != 1 || out.gated[0] != runs[1].ID {
 			t.Fatalf("answered gates on runs %v, want one on the second run %s", out.gated, runs[1].ID)
+		}
+		for _, g := range out.detail.Gates {
+			if g.StageRunID != nil && *g.StageRunID == runs[1].ID && g.Context.Source != contract.ContextSourceProtectedPartial {
+				t.Errorf("gate %+v on the second run, want a protected_partial gate", g)
+			}
 		}
 		requireGone(t, "the retried run, no gate on it, right after its end", runs[0].ID, out.ended[runs[0].ID])
 		requireKept(t, "the gated run right after its end", runs[1].ID, out.ended[runs[1].ID])
@@ -301,7 +322,7 @@ func TestGatedRunsWorkspaceGoesWhenItsTaskEnds(t *testing.T) {
 		f := preparedRun(t)
 		withGit(t, f, gitPath)
 		out := runReleaseFlow(t, f, releaseFlow{declaration: devDeclaration(t), repo: repo,
-			edits:   []func(*testing.T, string){editProtected, editProtected},
+			edits:   []func(*testing.T, string){editProtected},
 			answers: []contract.Key{"cancel"}})
 		if out.detail.Task.State != contract.TaskStateCancelled {
 			t.Fatalf("task %s, want cancelled at its gate", out.detail.Task.State)

@@ -239,6 +239,11 @@ func (h *handling) prepareRwMainAgent(ctx context.Context, job contract.Job, rep
 			return nil, fmt.Errorf("worker: continuation of repo %s also rebases: %w", repo.RepoID, prepare.ErrDevSettings)
 		}
 		job.Dev.Base, job.Dev.Start = &k.Base, k.Start
+		if k.Protected != nil {
+			if checkoutCommit, job.Dev.Start, err = h.w.settleProtected(ctx, job, repo, k); err != nil {
+				return nil, err
+			}
+		}
 	}
 	if rebasing(repo) {
 		// A resumed task's first run: the ended task's change goes onto main's pin as an integrate conflict's goes

@@ -16,12 +16,14 @@ import (
 )
 
 // failureOptions is the contract's failure options in contract order for a gate no exhausted edge opened, those of
-// effect rebase_resume only onCheck and none of effect edge_resume (one_more_traversal_test.go has edgeBoundOptions).
+// effect rebase_resume only onCheck, none of effect edge_resume (one_more_traversal_test.go has edgeBoundOptions) and
+// none a protected_partial gate alone offers (protected_partial_test.go).
 func failureOptions(t *testing.T, onCheck bool) []contract.Option {
 	t.Helper()
 	var out []contract.Option
 	for _, o := range gateKinds(t)["failure"].options {
-		if o.effect == string(contract.GateEffectRebaseResume) && !onCheck || o.effect == string(contract.GateEffectEdgeResume) {
+		if o.effect == string(contract.GateEffectRebaseResume) && !onCheck || o.effect == string(contract.GateEffectEdgeResume) ||
+			protectedOnly(o.id) {
 			continue
 		}
 		out = append(out, contract.Option{ID: contract.Key(o.id), Label: contract.Label(o.label), Effect: contract.GateEffect(o.effect)})

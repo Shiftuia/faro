@@ -167,13 +167,18 @@ func cloneOutput(o *contract.StageOutput) *contract.StageOutput {
 	return &out
 }
 
-// clonePartial is p with its own start.
+// clonePartial is p with its own start and protected edit.
 func clonePartial(p *contract.PartialOutput) *contract.PartialOutput {
 	if p == nil {
 		return nil
 	}
 	out := *p
 	out.Start = copyPtr(p.Start)
+	if pe := p.ProtectedEdit; pe != nil {
+		cp := *pe
+		cp.Paths = slices.Clone(pe.Paths)
+		out.ProtectedEdit = &cp
+	}
 	return &out
 }
 

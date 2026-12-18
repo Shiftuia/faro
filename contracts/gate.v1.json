@@ -25,7 +25,7 @@
   "allOf": [
     {
       "if": {"properties": {"kind": {"const": "failure"}}},
-      "then": {"properties": {"options": {"items": {"properties": {"id": {"$ref": "#/$defs/options_failure"}}}}, "default_option": {"const": "cancel"}}}
+      "then": {"properties": {"options": {"items": {"properties": {"id": {"$ref": "#/$defs/options_failure"}}}}, "default_option": {"enum": ["cancel", "reject_protected"]}}}
     },
     {
       "if": {"properties": {"deadline": {"type": "string"}}, "required": ["deadline"]},
@@ -76,18 +76,18 @@
       "additionalProperties": false,
       "required": ["source"],
       "properties": {
-        "source": {"enum": ["agent_blocked", "retry_ladder", "deliver", "check", "edge_bound", "protected_edit"], "description": "edge_bound: a bounded edge's outcome passed its max_traversals and its exhausted target is this failure gate, on the run that produced the outcome. protected_edit: a protected_return edge's outcome (protected_edit or conflict_protected) whose target is this decision gate, on the run that produced it; the question is faro's, built from protected_paths and, for protected_edit, as much of the result's diff as fits."},
+        "source": {"enum": ["agent_blocked", "retry_ladder", "deliver", "check", "edge_bound", "protected_edit", "protected_partial"], "description": "edge_bound: a bounded edge's outcome passed its max_traversals and its exhausted target is this failure gate, on the run that produced the outcome. protected_edit: a protected_return edge's outcome (protected_edit or conflict_protected) whose target is this decision gate, on the run that produced it; the question is faro's, built from protected_paths and, for protected_edit, as much of the result's diff as fits. protected_partial: a failed(permission_violation) end of an rw-main run whose harvest refused nothing but protected-path edits and kept its whole tree as partial_output with protected_edit, on that run; this failure gate opens at once instead of the retry ladder, and its question is faro's, the paths and the run's reason first, then as much of the diff as fits."},
         "failure_class": {"$ref": "common.v1.json#/$defs/failure_class"},
         "failure_signature": {"$ref": "common.v1.json#/$defs/sha256"},
         "stage_run_id": {"$ref": "common.v1.json#/$defs/uuid"},
         "delivery_rejection": {"$ref": "common.v1.json#/$defs/key", "description": "The rejection key a Deliverer declared and reported (delivery.v2 rejection); core keeps no list of them."},
         "log_tail": {"type": "string", "maxLength": 16384, "description": "source check: the failed check result's log_tail, as stored."},
         "secret_findings": {"type": "array", "items": {"$ref": "common.v1.json#/$defs/secret_finding"}, "minItems": 1, "maxItems": 50, "description": "source retry_ladder, class secret_in_output: the first 50 findings of the failed run's end, in its order; absent when it names none."},
-        "protected_paths": {"type": "array", "items": {"$ref": "common.v1.json#/$defs/rel_path"}, "minItems": 1, "maxItems": 1000, "uniqueItems": true, "description": "source protected_edit: the paths of the run's result as stored, a protected_edit's protected paths or a conflict_protected's conflicted paths."}
+        "protected_paths": {"type": "array", "items": {"$ref": "common.v1.json#/$defs/rel_path"}, "minItems": 1, "maxItems": 1000, "uniqueItems": true, "description": "source protected_edit: the paths of the run's result as stored, a protected_edit's protected paths or a conflict_protected's conflicted paths. source protected_partial: the failed run's partial_output.protected_edit paths."}
       },
       "description": "Typed facts that opened the gate; the question is display only."
     },
-    "options_failure": {"enum": ["cancel", "retry", "extend_budget", "rebase_retry", "one_more_traversal"]}
+    "options_failure": {"enum": ["cancel", "retry", "extend_budget", "rebase_retry", "one_more_traversal", "approve_protected", "reject_protected"]}
   },
   "x-faro-gate-kinds": {
     "decision": {
@@ -111,7 +111,9 @@
         "retry": {"effect": "resume", "label": "Retry"},
         "extend_budget": {"effect": "resume", "label": "Extend budget", "requires": ["extend_budget_s"]},
         "rebase_retry": {"effect": "rebase_resume", "label": "Rebase on main and retry", "note": "offered only on a gate whose run is a check stage's: the check runs again on the task's change put on top of the main branch's current head, never on the recorded tree"},
-        "one_more_traversal": {"effect": "edge_resume", "label": "Allow one more traversal", "note": "offered only on a gate whose context source is edge_bound: the task takes the exhausted edge once more, queued at its target stage, and the edge's next outcome past the bound opens its gate again"}
+        "one_more_traversal": {"effect": "edge_resume", "label": "Allow one more traversal", "note": "offered only on a gate whose context source is edge_bound: the task takes the exhausted edge once more, queued at its target stage, and the edge's next outcome past the bound opens its gate again"},
+        "approve_protected": {"effect": "resume", "label": "Accept the protected edits", "note": "offered only on a gate whose context source is protected_partial, which offers this, reject_protected and cancel alone, reject_protected its default: the owner accepts the run's protected edits as their own, and the stage's next attempt continues from the partial on a start that holds them"},
+        "reject_protected": {"effect": "resume", "label": "Revert the protected edits and continue", "note": "offered only on a gate whose context source is protected_partial, and its default: the stage's next attempt continues from the partial with its protected edits reverted, the answer's reason its gate_answer"}
       }
     }
   }

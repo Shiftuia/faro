@@ -98,8 +98,9 @@ func TestAReturnedRebaseOverMainsProtectedEditLands(t *testing.T) {
 
 // The same return, but the agent, after rebasing onto main's commit, changes a protected path itself: the guide main
 // edited, to content of its own (acceptance/harvest pins a new protected file past the start). Its harvest refuses the
-// run as permission_violation with no output or out ref, its one retry (task 8796) refused the same way opens the
-// gate, nothing is delivered or landed again, and the remote's and the live_path's main stay where they were.
+// run as permission_violation with no output, keeping its tree as a protected partial whose gate asks the owner at
+// once (task 70469); nothing is delivered or landed again, and the remote's and the live_path's main stay where they
+// were.
 func TestAReturnedImplementsOwnProtectedChangeIsStillRefused(t *testing.T) {
 	t.Parallel()
 	own := map[string]string{"docs/guide.md": "guide, rewritten by the agent\n"}
@@ -110,21 +111,12 @@ func TestAReturnedImplementsOwnProtectedChangeIsStillRefused(t *testing.T) {
 		out := runLandingFlow(t, f, landingFlow{repo: repo, tasks: []landingTask{{title: "Edit the program", steps: []agentStep{
 			{stage: "implement", edit: editFiles(map[string]string{"src/main.go": tasksLine, "notes/change.txt": "the agent's work\n"})},
 			{stage: "implement", edit: rebasedOntoMain(own)},
-			{stage: "implement", edit: rebasedOntoMain(own)},
 		}}},
 			beforeIntegrate: mainMovesWithAProtectedEdit(t, repo, &m1)})
-		runs := wantStages(t, out.details[0], "implement", "check", "deliver", "integrate", "implement", "implement")
+		runs := wantStages(t, out.details[0], "implement", "check", "deliver", "integrate", "implement")
 		integrateOutcome(t, runs[3], contract.IntegrateStatusConflict)
 		wantReturnedInput(t, out, runs[4], runs[3])
-		refused := runs[4]
-		if refused.State != contract.StageRunStateFailed ||
-			optional(refused.FailureClass) != string(contract.FailureClassPermissionViolation) || refused.Output != nil {
-			t.Fatalf("the returned implement run ended %s(%s) with output %v, want failed(permission_violation) and none",
-				refused.State, optional(refused.FailureClass), refused.Output)
-		}
-		equal(t, "the refused run's out ref", refIn(t, repo.Path, outRefOf(refused.ID)), "")
-		wantRetried(t, out.jobs, out.details[0], repo, runs[4], runs[5], contract.FailureClassPermissionViolation,
-			"protected")
+		wantKeptForTheOwner(t, out.details[0], repo, runs[4], "docs/guide.md")
 		if o := out.details[0].Task.Outcome; o != nil && o.Code == "landed" {
 			t.Fatalf("outcome %+v, want the task not landed", o)
 		}

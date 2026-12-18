@@ -25,7 +25,7 @@ A task SHALL have at most one open gate, `decision` (an agent's `blocked` result
 - **THEN** the task queues at the bounded edge's target; `unknown_option`, the gate open; `schema_invalid`; a usage error naming the flag, nothing sent
 
 ### Requirement: Gate content (FR-66)
-A gate SHALL carry a question (1..4000 characters), options (ids 1..64, labels 1..200), a default, actors, context and an optional deadline, with option semantics only from the generated `x-faro-gate-kinds` table: `failure` lists the contract's options in order (`rebase_retry` only on a check run's gate), `decision` the agent's (key-rule ids, never a fixed id) then the fixed ones.
+A gate SHALL carry a question (1..4000 characters), options (ids 1..64, labels 1..200), a default, actors, context and an optional deadline, with option semantics only from the generated `x-faro-gate-kinds` table: `failure` lists the contract's options in order (`rebase_retry` only on a check run's gate; a `protected_partial` gate's are `approve_protected`, `reject_protected`, `cancel`), `decision` the agent's (key-rule ids, never a fixed id) then the fixed ones.
 
 #### Scenario: Options from the table (core/task: TestEnvelopeQuestionValueRules, TestDecisionQuestionOptionIDsAreUniqueKeys, TestResearchReservedIDsFollowRegeneratedPolicy)
 - **WHEN** gates are built; an agent option id has whitespace or equals a fixed id; a core file holds an option literal
@@ -51,7 +51,7 @@ Under the shipped `agent_default: true` policy a `decision` gate's default SHALL
 - **AND** X-13 residual: with the unshipped `agent_default: false` the wire copy misdescribes `default_option`
 
 ### Requirement: Deadline answers
-Only a `decision` gate SHALL have a deadline, and only for an applicable stopping (`cancel`) default needing no human field; at it a scheduling decision SHALL answer with that default as actor `system`; a `failure` gate, or any gate without one, SHALL stay open until an allowed actor answers.
+Only a `decision` gate SHALL have a deadline, and only for an applicable stopping (`cancel`) default needing no human field; at it a scheduling decision SHALL answer with that default as actor `system`; a `failure` gate, or any gate without one, SHALL stay open until an allowed actor answers: a `protected_partial` gate shows `reject_protected` as its default and applies it to nobody.
 
 #### Scenario: R-8 deadline while down (step4: TestR8FailureGateTimeout, TestFR66GateWithoutStoppingDeadline)
 - **WHEN** a failure gate opens, possibly with a deadline an older binary stored, and Faro is down for days before the scheduler runs; a gate has no stopping default

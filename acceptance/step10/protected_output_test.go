@@ -61,7 +61,7 @@ func protectingJob(base, commit string) func(job map[string]any) {
 
 // Prepare publishes every path the protected output changed, and the harvest refuses an edit of one of them as
 // permission_violation (acceptance/harvest pins deletions and same-named paths elsewhere). The prompt names the
-// protected paths; the ladder retries a refusal once (task 8796).
+// protected paths; the refused tree is kept as a protected partial for the owner's gate (task 70469).
 func TestRwRunRefusesAChangeToAProtectedOutput(t *testing.T) {
 	t.Parallel()
 	tests := map[string]string{"pkg/foo_test.go": "package pkg\n", "bar_test.go": "package main\n"}
@@ -88,10 +88,7 @@ func TestRwRunRefusesAChangeToAProtectedOutput(t *testing.T) {
 			t.Fatalf("published protected paths %q, want %q, the protected output's diff", job.Dev.ProtectedExact, wantExact)
 		}
 		promptNames(t, *job, wantExact...)
-		wantRefusedThenRetried(t, out.detail, contract.FailureClassPermissionViolation)
-		if got := refIn(t, repo.Path, outRefOf(job.StageRunID)); got != "" {
-			t.Errorf("a refused harvest left its out ref at %s", got)
-		}
+		wantKeptForTheOwner(t, out.detail, repo, out.detail.StageRuns[0], "pkg/foo_test.go")
 	})
 }
 
@@ -156,7 +153,7 @@ func TestReviewRunReadsTheJobCheckoutReadOnly(t *testing.T) {
 
 // A stage that writes the repo's protected paths, as a test author writes the acceptance suite, gets a job whose
 // published protected list is empty, so its change to such a path is recorded; the same change from an ordinary
-// rw-main run is refused. What it wrote is then protected from the implement run by its output, not by the contract.
+// rw-main run is refused, its tree kept as a protected partial. What it wrote is then protected from the implement run by its output, not by the contract.
 func TestTestAuthorRunMayChangeTheRepoProtectedPaths(t *testing.T) {
 	t.Parallel()
 	for _, writes := range []bool{true, false} {
@@ -186,8 +183,8 @@ func TestTestAuthorRunMayChangeTheRepoProtectedPaths(t *testing.T) {
 				}
 				runs := out.detail.StageRuns
 				if !writes {
-					// The repo contract protects the guide's directory.
-					wantRefusedThenRetried(t, out.detail, contract.FailureClassPermissionViolation)
+					// The repo contract protects the guide's directory: the refused tree is kept for the owner's gate.
+					wantKeptForTheOwner(t, out.detail, repo, runs[0], "docs/guide.md")
 					return
 				}
 				if len(job.Dev.Protected) != 0 {

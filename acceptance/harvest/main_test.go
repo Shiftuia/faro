@@ -116,13 +116,16 @@ func TestHarvestStillJudgesTheRunsOwnChangeAfterItTookMain(t *testing.T) {
 			f, main := movedMainFixture(t)
 			mergeMain(t, f, main)
 			req := mainRequest(t, f, main)
-			req.ProtectedExact, req.DropProtected = []contract.RelPath{mainsTestPath}, drop
+			req.ProtectedExact = []contract.RelPath{mainsTestPath}
+			if drop {
+				req.OnProtected = harvest.DropProtected
+			}
 			out, err := harvest.Harvest(livewait.Context(t), req)
 			if err != nil || out == nil {
 				t.Fatalf("harvest = %+v, %v; want the tree recorded: main's version of a protected output is not the run's edit", out, err)
 			}
-			if out.Dropped != nil {
-				t.Errorf("dropped %+v, want nothing: the run left main's version as main has it", *out.Dropped)
+			if out.ProtectedEdits != nil {
+				t.Errorf("dropped %+v, want nothing: the run left main's version as main has it", *out.ProtectedEdits)
 			}
 			equal(t, "the recorded output", treeOf(t, f.clone, string(out.Commit))[mainsTestPath].data+"\n", mainsTest)
 		})
@@ -173,8 +176,8 @@ func TestHarvestOfARebasedRunThatTookANewerMain(t *testing.T) {
 	req.Main = newer
 	out, err := harvest.Harvest(livewait.Context(t), req)
 	tree := recordedOnTheBase(t, f, out, err)
-	if out.Dropped != nil {
-		t.Errorf("dropped %+v, want nothing: the run left the protected test as the start holds it", *out.Dropped)
+	if out.ProtectedEdits != nil {
+		t.Errorf("dropped %+v, want nothing: the run left the protected test as the start holds it", *out.ProtectedEdits)
 	}
 	equal(t, "the newer main's guide", tree["docs/guide.md"].data+"\n", newerGuide)
 	equal(t, "the newer main's release notes", tree["docs/release.md"].data+"\n", "main's release notes\n")

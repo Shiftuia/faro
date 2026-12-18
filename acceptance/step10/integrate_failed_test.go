@@ -108,8 +108,8 @@ func TestAReturnFromARedMergedCheckThatTookMainsProtectedEditLands(t *testing.T)
 }
 
 // The same red merged check, but the returned run rewrites main's protected guide to content of its own: it fails
-// permission_violation naming the guide with no output or out ref, its one retry refused the same way opens the
-// failure gate, and nothing lands.
+// permission_violation naming the guide with no output, keeping its tree as a protected partial whose gate asks the
+// owner at once (task 70469), and nothing lands.
 func TestARedMergedChecksReturnedImplementsOwnProtectedChangeIsStillRefused(t *testing.T) {
 	t.Parallel()
 	own := map[string]string{"docs/guide.md": "guide, rewritten by the agent\n", "notes/fix.txt": "the fix\n"}
@@ -121,12 +121,10 @@ func TestARedMergedChecksReturnedImplementsOwnProtectedChangeIsStillRefused(t *t
 			tasks: []landingTask{{title: "Add a note", steps: []agentStep{
 				{stage: "implement", edit: editFiles(map[string]string{"notes/change.txt": "the agent's work\n"})},
 				{stage: "implement", edit: rebasedOntoMain(own)},
-				{stage: "implement", edit: rebasedOntoMain(own)},
 			}}}}, &m1))
-		runs := wantStages(t, out.details[0], "implement", "check", "deliver", "integrate", "merged_check", "implement", "implement")
+		runs := wantStages(t, out.details[0], "implement", "check", "deliver", "integrate", "merged_check", "implement")
 		wantUnchecked(t, repo, runs[3], m1)
-		wantRetried(t, out.jobs, out.details[0], repo, runs[5], runs[6], contract.FailureClassPermissionViolation,
-			"protected", "docs/guide.md")
+		wantKeptForTheOwner(t, out.details[0], repo, runs[5], "docs/guide.md")
 		if o := out.details[0].Task.Outcome; o != nil && o.Code == "landed" {
 			t.Fatalf("outcome %+v, want the task not landed", o)
 		}

@@ -14,12 +14,12 @@ import (
 )
 
 // edgeBoundOptions is the contract's failure options in contract order for a gate an exhausted edge opened: those of
-// effect rebase_resume only onCheck, every other one included.
+// effect rebase_resume only onCheck, every other one but those a protected_partial gate alone offers.
 func edgeBoundOptions(t *testing.T, onCheck bool) []contract.Option {
 	t.Helper()
 	var out []contract.Option
 	for _, o := range gateKinds(t)["failure"].options {
-		if o.effect == string(contract.GateEffectRebaseResume) && !onCheck {
+		if o.effect == string(contract.GateEffectRebaseResume) && !onCheck || protectedOnly(o.id) {
 			continue
 		}
 		out = append(out, contract.Option{ID: contract.Key(o.id), Label: contract.Label(o.label), Effect: contract.GateEffect(o.effect)})

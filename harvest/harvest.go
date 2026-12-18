@@ -74,13 +74,26 @@ type Request struct {
 	When           time.Time
 	Message        string
 	TreePolicy     contract.TreePolicy
-	// DropProtected leaves every path the tree changes that Protects names (a Protected entry's or a ProtectedExact
-	// one) out of the recorded tree and reports it as Output.Dropped instead of refusing it (run-isolation: "A
-	// protected edit is handed on by declared rule").
-	DropProtected bool
-	Scanner       SecretScanner
-	GitTimeout    time.Duration
+	// OnProtected is what the harvest does with a path of the run's own change that Protects names (a Protected
+	// entry's or a ProtectedExact one).
+	OnProtected ProtectedMode
+	Scanner     SecretScanner
+	GitTimeout  time.Duration
 }
+
+// ProtectedMode is what a harvest does with the protected edits of the run's own change.
+type ProtectedMode int
+
+const (
+	// RefuseProtected refuses the first one, permission_violation (the zero value).
+	RefuseProtected ProtectedMode = iota
+	// DropProtected leaves them out of the recorded tree and reports them as Output.ProtectedEdits (run-isolation:
+	// "A protected edit is handed on by declared rule").
+	DropProtected
+	// KeepProtected records the whole tree, them included, and reports them as Output.ProtectedEdits, so the owner
+	// decides on them (run-isolation: "A protected refusal keeps its tree").
+	KeepProtected
+)
 
 // Output is what a harvest recorded: nil with a nil error means an unchanged tree that
 // Request.TreePolicy let stand.
@@ -89,9 +102,9 @@ type Output struct {
 	Ref          string
 	// Base is the commit the output is recorded on: req.Base, whatever Start the run began at.
 	Base contract.GitSHA
-	// Dropped is what Request.DropProtected left out of the tree, else nil. An output with Dropped set is
-	// recorded even when nothing else changed: its commit is then empty.
-	Dropped *Dropped
+	// ProtectedEdits is what OnProtected left out of the tree (DropProtected) or kept in it (KeepProtected), else nil.
+	// A dropping output with it set is recorded even when nothing else changed: its commit is then empty.
+	ProtectedEdits *ProtectedEdits
 	// Changed is the paths the recorded commit changes against Base, in git's order: the code a return that dropped
 	// protected edits keeps.
 	Changed []string
@@ -100,9 +113,9 @@ type Output struct {
 	TestWeakening []contract.TestWeakening
 }
 
-// Dropped is the protected edits a harvest left out of its tree: their paths in git's order and the diff of them
-// against the run's start (Request.Start, else Base), as git prints it.
-type Dropped struct {
+// ProtectedEdits is the protected edits of a harvest's run: their paths in git's order and the diff of them against
+// the run's start (Request.Start, else Base), as git prints it.
+type ProtectedEdits struct {
 	Paths []string
 	Diff  string
 }
@@ -178,9 +191,9 @@ func Harvest(ctx context.Context, req Request) (*Output, error) {
 	if err != nil {
 		return nil, err
 	}
-	var dropped *Dropped
-	if req.DropProtected {
-		if tree, dropped, err = withoutProtected(ctx, g, req, tree); err != nil {
+	var edits *ProtectedEdits
+	if req.OnProtected == DropProtected {
+		if tree, edits, err = withoutProtected(ctx, g, req, tree); err != nil {
 			return nil, err
 		}
 	}
@@ -192,7 +205,7 @@ func Harvest(ctx context.Context, req Request) (*Output, error) {
 	switch {
 	case !unchanged && req.TreePolicy == contract.TreePolicyUnchanged:
 		return nil, refuse(contract.FailureClassInvalidOutput, "changed", "")
-	case unchanged && (req.TreePolicy == contract.TreePolicyEmptyCommit || dropped != nil):
+	case unchanged && (req.TreePolicy == contract.TreePolicyEmptyCommit || edits != nil):
 		// The empty commit falls through to the ordinary write: its diff is empty, its message is scanned.
 	case unchanged && req.TreePolicy == contract.TreePolicyChanged:
 		return nil, refuseHarvest("no_change", "")
@@ -210,10 +223,11 @@ func Harvest(ctx context.Context, req Request) (*Output, error) {
 	if path, ok := firstGitlink(own); ok {
 		return nil, refuseHarvest("gitlink", path)
 	}
-	if path, ok := firstMatch(own, req.Protected); ok {
-		return nil, refuse(contract.FailureClassPermissionViolation, "protected", path)
-	}
-	if path, ok := firstExactMatch(own, req.ProtectedExact); ok {
+	if req.OnProtected == KeepProtected {
+		if edits, _, err = protectedEditsOf(ctx, g, req, own, tree); err != nil {
+			return nil, err
+		}
+	} else if path, ok := firstProtected(own, req); ok {
 		return nil, refuse(contract.FailureClassPermissionViolation, "protected", path)
 	}
 	weakening, err := testWeakening(ctx, g, startOf(req), tree, own)
@@ -236,7 +250,7 @@ func Harvest(ctx context.Context, req Request) (*Output, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Output{Commit: commit, Tree: tree, Ref: ref, Base: req.Base, Dropped: dropped, Changed: changedOf(recorded), TestWeakening: weakening}, nil
+	return &Output{Commit: commit, Tree: tree, Ref: ref, Base: req.Base, ProtectedEdits: edits, Changed: changedOf(recorded), TestWeakening: weakening}, nil
 }
 
 // startOf is the commit the run's workspace was started at: Request.Start, else Base.
@@ -272,35 +286,97 @@ func ownChange(ctx context.Context, g gitRunner, req Request, tree contract.GitS
 // and returns the tree that results with the diff it left out; tree itself when there is none.
 func withoutProtected(
 	ctx context.Context, g gitRunner, req Request, tree contract.GitSHA,
-) (contract.GitSHA, *Dropped, error) {
-	from := startOf(req)
-	diff, err := ownChange(ctx, g, req, tree)
+) (contract.GitSHA, *ProtectedEdits, error) {
+	own, err := ownChange(ctx, g, req, tree)
 	if err != nil {
 		return "", nil, err
 	}
-	var paths, specs []string
-	for _, e := range diff {
-		if Protects(req.Protected, req.ProtectedExact, e.path) {
-			paths = append(paths, e.path)
-			specs = append(specs, ":(top,literal)"+e.path)
-		}
+	edits, specs, err := protectedEditsOf(ctx, g, req, own, tree)
+	if err != nil || edits == nil {
+		return tree, nil, err
 	}
-	if len(paths) == 0 {
-		return tree, nil, nil
-	}
-	patch, err := g.run(ctx, append([]string{"diff", "--no-renames", "--no-ext-diff", "--no-textconv", "--no-color",
-		string(from), string(tree), "--"}, specs...)...)
-	if err != nil {
-		return "", nil, &StepError{Step: "diff", Err: err}
-	}
-	if _, err := g.run(ctx, append([]string{"reset", "-q", string(from), "--"}, specs...)...); err != nil {
-		return "", nil, &StepError{Step: "reset", Err: err}
+	if err := takePaths(ctx, g, startOf(req), specs); err != nil {
+		return "", nil, err
 	}
 	raw, err := g.run(ctx, "write-tree")
 	if err != nil {
 		return "", nil, &StepError{Step: "write-tree", Err: err}
 	}
-	return contract.GitSHA(strings.TrimSpace(string(raw))), &Dropped{Paths: paths, Diff: string(patch)}, nil
+	return contract.GitSHA(strings.TrimSpace(string(raw))), edits, nil
+}
+
+// protectedEditsOf is the protected edits among own, the run's own change recorded as tree, with the literal pathspecs
+// of their paths and their diff against the run's start; nil, nil when there is none. The one owner of what an edit
+// is, for the drop and for the keep.
+func protectedEditsOf(
+	ctx context.Context, g gitRunner, req Request, own []diffEntry, tree contract.GitSHA,
+) (*ProtectedEdits, []string, error) {
+	var paths, specs []string
+	for _, e := range own {
+		if Protects(req.Protected, req.ProtectedExact, e.path) {
+			paths = append(paths, e.path)
+			specs = append(specs, literalSpec(e.path))
+		}
+	}
+	if len(paths) == 0 {
+		return nil, nil, nil
+	}
+	patch, err := g.run(ctx, append([]string{"diff", "--no-renames", "--no-ext-diff", "--no-textconv", "--no-color",
+		string(startOf(req)), string(tree), "--"}, specs...)...)
+	if err != nil {
+		return nil, nil, &StepError{Step: "diff", Err: err}
+	}
+	return &ProtectedEdits{Paths: paths, Diff: string(patch)}, specs, nil
+}
+
+// literalSpec is the pathspec naming path, never a pattern, from the work tree root.
+func literalSpec(path string) string { return ":(top,literal)" + path }
+
+// takePaths sets, in g's scratch index, each path of specs to its state in from: edited, added or deleted as from has
+// it. The one owner of "take these paths from that commit".
+func takePaths(ctx context.Context, g gitRunner, from contract.GitSHA, specs []string) error {
+	if _, err := g.run(ctx, append([]string{"reset", "-q", string(from), "--"}, specs...)...); err != nil {
+		return &StepError{Step: "reset", Err: err}
+	}
+	return nil
+}
+
+// OverlayRequest is one Overlay: Clone is the repo's configured clone, Scratch a directory that does not exist yet.
+type OverlayRequest struct {
+	Clone, Scratch string
+	Onto, From     contract.GitSHA
+	Paths          []contract.RelPath
+	GitTimeout     time.Duration
+}
+
+// Overlay is the tree of Onto with Paths as From holds them: an edited path takes From's content, an added one
+// appears, a deleted one goes, every other path stays as Onto has it. It writes the tree's objects into the clone and
+// nothing else, no commit and no ref.
+func Overlay(ctx context.Context, req OverlayRequest) (contract.GitSHA, error) {
+	if err := os.Mkdir(req.Scratch, 0o700); err != nil {
+		return "", &StepError{Step: "scratch", Err: err}
+	}
+	defer func() { _ = os.RemoveAll(req.Scratch) }()
+	// The scratch directory is the work tree too: the index is only read and reset, never checked out.
+	g := gitRunner{
+		req: Request{Clone: req.Clone, Workspace: req.Scratch, GitTimeout: req.GitTimeout},
+		env: []string{"GIT_INDEX_FILE=" + filepath.Join(req.Scratch, "index")},
+	}
+	if _, err := g.run(ctx, "read-tree", string(req.Onto)); err != nil {
+		return "", &StepError{Step: "read-tree", Err: err}
+	}
+	specs := make([]string, len(req.Paths))
+	for i, p := range req.Paths {
+		specs[i] = literalSpec(string(p))
+	}
+	if err := takePaths(ctx, g, req.From, specs); err != nil {
+		return "", err
+	}
+	raw, err := g.run(ctx, "write-tree")
+	if err != nil {
+		return "", &StepError{Step: "write-tree", Err: err}
+	}
+	return contract.GitSHA(strings.TrimSpace(string(raw))), nil
 }
 
 // Snapshot is the tree req.Workspace holds over req.Base, as Harvest would stage it, with every path under an
@@ -500,6 +576,15 @@ func firstExactMatch(diff []diffEntry, exact []contract.RelPath) (string, bool) 
 		}
 	}
 	return "", false
+}
+
+// firstProtected is the first entry diff changes that req protects, in git's own order: a Protected entry's by
+// component, a ProtectedExact one's by whole path.
+func firstProtected(diff []diffEntry, req Request) (string, bool) {
+	if path, ok := firstMatch(diff, req.Protected); ok {
+		return path, true
+	}
+	return firstExactMatch(diff, req.ProtectedExact)
 }
 
 // matchesAny reports whether components matches any of entries, the any-prefix rule

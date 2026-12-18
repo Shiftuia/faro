@@ -185,8 +185,8 @@ When one source's last `limits.client_failure_alert_after` ended tasks of client
 - **THEN** the retry's job names each path and keyword (core's judgement: a non-empty reason), the contract's path, the reason and gitlink path; within 1000 characters starting with the first error; the run keeps the same `failure_detail`; the `transient` retry carries none; the stored detail reaches the rebuilt job
 - **AND** the same signature again, or the class again, opens the `failure` gate
 
-#### Scenario: Through the worker (step9: TestPromptShowsThePreviousFailureDetailAsWritten; worker: TestAnUnchangedDoneEndsHarvestRefusedNamingNoChange; step10: TestAnImplementersProtectedContractEditIsStillRefused, TestNoTestsWithAChangedTreeIsRefused, TestRwOutRefGoesWithAFailedEnd)
-- **WHEN** a job carries a detail with quotes and a line break; a real harvest refuses a contract edit, a changed `no_tests` or an unchanged `done`, and the retry does the same
+#### Scenario: Through the worker (step9: TestPromptShowsThePreviousFailureDetailAsWritten; worker: TestAnUnchangedDoneEndsHarvestRefusedNamingNoChange; step10: TestNoTestsWithAChangedTreeIsRefused, TestRwOutRefGoesWithAFailedEnd)
+- **WHEN** a job carries a detail with quotes and a line break; a real harvest refuses a gitlink, a changed `no_tests` or an unchanged `done`, and the retry does the same
 - **THEN** the prompt shows the detail unescaped after the stage inputs; the retry's job and prompt name the path, `changed` or `no_change`, and the retry's refusal opens the one gate
 
 ### Requirement: Quota observations
@@ -246,3 +246,10 @@ A task SHALL carry `model_data_use`, the lowest of its repos' `model_data_use` r
 #### Scenario: Snapshots (opencode: TestJointDataUsePicksStrictestCeiling, TestRepoDataUseCeilingControlsRoutingAndRecordsSkips)
 - **WHEN** tasks name one repo, two repos, an unreadable repo, or a backlog task is released after its repo opted in
 - **THEN** the task shows the declared, the lowest, null, and the ceiling re-read at release
+
+### Requirement: A protected partial gates at once
+A run that ends `failed(permission_violation)` holding `partial_output.protected_edit` SHALL open one `failure` gate at once, source `protected_partial` naming its paths and with its question naming them, the run's reason and as much of the diff as fits, and SHALL create no retry run. The gate offers `approve_protected`, `reject_protected` and `cancel`, `reject_protected` its default; the next attempt continues from the partial with the answer's verdict and reason.
+
+#### Scenario: The gate and its answers (step3: TestAProtectedPartialOpensTheOwnersGateAtOnce, TestApproveProtectedContinuesFromThePartialWithTheEditsApproved, TestRejectProtectedContinuesFromThePartialWithTheEditsReverted, TestCancelOnAProtectedPartialEndsTheTask, TestAPermissionViolationWithoutAPartialStillRetries)
+- **WHEN** a protected refusal keeps its tree, a second one follows an approved continuation, and the gate is answered each way; a `permission_violation` keeps no partial
+- **THEN** one open gate with the three options in order, no deadline and the reason before the diff, at the first end and never behind the breaker; `approve_protected` and `reject_protected` queue the stage with the verdict and `gate_answer`, `cancel` cancels the task; the end without a partial takes the ladder's one retry

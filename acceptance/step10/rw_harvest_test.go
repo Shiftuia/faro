@@ -233,9 +233,8 @@ func TestRwRunIsNotHarvestedUntilItsContainerIsGone(t *testing.T) {
 	})
 }
 
-// A payload that wrote its out ref and then failed (here a change under a path the contract protects, which the
-// harvest refuses, after a ref a lost payload would have left) has no output: its ref goes once the failed end is
-// committed.
+// A payload that wrote its out ref and then failed (here a nested repository, which the harvest refuses as a gitlink,
+// after a ref a lost payload would have left) has no output: its ref goes once the failed end is committed.
 func TestRwOutRefGoesWithAFailedEnd(t *testing.T) {
 	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
@@ -245,13 +244,17 @@ func TestRwOutRefGoesWithAFailedEnd(t *testing.T) {
 		withGit(t, f, gitPath)
 		out := runDev(t, f, devRun{repo: repo, memMiB: 4096,
 			edit: func(t *testing.T, ws string) {
-				writeTree(t, ws, map[string]string{"docs/guide.md": "rewritten\n"})
+				sub := filepath.Join(ws, "vendor", "sub")
+				writeTree(t, sub, map[string]string{"lib.go": "package lib\n"})
+				git(t, sub, "init", "-q")
+				git(t, sub, "add", "-A")
+				git(t, sub, "commit", "-qm", "nested")
 			},
 			beforeExec: func(t *testing.T, job contract.Job, _ worker.Dependencies) {
 				git(t, string(repo.Path), "update-ref", outRefOf(job.StageRunID), git(t, string(repo.Path), "rev-parse", "HEAD"))
 			},
 		})
-		wantRefusedThenRetried(t, out.detail, contract.FailureClassPermissionViolation)
+		wantRefusedThenRetried(t, out.detail, contract.FailureClassHarvestRefused)
 		if got := refIn(t, repo.Path, outRefOf(out.published.StageRunID)); got != "" {
 			t.Errorf("the failed run's out ref is still at %s", got)
 		}

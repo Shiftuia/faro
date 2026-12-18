@@ -182,8 +182,9 @@ func rebaseOf(inputs contract.AgentSpecInputs, checkout *contract.JobReposElemCh
 // stage's original base and start and the stopped run's route. Nil otherwise, so a stage's retry after any other end, or
 // after a run that kept nothing, starts from the stage's input as before (run-isolation: "A stage continues from its
 // partial"). Every other kind of end of the stage in between (a halt, a non-limit failure) leaves no partial on the
-// newest run, so it makes the next attempt fresh.
-func continuationOf(runs []Run, stage contract.Key) *contract.JobReposElemCheckout {
+// newest run, so it makes the next attempt fresh. A partial that holds protected edits carries the owner's verdict on
+// them (protectedVerdict), read from gates.
+func continuationOf(runs []Run, gates []contract.GateRecord, stage contract.Key) *contract.JobReposElemCheckout {
 	for i := len(runs) - 1; i >= 0; i-- {
 		rec := &runs[i].Record
 		if rec.Stage != stage {
@@ -193,9 +194,13 @@ func continuationOf(runs []Run, stage contract.Key) *contract.JobReposElemChecko
 		if rec.State != contract.StageRunStateFailed || p == nil || rec.Route == nil {
 			return nil
 		}
-		return &contract.JobReposElemCheckout{Commit: p.Commit, FromRun: rec.ID, Continuation: &contract.JobReposElemCheckoutContinuation{
-			Base: p.Base, Start: copyPtr(p.Start), CLI: rec.Route.CLI, Model: rec.Route.Model,
-		}}
+		k := &contract.JobReposElemCheckoutContinuation{Base: p.Base, Start: copyPtr(p.Start), CLI: rec.Route.CLI, Model: rec.Route.Model}
+		if pe := p.ProtectedEdit; pe != nil {
+			k.Protected = &contract.JobReposElemCheckoutContinuationProtected{
+				Verdict: protectedVerdict(gates, rec.ID), Paths: slices.Clone(pe.Paths),
+			}
+		}
+		return &contract.JobReposElemCheckout{Commit: p.Commit, FromRun: rec.ID, Continuation: k}
 	}
 	return nil
 }

@@ -204,6 +204,9 @@ func validateEndedPayload(p contract.EventPayloadStageRunEnded) error {
 				return err
 			}
 		}
+		if po := p.Failure.PartialOutput; po != nil && po.ProtectedEdit != nil && p.Failure.Class != contract.FailureClassPermissionViolation {
+			return errors.New("task: protected_edit on a partial_output of a " + string(p.Failure.Class) + " end")
+		}
 	case contract.TerminalStageRunStateStopped:
 		if p.Result != nil || p.Failure != nil {
 			return errors.New("task: stopped end forbids result and failure")
@@ -371,7 +374,8 @@ func recordRunFailed(
 	rec.FailureClass = ptr(class)
 	rec.FailureSignature = copyPtr(sig)
 	rec.FailureDetail = nil
-	// The worker sets it on the ends that keep a tree (limit, budget_exhausted, a size-refused harvest); the class this
+	// The worker sets it on the ends that keep a tree (limit, budget_exhausted, a size-refused harvest, a protected
+	// refusal); the class this
 	// run ends as may differ (a limit with no route or reset left counts as protocol_error), and the stage's work is
 	// still its partial.
 	if p.Failure != nil {
@@ -791,12 +795,15 @@ func openFailureGate(
 		onCheck = s.Runs[idx].Record.Kind == contract.StageKindCheck
 	}
 	opts := make([]contract.Option, 0, len(spec.FixedOptions))
-	for _, fo := range spec.FixedOptions {
+	for _, fo := range failureOptionOrder(spec.FixedOptions, ctx.Source) {
 		if fo.Effect == contract.GateEffectRebaseResume && !onCheck {
 			continue
 		}
 		// One more traversal exists only where an exhausted edge opened the gate.
 		if fo.Effect == contract.GateEffectEdgeResume && ctx.Source != contract.ContextSourceEdgeBound {
+			continue
+		}
+		if !optionOfSource(fo.ID, ctx.Source) {
 			continue
 		}
 		opts = append(opts, contract.Option{
@@ -805,13 +812,46 @@ func openFailureGate(
 			Effect: fo.Effect,
 		})
 	}
-	if !isAutoApplicableDefault(contract.GateKindFailure, opts, spec.DefaultOption) {
+	// R-8: a failure gate waits for an allowed actor; it never gets a deadline, so neither the scheduler nor a system
+	// actor's answer can ever apply its default by itself. The default every gate shows but a protected partial's is
+	// the stopping one; reject_protected is only shown, because Deadline answers lets cancel alone apply itself.
+	def := spec.DefaultOption
+	if ctx.Source == contract.ContextSourceProtectedPartial {
+		def = contract.Key(contract.OptionsFailureRejectProtected)
+	} else if !isAutoApplicableDefault(contract.GateKindFailure, opts, def) {
 		return Output{}, errors.New("task: failure gate default is not a stopping auto-default")
 	}
-	// R-8: a failure gate waits for an allowed actor; it never gets a
-	// deadline, so neither the scheduler nor a system actor's answer can ever
-	// apply its default by itself.
-	return appendGate(s, in, runID, contract.GateKindFailure, question, opts, spec.DefaultOption, nil, ctx, env, ids, closeRun)
+	return appendGate(s, in, runID, contract.GateKindFailure, question, opts, def, nil, ctx, env, ids, closeRun)
+}
+
+// optionOfSource is whether a failure gate of source offers option id: the two protected answers exist only on a
+// protected_partial gate, which offers nothing else but cancel.
+func optionOfSource(id contract.Key, source contract.ContextSource) bool {
+	protectedAnswer := id == contract.Key(contract.OptionsFailureApproveProtected) || id == contract.Key(contract.OptionsFailureRejectProtected)
+	if source == contract.ContextSourceProtectedPartial {
+		return protectedAnswer || id == contract.Key(contract.OptionsFailureCancel)
+	}
+	return !protectedAnswer
+}
+
+// failureOptionOrder is the failure gate's fixed options in the order a gate of source offers them: the contract's,
+// except that a protected_partial gate offers its answers before cancel.
+func failureOptionOrder(fixed []contract.GateKindOptionSpec, source contract.ContextSource) []contract.GateKindOptionSpec {
+	if source != contract.ContextSourceProtectedPartial {
+		return fixed
+	}
+	ordered := slices.Clone(fixed)
+	slices.SortStableFunc(ordered, func(a, b contract.GateKindOptionSpec) int {
+		return rankCancelLast(a) - rankCancelLast(b)
+	})
+	return ordered
+}
+
+func rankCancelLast(o contract.GateKindOptionSpec) int {
+	if o.Effect == contract.GateEffectCancel {
+		return 1
+	}
+	return 0
 }
 
 // gateAllowedActors is the configured list of actors who may answer a gate of
@@ -961,6 +1001,11 @@ func applyRetryLadder(
 	if env.Graph.EndsOnFailure(class) && !slices.Contains(s.Task.Record.Spec.GateOnFailure, class) {
 		ev := endTask(&s, in, graph.FailedOutcome, nil, ids)
 		return Output{State: s, Derived: []Derived{ev}, CloseRun: closeRun}, nil
+	}
+	// A protected refusal that kept its tree asks the owner at once, ahead of the breaker: it is no failure the agent
+	// can correct by itself, and its answer, not a retry, decides the next attempt (task 70469).
+	if class == contract.FailureClassPermissionViolation && cur.PartialOutput != nil && cur.PartialOutput.ProtectedEdit != nil {
+		return openProtectedPartialGate(s, in, inTS, cur, env, ids, closeRun)
 	}
 	streak := consecutiveFailures(s.Runs[:rIdx+1], s.Gates, cur.Stage)
 	gateOut := func() (Output, error) {

@@ -1,0 +1,29 @@
+{
+  "schema": "faro/gate.v1",
+  "valid": true,
+  "instance": {
+    "id": "0193a1b2-c3d4-7e5f-8a9b-000000000032",
+    "task_id": "0193a1b2-c3d4-7e5f-8a9b-000000000001",
+    "stage_run_id": "0193a1b2-c3d4-7e5f-8a9b-000000000009",
+    "kind": "failure",
+    "state": "open",
+    "question": "implement edited protected paths: contracts/api.json. Its reason: AC-1 needs the new enum value, so I added it to the contract.\n\ndiff --git a/contracts/api.json b/contracts/api.json\n",
+    "options": [
+      {"id": "approve_protected", "label": "Accept the protected edits", "effect": "resume"},
+      {"id": "reject_protected", "label": "Revert the protected edits and continue", "effect": "resume"},
+      {"id": "cancel", "label": "Cancel", "effect": "cancel"}
+    ],
+    "default_option": "reject_protected",
+    "deadline": null,
+    "allowed_actors": ["maintainer", "reviewer"],
+    "opened_at": "2026-12-18T10:00:00Z",
+    "answer": null,
+    "closed_at": null,
+    "context": {
+      "source": "protected_partial",
+      "failure_class": "permission_violation",
+      "stage_run_id": "0193a1b2-c3d4-7e5f-8a9b-000000000009",
+      "protected_paths": ["contracts/api.json"]
+    }
+  }
+}

@@ -927,9 +927,46 @@
           "minLength": 1,
           "maxLength": 255,
           "description": "The clone's ref holding commit: the run's own out ref."
+        },
+        "protected_edit": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "paths",
+            "diff",
+            "truncated",
+            "reason"
+          ],
+          "properties": {
+            "paths": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/rel_path"
+              },
+              "minItems": 1,
+              "maxItems": 1000,
+              "uniqueItems": true,
+              "description": "Every protected path the run's own change touched, in git's order: the edits commit holds that its harvest would have refused."
+            },
+            "diff": {
+              "type": "string",
+              "maxLength": 16384,
+              "description": "The protected edits as git diff prints them against the run's start (start, else base), sanitised as faro/result.protected-edit.v1's diff, its first 16384 characters."
+            },
+            "truncated": {
+              "type": "boolean",
+              "description": "true when diff was cut to its bound."
+            },
+            "reason": {
+              "type": "string",
+              "maxLength": 4000,
+              "description": "The run's own account of the edits, its result's summary, sanitised as diff and cut to its bound."
+            }
+          },
+          "description": "Present only on a failed(permission_violation) end whose harvest refused nothing but protected-path edits (semantic rule, enforced by core): commit then holds the whole tree, protected edits included, and the owner's answer on the failure gate it opens decides whether the next attempt keeps them (approve_protected) or continues with them reverted (reject_protected)."
         }
       },
-      "description": "What an rw-main run that ended failed(limit) with a changed tree left behind: never the stage's accepted output, never delivered or reviewed. The stage's next attempt checks out commit and continues from it, keeping base and start."
+      "description": "What an rw-main run that ended failed(limit), failed(budget_exhausted), failed(harvest_refused) for size or failed(permission_violation) for protected-path edits alone with a changed tree left behind: never the stage's accepted output, never delivered or reviewed. The stage's next attempt checks out commit and continues from it, keeping base and start."
     },
     "outcome": {
       "type": "object",

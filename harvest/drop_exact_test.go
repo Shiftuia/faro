@@ -20,7 +20,7 @@ func (noLeak) Scan(context.Context, string, contract.GitSHA, contract.GitSHA, st
 	return nil, nil
 }
 
-// With DropProtected every protected path, a ProtectedExact test under a Protected entry and a contract under another
+// In drop mode every protected path, a ProtectedExact test under a Protected entry and a contract under another
 // alike, is dropped from the tree and reported; the rest of the tree is recorded.
 func TestDropProtectedDropsATestAndAContract(t *testing.T) {
 	t.Setenv("GIT_CONFIG_GLOBAL", "/dev/null")
@@ -79,9 +79,9 @@ func TestDropProtectedDropsATestAndAContract(t *testing.T) {
 				Clone: clone, Workspace: ws, Scratch: filepath.Join(root, "scratch"+string(rune('a'+i))),
 				Base: base, Main: base, Run: contract.UUID("0193a1b2-c3d4-7e5f-8a9b-00000000000" + string(rune('1'+i))),
 				Protected: []contract.RelPath{"acceptance", "contracts"}, ProtectedExact: []contract.RelPath{"acceptance/s/t_test.go"},
-				DropProtected: true,
-				Limits:        Limits{MaxChangedFiles: 10, MaxChangedBytes: 1 << 20, MaxFileBytes: 1 << 20},
-				Author:        contract.GitIdentity{Name: "t", Email: "t@example.invalid"}, When: time.Unix(1, 0).UTC(),
+				OnProtected: DropProtected,
+				Limits:      Limits{MaxChangedFiles: 10, MaxChangedBytes: 1 << 20, MaxFileBytes: 1 << 20},
+				Author:      contract.GitIdentity{Name: "t", Email: "t@example.invalid"}, When: time.Unix(1, 0).UTC(),
 				Message: "m\n", TreePolicy: contract.TreePolicyChanged, Scanner: noLeak{}, GitTimeout: 30 * time.Second,
 			})
 			if c.refused != "" {
@@ -94,8 +94,8 @@ func TestDropProtectedDropsATestAndAContract(t *testing.T) {
 			if err != nil {
 				t.Fatalf("harvest = %v, want recorded", err)
 			}
-			if out.Dropped == nil || strings.Join(out.Dropped.Paths, ",") != strings.Join(c.dropped, ",") {
-				t.Fatalf("dropped = %+v, want %v", out.Dropped, c.dropped)
+			if out.ProtectedEdits == nil || strings.Join(out.ProtectedEdits.Paths, ",") != strings.Join(c.dropped, ",") {
+				t.Fatalf("dropped = %+v, want %v", out.ProtectedEdits, c.dropped)
 			}
 			if got := gitIn("show", string(out.Commit)+":acceptance/s/t_test.go"); got != "t" {
 				t.Fatalf("recorded test = %q, want the base's", got)

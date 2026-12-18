@@ -62,7 +62,7 @@ var partialLimits = harvest.Limits{MaxChangedFiles: math.MaxInt, MaxChangedBytes
 // class, which the quota window and the failover read, and is logged without any secret match. An unchanged tree keeps
 // nothing either.
 func (w *Worker) keepPartial(ctx context.Context, job contract.Job, pending *pendingHarvest, title, summary string) error {
-	req, err := w.harvestRequest(ctx, job, commitMessage(job, title, summary), contract.TreePolicyAny, false)
+	req, err := w.harvestRequest(ctx, job, commitMessage(job, title, summary), contract.TreePolicyAny, harvest.RefuseProtected)
 	var out *harvest.Output
 	if err == nil {
 		req.Limits = partialLimits
@@ -106,7 +106,9 @@ func (w *Worker) finishHarvest(ctx context.Context, job contract.Job, pending *p
 	out, err := harvest.Harvest(ctx, req)
 	var refusal *harvest.Refusal
 	switch {
-	case err == nil && out != nil && out.Dropped != nil:
+	case err == nil && out != nil && out.ProtectedEdits != nil && req.OnProtected == harvest.KeepProtected:
+		return w.finishProtectedPartial(ctx, job, pending, out)
+	case err == nil && out != nil && out.ProtectedEdits != nil:
 		return w.finishDropped(ctx, job, pending, out)
 	case err == nil:
 		if out != nil {
@@ -151,17 +153,42 @@ func (w *Worker) finishDropped(ctx context.Context, job contract.Job, pending *p
 	runDir := string(job.Paths.RunDir)
 	converted, ok := protectedEditOf(job, pending.result, out)
 	if !ok {
-		w.deleteOutRefs(ctx, job)
-		refusal := &harvest.Refusal{Class: contract.FailureClassPermissionViolation, Reason: "protected", Path: out.Dropped.Paths[0]}
-		pending.out.Failure = failure(refusal.Class, refusal.Reason, nil)
-		pending.out.Failure.ValidatorErrors = refusalErrors(refusal)
-		return writeJSON(filepath.Join(runDir, exitFile), pending.out)
+		return w.refuseProtected(ctx, job, pending, out)
 	}
 	converted.Output = &contract.StageOutput{RepoID: job.Repos[0].RepoID, Base: out.Base, Commit: out.Commit, Ref: out.Ref, TestWeakening: out.TestWeakening}
 	if err := writeJSON(filepath.Join(runDir, resultFile), converted); err != nil {
 		return err
 	}
 	return writeJSON(filepath.Join(runDir, exitFile), pending.out)
+}
+
+// finishProtectedPartial writes the run whose harvest kept its whole tree with protected edits in it (task 70469): no
+// result, the run fails permission_violation naming the first path, and its partial_output holds the commit, its out
+// ref and the evidence the owner decides on (partial_output.protected_edit), or, when the evidence does not fit its
+// schema, the refusal those edits were before, with the recorded output's ref removed.
+func (w *Worker) finishProtectedPartial(ctx context.Context, job contract.Job, pending *pendingHarvest, out *harvest.Output) error {
+	summary, _ := pending.result.Body["summary"].(string)
+	edit, ok := protectedPartialEdit(out.ProtectedEdits, summary)
+	if !ok {
+		return w.refuseProtected(ctx, job, pending, out)
+	}
+	refusal := &harvest.Refusal{Class: contract.FailureClassPermissionViolation, Reason: "protected", Path: out.ProtectedEdits.Paths[0]}
+	pending.out.Failure = failure(refusal.Class, refusal.Reason, nil)
+	pending.out.Failure.ValidatorErrors = refusalErrors(refusal)
+	pending.out.Failure.PartialOutput = &contract.PartialOutput{
+		RepoID: job.Repos[0].RepoID, Base: out.Base, Start: job.Dev.Start, Commit: out.Commit, Ref: out.Ref, ProtectedEdit: edit,
+	}
+	return writeJSON(filepath.Join(string(job.Paths.RunDir), exitFile), pending.out)
+}
+
+// refuseProtected ends the run as a harvest that refused its protected edits does, for evidence no result or partial
+// can carry: permission_violation naming the first path, the recorded output's ref removed.
+func (w *Worker) refuseProtected(ctx context.Context, job contract.Job, pending *pendingHarvest, out *harvest.Output) error {
+	w.deleteOutRefs(ctx, job)
+	refusal := &harvest.Refusal{Class: contract.FailureClassPermissionViolation, Reason: "protected", Path: out.ProtectedEdits.Paths[0]}
+	pending.out.Failure = failure(refusal.Class, refusal.Reason, nil)
+	pending.out.Failure.ValidatorErrors = refusalErrors(refusal)
+	return writeJSON(filepath.Join(string(job.Paths.RunDir), exitFile), pending.out)
 }
 
 // refusalErrors is a refusal's validator errors: one per secret finding, naming file, line and rule and never the
@@ -203,8 +230,13 @@ func (w *Worker) resultRequest(
 	if !ok || rule.TreePolicy == nil {
 		return harvest.Request{}, errors.New("worker: harvest: job carries no tree policy for outcome " + string(result.RoutingKey))
 	}
-	// A protected edit a rule returns is never the run's landed change (finishDropped).
-	return w.harvestRequest(ctx, job, message, *rule.TreePolicy, rule.ProtectedEdit != nil)
+	// A protected edit a rule returns is never the run's landed change (finishDropped); one it does not return is kept
+	// with the tree for the owner to decide (finishProtectedPartial).
+	onProtected := harvest.KeepProtected
+	if rule.ProtectedEdit != nil {
+		onProtected = harvest.DropProtected
+	}
+	return w.harvestRequest(ctx, job, message, *rule.TreePolicy, onProtected)
 }
 
 // harvestRequest builds the harvest.Request of an rw-main job's tree, the one owner of its limits, protected and
@@ -212,7 +244,7 @@ func (w *Worker) resultRequest(
 // base is Faro's record, not the workspace's"), never read from the workspace's own HEAD, which an agent's commit or
 // moved HEAD there would change.
 func (w *Worker) harvestRequest(
-	ctx context.Context, job contract.Job, message string, policy contract.TreePolicy, dropProtected bool,
+	ctx context.Context, job contract.Job, message string, policy contract.TreePolicy, onProtected harvest.ProtectedMode,
 ) (harvest.Request, error) {
 	if job.Dev.Base == nil {
 		return harvest.Request{}, errors.New("worker: harvest: job carries no dev.base")
@@ -230,7 +262,7 @@ func (w *Worker) harvestRequest(
 		Protected: job.Dev.Protected, ProtectedExact: job.Dev.ProtectedExact, Sensitive: w.deps.SensitivePaths,
 		Limits: harvest.Limits{MaxChangedFiles: h.MaxChangedFiles, MaxChangedBytes: h.MaxChangedBytes, MaxFileBytes: h.MaxFileBytes},
 		Author: h.Author, When: w.deps.Now(), Message: message,
-		TreePolicy: policy, DropProtected: dropProtected,
+		TreePolicy: policy, OnProtected: onProtected,
 		Scanner: w.deps.SecretScanner, GitTimeout: w.deps.GitTimeout,
 	}, nil
 }

@@ -198,6 +198,34 @@
                       "model": {
                         "$ref": "common.v1.json#/$defs/model_id",
                         "description": "The model of the stopped run's route, which the prompt names."
+                      },
+                      "protected": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "verdict",
+                          "paths"
+                        ],
+                        "properties": {
+                          "verdict": {
+                            "enum": [
+                              "approve",
+                              "reject"
+                            ],
+                            "description": "approve only when the newest answered gate on from_run chose approve_protected: Prepare publishes as dev.start a commit holding paths as the partial has them on the stopped run's start (else base) and checks out the partial, so those edits are no longer the run's own change. reject otherwise: Prepare checks out the partial with paths as its start (else base) holds them, keeping base and start."
+                          },
+                          "paths": {
+                            "type": "array",
+                            "items": {
+                              "$ref": "common.v1.json#/$defs/rel_path"
+                            },
+                            "minItems": 1,
+                            "maxItems": 1000,
+                            "uniqueItems": true,
+                            "description": "The stopped run's partial_output.protected_edit paths."
+                          }
+                        },
+                        "description": "Present only when from_run's partial_output holds protected_edit: the owner's verdict on its protected edits, which the prompt states instead of the limit sentence."
                       }
                     },
                     "description": "rw-main agent only: commit is the partial commit from_run left when its route hit its limit (the newest earlier run of the same stage, failed with a partial_output), and the run continues the stopped work from it. Excludes rebase and dev.rebase (semantic rule): Prepare refuses a job with both, protocol_error before any container. Absent on every other job."

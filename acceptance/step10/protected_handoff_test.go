@@ -6,7 +6,8 @@ package step10_test
 // permission_violation. The harvest leaves every such edit out of the implementer's commit, the run succeeds on
 // protected_edit with a faro/result.protected-edit.v1 result whose diff is the evidence, and the declaration routes it
 // to write_tests, which makes or refuses the change; implement then continues from the author's tree. The implementer
-// never lands a protected change itself. Under a rule that returns none (dev.repo v8's) the edit is still refused.
+// never lands a protected change itself. Under a rule that returns none (dev.repo v8's) the edit is refused, its tree
+// kept as a protected partial for the owner (protected_partial_test.go).
 
 import (
 	"encoding/json"
@@ -236,40 +237,5 @@ func TestAnOversizedProtectedDiffIsCutAndMarked(t *testing.T) {
 			t.Fatalf("handed diff of %d characters (truncated %v, starting %q), want its first 16384, marked truncated",
 				len([]rune(res.Diff)), res.Truncated, res.Diff[:min(len(res.Diff), 20)])
 		}
-	})
-}
-
-// A protected path stays the implementer's violation where its outcome's rule returns no protected edit (dev.repo v8
-// as frozen, whose protected test return is retired): a contract edit beside an edit of the protected test fails
-// permission_violation naming the contract, records nothing and never reaches the test author; the ladder's one retry
-// (task 8796) reads the contract's path in its job, and the same edit again opens the gate. acceptance/harvest pins
-// the contract edited alone.
-func TestAnImplementersProtectedContractEditIsStillRefused(t *testing.T) {
-	t.Parallel()
-	files := map[string]string{"src/code.go": "package main // 11\n", protectedContract: contractV2, fixtureTest: "want 1\n"}
-	withAdapter(t, func(t *testing.T) {
-		f, repo := contractFixture(t)
-		out := runReturnFlow(t, f, returnFlow{repo: repo, steps: []agentStep{
-			{"write_tests", editFiles(map[string]string{fixtureTest: "want 2\n"}), nil},
-			{"implement", editFiles(files), doneWithReason()},
-			{"implement", editFiles(files), doneWithReason()},
-		}})
-		runs := wantStages(t, out.detail, "write_tests", "implement", "implement")
-		impl := runs[1]
-		if impl.State != contract.StageRunStateFailed ||
-			optional(impl.FailureClass) != string(contract.FailureClassPermissionViolation) || impl.Output != nil {
-			t.Fatalf("implement %s(%s) with output %v, want failed(permission_violation) with none", impl.State,
-				optional(impl.FailureClass), impl.Output)
-		}
-		failure := runFailure(t, out, impl)
-		if len(failure.ValidatorErrors) != 1 || failure.ValidatorErrors[0].Path != protectedContract ||
-			failure.ValidatorErrors[0].Keyword != "protected" {
-			t.Errorf("the run's end failure %+v, want one protected error naming %s", failure, protectedContract)
-		}
-		if got := refIn(t, repo.Path, outRefOf(impl.ID)); got != "" {
-			t.Errorf("the refused harvest left its out ref at %s", got)
-		}
-		wantRetriedRefusal(t, out, repo, runs[1], runs[2], contract.FailureClassPermissionViolation,
-			protectedContract, "protected")
 	})
 }
