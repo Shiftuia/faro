@@ -50,7 +50,7 @@ RUN apt-get update \
     && tar -C /usr/local -xJf /tmp/node.txz \
     && curl -fsSL -o /tmp/openspec.tgz https://registry.npmjs.org/@fission-ai/openspec/-/openspec-${OPENSPEC_VERSION}.tgz \
     && echo "${OPENSPEC_SHA512}  /tmp/openspec.tgz" | sha512sum -c - \
-    && /usr/local/node-v${NODE_VERSION}-linux-x64/bin/npm install -g /tmp/openspec.tgz \
+    && /usr/local/node-v${NODE_VERSION}-linux-x64/bin/npm install -g --prefix /usr/local/node-v${NODE_VERSION}-linux-x64 /tmp/openspec.tgz \
     && rm -rf /tmp/go.tgz /tmp/gl.tgz /tmp/golangci-lint-* /tmp/sqlc.tgz /tmp/gal.tgz /tmp/gitleaks.tgz /tmp/node.txz /tmp/openspec.tgz \
     && apt-get purge -y curl \
     && apt-get clean \
@@ -65,3 +65,7 @@ ENV PATH=/usr/local/go/bin:/usr/local/node-v${NODE_VERSION}-linux-x64/bin:/usr/l
     GOLANGCI_LINT_CACHE=/scratch/golangci-lint \
     GOTOOLCHAIN=local \
     GOFLAGS=-trimpath
+
+# Runs last, on the image's final PATH, so a gate command installed off it fails the build.
+COPY smoke.sh /usr/local/bin/smoke.sh
+RUN sh /usr/local/bin/smoke.sh

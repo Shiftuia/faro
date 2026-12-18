@@ -105,3 +105,7 @@ ENV PATH=/usr/local/go/bin:/opt/openspec/bin:${PATH}:/usr/sbin \
     GOCACHE=/scratch/go-build \
     GOTOOLCHAIN=local \
     LANG=C.UTF-8
+
+# Runs last, on the image's final PATH, so a gate command installed off it fails the build.
+COPY smoke.sh /usr/local/bin/smoke.sh
+RUN sh /usr/local/bin/smoke.sh
