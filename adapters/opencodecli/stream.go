@@ -90,8 +90,7 @@ func (r *reading) line(raw []byte) (typed, terminal bool) {
 			return true, true
 		}
 	case "error":
-		data := object(object(event["error"])["data"])
-		r.terminals = append(r.terminals, terminalEvent{failed: true, message: text(data["message"])})
+		r.terminals = append(r.terminals, terminalEvent{failed: true, message: text(object(event["error"])["message"])})
 		return true, true
 	}
 	return true, false

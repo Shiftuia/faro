@@ -1,2 +1,2 @@
 {"type":"step_start","timestamp":1797500060000,"sessionID":"ses_494719016ffe85dkDMj0FPRbHK","part":{"id":"prt_07a","sessionID":"ses_494719016ffe85dkDMj0FPRbHK","messageID":"msg_07","type":"step-start"}}
-{"type":"error","timestamp":1797500061000,"sessionID":"ses_494719016ffe85dkDMj0FPRbHK","error":{"name":"APIError","data":{"message":"401 Unauthorized: invalid api key"}}}
+{"type":"error","timestamp":1797500061000,"sessionID":"ses_494719016ffe85dkDMj0FPRbHK","error":{"type":"provider.auth","message":"401 Unauthorized: invalid api key","status":401}}

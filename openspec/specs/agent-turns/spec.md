@@ -256,11 +256,15 @@ A failed agy result that carries no error text SHALL be typed from the last line
 - **THEN** the first is a `limit` on the pool of the route's model with that reset, the second a `protocol_error` whose `error_code` is `NOT_FOUND` and whose signature differs from the unexplained one, the third the unexplained `protocol_error`
 
 ### Requirement: A turn of a fourth CLI
-A turn of the OpenCode CLI SHALL be one `opencode run --format json` invocation with the route's model, effort and a resumed `--session`, the prompt and the stage's wire schema on stdin, and an environment of the account's HOME and a config asking no permission and sharing nothing; its last text message as a JSON object SHALL be the candidate, and the summed `step_finish` tokens and `cost` the usage.
+An OpenCode turn SHALL be one `opencode run --format json --standalone --model <model>#<effort>` invocation (plus `--session` on a resume) whose every flag the pinned CLI's `run --help` lists, with the prompt and wire schema on stdin and the account's HOME and a config asking no permission and sharing nothing; its last text message as a JSON object SHALL be the candidate, and the summed `step_finish` tokens and `cost` the usage.
 
 #### Scenario: An opencode turn (opencode: TestOpencodeCLIPassesTheRunnerSuite, TestOpencodeTurnCommandPinsRouteAndPermission, TestOpencodeResumeNamesTheConfirmedSession, TestOpencodeTurnRefusesInvalidInvocations, TestOpencodeUsageAndCostRecorded)
 - **WHEN** a route names opencode for stages of each permission, a later attempt resumes, a turn takes several steps, and the final message is an object, then plain text
 - **THEN** the command differs only by model and effort, a resume names the confirmed session and a stream of another session is a `protocol_error`, the usage and cost are the exact sums, and the plain message is no candidate; an invocation with no agent, MCP servers, a non-native output mode, no model or effort or a bad session id starts no process
+
+#### Scenario: The pinned CLI's flags (opencode: TestOpencodeTurnFlagsAreInThePinnedCLIRunHelp, TestPinnedOpencodeRunHelpMatchesItsCapture)
+- **WHEN** a fresh and a resumed turn are planned at every known effort, and the release the image pins runs `run --help`
+- **THEN** every flag of every turn is in the recorded help of the pinned version, `--model` ends in `#<effort>` and no `--variant` is passed; the recording lists the flags the real release lists, and a pin with no recording fails
 
 ### Requirement: An opencode limit is typed from its answer
 A failed opencode turn whose `error` event states a free-quota or rate limit SHALL end `limit` (HTTP 429), one that states a refused key `auth` (HTTP 401) and any other `protocol_error`; a limit answer that states a reset instant or span SHALL record it as `resets_at`, one that states none records none, and no quota is probed.

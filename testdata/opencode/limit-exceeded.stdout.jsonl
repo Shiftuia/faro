@@ -1,2 +1,2 @@
 {"type":"step_start","timestamp":1797500050000,"sessionID":"ses_494719016ffe85dkDMj0FPRbHK","part":{"id":"prt_06a","sessionID":"ses_494719016ffe85dkDMj0FPRbHK","messageID":"msg_06","type":"step-start"}}
-{"type":"error","timestamp":1797500051000,"sessionID":"ses_494719016ffe85dkDMj0FPRbHK","error":{"name":"APIError","data":{"message":"Free usage exceeded."}}}
+{"type":"error","timestamp":1797500051000,"sessionID":"ses_494719016ffe85dkDMj0FPRbHK","error":{"type":"provider.free-limit","message":"Free usage exceeded.","status":429}}

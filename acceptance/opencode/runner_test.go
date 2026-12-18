@@ -152,12 +152,16 @@ func checkFreshTurnPins(t *testing.T, f *fakeOpencode, job contract.Job, a accou
 	if format, ok := option(argv, "--format", ""); !ok || format != "json" {
 		t.Errorf("format %q (%v), want json", format, ok)
 	}
-	model, ok := option(argv, "--model", "-m")
-	if !ok || (model != wantModel && model != wantModel+"#"+string(wantEffort)) {
-		t.Errorf("model %q (%v), want %s", model, ok, wantModel)
+	// The pinned v2 CLI takes the effort as the model's variant, provider/model#variant; it has no --variant.
+	if model, ok := option(argv, "--model", "-m"); !ok || model != wantModel+"#"+string(wantEffort) {
+		t.Errorf("model %q (%v), want %s#%s", model, ok, wantModel, wantEffort)
 	}
-	if variant, hasVariant := option(argv, "--variant", ""); hasVariant && variant != string(wantEffort) {
-		t.Errorf("--variant %q, want %s", variant, wantEffort)
+	if slices.ContainsFunc(argv, func(arg string) bool { return arg == "--variant" || strings.HasPrefix(arg, "--variant=") }) {
+		t.Errorf("argv %q carries --variant, which the pinned CLI refuses", argv)
+	}
+	// A turn runs its own private server, so the turn's HOME and config govern it and nothing outlives it.
+	if !slices.Contains(argv, "--standalone") {
+		t.Errorf("argv %q lacks --standalone: the CLI would start or reuse a background server", argv)
 	}
 	for _, flag := range []string{"--continue", "-c", "--session", "-s"} {
 		if _, valued := option(argv, flag, ""); slices.Contains(argv, flag) || valued {

@@ -85,7 +85,9 @@ func (r *Runner) Turn(in worker.Invocation) (worker.Turn, error) {
 	if !filepath.IsAbs(t.home) || filepath.Clean(t.home) != t.home || !filepath.IsAbs(t.workspace) {
 		return nil, fmt.Errorf("adapters/opencodecli: %w: account home %q and workspace %q must be absolute", worker.ErrRefused, t.home, t.workspace)
 	}
-	t.args = []string{"run", "--format", "json", "--model", string(agent.Route.Model), "--variant", string(agent.Route.Effort)}
+	// The pinned v2 CLI has no --variant: the effort is the model's #variant. --standalone gives the turn its
+	// own server, so no background server outlives it or keeps another turn's config and HOME.
+	t.args = []string{"run", "--format", "json", "--standalone", "--model", string(agent.Route.Model) + "#" + string(agent.Route.Effort)}
 	switch agent.Session.Mode {
 	case contract.AgentSpecSessionModeNew:
 	case contract.AgentSpecSessionModeResume:
