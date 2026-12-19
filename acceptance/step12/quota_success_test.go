@@ -136,32 +136,35 @@ func TestQuotaRejectionAfterTheLastSuccessStaysCurrent(t *testing.T) {
 	want(t, quotaWindow(t, def, "limit")["freshness"], any("unknown"))
 }
 
-// AC-1: the header reads an account that has completed a turn since its last rejection, or that never reported
-// usage at all, as working with the age of its last success: no "no data", no limit, no percent. An account
-// without a success never reads working; a rejection after the last success reads as a reached limit again, and
-// the next success makes the account working once more.
-func TestUIAccountThatWorksReadsWorking(t *testing.T) {
+// AC-1, as task 74008 words it: an account that has completed a turn since its last rejection, or that never reported
+// usage at all, reads available with "last ok" and the age of its last success: no "no data", no limit, no percent.
+// "working" now means a run holding a slot is routed to it, which none of these has. An account without a success
+// never reads "last ok"; a rejection after the last success reads limited until its reset again, and the next success
+// makes the account read its last success once more.
+func TestUIAccountThatWorkedReadsAvailableWithItsLastSuccess(t *testing.T) {
 	r, _ := workedAfterRejection(t)
 	body := page(t, r.f.screen(at(stamp(2*time.Hour+10*time.Minute))), "/ui/", 200)
 	for account, age := range map[string]string{"codex-a": "10m ago", "codex-b": "2h ago"} {
-		text := visible(uiAccountRow(t, body, account))
-		shows(t, text, "working", age)
-		hides(t, text, "no data", "limit reached", "%")
+		row := uiAccountRow(t, body, account)
+		want(t, rowState(t, row), wordAvailable)
+		shows(t, visible(row), "last ok "+age)
+		hides(t, visible(row), "no data", "limit", "%")
 	}
 	for _, account := range []string{"primary-account", "codex-off"} {
-		hides(t, visible(uiAccountRow(t, body, account)), "working")
+		hides(t, visible(uiAccountRow(t, body, account)), "last ok")
 	}
 
 	reset := stamp(6 * time.Hour)
 	r.limit(t, r.admit(t, "success-c", "codex-a"), stamp(3*time.Hour), reset)
 	body = page(t, r.f.screen(at(stamp(3*time.Hour+5*time.Minute))), "/ui/", 200)
-	text := visible(uiAccountRow(t, body, "codex-a"))
-	shows(t, text, "limit reached", instant(reset).Local().Format("15:04"))
-	hides(t, text, "working")
+	row := uiAccountRow(t, body, "codex-a")
+	shows(t, rowState(t, row), wordLimited)
+	localTime(t, withClass(row, "state")[0], reset)
+	hides(t, visible(row), "last ok")
 
 	r.succeed(t, r.admit(t, "success-d", "codex-a"), stamp(4*time.Hour))
 	body = page(t, r.f.screen(at(stamp(4*time.Hour+5*time.Minute))), "/ui/", 200)
-	text = visible(uiAccountRow(t, body, "codex-a"))
-	shows(t, text, "working", "5m ago")
-	hides(t, text, "no data", "limit reached")
+	text := visible(uiAccountRow(t, body, "codex-a"))
+	shows(t, text, "last ok 5m ago")
+	hides(t, text, "no data", "limit")
 }

@@ -27,29 +27,34 @@
 <section id="recent">{{template "recent" .Recent}}</section>
 <section id="legend">{{template "steps" .Legend}}</section></main>{{end}}
 
-{{define "health"}}{{if .Error}}<p class="error">{{.Error}}</p>{{else}}<p class="health-line">
-<span class="dot dot-{{.Status}}" title="{{.Status}}"></span>
-<span class="revision">{{.Revision}}</span>
-{{if .Halted}}<span class="halted">{{.Halted}}</span>{{else if .Paused}}<span class="paused">paused</span>{{end}}
-{{if .Broker}}<span class="broker">broker {{.Broker}}</span>{{end}}
-<span class="slots">slots {{.AgentSlots}}</span>
-<span class="asof">as of <span title="{{.AsOfTitle}}">{{.AsOf}}</span></span>
-</p>
-{{if .Accounts}}<section id="accounts">{{range .Accounts}}<p class="account{{if .Class}} account-{{.Class}}{{end}}">
-<span class="acc-name">{{.ID}}</span> <span class="acc-cli">{{.CLI}}</span>
-{{if .Percent}}<meter class="bar" min="0" max="100" value="{{.Percent}}"></meter> <span class="acc-pct">{{.Percent}}%</span>{{end}}
-{{if .State}}<span class="state">{{.State}}</span>{{end}}
+{{define "time"}}{{if .Text}}<time datetime="{{.Title}}" title="{{.Hint}}" data-local>{{.Text}}</time>{{end}}{{end}}
+
+{{define "usage"}}{{if .Percent}}<meter class="bar" min="0" max="100" value="{{.Percent}}"></meter> <span class="acc-pct">{{.Percent}}%</span>{{end}}
 {{if .Reset}}<span class="acc-reset">{{.Reset}}</span>{{end}}
 {{if .Age}}<span class="acc-age">{{.Age}}</span>{{end}}
+{{if .Note}}<span class="acc-note">{{.Note}}</span>{{end}}{{end}}
+
+{{define "account"}}<p class="account{{if .Class}} account-{{.Class}}{{end}}">
+<span class="acc-name">{{.ID}}</span> <span class="acc-cli">{{.CLI}}</span>
+<span class="state">{{.State}}{{if .Until.Text}} until {{template "time" .Until}}{{end}}</span>
+<span class="acc-usage">{{template "usage" .}}</span>
 {{if .Spend}}<span class="acc-spend" title="{{.SpendTitle}}">{{.Spend}}</span>{{end}}
 </p>{{range .Pools}}
 <p class="pool{{if .Class}} pool-{{.Class}}{{end}}"><span class="pool-name">{{.Name}}</span>
-{{if .Percent}}<meter class="bar" min="0" max="100" value="{{.Percent}}"></meter> <span class="acc-pct">{{.Percent}}%</span>{{end}}
-{{if .State}}<span class="state">{{.State}}</span>{{end}}
-{{if .Reset}}<span class="acc-reset">{{.Reset}}</span>{{end}}
+{{if .Until.Text}}<span class="state">limited until {{template "time" .Until}}</span>{{end}}
+{{template "usage" .}}
 {{range .Others}}<span class="pool-other">{{.}}</span>{{end}}
-{{if .Age}}<span class="acc-age">{{.Age}}</span>{{end}}
-</p>{{end}}{{end}}</section>{{end}}
+</p>{{end}}{{end}}
+
+{{define "health"}}{{if .Error}}<p class="error">{{.Error}}</p>{{else}}<p class="health-line">
+<span class="dot dot-{{.Status}}" title="{{.Status}}"></span>
+{{if .Halted}}<span class="halted">{{.Halted}}</span>{{else if .Paused}}<span class="paused">paused</span>{{end}}
+{{if .Broker}}<span class="broker">broker {{.Broker}}</span>{{end}}
+<span class="slots">{{.Slots}}</span>
+<span class="meta"><span class="revision">{{.Revision}}</span>{{if .AsOf.Text}} as of {{template "time" .AsOf}}{{end}}</span>
+</p>
+{{if or .Accounts .Off}}<section id="accounts">{{range .Accounts}}{{template "account" .}}{{end}}
+{{if .Off}}<details id="accounts-off" class="accounts-off"><summary>{{len .Off}} off</summary>{{range .Off}}{{template "account" .}}{{end}}</details>{{end}}</section>{{end}}
 {{if .OpenAlerts}}<p class="health-alerts">{{range $i, $a := .OpenAlerts}}{{if $i}} &middot; {{end}}{{$a}}{{end}}</p>{{end}}
 {{if .Previews}}<p class="health-previews">{{range $i, $p := .Previews}}{{if $i}} &middot; {{end}}{{$p}}{{end}}</p>{{end}}
 {{end}}{{end}}
@@ -60,7 +65,6 @@
 <span id="count-backlog">backlog {{.Backlog}}</span>
 <span id="count-failed">failed in 24h {{.Failed}}</span>
 <span id="count-spend">spend in 24h {{.Spend}}</span>
-<span id="count-slots">agent runs {{.AgentRuns}} / {{.Slots}} slots</span>
 {{end}}
 
 {{define "now"}}<h2>Now{{if .Items}} ({{len .Items}}){{end}}</h2>

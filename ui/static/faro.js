@@ -187,6 +187,29 @@
     return true;
   }
 
+  var months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+  function pad2(n) { return (n < 10 ? "0" : "") + n; }
+
+  // localizeTimes rewrites each <time data-local> in the browser's own zone, with the layout rule of the server's
+  // clockOf: the hour and minute, the date too when it is not today, the year too when it is not this year. The
+  // server text, in its host's zone, stays without JavaScript.
+  function localizeTimes(root) {
+    var now = new Date();
+    var list = root.querySelectorAll("time[data-local][datetime]");
+    for (var i = 0; i < list.length; i++) {
+      var at = new Date(list[i].getAttribute("datetime"));
+      if (isNaN(at.getTime())) continue;
+      var text = pad2(at.getHours()) + ":" + pad2(at.getMinutes());
+      if (at.getFullYear() !== now.getFullYear()) {
+        text = months[at.getMonth()] + " " + at.getDate() + " " + at.getFullYear() + " " + text;
+      } else if (at.getMonth() !== now.getMonth() || at.getDate() !== now.getDate()) {
+        text = months[at.getMonth()] + " " + at.getDate() + " " + text;
+      }
+      list[i].textContent = text;
+    }
+  }
+
   function hideBanners() {
     if (stale) stale.hidden = true;
     if (signedOut) signedOut.hidden = true;
@@ -201,7 +224,10 @@
     if (live.getAttribute("data-refresh") === "off") return;
     var src = live.getAttribute("data-src");
     var url = new URL(src, location.href);
-    fetch(url.href, { method: "GET", credentials: "same-origin", redirect: "manual" })
+    // A fetch that hangs (a phone waking up) must end in the stale banner, not keep the old page looking current.
+    var ctl = new AbortController();
+    var timer = setTimeout(function () { ctl.abort(); }, 8000);
+    fetch(url.href, { method: "GET", credentials: "same-origin", redirect: "manual", signal: ctl.signal })
       .then(function (resp) {
         if (resp.type === "opaqueredirect" || resp.status === 401 || resp.status === 403) {
           showSignedOut();
@@ -216,11 +242,13 @@
         wireHeaders();
         prepareTables();
         applyStoredSorts();
+        localizeTimes(live);
         hideBanners();
       })
       .catch(function () {
         showStale();
-      });
+      })
+      .then(function () { clearTimeout(timer); });
   }
 
   // The refresh timer and the tab-visibility handler are installed before
@@ -235,4 +263,5 @@
   wireHeaders();
   prepareTables();
   applyStoredSorts();
+  localizeTimes(live);
 })();

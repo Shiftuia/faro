@@ -295,7 +295,7 @@ func TestUIHeaderAndCountsWrapAsOneLine(t *testing.T) {
 			spans = append(spans, k.start)
 		}
 	}
-	want(t, len(spans), 7) // running, waiting, queued, backlog, failed, spend, slots
+	want(t, len(spans), 6) // running, waiting, queued, backlog, failed, spend; the slots are the header's (task 74008)
 	oneWrappingLine(t, rules, "counts", counts, spans)
 }
 

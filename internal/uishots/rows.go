@@ -19,6 +19,7 @@ const (
 	taskBase  = 0x100
 	runBase   = 0x200
 	gateBase  = 0x300
+	ownerBase = 0x400
 	eventBase = 0x1000
 )
 
@@ -128,6 +129,9 @@ func seedRows(ctx context.Context, conn *sql.DB, fx *Fixture, ref contract.WorkT
 		}
 		if err := r.probes(); err != nil {
 			return fmt.Errorf("probes: %w", err)
+		}
+		if err := r.accounts(); err != nil {
+			return fmt.Errorf("accounts: %w", err)
 		}
 		if err := r.running(fx); err != nil {
 			return fmt.Errorf("running: %w", err)
@@ -256,17 +260,20 @@ func (r *rows) insertGate(gate, task, run contract.UUID, options []contract.Opti
 }
 
 // windows is what the CLI's stream last said about two usage windows.
-const windows = `[{"window":"five_hour","status":"allowed","resets_at":"2026-12-01T14:00:00Z"},` +
-	`{"window":"seven_day","status":"allowed_warning","resets_at":"2026-12-05T09:00:00Z"}]`
+const windows = `[{"window":"five_hour","status":"allowed","resets_at":"2027-01-01T14:00:00Z"},` +
+	`{"window":"seven_day","status":"allowed_warning","resets_at":"2027-01-05T09:00:00Z"}]`
 
 // quota is the same two windows as each account's current quota, with the share of each used.
 var quota = []struct {
 	name, status, resets string
 	used                 float64
 }{
-	{"five_hour", "allowed", "2026-12-01T14:00:00.000000000Z", 37.5},
-	{"seven_day", "allowed_warning", "2026-12-05T09:00:00.000000000Z", 81},
+	{"five_hour", "allowed", "2027-01-01T14:00:00.000000000Z", 37.5},
+	{"seven_day", "allowed_warning", "2027-01-05T09:00:00.000000000Z", 81},
 }
+
+// probedAt is the minute of every probe: after the last succeeded run ends (minute 129).
+const probedAt = 130
 
 // probed is what a usage probe of beta learned in two pools of its own: one blocked until its weekly reset with its
 // five-hour window not applying, one in use. It stresses the pool lines of the owner screen.
@@ -274,23 +281,77 @@ var probed = []struct {
 	pool, name, status, resets string
 	used                       sql.NullFloat64
 }{
-	{"gemini", "weekly", "rejected", "2026-12-06T17:07:23.000000000Z", sql.NullFloat64{Float64: 100, Valid: true}},
+	{"gemini", "weekly", "rejected", "2027-01-06T17:07:23.000000000Z", sql.NullFloat64{Float64: 100, Valid: true}},
 	{"gemini", "5h", "allowed", "", sql.NullFloat64{}},
-	{"3p", "weekly", "allowed", "2026-12-05T13:24:18.000000000Z", sql.NullFloat64{Float64: 17.3, Valid: true}},
+	{"3p", "weekly", "allowed", "2027-01-05T13:24:18.000000000Z", sql.NullFloat64{Float64: 17.3, Valid: true}},
 	{"3p", "5h", "allowed", "", sql.NullFloat64{Float64: 0, Valid: true}},
 }
 
-// probes stores the probed windows as beta's current quota, observed at the end of the fixture's last minute.
+// probes stores the probed windows as beta's current quota, observed after the last turn that succeeded on any account, which would otherwise supersede a rejection.
 func (r *rows) probes() error {
 	for _, w := range probed {
 		if err := r.q.UpsertQuotaWindow(r.ctx, store.UpsertQuotaWindowParams{
 			AccountID: "beta", Pool: w.pool, WindowName: w.name, Status: text(w.status), UsedPct: w.used,
-			ResetsAt: text(w.resets), ObservedAt: stamp(125), Source: "probe",
+			ResetsAt: text(w.resets), ObservedAt: stamp(probedAt), Source: "probe",
 		}); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// otherAccounts is what usage probes of the remaining accounts learned. faro serve reads the wall clock while the seed
+// sits at epoch, so a block that holds ends in 2027 and epsilon's ended in the seeded past.
+var otherAccounts = []struct {
+	account, pool, name, status, resets string
+	used                                float64
+}{
+	{"gamma", "default", "five_hour", "allowed", "2027-01-01T14:00:00.000000000Z", 22},
+	{"gamma", "default", "seven_day", "allowed", "2027-01-05T09:00:00.000000000Z", 41},
+	{"delta", "gemini", "weekly", "rejected", "2027-01-03T08:00:00.000000000Z", 100},
+	{"delta", "3p", "weekly", "rejected", "2027-01-03T08:00:00.000000000Z", 100},
+	{"epsilon", "default", "five_hour", "rejected", "2026-12-01T10:00:00.000000000Z", 100},
+	{"zeta", "default", "five_hour", "allowed", "2027-01-01T14:00:00.000000000Z", 64},
+}
+
+// accounts stores those probes, switches zeta off and signs eta out.
+func (r *rows) accounts() error {
+	for _, w := range otherAccounts {
+		if err := r.q.UpsertQuotaWindow(r.ctx, store.UpsertQuotaWindowParams{
+			AccountID: w.account, Pool: w.pool, WindowName: w.name, Status: text(w.status),
+			UsedPct: sql.NullFloat64{Float64: w.used, Valid: true}, ResetsAt: text(w.resets), ObservedAt: stamp(probedAt), Source: "probe",
+		}); err != nil {
+			return err
+		}
+	}
+	one := 1
+	set := contract.EventPayloadSwitchSet{
+		Cause: contract.EventPayloadSwitchSetCauseOperator, Kind: contract.SwitchKindAccountOff, Reason: "fixture",
+		Subject: new(contract.Key("zeta")), SwitchID: uid(ownerBase), Value: &one,
+	}
+	evt, _, err := r.event(126, contract.EventKindSwitchSet, nil, nil, "", set)
+	if err != nil {
+		return err
+	}
+	if err := r.q.InsertSwitch(r.ctx, store.InsertSwitchParams{
+		ID: string(set.SwitchID), Kind: string(set.Kind), Subject: "zeta", ValueInt: sql.NullInt64{Int64: 1, Valid: true},
+		Cause: string(set.Cause), ActorKind: "human", ActorID: "owner", Reason: string(set.Reason), CreatedAt: stamp(126),
+		SetEventID: string(evt),
+	}); err != nil {
+		return err
+	}
+	raised := contract.EventPayloadAlertRaised{
+		AlertID: uid(ownerBase + 1), Kind: contract.AlertKindAccountSignedOut, Subject: "eta",
+		Severity: contract.EventPayloadAlertRaisedSeverityAlert,
+	}
+	evt, _, err = r.event(127, contract.EventKindAlertRaised, nil, nil, "", raised)
+	if err != nil {
+		return err
+	}
+	return r.q.InsertAlert(r.ctx, store.InsertAlertParams{
+		ID: string(raised.AlertID), Kind: string(raised.Kind), Subject: raised.Subject, Severity: string(raised.Severity),
+		RaisedEventID: string(evt),
+	})
 }
 
 // recent closes recentTasks tasks, each with a title and a delivery ref long enough to stress a table cell and one
@@ -314,6 +375,14 @@ func (r *rows) recent(fx *Fixture) error {
 		ended.ResultJson = text(`{"status":"done","title":"fixture","summary":"fixture","changes_md":"fixture","checks":[],"question":null,"test_wrong":null,"found":[]}`)
 		ended.LimitWindowsJson = text(windows)
 		if _, err := r.q.UpdateStageRun(r.ctx, ended); err != nil {
+			return err
+		}
+		// A priced turn, so the accounts' 24 h cost is not zero where the read clock sits in the fixture's day.
+		if err := r.q.InsertInvocation(r.ctx, store.InsertInvocationParams{
+			StageRunID: string(run), N: 1, Kind: "initial", StartedAt: stamp(100 + i), EndedAt: text(stamp(110 + i)),
+			ModelReported: text("sonnet"), InputTokens: 9000, OutputTokens: 2000, CostUsd: text("0.75"),
+			StdoutSha256: string(digest("out")), StderrSha256: string(digest("err")), EventID: string(uid(eventBase + r.events)),
+		}); err != nil {
 			return err
 		}
 		for _, w := range quota {

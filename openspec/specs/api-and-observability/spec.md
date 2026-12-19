@@ -179,9 +179,9 @@ The `/ui/` pages SHALL be HTML built only from strictly decoded in-process `/v1`
 - **WHEN** any UI answer, a 404 or 405 included; agent text holding markup; the stylesheet
 - **THEN** CSP `default-src 'none'; style-src 'self'; img-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'self'; form-action 'none'; base-uri 'none'` with `nosniff` and `no-store`; a page's one script is `static/faro.js`; the text escaped; every circle state, the account rows and reduced motion styled
 
-#### Scenario: Header (step12: TestUIHealthIsOneHeaderLine, TestUIAsOfIsNeverInTheFuture, TestUIMoneyIsDollarsWithCents; ui: TestUIMoneyHasOneNullableProducer)
-- **WHEN** the screen shows health, open alerts and costs; an account's 24 h invocations reported no cost
-- **THEN** a status dot, "paused" only while paused, the broker only when not ok, alerts as kind and subject; "as of" never in the future; `$` with two decimals from one producer of a nullable decimal; the spend count "—" and an account's row showing no spend
+#### Scenario: Header (step12: TestUIHealthIsOneHeaderLine, TestUIAsOfIsTheHealthChecksClockTime, TestUIMoneyIsDollarsWithCents; ui: TestUIMoneyHasOneNullableProducer)
+- **WHEN** the screen shows health, open alerts and costs; the queue read fails; an account's 24 h invocations reported no cost or a zero one
+- **THEN** a status dot, `N of M agent slots busy` (`M agent slots` without the queue), the revision and "as of" muted, "paused" only while paused, the broker only when not ok, alerts as kind and subject; "as of" the health check's clock time in a `<time>` the browser localizes; `$` with two decimals from one producer of a nullable decimal; the spend count "—" and an account's row showing no spend
 
 ### Requirement: Owner screen
 The `/ui/` screen SHALL show a header, counts by state, Now (running and blocked tasks, gated first, each with its stage circles, one status phrase, route and cost), Queue (queued tasks in scheduling order, how long each waited, first wait) and Recent (closed tasks newest closed first, at most 20), each block headed and each task in one block only, from a fixed set of list reads and never a per-task read; an unknown cost SHALL read "—". Task tables SHALL lead with a `#<seq>` link.
@@ -388,11 +388,11 @@ No field of a quota document (a reported window, the quota read, the signed-in w
 - **THEN** no open string or object; each refused, a lowercase name of up to 64 bytes accepted
 
 ### Requirement: Quota in the header
-The screen SHALL show the accounts in one block of their own: one row per configured account naming it once with its CLI, its most constraining window from `/v1/quota` (the highest `used_pct` among windows that have not reset) as a bar with percent and reset, and one state: `off`, `signed out`, `limit reached until` a local time, or `no data`. An account SHALL be at its limit only when every pool with windows is blocked. A row never shows a window id, a fake 0 % or "—".
+The screen SHALL show the accounts in one block: one row per account naming it and its CLI, one status word (`working`, `available`, `limited until` a local time, `off`, `signed out`), one bar from `/v1/quota` with percent and reset or `no data`, and its 24 h cost unless zero. An account SHALL be limited only while every pool with windows is blocked; an ended block is never a limit. Rows go usable, limited soonest back, then off and signed out behind one `N off` disclosure.
 
-#### Scenario: Account rows (step12: TestUIAccountsAreOneRowEach, TestUIAccountRowStates, TestUIAccountRowIsOneLineAndOnlyALimitIsRed)
-- **WHEN** accounts are fresh, stale, off, at a limit, past a reset, never observed and signed out
-- **THEN** one row each in config order; an account that completed a turn after its last rejection reads `working`; a stale reading carries its age; no data carries the age of the last observation, when there is one; the 24 h spend shows only when known; a row never wraps and only a reached limit and a signed-out login are red; the status line names no account
+#### Scenario: Account rows (step12: TestUIAccountsUsableFirstThenLimitedSoonestThenOffCollapsed, TestUIAccountRowStates, TestUIABlockThatEndedAMinuteAgoReadsAvailable, TestUIAccountRowIsOneLineAndOnlyALimitIsRed, TestUIAccountCostStaysOnItsRowOnAPhone, TestUIAccountThatWorkedReadsAvailableWithItsLastSuccess)
+- **WHEN** accounts are fresh, stale, off, limited, past a reset, a minute past a block's end, never observed, signed out and running a slot-holding run
+- **THEN** one row each in rank order, off and signed out inside `#accounts-off`; a completed turn after the last rejection reads `available` with `last ok` and its age; a stale reading carries its age; no data carries the age of the last observation, when there is one; the 24 h spend shows only when known and not zero, on its row on a phone too; a row never wraps on a desktop, only a limit is red, working teal, off and signed out muted; never a window id, a fake 0 % or "—"; the status line names no account
 
 ### Requirement: Resume is an intake write
 `POST /v1/tasks/{id}/resume` (permission `submit`) SHALL create the task through intake's path: `201 intake_response`, or `200` with the first task for the same key and request. A refusal SHALL store nothing and consume no key.
@@ -438,11 +438,11 @@ Every event the read API answers SHALL carry its task's notify_ref (absent for a
 - **THEN** each event of a task with a ref carries it and others carry none; only the events of tasks whose ref is R, whole; `422`; the CLI sends the value whole, and exits 2 on an empty, valueless or repeated flag before any request
 
 ### Requirement: Pool lines
-Under each account row the screen SHALL show one line per pool: its most constraining window as a bar with percent and reset, its other windows as `window pct`, its age when stale, `unknown` when no window holds, and `limit reached until` a local time, in red, while the pool is blocked.
+Under each account row the screen SHALL show a pool's line only when it reads differently from the row: its most constraining window as a bar with percent and reset, its other windows as `window pct`, its age when stale, `no data` when no window holds, and `limited until` a local time, in red, while the pool is blocked.
 
-#### Scenario: Pool lines (step12: TestUIQuotaShowsProbePoolsWithPercentResetAndFreshness)
-- **WHEN** an agy account has `gemini` blocked with its 5h window not applying and `3p` at 17.3 %; another has both pools blocked; another's probe has reset
-- **THEN** the first has one line per pool, the blocked one red with its limit and no 0 % for the window that does not apply, and its row is not at its limit; the second's row says `limit reached` and its lines their age; the third's line says `unknown`
+#### Scenario: Pool lines (step12: TestUIQuotaShowsAPoolLineOnlyWhereItDiffersFromTheAccount, TestUIQuotaAPoolBlockThatEndedIsNoLimit)
+- **WHEN** an agy account has `gemini` blocked with its 5h window not applying and `3p` at 17.3 %; another has both pools blocked; another's probe has reset; the blocks ended a minute before the read
+- **THEN** the first row reads `available` at 17.3 % with only the red `gemini` line, no 0 % for the window that does not apply; the second's row says `limited until` with its age and no pool line; the third's row says `no data`; with ended blocks nothing says limited
 
 ### Requirement: Estimates are derived at read time from the catalog in force
 An invocation's list-price estimate SHALL be derived on each read from its stored tokens and the catalog price in force at its start, never stored and never merged into the CLI-reported `cost_usd`: null with the name shown when the model is unresolved or unpriced, a lower bound when usage is partial or a class has no rate.

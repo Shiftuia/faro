@@ -1,6 +1,7 @@
 package uishots_test
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"net/http"
@@ -11,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/Shiftuia/faro/api"
@@ -23,11 +25,19 @@ import (
 
 // Bounds that make a title or a delivery ref long enough to stress the tables' layout.
 const (
-	minTitleChars  = 100
-	minRefPathLen  = 60
-	recentTasks    = 20
-	accountsWanted = 2
+	minTitleChars = 100
+	minRefPathLen = 60
+	recentTasks   = 20
 )
+
+// screenClock is the read clock of the rendered screen: three hours after the seed's first minute, so the seeded
+// runs fall in the last 24 h (an account shows its spend), the seeded blocks that hold are still ahead and the one
+// that ended is behind.
+var screenClock = time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+
+// accountStates are the status classes of the accounts panel (task 74008) the seed shows one account of each: the
+// first three as rows, the last two behind the off disclosure.
+var accountStates = []string{"working", "available", "limit", "off", "signed-out"}
 
 func must(t *testing.T, err error) {
 	t.Helper()
@@ -91,8 +101,8 @@ func scalar[T any](t *testing.T, db *sql.DB, q string, args ...any) T {
 
 // TestSeedWritesEveryRowTheShotsNeed pins AC-2's fixture: Seed leaves a state dir faro serve loads, holding a
 // running dev.repo task with an active stage run, a blocked task with an open gate, a queued task, twenty closed
-// tasks with long titles and long inbox delivery refs, and two accounts whose latest runs reported limit windows.
-// The UI the script photographs renders every one of them.
+// tasks with long titles and long inbox delivery refs, and accounts in every state the accounts panel shows (task
+// 74008). The UI the script photographs renders every one of them.
 func TestSeedWritesEveryRowTheShotsNeed(t *testing.T) {
 	fx, _ := seeded(t)
 	cfg, db := load(t, fx)
@@ -136,11 +146,9 @@ func TestSeedWritesEveryRowTheShotsNeed(t *testing.T) {
 		wantLongClosedTask(t, db, id)
 	}
 
-	if len(cfg.Routing.Accounts) != accountsWanted {
-		t.Fatalf("config routes %d accounts, want %d", len(cfg.Routing.Accounts), accountsWanted)
-	}
 	reads := api.NewReadHandler(db, cfg)
-	wantAccountsWithWindows(t, reads, cfg)
+	wantEveryAccountState(t, api.NewReadHandlerWith(db, cfg, api.ReadDeps{Now: func() time.Time { return screenClock },
+		Host: screenHost}), cfg)
 	wantPagesRender(t, reads, fx)
 	wantRunningShowsAPartial(t, reads, fx)
 }
@@ -210,29 +218,102 @@ func get(t *testing.T, h http.Handler, path string) string {
 	return w.Body.String()
 }
 
-// wantAccountsWithWindows reads /v1/queue: each configured account is listed with the limit windows of its latest
-// run that reported any.
-func wantAccountsWithWindows(t *testing.T, reads http.Handler, cfg contract.Config) {
+// wantEveryAccountState renders the screen at screenClock: every configured account is one row; one row of each
+// accountStates class, working, available and limited above the off disclosure, off and signed out behind it; a
+// pool line that differs from its account's; a row with a reset and one with a spend; and an available account
+// whose quota holds a rejected window that reset before the read clock, a block that ended (AC-2's case).
+func wantEveryAccountState(t *testing.T, reads http.Handler, cfg contract.Config) {
 	t.Helper()
-	var q struct {
-		Accounts []struct {
-			AccountID string            `json:"account_id"`
-			Windows   []json.RawMessage `json:"windows"`
-		} `json:"accounts"`
-	}
-	must(t, json.Unmarshal([]byte(get(t, reads, "/v1/queue")), &q))
-	var listed []string
-	for _, a := range q.Accounts {
-		listed = append(listed, a.AccountID)
-		if len(a.Windows) == 0 {
-			t.Errorf("account %s shows no limit windows", a.AccountID)
+	screen := get(t, ui.New(reads), "/ui/")
+	const rowStart, nameStart = `<p class="account account-`, `<span class="acc-name">`
+	offAt := strings.Index(screen, `<details id="accounts-off"`)
+	classOf, offRow := map[string]string{}, map[string]bool{}
+	rows := strings.Split(screen, rowStart)[1:]
+	at := strings.Index(screen, rowStart)
+	for _, row := range rows {
+		class, _, _ := strings.Cut(row, `"`)
+		_, name, _ := strings.Cut(row, nameStart)
+		name, _, _ = strings.Cut(name, "</span>")
+		if _, seen := classOf[name]; seen {
+			t.Errorf("account %s has two rows", name)
 		}
+		classOf[name], offRow[name] = class, offAt >= 0 && at > offAt
+		at += len(rowStart) + len(row)
 	}
 	for _, a := range cfg.Routing.Accounts {
-		if !slices.Contains(listed, string(a.ID)) {
-			t.Errorf("queue lists accounts %q, without %s", listed, a.ID)
+		if _, ok := classOf[string(a.ID)]; !ok {
+			t.Errorf("the screen has no row of account %s (rows %v)", a.ID, classOf)
 		}
 	}
+	for _, state := range accountStates {
+		behind := state == "off" || state == "signed-out"
+		found := false
+		for name, class := range classOf {
+			found = found || class == state && offRow[name] == behind
+		}
+		if !found {
+			t.Errorf("no seeded account reads %s %s the off disclosure (rows %v, behind it %v)", state,
+				map[bool]string{true: "behind", false: "above"}[behind], classOf, offRow)
+		}
+	}
+	for _, part := range []string{`<p class="pool`, `class="acc-reset"`, `class="acc-spend"`} {
+		if !strings.Contains(screen, part) {
+			t.Errorf("the screen shows no %s for the shots", part)
+		}
+	}
+	if ended := endedBlocks(t, reads); !slices.ContainsFunc(ended, func(n string) bool { return classOf[n] == "available" }) {
+		t.Errorf("no available account holds a block that ended (accounts with one: %q, rows %v)", ended, classOf)
+	}
+}
+
+// endedBlocks are the accounts whose /v1/quota holds a rejected window that reset at or before computed_at.
+func endedBlocks(t *testing.T, reads http.Handler) []string {
+	t.Helper()
+	var q struct {
+		ComputedAt string `json:"computed_at"`
+		Accounts   []struct {
+			AccountID string `json:"account_id"`
+			Pools     []struct {
+				Windows []struct {
+					Status   *string `json:"status"`
+					ResetsAt *string `json:"resets_at"`
+				} `json:"windows"`
+			} `json:"pools"`
+		} `json:"accounts"`
+	}
+	must(t, json.Unmarshal([]byte(get(t, reads, "/v1/quota")), &q))
+	var out []string
+	for _, a := range q.Accounts {
+		for _, p := range a.Pools {
+			for _, w := range p.Windows {
+				// Canonical timestamps are fixed-width UTC, so they compare as text.
+				if w.Status != nil && *w.Status == "rejected" && w.ResetsAt != nil && *w.ResetsAt <= q.ComputedAt &&
+					!slices.Contains(out, a.AccountID) {
+					out = append(out, a.AccountID)
+				}
+			}
+		}
+	}
+	return out
+}
+
+// screenHost is the daemon's own health facts, so the screen's header and its accounts block render.
+func screenHost(context.Context) (api.HostFacts, error) {
+	health, version := contract.HealthBrokerHealthOk, "2.1.322"
+	live := contract.SHA256(strings.Repeat("a", 64))
+	since := contract.Timestamp(screenClock.Format("2006-01-02T15:04:05.000000000Z"))
+	return api.HostFacts{
+		Revision: contract.GitSHA(strings.Repeat("a", 40)),
+		Broker:   contract.HealthBroker{Reachable: true, Compatible: true, Health: &health, Since: since},
+		Runners:  []contract.HealthRunnersElem{{CLI: "subscription", Version: &version, FixtureTested: true}},
+		Disk:     contract.HealthDisk{RunRootFreeMiB: 1234},
+		Config: contract.HealthConfig{
+			LiveSHA256: live,
+			LastRead: contract.HealthConfigLastRead{
+				SHA256: &live, At: since, Outcome: contract.HealthConfigLastReadOutcomeStarted, RestartFields: []string{},
+			},
+		},
+	}, nil
 }
 
 // wantPagesRender renders the three pages the script photographs: the screen lists every fixture task, the

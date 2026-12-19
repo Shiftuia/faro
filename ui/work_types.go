@@ -61,7 +61,7 @@ func (s *server) workTypes(w http.ResponseWriter, r *http.Request) {
 }
 
 // unusableAccounts maps each account the router cannot use now (switched off, signed out or at its
-// limit) to its row's state; an account whose state is unknown is not in it.
+// limit) to the reason it cannot be used; an account whose state is unknown is not in it.
 func unusableAccounts(reads screenReads) map[string]string {
 	out := map[string]string{}
 	if reads.queueFail != nil {
@@ -70,8 +70,10 @@ func unusableAccounts(reads screenReads) map[string]string {
 	now := screenNow(reads)
 	for _, a := range reads.queue.Accounts {
 		switch v := accountViewOf(a, reads, now); v.Class {
-		case "off", "signed-out", "limit":
+		case "off", "signed-out":
 			out[v.ID] = v.State
+		case "limit":
+			out[v.ID] = "limit reached until " + v.Until.Text
 		}
 	}
 	return out

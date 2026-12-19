@@ -492,8 +492,10 @@ func countOf(t *testing.T, body, id string) []string {
 
 // TestUICountsByState pins AC-8: the counter strip counts running tasks,
 // tasks waiting on the owner, queued tasks, tasks cancelled after a failure
-// in the last 24 h, the accounts' spend in the last 24 h and agent runs over
-// slots, where only an execute run that is not waiting holds a slot.
+// in the last 24 h and the accounts' spend in the last 24 h. The busy agent
+// slots are the header's alone (task 74008): "N of M agent slots busy",
+// where only an execute run that is not waiting holds a slot; the strip
+// repeats no slot count.
 func TestUICountsByState(t *testing.T) {
 	f := pipelineFixture(t)
 	f.cfg.Limits.AgentSlots = 4
@@ -535,7 +537,6 @@ func TestUICountsByState(t *testing.T) {
 		{"count-queued", []string{"2"}},
 		{"count-failed", []string{"1"}},
 		{"count-spend", []string{"$1.25"}},
-		{"count-slots", []string{"1", "4"}},
 	} {
 		got := countOf(t, body, c.id)
 		for _, v := range c.values {
@@ -544,4 +545,8 @@ func TestUICountsByState(t *testing.T) {
 			}
 		}
 	}
+	if strings.Contains(body, `id="count-slots"`) {
+		t.Errorf("the counter strip still repeats the agent slots:\n%s", byID(t, body, "counts"))
+	}
+	shows(t, visible(byID(t, body, "health")), "1 of 4 agent slots busy")
 }

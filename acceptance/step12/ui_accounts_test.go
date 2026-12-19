@@ -11,15 +11,16 @@ import (
 	"github.com/Shiftuia/faro/contract"
 )
 
-// Task 15832: the screen shows the accounts in one block, #accounts, apart from the status line:
-// one row (class `account`) per configured account, in config order. A row names the account
-// once and its CLI, and draws from /v1/quota its most constraining window (the highest share
-// used among the windows whose reset has not passed) as a bar (a meter or progress element)
-// with its percent and "resets in", and its state: off, signed out, limit reached until the
-// local time a rejected window resets, or no data (with the last observation's age when there
-// was one) where no window holds a share. No raw window id, fake 0 % or "—" is ever shown.
+// Task 74008: the screen shows the accounts in one block, #accounts, apart from the status line, so the owner reads on a
+// phone at a glance what can work now and when the rest comes back. One row (class `account`) per configured account
+// names it once and its CLI, one status word in its own colour (working while a run holding an agent slot is routed to
+// it, available, limited until the time its blocks end, off, signed out), one bar from its most constraining window with
+// its percent and "resets in", and its 24 h cost on the same row, none when that is zero. Rows go usable first (working,
+// then available, each in config order), then limited ones soonest back first; off and signed-out accounts, whose
+// numbers are stale, follow behind one "N off" disclosure (#accounts-off) with no bar. A block whose end has passed is
+// never a limit (AC-2). No raw window id, fake 0 % or "—" is ever shown.
 
-// accountRows are the rows of the accounts block.
+// accountRows are the rows of the accounts block, the collapsed ones included, in page order.
 func accountRows(t *testing.T, body string) []string {
 	t.Helper()
 	return withClass(byID(t, body, "accounts"), "account")
@@ -40,6 +41,16 @@ func uiAccountRow(t *testing.T, body, account string) string {
 	return found[0]
 }
 
+// rowState is the text of the row's one status element (class `state`), trimmed.
+func rowState(t *testing.T, row string) string {
+	t.Helper()
+	states := withClass(row, "state")
+	if len(states) != 1 {
+		t.Fatalf("row holds %d status elements, want one: %s", len(states), row)
+	}
+	return strings.Join(strings.Fields(visible(states[0])), " ")
+}
+
 // rowWords are the visible words of markup as keys read: an account id, a CLI, a window name.
 func rowWords(markup string) []string { return strings.FieldsFunc(visible(markup), notKeyRune) }
 
@@ -50,11 +61,11 @@ func notKeyRune(r rune) bool {
 	return !isKey
 }
 
-// observe stores windows as account's current quota, observed at observedAt by run n's end. That run ended
-// failed, so the account has no successful turn (task 23752): these rows read only what the windows say.
-func observe(t *testing.T, f *fixture, account string, n int, observedAt string, windows []object) {
+// observe stores windows as account's current quota, observed at observedAt by run n's end, which reported invs. That
+// run ended failed, so the account has no successful turn (task 23752): these rows read only what the windows say.
+func observe(t *testing.T, f *fixture, account string, n int, observedAt string, windows []object, invs ...invSeed) {
 	t.Helper()
-	f.finished(t, n/10, "execute", "failed", "transient", 5, observedAt)
+	f.finished(t, n/10, "execute", "failed", "transient", 5, observedAt, invs...)
 	write(t, f.db, "UPDATE stage_runs SET account_id=? WHERE id=?", account, id(n))
 	for _, w := range windows {
 		write(t, f.db, `INSERT INTO quota_windows(account_id,pool,window_name,status,used_pct,resets_at,observed_at,source,stage_run_id)
@@ -89,6 +100,15 @@ func barPercent(t *testing.T, row string) (float64, bool) {
 // stateNow is the instant the state fixture is read at: three hours after epoch.
 var stateNow = 3 * time.Hour
 
+// The status words a row leads with.
+const (
+	wordWorking   = "working"
+	wordAvailable = "available"
+	wordLimited   = "limited until"
+	wordOff       = "off"
+	wordSignedOut = "signed out"
+)
+
 // rowCase is one configured account of the state fixture and what its row must read.
 type rowCase struct {
 	account string
@@ -96,45 +116,72 @@ type rowCase struct {
 	// observed is when its windows were observed, empty for an account never observed.
 	observed string
 	windows  []object
+	// cost is the 24 h cost its observing run reported, nil for one that reported none.
+	cost any
+	// working routes a running execute run, which holds an agent slot, to the account.
+	working bool
+	// state is the status word its row leads with; until is the instant a limited row's blocks end.
+	state, until string
 	// pct is the percent its bar and text show, 0 for a row with no bar.
 	pct            int
 	shows, hidden  []string
-	limit, muted   bool
 	off, signedOut bool
 }
 
-// stateCases cover each state a row can be in, read at plus(stateNow).
+// collapsed reports whether the row sits behind the "N off" disclosure.
+func (c rowCase) collapsed() bool { return c.state == wordOff || c.state == wordSignedOut }
+
+// stateCases cover each state a row can be in, read at plus(stateNow), in config order.
 func stateCases() []rowCase {
 	recent := plus(stateNow - 10*time.Minute)
 	return []rowCase{
-		{account: "codex-fresh", cli: contract.CLICodex, observed: recent, windows: []object{
+		{account: "codex-fresh", cli: contract.CLICodex, observed: recent, cost: "1.5", windows: []object{
 			{"window": "five_hour", "status": "allowed", "used_pct": 12, "resets_at": plus(stateNow + time.Hour)},
 			{"window": "seven_day", "status": "allowed", "used_pct": 63, "resets_at": plus(stateNow + 3*24*time.Hour)},
-		}, pct: 63, shows: []string{"63%", "resets in 3d"}, hidden: []string{"12%", "no data", "limit reached"}},
+		}, state: wordAvailable, pct: 63, shows: []string{"63%", "resets in 3d", "$1.50"}, hidden: []string{"12%", "no data", "limited", "until"}},
 		{account: "codex-stale", cli: contract.CLICodex, observed: epoch, windows: []object{
 			{"window": "five_hour", "status": "allowed", "used_pct": 30, "resets_at": plus(stateNow + 2*time.Hour)},
-		}, pct: 30, shows: []string{"30%", "resets in 2h", "3h ago"}, hidden: []string{"no data", "limit reached"}},
-		{account: "codex-off", cli: contract.CLICodex, off: true, muted: true, observed: recent, windows: []object{
+		}, state: wordAvailable, pct: 30, shows: []string{"30%", "resets in 2h", "3h ago"}, hidden: []string{"no data", "limited"}},
+		{account: "codex-off", cli: contract.CLICodex, off: true, observed: recent, windows: []object{
 			{"window": "five_hour", "status": "allowed", "used_pct": 20, "resets_at": plus(stateNow + time.Hour)},
-		}, hidden: []string{"limit reached"}},
-		{account: "codex-limit", cli: contract.CLICodex, limit: true, observed: recent, windows: []object{
+		}, state: wordOff, hidden: []string{"limited", "20%", "resets"}},
+		{account: "codex-limit-later", cli: contract.CLICodex, observed: recent, windows: []object{
+			{"window": "five_hour", "status": "rejected", "used_pct": 100, "resets_at": plus(stateNow + 2*time.Hour)},
+		}, state: wordLimited, until: plus(stateNow + 2*time.Hour), pct: 100, hidden: []string{"limit reached"}},
+		{account: "codex-limit", cli: contract.CLICodex, observed: recent, windows: []object{
 			{"window": "five_hour", "status": "rejected", "used_pct": 100, "resets_at": plus(stateNow + 30*time.Minute)},
 			{"window": "seven_day", "status": "allowed", "used_pct": 57, "resets_at": plus(stateNow + 3*24*time.Hour)},
-		}, pct: 100, shows: []string{"limit reached", instant(plus(stateNow + 30*time.Minute)).Local().Format("15:04")}},
-		{account: "codex-reset-passed", cli: contract.CLICodex, muted: true, observed: epoch, windows: []object{
+		}, state: wordLimited, until: plus(stateNow + 30*time.Minute), pct: 100, hidden: []string{"limit reached"}},
+		{account: "codex-reset-passed", cli: contract.CLICodex, observed: epoch, windows: []object{
 			{"window": "limit", "status": "rejected", "used_pct": nil, "resets_at": plus(time.Hour)},
-		}, shows: []string{"no data", "3h ago"}, hidden: []string{"limit", "%"}},
-		{account: "codex-old-rejection", cli: contract.CLICodex, muted: true, observed: epoch, windows: []object{
+		}, state: wordAvailable, shows: []string{"no data", "3h ago"}, hidden: []string{"limit", "%"}},
+		{account: "codex-old-rejection", cli: contract.CLICodex, observed: epoch, windows: []object{
 			{"window": "limit", "status": "rejected", "used_pct": nil, "resets_at": nil},
-		}, shows: []string{"no data", "3h ago"}, hidden: []string{"limit", "%"}},
-		{account: "agy-never", cli: contract.CLIAgy, muted: true,
-			shows: []string{"no data"}, hidden: []string{"ago", "%", "limit"}},
-		{account: "codex-signed-out", cli: contract.CLICodex, signedOut: true, shows: []string{"signed out"}},
+		}, state: wordAvailable, shows: []string{"no data", "3h ago"}, hidden: []string{"limit", "%"}},
+		{account: "agy-never", cli: contract.CLIAgy,
+			state: wordAvailable, shows: []string{"no data"}, hidden: []string{"ago", "%", "limit"}},
+		{account: "codex-signed-out", cli: contract.CLICodex, signedOut: true, state: wordSignedOut},
+		// AC-2: the owner's 19:15 screen showed blocks that had ended as current. This one ended a minute ago.
+		{account: "codex-block-ended", cli: contract.CLICodex, observed: recent, windows: []object{
+			{"window": "five_hour", "status": "rejected", "used_pct": 100, "resets_at": plus(stateNow - time.Minute)},
+		}, state: wordAvailable, hidden: []string{"limit", "until", "100%"}},
+		{account: "codex-working", cli: contract.CLICodex, observed: recent, working: true, windows: []object{
+			{"window": "five_hour", "status": "allowed", "used_pct": 40, "resets_at": plus(stateNow + time.Hour)},
+		}, state: wordWorking, pct: 40, shows: []string{"40%", "resets in 1h"}, hidden: []string{"limited", "no data"}},
 	}
 }
 
-// stateFixture configures the accounts of stateCases with their observations, switches and
-// alerts, and renders the screen at plus(stateNow).
+// shownOrder is the page order of the state fixture's rows: working, then available in config order, then limited
+// soonest back first, then the collapsed off and signed-out rows in config order.
+var shownOrder = []string{
+	"codex-working",
+	"codex-fresh", "codex-stale", "codex-reset-passed", "codex-old-rejection", "agy-never", "codex-block-ended",
+	"codex-limit", "codex-limit-later",
+	"codex-off", "codex-signed-out",
+}
+
+// stateFixture configures the accounts of stateCases with their observations, runs, switches and alerts, and renders
+// the screen at plus(stateNow).
 func stateFixture(t *testing.T) (*fixture, string) {
 	t.Helper()
 	f := setup(t)
@@ -149,7 +196,17 @@ func stateFixture(t *testing.T) (*fixture, string) {
 	}
 	for i, c := range cases {
 		if c.observed != "" {
-			observe(t, f, c.account, (20+i)*10, c.observed, c.windows)
+			var invs []invSeed
+			if c.cost != nil {
+				invs = costs(c.cost)
+			}
+			observe(t, f, c.account, (20+i)*10, c.observed, c.windows, invs...)
+		}
+		if c.working {
+			n := 90 + i
+			f.task(t, f.db, n, "running", "execute", "p2", nil, f.decl.Ref)
+			f.seedRun(t, runSeed{n: n * 10, task: n, attempt: 1, stage: "execute", state: "running", routed: true,
+				started: plus(stateNow - 5*time.Minute), account: c.account})
 		}
 		if c.off {
 			post(t, f.writes(f.engine(at(epoch))), "/v1/switches", switchBody("off-"+c.account, "account_off", 1, c.account, "shared"), http.StatusOK)
@@ -161,25 +218,57 @@ func stateFixture(t *testing.T) (*fixture, string) {
 	return f, page(t, f.screen(at(plus(stateNow))), "/ui/", http.StatusOK)
 }
 
-// TestUIAccountsAreOneRowEach pins the block: one row per configured account in config order,
-// apart from the status line, each naming its account once and its CLI, and no window by its id.
-func TestUIAccountsAreOneRowEach(t *testing.T) {
+// TestUIAccountsUsableFirstThenLimitedSoonestThenOffCollapsed pins AC-3's block: one row per configured account, apart
+// from the status line, each naming its account once and its CLI and no window by its id; usable rows first (working,
+// then available), then limited rows soonest back first, then the off and signed-out rows inside one #accounts-off
+// disclosure whose summary reads "2 off". A screen with no such account has no disclosure.
+func TestUIAccountsUsableFirstThenLimitedSoonestThenOffCollapsed(t *testing.T) {
 	_, body := stateFixture(t)
 	cases := stateCases()
 	rows := accountRows(t, body)
 	if len(rows) != len(cases) {
 		t.Fatalf("the accounts block holds %d rows, want one per account (%d):\n%s", len(rows), len(cases), byID(t, body, "accounts"))
 	}
-	for i, c := range cases {
-		words := rowWords(rows[i])
+	var order []string
+	for _, row := range rows {
+		for _, c := range cases {
+			if slices.Contains(rowWords(row), c.account) {
+				order = append(order, c.account)
+			}
+		}
+	}
+	if !slices.Equal(order, shownOrder) {
+		t.Errorf("rows read in the order\n%q, want\n%q", order, shownOrder)
+	}
+	for _, c := range cases {
+		row := uiAccountRow(t, body, c.account)
+		words := rowWords(row)
 		if n := len(slices.DeleteFunc(slices.Clone(words), func(w string) bool { return w != c.account })); n != 1 {
-			t.Errorf("row %d names %s %d times, want it once: %q", i, c.account, n, visible(rows[i]))
+			t.Errorf("the row names %s %d times, want it once: %q", c.account, n, visible(row))
 		}
 		if !slices.Contains(words, string(c.cli)) {
-			t.Errorf("row of %s does not name its CLI %s: %q", c.account, c.cli, visible(rows[i]))
+			t.Errorf("row of %s does not name its CLI %s: %q", c.account, c.cli, visible(row))
 		}
-		hides(t, visible(rows[i]), "_", "five_hour", "seven_day", "—")
+		hides(t, visible(row), "_", "five_hour", "seven_day", "—")
 	}
+
+	accounts := byID(t, body, "accounts")
+	off := byID(t, accounts, "accounts-off")
+	if name := startOf(t, off).name; name != "details" {
+		t.Errorf("#accounts-off is a <%s>, want a <details> disclosure", name)
+	}
+	summary := named(off, "summary")
+	if len(summary) != 1 {
+		t.Fatalf("#accounts-off holds %d summaries, want 1: %s", len(summary), off)
+	}
+	want(t, strings.Join(strings.Fields(visible(summary[0])), " "), "2 off")
+	for _, c := range cases {
+		inside := slices.Contains(rowWords(off), c.account)
+		if inside != c.collapsed() {
+			t.Errorf("row of %s sits inside #accounts-off: %v, want %v", c.account, inside, c.collapsed())
+		}
+	}
+
 	line := withClass(byID(t, body, "health"), "health-line")
 	if len(line) != 1 {
 		t.Fatalf("the header holds %d status lines, want 1", len(line))
@@ -189,13 +278,17 @@ func TestUIAccountsAreOneRowEach(t *testing.T) {
 			t.Errorf("the status line still names account %s: %q", c.account, visible(line[0]))
 		}
 	}
+
+	if plain := page(t, setup(t).screen(at(epoch)), "/ui/", http.StatusOK); strings.Contains(plain, `id="accounts-off"`) {
+		t.Errorf("a screen with no off or signed-out account holds #accounts-off:\n%s", byID(t, plain, "accounts"))
+	}
 }
 
-// TestUIAccountRowStates pins each row's reading: a fresh or stale account's most constraining
-// window as a bar and percent with its reset (a stale one with its observation's age); an off
-// account reads off; a rejected window that has not reset reads limit reached until its local
-// time; a rejected window whose reset passed, or an old rejection naming no reset, and an
-// account never observed read no data, with no bar and no percent.
+// TestUIAccountRowStates pins each row's reading: one status word (working, available, limited until the local time
+// its blocks end in a <time> the browser can localize, off, signed out); an available or working account's most
+// constraining window as a bar and percent with its reset (a stale one with its observation's age); no data where no
+// window holds a share, with no bar and no percent; no bar on a collapsed row, whose numbers are stale; the 24 h cost on
+// the row when it is not zero and no "$" when it is; and no pool line under an account with one pool.
 func TestUIAccountRowStates(t *testing.T) {
 	_, body := stateFixture(t)
 	for _, c := range stateCases() {
@@ -204,6 +297,15 @@ func TestUIAccountRowStates(t *testing.T) {
 			text := visible(row)
 			shows(t, text, c.shows...)
 			hides(t, text, c.hidden...)
+			state := rowState(t, row)
+			if c.state == wordLimited {
+				if !strings.HasPrefix(state, wordLimited+" ") {
+					t.Errorf("row's status reads %q, want %q and its time", state, wordLimited)
+				}
+				localTime(t, withClass(row, "state")[0], c.until)
+			} else if state != c.state {
+				t.Errorf("row's status reads %q, want %q", state, c.state)
+			}
 			pct, bar := barPercent(t, row)
 			switch {
 			case c.pct > 0 && !bar:
@@ -212,24 +314,59 @@ func TestUIAccountRowStates(t *testing.T) {
 				t.Errorf("row's bar shows %v%%, want %d%%: %s", pct, c.pct, row)
 			case c.pct > 0:
 				shows(t, text, strconv.Itoa(c.pct)+"%")
-			case bar && !c.off:
-				t.Errorf("row shows a bar at %v%% for an account with no share known: %s", pct, row)
+			case bar:
+				t.Errorf("row shows a bar at %v%%, want none: %s", pct, row)
 			}
-			words := rowWords(row)
-			if slices.Contains(words, "off") != c.off {
-				t.Errorf("row reads off: %v, want %v: %q", slices.Contains(words, "off"), c.off, text)
+			spend := withClass(row, "acc-spend")
+			if c.cost == nil {
+				hides(t, text, "$")
+			} else if len(spend) != 1 || !strings.Contains(visible(spend[0]), "$") {
+				t.Errorf("row holds %d cost elements, want its one cost on the row: %s", len(spend), row)
 			}
-			if strings.Contains(text, "signed out") != c.signedOut {
-				t.Errorf("row reads signed out: %v, want %v: %q", strings.Contains(text, "signed out"), c.signedOut, text)
+			if tail, _ := accountTail(t, body, c.account); len(withClass(tail, "pool")) != 0 {
+				t.Errorf("a one-pool account shows a pool line under its row:\n%s", tail)
 			}
 		})
 	}
 }
 
-// TestUIAccountRowIsOneLineAndOnlyALimitIsRed pins the rows' look at a 1280 px viewport in HQ:
-// a row never wraps (one flex or grid line that does not wrap, or white-space nowrap), and only
-// a reached limit is drawn in the page's red (var(--bad)); an off account and one with no data
-// are muted, never red.
+// localTime checks that markup holds one <time> of the instant until (a block's end, a health check): its datetime that
+// instant, marked data-local for the browser to show in its own zone, and the server's text naming its local hour and
+// minute.
+func localTime(t *testing.T, markup, until string) {
+	t.Helper()
+	times := named(markup, "time")
+	if len(times) != 1 {
+		t.Fatalf("%q holds %d <time> elements, want one of %s", visible(markup), len(times), until)
+	}
+	attrs := startOf(t, times[0]).attrs
+	if got, err := time.Parse(time.RFC3339Nano, attrs["datetime"]); err != nil || !got.Equal(instant(until)) {
+		t.Errorf("<time datetime=%q>, want the instant %s", attrs["datetime"], until)
+	}
+	if _, ok := attrs["data-local"]; !ok {
+		t.Errorf("<time> is not marked data-local for the browser to localize: %s", times[0])
+	}
+	shows(t, visible(times[0]), instant(until).Local().Format("15:04"))
+}
+
+// TestUIABlockThatEndedAMinuteAgoReadsAvailable pins AC-2: a rejected window whose reset passed a minute before the
+// read is no limit anywhere: the row reads available, says neither limited nor until, is not red and has no pool line
+// repeating the old block.
+func TestUIABlockThatEndedAMinuteAgoReadsAvailable(t *testing.T) {
+	f, body := stateFixture(t)
+	row := uiAccountRow(t, body, "codex-block-ended")
+	want(t, rowState(t, row), wordAvailable)
+	tail, _ := accountTail(t, body, "codex-block-ended")
+	hides(t, visible(row+tail), "limit", "until")
+	rules := cssRules(get(t, f.screen(at(epoch)), "/ui/static/faro.css", token).Body.String())
+	if hasRed(rules, tokens(body), body, row, strings.Index(body, row)) {
+		t.Errorf("the row of a block that ended is drawn in red: %s", row)
+	}
+}
+
+// TestUIAccountRowIsOneLineAndOnlyALimitIsRed pins the rows' look at a 1280 px viewport in HQ: a row never wraps (one
+// flex or grid line that does not wrap, or white-space nowrap); only a limited row is drawn in the page's red
+// (var(--bad)); a working account's status is teal (var(--teal)); an off or signed-out one is muted (var(--wait)).
 func TestUIAccountRowIsOneLineAndOnlyALimitIsRed(t *testing.T) {
 	f, body := stateFixture(t)
 	rules := cssRules(get(t, f.screen(at(epoch)), "/ui/static/faro.css", token).Body.String())
@@ -250,20 +387,28 @@ func TestUIAccountRowIsOneLineAndOnlyALimitIsRed(t *testing.T) {
 		if !lined && space != "nowrap" {
 			t.Errorf("row of %s may wrap: display %q, flex-wrap %q, flex-flow %q, white-space %q", c.account, display, last("flex-wrap"), last("flex-flow"), space)
 		}
-		if !c.limit && !c.muted {
+		if red := hasRed(rules, all, body, row, offset); red != (c.state == wordLimited) {
+			t.Errorf("row of %s (%s) is drawn in red: %v, want %v: %s", c.account, c.state, red, c.state == wordLimited, row)
+		}
+		colour := ""
+		switch c.state {
+		case wordWorking:
+			colour = "--teal"
+		case wordOff, wordSignedOut:
+			colour = "--wait"
+		}
+		if colour == "" {
 			continue
 		}
-		red := false
+		var state htmlTag
 		for _, k := range tokens(row) {
-			if k.closing {
-				continue
-			}
-			for _, prop := range []string{"color", "background", "background-color"} {
-				red = red || slices.ContainsFunc(styled(rules, all, body, offset+k.start, prop), func(v string) bool { return strings.Contains(v, "--bad") })
+			if !k.closing && k.hasClass("state") {
+				state = k
 			}
 		}
-		if red != c.limit {
-			t.Errorf("row of %s is drawn in red: %v, want %v: %s", c.account, red, c.limit, row)
+		colours := append(styled(rules, all, body, offset, "color"), styled(rules, all, body, offset+state.start, "color")...)
+		if !slices.ContainsFunc(colours, func(v string) bool { return strings.Contains(v, colour) }) {
+			t.Errorf("row of %s (%s) is not coloured var(%s): colours %q", c.account, c.state, colour, colours)
 		}
 	}
 }

@@ -20,16 +20,11 @@ import (
 	"time"
 
 	"github.com/Shiftuia/faro/api"
-	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/ui"
 )
 
 // The owner's phone (task 69097): an iPhone viewport of 390 x 844 CSS pixels.
 const phoneWidth, phoneHeight = 390, 844
-
-// phoneClock is the read clock of the measured pages: three hours after the seed's first minute, so the seeded
-// runs fall in the last 24 h (an account shows its spend) and the windows' resets are still ahead.
-var phoneClock = time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
 
 // box is an element's border box in its page's CSS pixels.
 type box struct{ Left, Right, Top, Bottom float64 }
@@ -84,6 +79,7 @@ const phoneHarness = `<!doctype html>
     });
     d.querySelectorAll("#accounts *").forEach(edges);
     d.querySelectorAll("#accounts .account").forEach(function (row) {
+      if (!shown(row)) return;
       var others = [];
       for (var i = 0; i < row.children.length; i++) {
         var c = row.children[i];
@@ -113,12 +109,13 @@ const phoneHarness = `<!doctype html>
 // at 390 x 844 over the seeded state, each have a scroll width no larger than the frame, so the page never scrolls
 // sideways; no table cell and no part of the accounts block reaches past the frame's edge; every table cell is at
 // least 60% of the frame wide, a card's row, never a squeezed column that prints one letter per line; and on every
-// account row the state shares the name's line, the reset sits on a line below the name and the spend has a line
-// of its own.
+// shown account row the state shares the name's line, the reset sits on a line below the name and the spend sits
+// on the name's line to its right, overlapping no other part of the row (task 74008: the cost stays on its own
+// account's row, never a line that reads as the next account's).
 func TestUIFitsA390x844PhoneWithoutSidewaysScroll(t *testing.T) {
 	fx, _ := seeded(t)
 	cfg, db := load(t, fx)
-	reads := api.NewReadHandlerWith(db, cfg, api.ReadDeps{Now: func() time.Time { return phoneClock }, Host: phoneHost})
+	reads := api.NewReadHandlerWith(db, cfg, api.ReadDeps{Now: func() time.Time { return screenClock }, Host: screenHost})
 	pages := []struct {
 		Name string `json:"name"`
 		Path string `json:"path"`
@@ -187,9 +184,12 @@ func accountLines(t *testing.T, rows []accountBoxes) {
 		}
 		if a.Spend != nil {
 			spends++
+			if !sameLine(*a.Name, *a.Spend) || a.Spend.Left < a.Name.Right {
+				t.Errorf("account row %q: the spend %+v is not on the name's line %+v, right of it", a.Text, *a.Spend, *a.Name)
+			}
 			for _, o := range a.Others {
-				if overlap(*a.Spend, o) > 1 {
-					t.Errorf("account row %q: the spend %+v shares its line with %+v", a.Text, *a.Spend, o)
+				if overlap(*a.Spend, o) > 1 && min(a.Spend.Right, o.Right)-max(a.Spend.Left, o.Left) > 1 {
+					t.Errorf("account row %q: the spend %+v overlaps %+v", a.Text, *a.Spend, o)
 					break
 				}
 			}
@@ -249,23 +249,4 @@ func measurePhone(t *testing.T, url string) []phonePage {
 	var pages []phonePage
 	must(t, json.Unmarshal(raw, &pages))
 	return pages
-}
-
-// phoneHost is the daemon's own health facts, so the screen's header and its accounts block render.
-func phoneHost(context.Context) (api.HostFacts, error) {
-	health, version := contract.HealthBrokerHealthOk, "2.1.322"
-	live := contract.SHA256(strings.Repeat("a", 64))
-	since := contract.Timestamp(phoneClock.Format("2006-01-02T15:04:05.000000000Z"))
-	return api.HostFacts{
-		Revision: contract.GitSHA(strings.Repeat("a", 40)),
-		Broker:   contract.HealthBroker{Reachable: true, Compatible: true, Health: &health, Since: since},
-		Runners:  []contract.HealthRunnersElem{{CLI: "subscription", Version: &version, FixtureTested: true}},
-		Disk:     contract.HealthDisk{RunRootFreeMiB: 1234},
-		Config: contract.HealthConfig{
-			LiveSHA256: live,
-			LastRead: contract.HealthConfigLastRead{
-				SHA256: &live, At: since, Outcome: contract.HealthConfigLastReadOutcomeStarted, RestartFields: []string{},
-			},
-		},
-	}, nil
 }

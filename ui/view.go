@@ -1,5 +1,7 @@
 package ui
 
+import "time"
+
 // The view types every template renders: pure data, no markup. A list
 // block's Error is non-empty exactly when the read that feeds it failed or
 // could not be decoded; the template shows that text instead of rows, never
@@ -11,39 +13,51 @@ package ui
 // legend's word for the state).
 type circleView struct{ State, Title, Label string }
 
-// accountView is one row of the accounts block. State is the one word-phrase that overrides the
-// reading ("off", "signed out", "limit reached until 15:04", "working", "no data"), empty while the row
-// shows its bar; Class styles the row by it. Spend is empty while the 24 h cost is unknown.
-type accountView struct {
-	ID, CLI, Class, State string
-	// Percent is the used share of the most constraining window, empty with no bar.
-	Percent, Reset, Age, Spend, SpendTitle string
-	// Pools is the line under the row of each pool the account's CLI meters on its own.
-	Pools []poolView
+// reading is what a window's numbers say, for an account's row and for a pool's line alike: a pool's line shows only
+// when it differs from the account's. Until is when a block ends (the reading is a limit while it is set); Percent
+// is the used share of the most constraining window, empty with no bar; Note is the text a missing bar says
+// instead ("no data", "no data · 3h ago", "last ok 3h ago", "quota unknown").
+type reading struct {
+	Until                     timeCell
+	Percent, Reset, Age, Note string
 }
 
-// poolView is one pool's line under its account's row: Percent is the used share of its most constraining window
-// (empty with no bar), State the phrase that overrides it ("limit reached until 15:04", "unknown"), Others the
-// other windows as "5h 0%". Class styles the line by its state.
+// accountView is one row of the accounts block. State is its one status word ("working", "available", "limited",
+// "off", "signed out"), Class styles the row by it, and Spend is empty while the 24 h cost is unknown or zero.
+type accountView struct {
+	ID, CLI, Class, State string
+	reading
+	Spend, SpendTitle string
+	// Pools is the line under the row of each pool whose reading differs from the row's.
+	Pools []poolView
+	// back is when a limited row's earliest block ends, which orders the limited rows.
+	back time.Time
+}
+
+// poolView is one pool's line under its account's row: Others are the other windows as "5h 0%". Class styles the
+// line by its state.
 type poolView struct {
-	Name, Class, State, Percent, Reset, Age string
-	Others                                  []string
+	Name, Class string
+	reading
+	Others []string
 }
 
 type healthView struct {
-	Error      string
-	Status     string
-	Revision   string
-	AsOf       string
-	AsOfTitle  string
-	AgentSlots string
-	Paused     bool
+	Error    string
+	Status   string
+	Revision string
+	AsOf     timeCell
+	// Slots is the header's words about agent slots: "N of M agent slots busy".
+	Slots  string
+	Paused bool
 	// Halted is the emergency stop's banner text, empty while pause is not 2.
 	Halted     string
 	Broker     string
 	OpenAlerts []string
 	Previews   []string
 	Accounts   []accountView
+	// Off are the off and signed-out accounts, behind one disclosure: their numbers are stale.
+	Off []accountView
 }
 
 // nodesView is the Nodes panel; it is drawn only while Present.
@@ -67,7 +81,7 @@ type nodeRow struct {
 // countsView is the counter strip; an empty field means its read failed, so
 // the template shows no digit rather than a false zero.
 type countsView struct {
-	Running, Gated, Queued, Backlog, Failed, Spend, AgentRuns, Slots string
+	Running, Gated, Queued, Backlog, Failed, Spend string
 }
 
 // nowItem is one Now lane: a running or blocked task.
@@ -155,7 +169,7 @@ type screenView struct {
 	Legend  []circleView
 }
 
-// timeCell is one time as the task page shows it: a short local text, the
+// timeCell is one time as the screen shows it: a short local text, the
 // full timestamp as its title and a relative hint.
 type timeCell struct{ Text, Title, Hint string }
 

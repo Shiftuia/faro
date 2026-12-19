@@ -98,6 +98,41 @@ token_file = "@DIR@/state/beta.token"
 max_concurrent = 1
 enabled = true
 
+[[routing.accounts]]
+id = "gamma"
+cli = "subscription"
+token_file = "@DIR@/state/gamma.token"
+max_concurrent = 1
+enabled = true
+
+[[routing.accounts]]
+id = "delta"
+cli = "subscription"
+token_file = "@DIR@/state/delta.token"
+max_concurrent = 1
+enabled = true
+
+[[routing.accounts]]
+id = "epsilon"
+cli = "subscription"
+token_file = "@DIR@/state/epsilon.token"
+max_concurrent = 1
+enabled = true
+
+[[routing.accounts]]
+id = "zeta"
+cli = "subscription"
+token_file = "@DIR@/state/zeta.token"
+max_concurrent = 1
+enabled = true
+
+[[routing.accounts]]
+id = "eta"
+cli = "subscription"
+token_file = "@DIR@/state/eta.token"
+max_concurrent = 1
+enabled = true
+
 [[routing.table]]
 work_type = "*"
 stage = "*"
@@ -147,9 +182,10 @@ func writeTree(ctx context.Context, dir, shipped string) error {
 		}
 	}
 	files := map[string]string{
-		"config.toml":       strings.ReplaceAll(configTOML, "@DIR@", dir),
-		"state/alpha.token": "TOKEN=fixture-alpha\n",
-		"state/beta.token":  "TOKEN=fixture-beta\n",
+		"config.toml": strings.ReplaceAll(configTOML, "@DIR@", dir),
+	}
+	for _, account := range accountIDs {
+		files["state/"+account+".token"] = "TOKEN=fixture-" + account + "\n"
 	}
 	for _, role := range []struct{ id, ceiling, model string }{
 		{"test-author", "rw", "opus"}, {"dev", "rw", "sonnet"}, {"reviewer", "ro", "opus"}, {"architect", "ro", "opus"},

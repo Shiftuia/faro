@@ -14,10 +14,12 @@ import (
 )
 
 // TestUIHealthIsOneHeaderLine pins AC-9: the header leads with a status dot
-// whose class carries the status, then the short revision and the agent
-// slots, naming "paused" only while the scheduler is paused and the broker
-// only while it is not reachable, compatible and ok. Open alerts follow as
-// kind and subject, with no separator dangling after the last.
+// whose class carries the status, then the agent slots in words ("N of M
+// agent slots busy", task 74008; "M agent slots" while the queue read
+// fails) and the short revision with its "as of" in one muted element
+// (class `meta`), naming "paused" only while the scheduler is paused and
+// the broker only while it is not reachable, compatible and ok. Open alerts
+// follow as kind and subject, with no separator dangling after the last.
 func TestUIHealthIsOneHeaderLine(t *testing.T) {
 	f := setup(t)
 	f.cfg.Limits.AgentSlots = 5
@@ -36,8 +38,18 @@ func TestUIHealthIsOneHeaderLine(t *testing.T) {
 	hides(t, header, "<table", "<tr")
 	shows(t, strings.Join(dot(header), " "), "dot-green")
 	line := visible(header)
-	shows(t, line, "aaaaaaaa", "slots", "5")
+	shows(t, line, "0 of 5 agent slots busy")
 	hides(t, line, "paused", "unreachable", "incompatible")
+	meta := withClass(header, "meta")
+	if len(meta) != 1 {
+		t.Fatalf("the header holds %d muted meta elements, want one holding the revision and as of:\n%s", len(meta), header)
+	}
+	shows(t, visible(meta[0]), "aaaaaaaa", "as of")
+	hides(t, visible(meta[0]), "slots")
+	blind := ui.New(injected{next: f.reads(at(epoch)), target: readOf("/v1/queue", false), answer: refused})
+	unread := visible(byID(t, page(t, blind, "/ui/", http.StatusOK), "health"))
+	shows(t, unread, "5 agent slots")
+	hides(t, unread, "busy")
 
 	operatorSwitch(t, f.db, 50, "pause", 1, epoch, nil)
 	shows(t, visible(byID(t, page(t, f.screen(at(epoch)), "/ui/", http.StatusOK), "health")), "paused")
@@ -77,25 +89,28 @@ func checkedAt(t *testing.T, ts string) func(http.ResponseWriter, *http.Request,
 	}
 }
 
-// TestUIAsOfIsNeverInTheFuture pins AC-9's "as of": a health check at the
-// queue's instant, a few seconds before it, or any time after it reads
-// "just now", never a future "in Ns". The screen reads health after the
-// queue, so a later check is the gap between the two reads (a slow or busy
-// health read), however long, never news from the future.
-func TestUIAsOfIsNeverInTheFuture(t *testing.T) {
+// TestUIAsOfIsTheHealthChecksClockTime pins the header's "as of" (task
+// 74008): the clock time of the health check, never a relative "just now"
+// that reads the same on a page that stopped refreshing. It is a <time>
+// whose datetime is checked_at, marked data-local for the browser to show
+// in its own zone, with the server's text naming its local hour and minute,
+// whatever the skew between the health and the queue reads.
+func TestUIAsOfIsTheHealthChecksClockTime(t *testing.T) {
 	f := setup(t)
-	for _, skew := range []time.Duration{0, 400 * time.Millisecond, 2 * time.Second, -2 * time.Second, 6 * time.Second, 90 * time.Second, time.Hour} {
+	for _, skew := range []time.Duration{0, 2 * time.Second, -2 * time.Second, 90 * time.Second, time.Hour} {
 		t.Run(skew.String(), func(t *testing.T) {
 			h := ui.New(injected{next: f.reads(at(epoch)), target: readOf("/v1/health", false), answer: checkedAt(t, plus(skew))})
-			text := visible(byID(t, page(t, h, "/ui/", http.StatusOK), "health"))
-			label := strings.Index(text, "as of")
-			if label < 0 {
+			header := byID(t, page(t, h, "/ui/", http.StatusOK), "health")
+			text := visible(header)
+			if !strings.Contains(text, "as of") {
 				t.Fatalf("the header shows no \"as of\":\n%s", text)
 			}
-			if after := strings.TrimLeft(text[label+len("as of"):], ": "); !strings.HasPrefix(after, "just now") {
-				t.Errorf("as of reads %q, want \"just now\"", after)
+			hides(t, text, "just now", "ago")
+			var meta string
+			if m := withClass(header, "meta"); len(m) == 1 {
+				meta = m[0]
 			}
-			hides(t, text, "in 0s", "in 1s", "in 2s", "in 6s", "in 1m", "in 1h")
+			localTime(t, meta, plus(skew))
 		})
 	}
 }
@@ -104,7 +119,8 @@ func TestUIAsOfIsNeverInTheFuture(t *testing.T) {
 // the read API's cost_usd: a dollar sign and two decimals, a known zero as
 // $0.00, never a bare number. An account's row shows its known spend; one
 // whose 24 h invocations reported no cost shows none there, neither "—" nor
-// $0.00 (task 15832), while the spend count reads "—".
+// $0.00 (task 15832), while the spend count reads "—"; nor does one whose
+// known 24 h cost is zero (task 74008).
 func TestUIMoneyIsDollarsWithCents(t *testing.T) {
 	t.Run("running cost", func(t *testing.T) {
 		body := page(t, queueFixture(t).screen(at(epoch)), "/ui/", http.StatusOK)
@@ -118,9 +134,7 @@ func TestUIMoneyIsDollarsWithCents(t *testing.T) {
 		f.finished(t, 12, "execute", "succeeded", "", 5, epoch, costs("0.25", "1")...)
 		body := page(t, f.screen(at(minute)), "/ui/", http.StatusOK)
 		shows(t, visible(uiAccountRow(t, body, "primary-account")), "$1.25")
-		unspent := visible(uiAccountRow(t, body, "idle"))
-		shows(t, unspent, "$0.00")
-		hides(t, unspent, "—")
+		hides(t, visible(uiAccountRow(t, body, "idle")), "$", "—")
 	})
 	t.Run("unreported account costs", func(t *testing.T) {
 		f := setup(t)

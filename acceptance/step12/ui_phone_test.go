@@ -269,6 +269,41 @@ func TestUIAccountsWrapOnAPhone(t *testing.T) {
 	}
 }
 
+// TestUIAccountCostStaysOnItsRowOnAPhone pins AC-1(c) of task 74008: at a 390 px phone an account's cost sits inside
+// its own row and no rule there gives it a line of its own (a 100% flex basis or width, a grid cell spanning the row),
+// so it never reads as belonging to the next account.
+func TestUIAccountCostStaysOnItsRowOnAPhone(t *testing.T) {
+	f, body := stateFixture(t)
+	css := get(t, f.screen(at(plus(stateNow))), "/ui/static/faro.css", token).Body.String()
+	rules := rulesAt(css, phonePx)
+	all := tokens(body)
+	block := byID(t, body, "accounts")
+	spends := withClass(block, "acc-spend")
+	if len(spends) == 0 {
+		t.Fatalf("the accounts block shows no cost:\n%s", block)
+	}
+	if got := withClass(uiAccountRow(t, body, "codex-fresh"), "acc-spend"); len(got) != 1 {
+		t.Errorf("codex-fresh's row holds %d costs, want its own one", len(got))
+	}
+	rows := accountRows(t, body)
+	for _, k := range all {
+		if k.closing || !k.hasClass("acc-spend") {
+			continue
+		}
+		spend := outer(body, all, k)
+		if !slices.ContainsFunc(rows, func(row string) bool { return strings.Contains(row, spend) }) {
+			t.Errorf("cost %q sits outside every account row", visible(spend))
+		}
+		for _, prop := range []string{"flex", "flex-basis", "width", "grid-column", "grid-area"} {
+			for _, v := range styled(rules, all, body, k.start, prop) {
+				if strings.Contains(v, "100%") || strings.Contains(v, "span") || strings.Contains(v, "-1") {
+					t.Errorf("at %d px the cost %q takes a line of its own: %s: %s", phonePx, visible(spend), prop, v)
+				}
+			}
+		}
+	}
+}
+
 // last is the value the last rule gives, the one the cascade keeps among rules of one specificity; "" for none.
 func last(values []string) string {
 	if len(values) == 0 {

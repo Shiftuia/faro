@@ -10,10 +10,10 @@ import (
 	"github.com/Shiftuia/faro/contract"
 )
 
-// asOf renders the page's own "as of": the health check's timestamp
-// relative to now, clamped to now whenever it is later. The screen reads
-// health after the queue, so a health check after the queue's own instant is
-// only the gap between the two reads, never news from the future.
+// asOf renders a timestamp relative to now, clamped to now whenever it is
+// later. The screen reads its sources one after the other, so a stamp after
+// the queue's own instant is only the gap between the reads, never news from
+// the future.
 func asOf(now time.Time, ts contract.Timestamp) (text, title string) {
 	if ts == "" {
 		return "", ""
@@ -50,6 +50,12 @@ func tierText(tier contract.Tier) string {
 // dollarDash is "—": never a bare zero for a cost the read API did not
 // report.
 const dollarDash = dash
+
+// isZeroDecimal reports whether raw is an exact decimal equal to zero.
+func isZeroDecimal(raw string) bool {
+	r, ok := new(big.Rat).SetString(raw)
+	return ok && r.Sign() == 0
+}
 
 // moneyOrDash is the one producer of money text: "—" for a nil cost, since
 // an unreported cost is never a free $0.00; otherwise a dollar sign and two
@@ -192,6 +198,14 @@ func timeOf(ts contract.Timestamp, now time.Time) timeCell {
 	if err != nil {
 		return timeCell{Text: string(ts)}
 	}
+	cell := clockOf(at, now)
+	cell.Title = string(ts)
+	return cell
+}
+
+// clockOf is an instant as timeOf shows it. The layout rule (the hour and minute, the date too off now's day)
+// is repeated by faro.js's localizeTimes in the viewer's zone; this text is the fallback without it.
+func clockOf(at, now time.Time) timeCell {
 	local, today := at.Local(), now.Local()
 	layout := "15:04"
 	switch {
@@ -200,7 +214,7 @@ func timeOf(ts contract.Timestamp, now time.Time) timeCell {
 	case local.YearDay() != today.YearDay():
 		layout = "Jan 2 15:04"
 	}
-	return timeCell{Text: local.Format(layout), Title: string(ts), Hint: relative(now, at)}
+	return timeCell{Text: local.Format(layout), Title: at.Format(time.RFC3339Nano), Hint: relative(now, at)}
 }
 
 // exactDuration is a span of seconds to the second while it is under an
