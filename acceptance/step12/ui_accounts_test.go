@@ -1,6 +1,7 @@
 package step12_test
 
 import (
+	"math"
 	"net/http"
 	"slices"
 	"strconv"
@@ -14,8 +15,8 @@ import (
 // Task 74008: the screen shows the accounts in one block, #accounts, apart from the status line, so the owner reads on a
 // phone at a glance what can work now and when the rest comes back. One row (class `account`) per configured account
 // names it once and its CLI, one status word in its own colour (working while a run holding an agent slot is routed to
-// it, available, limited until the time its blocks end, off, signed out), one bar from its most constraining window with
-// its percent and "resets in", and its 24 h cost on the same row, none when that is zero. Rows go usable first (working,
+// it, available, limited until the time its blocks end, off, signed out), its 24 h cost on the same row, none when that
+// is zero, and (task 77171) every limit window it has as a bar of its own with its label, percent used and reset. Rows go usable first (working,
 // then available, each in config order), then limited ones soonest back first; off and signed-out accounts, whose
 // numbers are stale, follow behind one "N off" disclosure (#accounts-off) with no bar. A block whose end has passed is
 // never a limit (AC-2). No raw window id, fake 0 % or "—" is ever shown.
@@ -73,28 +74,68 @@ func observe(t *testing.T, f *fixture, account string, n int, observedAt string,
 	}
 }
 
-// barPercent is the share the row's one bar shows, in percent; false when the row has no bar.
-func barPercent(t *testing.T, row string) (float64, bool) {
+// shownWindow is one limit window a row shows (class `win`): its label (class `win-label`), its bar's share in
+// percent, its visible text and its markup.
+type shownWindow struct {
+	label, text, markup string
+	pct                 float64
+}
+
+// windowsOf are the windows markup shows, in page order. Every bar in markup belongs to one window, and every window
+// holds one label and one bar.
+func windowsOf(t *testing.T, markup string) []shownWindow {
 	t.Helper()
-	bars := append(named(row, "meter"), named(row, "progress")...)
-	if len(bars) == 0 {
-		return 0, false
+	var out []shownWindow
+	for _, w := range withClass(markup, "win") {
+		labels, bars := withClass(w, "win-label"), append(named(w, "meter"), named(w, "progress")...)
+		if len(labels) != 1 || len(bars) != 1 {
+			t.Errorf("window %q holds %d labels and %d bars, want one of each: %s", visible(w), len(labels), len(bars), w)
+			continue
+		}
+		out = append(out, shownWindow{label: spaced(visible(labels[0])), text: spaced(visible(w)), markup: w, pct: barShare(t, bars[0])})
 	}
-	if len(bars) > 1 {
-		t.Errorf("row holds %d bars, want one: %s", len(bars), row)
+	if n := len(named(markup, "meter")) + len(named(markup, "progress")); n != len(out) {
+		t.Errorf("%d bars, yet %d windows: a bar outside a window: %s", n, len(out), markup)
 	}
-	attrs := startOf(t, bars[0]).attrs
+	return out
+}
+
+// spaced is text with its runs of white space made one space, trimmed.
+func spaced(text string) string { return strings.Join(strings.Fields(text), " ") }
+
+// barShare is the share one bar (a <meter> or <progress>) shows, in percent of its max (1 when it states none),
+// rounded to hundredths so value=57 max=100 reads 57, not the float quotient 56.99999999999999.
+func barShare(t *testing.T, bar string) float64 {
+	t.Helper()
+	attrs := startOf(t, bar).attrs
 	value, err := strconv.ParseFloat(attrs["value"], 64)
 	if err != nil {
-		t.Errorf("bar value %q is no number: %s", attrs["value"], bars[0])
+		t.Errorf("bar value %q is no number: %s", attrs["value"], bar)
 	}
 	limit := 1.0
 	if raw, ok := attrs["max"]; ok {
 		if limit, err = strconv.ParseFloat(raw, 64); err != nil || limit <= 0 {
-			t.Errorf("bar max %q is no positive number: %s", raw, bars[0])
+			t.Errorf("bar max %q is no positive number: %s", raw, bar)
 		}
 	}
-	return value / limit * 100, true
+	return math.Round(value/limit*10000) / 100
+}
+
+// labelsOf and sharesOf are the windows' labels and bar shares, in page order.
+func labelsOf(ws []shownWindow) []string {
+	out := []string{}
+	for _, w := range ws {
+		out = append(out, w.label)
+	}
+	return out
+}
+
+func sharesOf(ws []shownWindow) []float64 {
+	out := []float64{}
+	for _, w := range ws {
+		out = append(out, w.pct)
+	}
+	return out
 }
 
 // stateNow is the instant the state fixture is read at: three hours after epoch.
@@ -122,8 +163,10 @@ type rowCase struct {
 	working bool
 	// state is the status word its row leads with; until is the instant a limited row's blocks end.
 	state, until string
-	// pct is the percent its bar and text show, 0 for a row with no bar.
-	pct            int
+	// labels and bars are the labels and bar shares of the windows its row shows, in order; none for a row with no
+	// window to show.
+	labels         []string
+	bars           []float64
 	shows, hidden  []string
 	off, signedOut bool
 }
@@ -138,36 +181,43 @@ func stateCases() []rowCase {
 		{account: "codex-fresh", cli: contract.CLICodex, observed: recent, cost: "1.5", windows: []object{
 			{"window": "five_hour", "status": "allowed", "used_pct": 12, "resets_at": plus(stateNow + time.Hour)},
 			{"window": "seven_day", "status": "allowed", "used_pct": 63, "resets_at": plus(stateNow + 3*24*time.Hour)},
-		}, state: wordAvailable, pct: 63, shows: []string{"63%", "resets in 3d", "$1.50"}, hidden: []string{"12%", "no data", "limited", "until"}},
+		}, state: wordAvailable, labels: []string{"5h", "week"}, bars: []float64{12, 63},
+			shows: []string{"12%", "resets in 1h", "63%", "resets in 3d", "$1.50"}, hidden: []string{"no data", "limited", "until"}},
 		{account: "codex-stale", cli: contract.CLICodex, observed: epoch, windows: []object{
 			{"window": "five_hour", "status": "allowed", "used_pct": 30, "resets_at": plus(stateNow + 2*time.Hour)},
-		}, state: wordAvailable, pct: 30, shows: []string{"30%", "resets in 2h", "3h ago"}, hidden: []string{"no data", "limited"}},
+		}, state: wordAvailable, labels: []string{"5h"}, bars: []float64{30}, shows: []string{"30%", "resets in 2h", "3h ago"},
+			hidden: []string{"no data", "limited"}},
 		{account: "codex-off", cli: contract.CLICodex, off: true, observed: recent, windows: []object{
 			{"window": "five_hour", "status": "allowed", "used_pct": 20, "resets_at": plus(stateNow + time.Hour)},
 		}, state: wordOff, hidden: []string{"limited", "20%", "resets"}},
 		{account: "codex-limit-later", cli: contract.CLICodex, observed: recent, windows: []object{
 			{"window": "five_hour", "status": "rejected", "used_pct": 100, "resets_at": plus(stateNow + 2*time.Hour)},
-		}, state: wordLimited, until: plus(stateNow + 2*time.Hour), pct: 100, hidden: []string{"limit reached"}},
+		}, state: wordLimited, until: plus(stateNow + 2*time.Hour), labels: []string{"5h"}, bars: []float64{100},
+			shows: []string{"100%"}, hidden: []string{"limit reached"}},
 		{account: "codex-limit", cli: contract.CLICodex, observed: recent, windows: []object{
 			{"window": "five_hour", "status": "rejected", "used_pct": 100, "resets_at": plus(stateNow + 30*time.Minute)},
 			{"window": "seven_day", "status": "allowed", "used_pct": 57, "resets_at": plus(stateNow + 3*24*time.Hour)},
-		}, state: wordLimited, until: plus(stateNow + 30*time.Minute), pct: 100, hidden: []string{"limit reached"}},
+		}, state: wordLimited, until: plus(stateNow + 30*time.Minute), labels: []string{"5h", "week"}, bars: []float64{100, 57},
+			shows: []string{"100%", "57%", "resets in 3d"}, hidden: []string{"limit reached"}},
 		{account: "codex-reset-passed", cli: contract.CLICodex, observed: epoch, windows: []object{
 			{"window": "limit", "status": "rejected", "used_pct": nil, "resets_at": plus(time.Hour)},
-		}, state: wordAvailable, shows: []string{"no data", "3h ago"}, hidden: []string{"limit", "%"}},
+		}, state: wordAvailable, labels: []string{"limit"}, bars: []float64{0}, shows: []string{"0%", "reset"},
+			hidden: []string{"no data", "limited", "until"}},
 		{account: "codex-old-rejection", cli: contract.CLICodex, observed: epoch, windows: []object{
 			{"window": "limit", "status": "rejected", "used_pct": nil, "resets_at": nil},
 		}, state: wordAvailable, shows: []string{"no data", "3h ago"}, hidden: []string{"limit", "%"}},
 		{account: "agy-never", cli: contract.CLIAgy,
 			state: wordAvailable, shows: []string{"no data"}, hidden: []string{"ago", "%", "limit"}},
 		{account: "codex-signed-out", cli: contract.CLICodex, signedOut: true, state: wordSignedOut},
-		// AC-2: the owner's 19:15 screen showed blocks that had ended as current. This one ended a minute ago.
+		// Task 77171 AC-2: a window whose reset passed shows as reset, 0 % used, and never disappears, whatever it said.
 		{account: "codex-block-ended", cli: contract.CLICodex, observed: recent, windows: []object{
 			{"window": "five_hour", "status": "rejected", "used_pct": 100, "resets_at": plus(stateNow - time.Minute)},
-		}, state: wordAvailable, hidden: []string{"limit", "until", "100%"}},
+		}, state: wordAvailable, labels: []string{"5h"}, bars: []float64{0}, shows: []string{"0%", "reset"},
+			hidden: []string{"limit", "until", "100%"}},
 		{account: "codex-working", cli: contract.CLICodex, observed: recent, working: true, windows: []object{
 			{"window": "five_hour", "status": "allowed", "used_pct": 40, "resets_at": plus(stateNow + time.Hour)},
-		}, state: wordWorking, pct: 40, shows: []string{"40%", "resets in 1h"}, hidden: []string{"limited", "no data"}},
+		}, state: wordWorking, labels: []string{"5h"}, bars: []float64{40}, shows: []string{"40%", "resets in 1h"},
+			hidden: []string{"limited", "no data"}},
 	}
 }
 
@@ -285,10 +335,11 @@ func TestUIAccountsUsableFirstThenLimitedSoonestThenOffCollapsed(t *testing.T) {
 }
 
 // TestUIAccountRowStates pins each row's reading: one status word (working, available, limited until the local time
-// its blocks end in a <time> the browser can localize, off, signed out); an available or working account's most
-// constraining window as a bar and percent with its reset (a stale one with its observation's age); no data where no
-// window holds a share, with no bar and no percent; no bar on a collapsed row, whose numbers are stale; the 24 h cost on
-// the row when it is not zero and no "$" when it is; and no pool line under an account with one pool.
+// its blocks end in a <time> the browser can localize, off, signed out); every window it has as its own labelled bar
+// with its percent and reset, in span order (a stale one with its observation's age, one whose reset passed at 0 %);
+// no data where no window holds a share, with no bar and no percent; no bar on a collapsed row, whose numbers are
+// stale; the 24 h cost on the row when it is not zero and no "$" when it is; and no pool line under an account with
+// one pool.
 func TestUIAccountRowStates(t *testing.T) {
 	_, body := stateFixture(t)
 	for _, c := range stateCases() {
@@ -306,16 +357,12 @@ func TestUIAccountRowStates(t *testing.T) {
 			} else if state != c.state {
 				t.Errorf("row's status reads %q, want %q", state, c.state)
 			}
-			pct, bar := barPercent(t, row)
-			switch {
-			case c.pct > 0 && !bar:
-				t.Errorf("row shows no bar, want one at %d%%: %s", c.pct, row)
-			case c.pct > 0 && pct != float64(c.pct):
-				t.Errorf("row's bar shows %v%%, want %d%%: %s", pct, c.pct, row)
-			case c.pct > 0:
-				shows(t, text, strconv.Itoa(c.pct)+"%")
-			case bar:
-				t.Errorf("row shows a bar at %v%%, want none: %s", pct, row)
+			ws := windowsOf(t, row)
+			if got := labelsOf(ws); !slices.Equal(got, c.labels) && (len(got) > 0 || len(c.labels) > 0) {
+				t.Errorf("row shows the windows %q, want %q: %s", got, c.labels, row)
+			}
+			if got := sharesOf(ws); !slices.Equal(got, c.bars) && (len(got) > 0 || len(c.bars) > 0) {
+				t.Errorf("row's bars show %v%%, want %v%%: %s", got, c.bars, row)
 			}
 			spend := withClass(row, "acc-spend")
 			if c.cost == nil {

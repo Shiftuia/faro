@@ -29,21 +29,20 @@
 
 {{define "time"}}{{if .Text}}<time datetime="{{.Title}}" title="{{.Hint}}" data-local>{{.Text}}</time>{{end}}{{end}}
 
-{{define "usage"}}{{if .Percent}}<meter class="bar" min="0" max="100" value="{{.Percent}}"></meter> <span class="acc-pct">{{.Percent}}%</span>{{end}}
-{{if .Reset}}<span class="acc-reset">{{.Reset}}</span>{{end}}
-{{if .Age}}<span class="acc-age">{{.Age}}</span>{{end}}
-{{if .Note}}<span class="acc-note">{{.Note}}</span>{{end}}{{end}}
+{{define "window"}}<span class="win{{if .Class}} win-{{.Class}}{{end}}"><span class="win-label" title="{{.Label}}">{{.Label}}</span> <meter class="bar" min="0" max="100" value="{{.Value}}"></meter> <span class="win-pct">{{if .Percent}}{{.Percent}}%{{end}}</span> <span class="win-when">{{if .Until.Text}}until {{template "time" .Until}}{{else}}{{.Reset}}{{end}}{{if .Age}} <span class="acc-age">{{.Age}}</span>{{end}}</span></span>{{end}}
+
+{{define "windows"}}<span class="acc-wins">{{range .Windows}}{{template "window" .}}{{end}}{{if .Note}}<span class="acc-note">{{.Note}}</span>{{end}}</span>{{end}}
 
 {{define "account"}}<p class="account{{if .Class}} account-{{.Class}}{{end}}">
-<span class="acc-name">{{.ID}}</span> <span class="acc-cli">{{.CLI}}</span>
+<span class="acc-name" title="{{.ID}}">{{.ID}}</span> <span class="acc-cli">{{.CLI}}</span>
 <span class="state">{{.State}}{{if .Until.Text}} until {{template "time" .Until}}{{end}}</span>
-<span class="acc-usage">{{template "usage" .}}</span>
-{{if .Spend}}<span class="acc-spend" title="{{.SpendTitle}}">{{.Spend}}</span>{{end}}
+<span class="acc-spend" title="{{.SpendTitle}}">{{.Spend}}</span>
+{{template "windows" .}}
 </p>{{range .Pools}}
-<p class="pool{{if .Class}} pool-{{.Class}}{{end}}"><span class="pool-name">{{.Name}}</span>
-{{if .Until.Text}}<span class="state">limited until {{template "time" .Until}}</span>{{end}}
-{{template "usage" .}}
-{{range .Others}}<span class="pool-other">{{.}}</span>{{end}}
+<p class="pool{{if .Class}} pool-{{.Class}}{{end}}"><span class="acc-name" title="{{.Name}}">{{.Name}}</span> <span class="acc-cli"></span>
+<span class="state">{{if .Until.Text}}limited until {{template "time" .Until}}{{end}}</span>
+<span class="acc-spend"></span>
+{{template "windows" .}}
 </p>{{end}}{{end}}
 
 {{define "health"}}{{if .Error}}<p class="error">{{.Error}}</p>{{else}}<p class="health-line">
@@ -53,7 +52,7 @@
 <span class="slots">{{.Slots}}</span>
 <span class="meta"><span class="revision">{{.Revision}}</span>{{if .AsOf.Text}} as of {{template "time" .AsOf}}{{end}}</span>
 </p>
-{{if or .Accounts .Off}}<section id="accounts">{{range .Accounts}}{{template "account" .}}{{end}}
+{{if or .Accounts .Off}}<section id="accounts">{{if .Accounts}}<p class="acc-head"><span class="acc-col">account</span> <span class="acc-col">cli</span> <span class="acc-col">status</span> <span class="acc-col">24h</span> <span class="acc-wins">limits · % used</span></p>{{end}}{{range .Accounts}}{{template "account" .}}{{end}}
 {{if .Off}}<details id="accounts-off" class="accounts-off"><summary>{{len .Off}} off</summary>{{range .Off}}{{template "account" .}}{{end}}</details>{{end}}</section>{{end}}
 {{if .OpenAlerts}}<p class="health-alerts">{{range $i, $a := .OpenAlerts}}{{if $i}} &middot; {{end}}{{$a}}{{end}}</p>{{end}}
 {{if .Previews}}<p class="health-previews">{{range $i, $p := .Previews}}{{if $i}} &middot; {{end}}{{$p}}{{end}}</p>{{end}}

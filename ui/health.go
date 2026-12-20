@@ -1,7 +1,6 @@
 package ui
 
 import (
-	"strconv"
 	"strings"
 	"time"
 
@@ -72,12 +71,6 @@ func parseTime(ts *contract.Timestamp) *time.Time {
 		return nil
 	}
 	return &at
-}
-
-// usedShare is a window's used percent as a number; only called for a window that has one.
-func usedShare(w contract.QuotaWindow) float64 {
-	share, _ := strconv.ParseFloat(string(*w.UsedPct), 64)
-	return share
 }
 
 // buildCounts renders the counter strip: a count whose read failed shows no

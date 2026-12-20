@@ -202,8 +202,10 @@ var cliNames = []string{"claude", "anthropic", "codex"}
 // cliNameRoles may name a CLI besides the Runner adapters themselves: the
 // composition root, the generated contract (it holds the Runner registry's
 // typed keys, whose schema TestFaroVocabulary admits as whole registry values
-// alone) and the test-only trees, which are not production.
-var cliNameRoles = []string{faro + "/contract", faro + "/cmd/faro", faro + "/acceptance", faro + "/tools"}
+// alone), the screenshot fixture (dev tooling that configures one account of
+// every CLI so the accounts panel shows each) and the test-only trees, which
+// are not production.
+var cliNameRoles = []string{faro + "/contract", faro + "/cmd/faro", faro + "/internal/uishots", faro + "/acceptance", faro + "/tools"}
 
 // TestCLINamesStayInTheRunnerAdapter reads every production file of the
 // module outside the Runner adapters and the composition root, whatever its

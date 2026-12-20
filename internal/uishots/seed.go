@@ -27,15 +27,10 @@ type Fixture struct {
 	Config                 string
 	Running, Gated, Queued contract.UUID
 	Recent                 []contract.UUID
-	// Tokens are the account token files. They hold a placeholder faro serve refuses: the line its runner adapter
+	// Tokens are the subscription accounts' token files. They hold a placeholder faro serve refuses: the line its runner adapter
 	// requires may be named by that adapter alone, so the script passes it in (see WriteTokens).
 	Tokens []string
 }
-
-// accountIDs are the configured accounts, one per state the accounts panel shows: alpha is working, beta is
-// available with a blocked pool, gamma available, delta limited, epsilon's block has ended, zeta is off and eta
-// signed out.
-var accountIDs = []string{"alpha", "beta", "gamma", "delta", "epsilon", "zeta", "eta"}
 
 // recentTasks is how many closed tasks the Recent table is stressed with.
 const recentTasks = 20
@@ -85,8 +80,10 @@ func Seed(ctx context.Context, dir string) (Fixture, error) {
 		return Fixture{}, err
 	}
 	fx := Fixture{Config: path}
-	for _, account := range accountIDs {
-		fx.Tokens = append(fx.Tokens, filepath.Join(dir, "state", account+".token"))
+	for _, a := range accounts {
+		if a.cli == "subscription" {
+			fx.Tokens = append(fx.Tokens, a.tokenFile(filepath.Join(dir, "state")))
+		}
 	}
 	if err := seedRows(ctx, conn, &fx, types[0].Ref); err != nil {
 		return Fixture{}, err

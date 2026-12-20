@@ -219,30 +219,40 @@ func get(t *testing.T, h http.Handler, path string) string {
 }
 
 // wantEveryAccountState renders the screen at screenClock: every configured account is one row; one row of each
-// accountStates class, working, available and limited above the off disclosure, off and signed out behind it; a
-// pool line that differs from its account's; a row with a reset and one with a spend; and an available account
+// accountStates class, working, available and limited above the off disclosure, off and signed out behind it; an
+// account of each CLI with a usage window or none (task 77171: subscription, codex, agy, opencode); a pool sub-row
+// that is blocked; a window whose reset passed, shown as reset at 0 %; a row with a spend; and an available account
 // whose quota holds a rejected window that reset before the read clock, a block that ended (AC-2's case).
 func wantEveryAccountState(t *testing.T, reads http.Handler, cfg contract.Config) {
 	t.Helper()
 	screen := get(t, ui.New(reads), "/ui/")
-	const rowStart, nameStart = `<p class="account account-`, `<span class="acc-name">`
+	const rowStart = `<p class="account account-`
 	offAt := strings.Index(screen, `<details id="accounts-off"`)
 	classOf, offRow := map[string]string{}, map[string]bool{}
 	rows := strings.Split(screen, rowStart)[1:]
 	at := strings.Index(screen, rowStart)
 	for _, row := range rows {
 		class, _, _ := strings.Cut(row, `"`)
-		_, name, _ := strings.Cut(row, nameStart)
-		name, _, _ = strings.Cut(name, "</span>")
+		_, name, _ := strings.Cut(row, `class="acc-name"`)
+		_, name, _ = strings.Cut(name, ">")
+		name, _, _ = strings.Cut(name, "<")
+		name = strings.TrimSpace(name)
 		if _, seen := classOf[name]; seen {
 			t.Errorf("account %s has two rows", name)
 		}
 		classOf[name], offRow[name] = class, offAt >= 0 && at > offAt
 		at += len(rowStart) + len(row)
 	}
+	clis := map[contract.CLI]bool{}
 	for _, a := range cfg.Routing.Accounts {
 		if _, ok := classOf[string(a.ID)]; !ok {
 			t.Errorf("the screen has no row of account %s (rows %v)", a.ID, classOf)
+		}
+		clis[a.CLI] = true
+	}
+	for _, cli := range []contract.CLI{contract.CLISubscription, contract.CLICodex, contract.CLIAgy, contract.CLIOpencode} {
+		if !clis[cli] {
+			t.Errorf("no seeded account runs on %s", cli)
 		}
 	}
 	for _, state := range accountStates {
@@ -256,13 +266,51 @@ func wantEveryAccountState(t *testing.T, reads http.Handler, cfg contract.Config
 				map[bool]string{true: "behind", false: "above"}[behind], classOf, offRow)
 		}
 	}
-	for _, part := range []string{`<p class="pool`, `class="acc-reset"`, `class="acc-spend"`} {
-		if !strings.Contains(screen, part) {
-			t.Errorf("the screen shows no %s for the shots", part)
-		}
+	if !strings.Contains(screen, `class="acc-spend"`) {
+		t.Error("the screen shows no spend for the shots")
+	}
+	if !slices.ContainsFunc(elements(screen, `<p class="pool`), func(line string) bool {
+		return strings.Contains(text(line), "limited until")
+	}) {
+		t.Error("the screen shows no blocked pool sub-row for the shots")
+	}
+	if !slices.ContainsFunc(append(elements(screen, `<span class="win "`), elements(screen, `<span class="win"`)...), func(w string) bool {
+		words := strings.Fields(text(w))
+		return strings.Contains(w, `value="0"`) && slices.Contains(words, "0%") && slices.Contains(words, "reset")
+	}) {
+		t.Error("the screen shows no window whose reset passed (0% and reset) for the shots")
 	}
 	if ended := endedBlocks(t, reads); !slices.ContainsFunc(ended, func(n string) bool { return classOf[n] == "available" }) {
 		t.Errorf("no available account holds a block that ended (accounts with one: %q, rows %v)", ended, classOf)
+	}
+}
+
+// elements are the slices of page from each start (an opening tag's prefix) to the end of the line element (</p>)
+// it sits in, cut short at the next start.
+func elements(page, start string) []string {
+	var out []string
+	for _, part := range strings.Split(page, start)[1:] {
+		part, _, _ = strings.Cut(part, "</p>")
+		out = append(out, part)
+	}
+	return out
+}
+
+// text is markup's text with every tag dropped.
+func text(markup string) string {
+	var b strings.Builder
+	for {
+		open := strings.IndexByte(markup, '<')
+		if open < 0 {
+			b.WriteString(markup)
+			return b.String()
+		}
+		b.WriteString(markup[:open] + " ")
+		end := strings.IndexByte(markup[open:], '>')
+		if end < 0 {
+			return b.String()
+		}
+		markup = markup[open+end+1:]
 	}
 }
 

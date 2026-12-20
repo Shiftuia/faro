@@ -540,6 +540,7 @@ deps:
       - contract
       - dbMigrations
       - engine
+      - fakebin
       - roles
       - store
   cmdUishots:

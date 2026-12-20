@@ -160,26 +160,46 @@ th[data-key=tier] { width: 2.25rem; }
 #health .health-line { display: flex; flex-wrap: wrap; gap: 0.2rem 0.5rem; align-items: center; }
 #health .health-alerts, #health .health-previews, #health .error, #health #accounts { flex-basis: 100%; }
 
-/* One row per account: name, CLI, one status word in its colour, one bar with its percent and reset (or
-   the note that says why there is none) and the 24 h spend, all on the row. Only a limit is red; a working
-   account is teal, one that is off or signed out is muted. A pool's line sits under it only when it reads
-   differently from the row. */
-#accounts .account { display: flex; flex-wrap: nowrap; gap: 0.5rem; align-items: center; white-space: nowrap; font-size: 12px; }
-#accounts .acc-name { font-weight: 600; }
-#accounts .acc-usage { display: inline-flex; gap: 0.5rem; align-items: center; }
-#accounts .acc-cli, #accounts .acc-reset, #accounts .acc-age, #accounts .acc-note { color: var(--wait); }
-#accounts .acc-spend { margin-left: auto; color: var(--teal); }
-#accounts .bar { width: 6rem; height: 0.55rem; }
+/* The accounts block is one grid: a header row, one row per account and one sub-row per pool of an account with
+   several, every row on the one column template --acc-cols so the columns line up. The windows are the last
+   column, each its own bar. Only a limit is red; a working account is teal, one that is off or signed out is
+   muted. Below 900 px (the base rules) an account is a block: its name, CLI, status and spend, then one line
+   per window; the wider layout is the media query after. */
+#accounts { --acc-cols: auto auto 1fr auto; }
+#accounts .acc-head, #accounts .account, #accounts .pool { display: grid; grid-template-columns: var(--acc-cols); gap: 0.1rem 0.5rem; font-size: 12px; margin: 0; }
+#accounts .account, #accounts .pool { margin-top: 0.4rem; }
+#accounts .acc-head > *, #accounts .account > *, #accounts .pool > * { min-width: 0; }
+#accounts .acc-head { color: var(--wait); font-size: 11px; }
+#accounts .acc-col { display: none; }
+#accounts .acc-name { font-weight: 600; overflow-wrap: anywhere; }
+#accounts .acc-cli, #accounts .acc-age, #accounts .acc-note, #accounts .win-when { color: var(--wait); }
+#accounts .acc-spend { text-align: right; color: var(--teal); }
 #accounts .account-working .state { color: var(--teal); font-weight: 600; }
-#accounts .account-limit .state { color: var(--bad); font-weight: 600; }
+#accounts .account-limit .state, #accounts .pool-limit .state { color: var(--bad); font-weight: 600; }
 #accounts .account-off, #accounts .account-signed-out { color: var(--wait); }
 #accounts .accounts-off summary { cursor: pointer; font-size: 12px; color: var(--wait); }
-/* A pool's line sits under its account's row, indented; a blocked pool is red like a limit. */
-#accounts .pool { display: flex; flex-wrap: nowrap; gap: 0.5rem; align-items: center; white-space: nowrap; font-size: 11px; margin: 0 0 0 1rem; }
-#accounts .pool-name { font-weight: 600; }
-#accounts .pool .acc-reset, #accounts .pool .acc-age, #accounts .pool-other { color: var(--wait); }
-#accounts .pool .bar { width: 4rem; }
-#accounts .pool-limit { color: var(--bad); }
+#accounts .pool { font-size: 11px; }
+#accounts .pool .acc-name { padding-left: 1rem; }
+#accounts .acc-wins { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 0.15rem; }
+#accounts .win { display: grid; grid-template-columns: 5.6em minmax(3rem, 1fr) 3.2em auto; gap: 0.5rem; align-items: center; width: 100%; }
+#accounts .win-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#accounts .win-pct { text-align: right; }
+#accounts .bar { width: 100%; height: 0.55rem; }
+/* The age of a stale reading follows the reset text; the brackets keep "resets in 12d 19d ago" from reading as one phrase. */
+#accounts .win-when .acc-age::before { content: "("; }
+#accounts .win-when .acc-age::after { content: ")"; }
+#accounts .win-limit .win-when { color: var(--bad); font-weight: 600; }
+#accounts .win-limit .bar { accent-color: var(--bad); }
+#accounts .win-limit .bar::-webkit-meter-optimum-value { background: var(--bad); }
+#accounts .win-limit .bar::-moz-meter-bar { background: var(--bad); }
+@media (min-width: 900px) {
+  #accounts { --acc-cols: 7.5rem 5.5rem 11.5rem 3.5rem minmax(0, 1fr); }
+  #accounts .acc-head, #accounts .account, #accounts .pool { align-items: center; }
+  #accounts .acc-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #accounts .acc-col { display: block; }
+  #accounts .acc-wins { grid-column: auto; flex-direction: row; flex-wrap: wrap; justify-content: flex-end; gap: 0.15rem 0.6rem; font-size: 11px; }
+  #accounts .win { display: inline-grid; grid-template-columns: 5.6em 3rem 3.2em 7em; width: auto; gap: 0.4rem; }
+}
 #health .meta { color: var(--wait); font-size: 11px; }
 /* One node per line, like an account; an unhealthy node's status is red. */
 #nodes .nodeline { display: flex; flex-wrap: wrap; gap: 0.2rem 0.75rem; align-items: center; margin: 0; font-size: 12px; }
@@ -290,8 +310,7 @@ th[data-key=tier] { width: 2.25rem; }
 
 /* The phone (task 69097): below 640 px the page is one column. Every table
    stacks as one card per row with each cell a labelled line, long text wraps
-   by word and nothing is held on one line; each account is two lines: its name,
-   CLI, state and spend, then its bar, reset and age below. */
+   by word and nothing is held on one line. */
 @media (max-width: 640px) {
   #live table, #live tbody, #live tr, #live td { display: block; width: 100%; }
   #live thead { display: none; }
@@ -302,12 +321,5 @@ th[data-key=tier] { width: 2.25rem; }
   #live td.title a { white-space: normal; }
   #live #now-table td, #live #queue-table td, #live #backlog-table td,
   #live #recent-table td, #live #history-table td { overflow: visible; text-overflow: clip; }
-  #accounts .pool { flex-wrap: wrap; white-space: normal; margin-left: 0; }
-  #accounts .account { display: grid; grid-template-columns: auto auto 1fr auto; white-space: normal; }
-  #accounts .account { margin-top: 0.4rem; }
-  #accounts .account > * { min-width: 0; }
-  #accounts .acc-name { overflow-wrap: anywhere; }
-  #accounts .acc-spend { grid-row: 1; grid-column: 4; margin-left: 0; }
-  #accounts .acc-usage { grid-row: 2; grid-column: 1 / -1; flex-wrap: wrap; white-space: normal; }
   #work-types .pipeline-head { flex-wrap: wrap; }
 }

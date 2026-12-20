@@ -13,33 +13,28 @@ import "time"
 // legend's word for the state).
 type circleView struct{ State, Title, Label string }
 
-// reading is what a window's numbers say, for an account's row and for a pool's line alike: a pool's line shows only
-// when it differs from the account's. Until is when a block ends (the reading is a limit while it is set); Percent
-// is the used share of the most constraining window, empty with no bar; Note is the text a missing bar says
-// instead ("no data", "no data · 3h ago", "last ok 3h ago", "quota unknown").
-type reading struct {
-	Until                     timeCell
-	Percent, Reset, Age, Note string
-}
-
 // accountView is one row of the accounts block. State is its one status word ("working", "available", "limited",
 // "off", "signed out"), Class styles the row by it, and Spend is empty while the 24 h cost is unknown or zero.
+// Windows are the limit windows of its one pool, drawn on the row; Note is the text that stands when none is
+// ("no data", "no data · 3h ago", "last ok 3h ago", "quota unknown").
 type accountView struct {
 	ID, CLI, Class, State string
-	reading
-	Spend, SpendTitle string
-	// Pools is the line under the row of each pool whose reading differs from the row's.
+	Until                 timeCell
+	Spend, SpendTitle     string
+	Windows               []windowView
+	Note                  string
+	// Pools is the sub-row of each pool of an account with more than one.
 	Pools []poolView
 	// back is when a limited row's earliest block ends, which orders the limited rows.
 	back time.Time
 }
 
-// poolView is one pool's line under its account's row: Others are the other windows as "5h 0%". Class styles the
-// line by its state.
+// poolView is one pool's sub-row under its account's row; Class styles it by its state, Until is when its block ends.
 type poolView struct {
 	Name, Class string
-	reading
-	Others []string
+	Until       timeCell
+	Windows     []windowView
+	Note        string
 }
 
 type healthView struct {

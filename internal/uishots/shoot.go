@@ -17,6 +17,8 @@ import (
 	"strconv"
 	"syscall"
 	"time"
+
+	"github.com/Shiftuia/faro/internal/fakebin"
 )
 
 // Viewport is a browser window size in CSS pixels.
@@ -45,8 +47,14 @@ const shotTimeout = 20 * time.Second
 // a loopback address that reaches the owner socket, which is the only listener that serves /ui/ without a bearer,
 // and a stop function that ends the server and the proxy. logs receives faro's own output.
 func Serve(ctx context.Context, faro string, fx Fixture, socket string, logs *os.File) (addr string, stop func(), err error) {
+	bin, err := stubAgy(filepath.Dir(fx.Config))
+	if err != nil {
+		return "", nil, err
+	}
 	cmd := exec.CommandContext(ctx, faro, "serve")
-	cmd.Env = append(os.Environ(), "FARO_CONFIG="+fx.Config)
+	// faro serve probes agy accounts' usage by running agy from PATH: the stub fails, so no real CLI runs and the
+	// seeded windows stand (a failed probe records nothing).
+	cmd.Env = append(os.Environ(), "FARO_CONFIG="+fx.Config, "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	cmd.Stdout, cmd.Stderr = logs, logs
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM) }
@@ -80,6 +88,15 @@ func Serve(ctx context.Context, faro string, fx Fixture, socket string, logs *os
 		}
 	}
 	return listener.Addr().String(), stop, nil
+}
+
+// stubAgy writes an agy that only fails into a bin directory under dir and returns the directory.
+func stubAgy(dir string) (string, error) {
+	bin := filepath.Join(dir, "bin")
+	if err := os.MkdirAll(bin, 0o700); err != nil {
+		return "", err
+	}
+	return bin, fakebin.Write(filepath.Join(bin, "agy"), []byte("#!/bin/sh\nexit 1\n"), 0o700)
 }
 
 // WaitReady polls the owner screen until faro answers it or the deadline passes.

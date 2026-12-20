@@ -9,6 +9,39 @@ import (
 	"strings"
 )
 
+// account is one configured account of the fixture. Its CLI decides what its token_file is, as that CLI's runner
+// adapter checks it at startup: a token file, a codex login file, or a home directory.
+type account struct{ id, cli string }
+
+// accounts are the configured accounts, one per state the accounts panel shows: alpha is working, beta (agy) is
+// available with a blocked pool, gamma (codex) available, delta (agy) limited with every pool blocked, epsilon's
+// five-hour window has reset, zeta is off, eta signed out and theta (opencode) has no usage to show.
+var accounts = []account{
+	{"alpha", "subscription"}, {"beta", "agy"}, {"gamma", "codex"}, {"delta", "agy"},
+	{"epsilon", "subscription"}, {"zeta", "subscription"}, {"eta", "subscription"}, {"theta", "opencode"},
+}
+
+// tokenFile is the account's token_file under state.
+func (a account) tokenFile(state string) string {
+	switch a.cli {
+	case "subscription":
+		return filepath.Join(state, a.id+".token")
+	case "codex":
+		return filepath.Join(state, a.id, "auth.json")
+	}
+	return filepath.Join(state, a.id)
+}
+
+// accountsTOML is the routing.accounts tables of dir's configuration.
+func accountsTOML(dir string) string {
+	var b strings.Builder
+	for _, a := range accounts {
+		fmt.Fprintf(&b, "[[routing.accounts]]\nid = %q\ncli = %q\ntoken_file = %q\nmax_concurrent = 1\nenabled = true\n\n",
+			a.id, a.cli, a.tokenFile(filepath.Join(dir, "state")))
+	}
+	return b.String()
+}
+
 // configTOML is a broker-none configuration: faro serve then answers reads and intake only (no unit is ever
 // started), so the seeded running run is never recovered or ended. Every path is under @DIR@.
 const configTOML = `config_version = 1
@@ -84,60 +117,16 @@ ref = "localhost/faro-agent@sha256:ccccccccccccccccccccccccccccccccccccccccccccc
 [roles]
 rw_allowed = ["test-author", "dev"]
 
-[[routing.accounts]]
-id = "alpha"
-cli = "subscription"
-token_file = "@DIR@/state/alpha.token"
-max_concurrent = 2
-enabled = true
-
-[[routing.accounts]]
-id = "beta"
-cli = "subscription"
-token_file = "@DIR@/state/beta.token"
-max_concurrent = 1
-enabled = true
-
-[[routing.accounts]]
-id = "gamma"
-cli = "subscription"
-token_file = "@DIR@/state/gamma.token"
-max_concurrent = 1
-enabled = true
-
-[[routing.accounts]]
-id = "delta"
-cli = "subscription"
-token_file = "@DIR@/state/delta.token"
-max_concurrent = 1
-enabled = true
-
-[[routing.accounts]]
-id = "epsilon"
-cli = "subscription"
-token_file = "@DIR@/state/epsilon.token"
-max_concurrent = 1
-enabled = true
-
-[[routing.accounts]]
-id = "zeta"
-cli = "subscription"
-token_file = "@DIR@/state/zeta.token"
-max_concurrent = 1
-enabled = true
-
-[[routing.accounts]]
-id = "eta"
-cli = "subscription"
-token_file = "@DIR@/state/eta.token"
-max_concurrent = 1
-enabled = true
-
-[[routing.table]]
+@ACCOUNTS@[[routing.table]]
 work_type = "*"
 stage = "*"
 tier = "*"
-candidates = [{cli = "subscription", model = "sonnet", effort = "medium"}]
+candidates = [
+  {cli = "subscription", model = "sonnet", effort = "medium"},
+  {cli = "codex", model = "gpt-5.2-codex", effort = "high"},
+  {cli = "agy", model = "gemini-3-pro", effort = "high"},
+  {cli = "opencode", model = "opencode/free-model", effort = "high", data_use = "none"},
+]
 
 [notify]
 per_kind_min_interval_s = 60
@@ -182,10 +171,19 @@ func writeTree(ctx context.Context, dir, shipped string) error {
 		}
 	}
 	files := map[string]string{
-		"config.toml": strings.ReplaceAll(configTOML, "@DIR@", dir),
+		"config.toml": strings.ReplaceAll(strings.Replace(configTOML, "@ACCOUNTS@", accountsTOML(dir), 1), "@DIR@", dir),
 	}
-	for _, account := range accountIDs {
-		files["state/"+account+".token"] = "TOKEN=fixture-" + account + "\n"
+	for _, a := range accounts {
+		switch a.cli {
+		case "subscription":
+			files["state/"+a.id+".token"] = "TOKEN=fixture-" + a.id + "\n"
+		case "codex":
+			files["state/"+a.id+"/auth.json"] = `{"tokens":{"access_token":"fixture-not-a-secret","refresh_token":"fixture-not-a-secret"}}`
+		default:
+			if err := os.MkdirAll(a.tokenFile(filepath.Join(dir, "state")), 0o700); err != nil {
+				return err
+			}
+		}
 	}
 	for _, role := range []struct{ id, ceiling, model string }{
 		{"test-author", "rw", "opus"}, {"dev", "rw", "sonnet"}, {"reviewer", "ro", "opus"}, {"architect", "ro", "opus"},

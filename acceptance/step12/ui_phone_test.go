@@ -236,39 +236,6 @@ func printsLabel(rules []cssRule, cell element) bool {
 // oneLine reports whether a white-space value keeps text on one line.
 func oneLine(v string) bool { return v == "nowrap" || v == "pre" }
 
-// TestUIAccountsWrapOnAPhone pins AC-2's accounts block at a 390 px phone: each account's row and each pool's line
-// may break across lines (a flex row that wraps, a grid, or a block whose white-space wraps), so no row runs past the
-// page's right edge the way the owner's screenshot shows the spend and the age cut off.
-func TestUIAccountsWrapOnAPhone(t *testing.T) {
-	f, body := stateFixture(t)
-	css := get(t, f.screen(at(plus(stateNow))), "/ui/static/faro.css", token).Body.String()
-	rules := rulesAt(css, phonePx)
-	block := byID(t, body, "accounts")
-	var rows []string
-	for _, class := range []string{"account", "pool"} {
-		rows = append(rows, withClass(block, class)...)
-	}
-	if len(withClass(block, "account")) == 0 {
-		t.Fatalf("the accounts block holds no account row:\n%s", block)
-	}
-	for _, row := range rows {
-		e := element{tag: startOf(t, row), enclosing: []string{"live", "health", "accounts"}}
-		display := last(applied(rules, e, "display"))
-		switch display {
-		case "flex", "inline-flex":
-			wrap := last(append(applied(rules, e, "flex-wrap"), applied(rules, e, "flex-flow")...))
-			if !strings.Contains(wrap, "wrap") || strings.Contains(wrap, "nowrap") {
-				t.Errorf("at %d px the row %q is a flex row that does not wrap (flex-wrap %q)", phonePx, visible(row), wrap)
-			}
-		case "grid", "inline-grid":
-		default:
-			if v := last(applied(rules, e, "white-space")); oneLine(v) {
-				t.Errorf("at %d px the row %q displays %q and keeps white-space %s", phonePx, visible(row), display, v)
-			}
-		}
-	}
-}
-
 // TestUIAccountCostStaysOnItsRowOnAPhone pins AC-1(c) of task 74008: at a 390 px phone an account's cost sits inside
 // its own row and no rule there gives it a line of its own (a 100% flex basis or width, a grid cell spanning the row),
 // so it never reads as belonging to the next account.

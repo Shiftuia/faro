@@ -175,7 +175,7 @@ func (r *rows) running(fx *Fixture) error {
 	})
 }
 
-// limited is the task's first implement attempt: failed(limit) on account beta with a partial commit on its own out ref.
+// limited is the task's first implement attempt: failed(limit) on account epsilon with a partial commit on its own out ref.
 func (r *rows) limited(task contract.UUID) error {
 	run, err := r.run(21, task, "implement", 1)
 	if err != nil {
@@ -188,7 +188,7 @@ func (r *rows) limited(task contract.UUID) error {
 	if err != nil {
 		return err
 	}
-	ended := startedRun(run, "beta", 22)
+	ended := startedRun(run, "epsilon", 22)
 	ended.State, ended.EndedAt = "failed", text(stamp(23))
 	ended.FailureClass, ended.FailureSignature = text("limit"), text(string(digest("limit")))
 	ended.PartialOutputJson = text(string(partial))
@@ -211,7 +211,7 @@ func (r *rows) gated(fx *Fixture) error {
 	if err != nil {
 		return err
 	}
-	failed := startedRun(run, "beta", 32)
+	failed := startedRun(run, "epsilon", 32)
 	failed.State, failed.EndedAt = "failed", text(stamp(35))
 	failed.FailureClass, failed.FailureSignature = text("transient"), text(string(digest("signature")))
 	if _, err := r.q.UpdateStageRun(r.ctx, failed); err != nil {
@@ -263,13 +263,14 @@ func (r *rows) insertGate(gate, task, run contract.UUID, options []contract.Opti
 const windows = `[{"window":"five_hour","status":"allowed","resets_at":"2027-01-01T14:00:00Z"},` +
 	`{"window":"seven_day","status":"allowed_warning","resets_at":"2027-01-05T09:00:00Z"}]`
 
-// quota is the same two windows as each account's current quota, with the share of each used.
+// quota is the same two windows, and the Opus week, as each subscription account's current quota, with the share of each used.
 var quota = []struct {
 	name, status, resets string
 	used                 float64
 }{
 	{"five_hour", "allowed", "2027-01-01T14:00:00.000000000Z", 37.5},
 	{"seven_day", "allowed_warning", "2027-01-05T09:00:00.000000000Z", 81},
+	{"seven_day_opus", "allowed", "2027-01-05T09:00:00.000000000Z", 12.5},
 }
 
 // probedAt is the minute of every probe: after the last succeeded run ends (minute 129).
@@ -364,7 +365,7 @@ func (r *rows) recent(fx *Fixture) error {
 		if err != nil {
 			return err
 		}
-		account := []string{"alpha", "beta"}[i%2]
+		account := []string{"alpha", "epsilon"}[i%2]
 		run, err := r.run(100+i, id, "implement", 1)
 		if err != nil {
 			return err
