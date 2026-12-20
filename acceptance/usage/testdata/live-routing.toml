@@ -1,0 +1,27 @@
+# The routing table the deploy template renders on the host (automation ansible/roles/faro/templates/faro.toml.j2
+# and its defaults), copied here so the catalog test can check every model it names. Update it with the template.
+
+[[routing.table]]
+work_type = "*"
+stage = "*"
+tier = "*"
+candidates = [
+  {cli = "subscription", model = "sonnet", effort = "medium"},
+  {cli = "codex", model = "gpt-6.3-astra", effort = "high"},
+  {cli = "codex", model = "gpt-6.2-astra", effort = "high"},
+  {cli = "opencode", model = "opencode/deepseek-v4.1-flash-free", effort = "high", data_use = "none"},
+  {cli = "opencode", model = "opencode/mimo-v2.6-flash-free", effort = "high", data_use = "none"},
+  {cli = "opencode", model = "opencode/hy4-flash-free", effort = "high", data_use = "none"},
+]
+
+[[routing.table]]
+work_type = "dev.repo"
+stage = "review"
+tier = "*"
+candidates = [{cli = "agy", model = "gemini-4-neon-high", effort = "high"}]
+
+[[routing.table]]
+work_type = "dev.repo"
+stage = "implement"
+tier = "*"
+candidates = [{cli = "agy", model = "claude-sonnet-5-5", effort = "high"}]

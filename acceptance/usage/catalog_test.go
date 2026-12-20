@@ -143,8 +143,9 @@ func TestLoadModelCatalogReadsTOMLStrictly(t *testing.T) {
 }
 
 // TestTheShippedCatalogLoadsAndPricesEveryShippedRoute pins AC-2 and AC-3: the
-// faro-owned config/models.toml loads; each of its models has a price in force on
-// the analysis date from a provider's https page with an as-of note; the route
+// faro-owned config/models.toml loads; each of its models with a price row has a price
+// in force on the analysis date from a provider's https page with an as-of note (a
+// subscription-only model has no row); the route
 // alias and the reported Claude name resolve to one model; Anthropic, OpenAI
 // (codex) and Google (agy) models are all priced.
 func TestTheShippedCatalogLoadsAndPricesEveryShippedRoute(t *testing.T) {
@@ -163,19 +164,28 @@ func TestTheShippedCatalogLoadsAndPricesEveryShippedRoute(t *testing.T) {
 	if len(doc.Models) == 0 {
 		t.Fatal("config/models.toml has no model")
 	}
-	providers := map[contract.Key]bool{}
+	priced := map[contract.Key]bool{}
+	for _, p := range doc.Prices {
+		priced[p.Model] = true
+	}
+	pricedProviders := map[contract.Key]bool{}
 	for _, m := range doc.Models {
-		providers[m.Provider] = true
 		for _, name := range append([]contract.Key{m.ID}, m.Aliases...) {
 			id, ok := c.Resolve(name)
 			if !ok || id != m.ID {
 				t.Errorf("%s resolves to %q, %v; want %s", name, id, ok, m.ID)
 			}
 		}
+		// A subscription-only model has no public list price and so no row (task 77980); a model with rows has
+		// one in force.
+		if !priced[m.ID] {
+			continue
+		}
 		e := c.Estimate(m.ID, invocation(inForce, "", contract.Usage{InputTokens: 1000000, OutputTokens: 1000000}))
 		if e.USD == nil || len(e.Unpriced) != 0 {
 			t.Errorf("%s has no price in force on %s: %+v", m.ID, inForce, e)
 		}
+		pricedProviders[m.Provider] = true
 	}
 	for _, p := range doc.Prices {
 		if !strings.HasPrefix(p.Source, "https://") || strings.TrimSpace(p.Note) == "" {
@@ -183,7 +193,7 @@ func TestTheShippedCatalogLoadsAndPricesEveryShippedRoute(t *testing.T) {
 		}
 	}
 	for _, want := range []contract.Key{"anthropic", "openai", "google"} {
-		if !providers[want] {
+		if !pricedProviders[want] {
 			t.Errorf("config/models.toml prices no %s model", want)
 		}
 	}

@@ -73,11 +73,53 @@ label = "GPT-5.2 Codex"
 aliases = []
 
 [[models]]
+id = "gpt-6.3-astra"
+provider = "openai"
+family = "gpt"
+label = "GPT-6.3 Astra"
+aliases = []
+
+[[models]]
+id = "gpt-6.2-astra"
+provider = "openai"
+family = "gpt"
+label = "GPT-6.2 Astra"
+aliases = []
+
+[[models]]
 id = "gemini-3.1-pro-preview"
 provider = "google"
 family = "gemini"
 label = "Gemini 3.1 Pro"
 aliases = ["gemini-3.1-pro-high", "gemini-3.1-pro-low", "gemini-3-pro"]
+
+[[models]]
+id = "gemini-4-neon-high"
+provider = "google"
+family = "gemini"
+label = "Gemini 4 Neon"
+aliases = []
+
+[[models]]
+id = "opencode/deepseek-v4.1-flash-free"
+provider = "opencode"
+family = "deepseek"
+label = "DeepSeek V4.1 Flash 1214 Free"
+aliases = []
+
+[[models]]
+id = "opencode/mimo-v2.6-flash-free"
+provider = "opencode"
+family = "xiaomi"
+label = "MiMo-V2.6-Flash Free"
+aliases = []
+
+[[models]]
+id = "opencode/hy4-flash-free"
+provider = "opencode"
+family = "tencent"
+label = "Hy4 Flash Free"
+aliases = []
 
 [[prices]]
 model = "claude-fable-5-2"
@@ -150,8 +192,50 @@ note = "list price, Standard tier, read from the provider's model page on 2026-1
 usd_per_mtok = { input = "1.75", output = "14", cache_read = "0.175" }
 
 [[prices]]
+model = "gpt-6.3-astra"
+effective_from = "2025-01-01"
+source = "https://developers.openai.com/api/docs/models/gpt-6.3-astra"
+note = "list price, Standard tier, read from the provider's model page on 2026-12-20 (short context <= 272000 input tokens); a request over 272000 input tokens is priced higher (input 16, output 60, cache_read 0.80, cache_write 20), not modelled, so such requests are a lower bound; cache_write is the 30-minute rate"
+usd_per_mtok = { input = "8", output = "40", cache_read = "0.40", cache_write = "10" }
+
+[[prices]]
+model = "gpt-6.2-astra"
+effective_from = "2025-01-01"
+source = "https://developers.openai.com/api/docs/models/gpt-6.2-astra"
+note = "list price, Standard tier, read from the provider's model page on 2026-12-20 (short context <= 272000 input tokens); a request over 272000 input tokens is priced higher (input 16, output 60, cache_read 0.80, cache_write 20), not modelled, so such requests are a lower bound; cache_write is the 30-minute rate"
+usd_per_mtok = { input = "8", output = "40", cache_read = "0.40", cache_write = "10" }
+
+[[prices]]
 model = "gemini-3.1-pro-preview"
 effective_from = "2025-01-01"
 source = "https://ai.google.dev/gemini-api/docs/pricing"
 note = "list price, paid tier, read from the provider page on 2026-12-18 (prompt <= 200000 tokens); a prompt over 200000 tokens is priced higher (input 4, output 18, cache_read 0.40), not modelled, so such requests are a lower bound; gemini-3-pro and the gemini-3.1-pro-high and -low names are agy route labels; the retired gemini-3-pro-preview is not an alias"
 usd_per_mtok = { input = "2", output = "12", cache_read = "0.20" }
+
+[[prices]]
+model = "gemini-4-neon-high"
+effective_from = "2025-01-01"
+source = "https://ai.google.dev/gemini-api/docs/models/gemini-4-neon"
+note = "list price, paid tier Standard, read from the provider's model page on 2026-12-20; gemini-4-neon-high is the agy route id for the public gemini-4-neon; context caching is implicit only; cache writes on Gemini 4 models cost 1.25x input from 2027-01-12, not modelled"
+usd_per_mtok = { input = "3", output = "15", cache_read = "0.15" }
+
+[[prices]]
+model = "opencode/deepseek-v4.1-flash-free"
+effective_from = "2025-01-01"
+source = "https://opencode.ai/docs/zen/"
+note = "free model, read from the provider's pricing page on 2026-12-20; input, output and implicit cache reads are free"
+usd_per_mtok = { input = "0", output = "0", cache_read = "0" }
+
+[[prices]]
+model = "opencode/mimo-v2.6-flash-free"
+effective_from = "2025-01-01"
+source = "https://opencode.ai/docs/zen/"
+note = "free model, read from the provider's pricing page on 2026-12-20; input, output and implicit cache reads are free"
+usd_per_mtok = { input = "0", output = "0", cache_read = "0" }
+
+[[prices]]
+model = "opencode/hy4-flash-free"
+effective_from = "2025-01-01"
+source = "https://opencode.ai/docs/zen/"
+note = "free model, read from the provider's pricing page on 2026-12-20; input, output and implicit cache reads are free"
+usd_per_mtok = { input = "0", output = "0", cache_read = "0" }
