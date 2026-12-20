@@ -479,3 +479,10 @@ Intake and release SHALL refuse a task's `model` as `option_not_allowed` when no
 #### Scenario: The list follows reloads (modelrequest: TestTheModelsReadListsTheChoosableModels, TestTheModelsReadFollowsReloads, TestTheModelsReadNeedsReadAndNoParameters)
 - **WHEN** a client reads it, an account is switched off, a reload disables or enables an account or drops a model from the catalog, and a client without read reads it
 - **THEN** the list follows the configuration and catalog in force; the switch changes nothing; the read is forbidden without read and 422 with a parameter
+
+### Requirement: Generic blocks
+A generic block (a rejection naming no window, `limit`) SHALL not be shown as a window: while it holds, its account or pool reads `limited until` its end with one full red bar `until` it, no name and no percent, beside the windows it reported; once passed it SHALL not be shown. On a desktop each window and block bar SHALL sit on a line of its own in the right-hand windows column.
+
+#### Scenario: Generic blocks (step12: TestUIAGenericBlockThatHoldsIsTheStatusAndOneFullBar, TestUIAGenericBlockThatPassedIsNotShown, TestUIEveryWindowSitsOnALineOfItsOwnInTheWindowsColumnOnADesktop; uishots: TestUIAccountsFitA1280DesktopInAlignedColumns, TestSeedWritesEveryRowTheShotsNeed)
+- **WHEN** a Codex account holds a `limit` rejection still ahead alone and beside its 5h and week windows; an agy pool holds one; another account's ended five minutes before the read, beside two windows and alone; rows hold three windows; the screen is framed at 1280 px
+- **THEN** each blocked row reads `limited until` the end with its reported windows and one full red bar until it, never the word `limit`; the passed one shows only its two windows, or none, never `limit`, `0%`, `reset` or `until`; every window and bar starts and ends at one x, each on its own line

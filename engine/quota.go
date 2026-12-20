@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/core/quota"
 	"github.com/Shiftuia/faro/core/task"
 	"github.com/Shiftuia/faro/store"
 )
@@ -17,8 +18,6 @@ import (
 const (
 	// defaultPool is the pool of a window whose observation names none.
 	defaultPool = "default"
-	// limitWindow is the window a limit failure names when its run reported no rejected window.
-	limitWindow = "limit"
 	// freshForS is how long after its observation a window's state counts as fresh.
 	freshForS = 3600
 )
@@ -68,7 +67,7 @@ func reportedWindows(
 	}
 	status := contract.LimitWindowStatusRejected
 	return append(out, contract.LimitWindow{
-		Window: limitWindow, Status: &status, ResetsAt: task.LimitResetsAt(cfg, route, ended.Failure, endedAt),
+		Window: quota.GenericBlockWindow, Status: &status, ResetsAt: task.LimitResetsAt(cfg, route, ended.Failure, endedAt),
 	})
 }
 

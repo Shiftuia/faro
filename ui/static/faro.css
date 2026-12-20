@@ -197,8 +197,8 @@ th[data-key=tier] { width: 2.25rem; }
   #accounts .acc-head, #accounts .account, #accounts .pool { align-items: center; }
   #accounts .acc-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #accounts .acc-col { display: block; }
-  #accounts .acc-wins { grid-column: auto; flex-direction: row; flex-wrap: wrap; justify-content: flex-end; gap: 0.15rem 0.6rem; font-size: 11px; }
-  #accounts .win { display: inline-grid; grid-template-columns: 5.6em 3rem 3.2em 7em; width: auto; gap: 0.4rem; }
+  #accounts .acc-wins { grid-column: auto; justify-content: flex-end; gap: 0.15rem; font-size: 11px; }
+  #accounts .win { display: grid; grid-template-columns: 5.6em minmax(3rem, 1fr) 3.2em 7em; width: 100%; gap: 0.4rem; }
 }
 #health .meta { color: var(--wait); font-size: 11px; }
 /* One node per line, like an account; an unhealthy node's status is red. */

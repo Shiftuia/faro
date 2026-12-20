@@ -34,8 +34,8 @@ type box struct{ Left, Right, Top, Bottom float64 }
 type accountBoxes struct {
 	Text               string
 	Name, State, Spend *box
-	// Windows are the boxes of the row's shown limit windows (class win), in order.
-	Windows []box
+	// Windows are the boxes of the row's shown limit windows (class win), in order; Bars those of its shown bars.
+	Windows, Bars []box
 	// Others are the boxes of the row's shown children but its spend.
 	Others []box
 }
@@ -83,14 +83,15 @@ const phoneHarness = `<!doctype html>
     d.querySelectorAll("#accounts *").forEach(edges);
     d.querySelectorAll("#accounts .account, #accounts .pool").forEach(function (row) {
       if (!shown(row)) return;
-      var others = [], windows = [];
+      var others = [], windows = [], bars = [];
       row.querySelectorAll(".win").forEach(function (w) { if (shown(w)) windows.push(box(w)); });
+      row.querySelectorAll("meter, progress").forEach(function (b) { if (shown(b)) bars.push(box(b)); });
       for (var i = 0; i < row.children.length; i++) {
         var c = row.children[i];
         if (shown(c) && !c.classList.contains("acc-spend")) others.push(box(c));
       }
       r.Accounts.push({Text: row.textContent.replace(/\s+/g, " ").trim(), Name: part(row, ".acc-name"), State: part(row, ".state"),
-        Spend: part(row, ".acc-spend"), Windows: windows, Others: others});
+        Spend: part(row, ".acc-spend"), Windows: windows, Bars: bars, Others: others});
     });
     return r;
   }
@@ -168,7 +169,9 @@ func TestUIFitsA390x844PhoneWithoutSidewaysScroll(t *testing.T) {
 // TestUIAccountsFitA1280DesktopInAlignedColumns pins task 77171's AC-1 in a real browser: the screen framed at
 // 1280 x 800 never scrolls sideways and no part of the accounts block reaches past the frame; every account row
 // starts its status at one x, and every row's and pool sub-row's last window ends at one x, the right edge of the
-// last column.
+// last column. Task 78203's AC-1: every window of every row, not only its last, sits in that one right-hand column
+// (each starts at one x and ends at one x, and so does each bar), each on a line of its own below the one before it,
+// so the first of an account's three windows never lands in a middle column; the seed holds such an account.
 func TestUIAccountsFitA1280DesktopInAlignedColumns(t *testing.T) {
 	fx, _ := seeded(t)
 	cfg, db := load(t, fx)
@@ -195,7 +198,8 @@ func TestUIAccountsFitA1280DesktopInAlignedColumns(t *testing.T) {
 	if len(p.Overflow) > 0 {
 		t.Errorf("%d accounts elements reach past the 1280 px viewport, first %q", len(p.Overflow), p.Overflow[:min(5, len(p.Overflow))])
 	}
-	var stateLeft, windowsRight []float64
+	var stateLeft, windowsRight, winLeft, winRight, barLeft, barRight []float64
+	most := 0
 	for _, a := range p.Accounts {
 		if a.State != nil {
 			stateLeft = append(stateLeft, a.State.Left)
@@ -203,14 +207,30 @@ func TestUIAccountsFitA1280DesktopInAlignedColumns(t *testing.T) {
 		if n := len(a.Windows); n > 0 {
 			windowsRight = append(windowsRight, a.Windows[n-1].Right)
 		}
+		most = max(most, len(a.Windows))
+		for i, w := range a.Windows {
+			winLeft, winRight = append(winLeft, w.Left), append(winRight, w.Right)
+			if i > 0 && w.Top < a.Windows[i-1].Bottom-1 {
+				t.Errorf("at 1280 px account row %q: the window %+v shares a line with the one before it %+v", a.Text, w, a.Windows[i-1])
+			}
+		}
+		for _, b := range a.Bars {
+			barLeft, barRight = append(barLeft, b.Left), append(barRight, b.Right)
+		}
 	}
 	if len(stateLeft) == 0 || len(windowsRight) == 0 {
 		t.Fatalf("no account row shows a status (%d) or a window (%d) to align", len(stateLeft), len(windowsRight))
 	}
+	if most < 3 {
+		t.Errorf("no seeded row shows three windows (at most %d) to check that every one sits in the windows column", most)
+	}
 	for _, edge := range []struct {
 		what string
 		xs   []float64
-	}{{"status starts", stateLeft}, {"last windows end", windowsRight}} {
+	}{
+		{"status starts", stateLeft}, {"last windows end", windowsRight}, {"windows start", winLeft},
+		{"windows end", winRight}, {"bars start", barLeft}, {"bars end", barRight},
+	} {
 		if lo, hi := slices.Min(edge.xs), slices.Max(edge.xs); hi-lo > 1 {
 			t.Errorf("the rows' %s at x from %.0f to %.0f px, want one column", edge.what, lo, hi)
 		}

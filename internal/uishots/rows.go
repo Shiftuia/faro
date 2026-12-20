@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/Shiftuia/faro/contract"
+	corequota "github.com/Shiftuia/faro/core/quota"
 	"github.com/Shiftuia/faro/store"
 )
 
@@ -313,6 +314,18 @@ var otherAccounts = []struct {
 	{"delta", "3p", "weekly", "rejected", "2027-01-03T08:00:00.000000000Z", 100},
 	{"epsilon", "default", "five_hour", "rejected", "2026-12-01T10:00:00.000000000Z", 100},
 	{"zeta", "default", "five_hour", "allowed", "2027-01-01T14:00:00.000000000Z", 64},
+	{"iota", "default", "seven_day", "allowed", "2027-01-05T09:00:00.000000000Z", 64},
+	{"kappa", "default", "five_hour", "allowed", "2027-01-01T14:00:00.000000000Z", 35},
+	{"kappa", "default", "seven_day", "allowed", "2027-01-05T09:00:00.000000000Z", 60},
+}
+
+// genericBlocks are the generic `limit` blocks stored with no share: kappa holds one still ahead beside its two
+// windows, gamma one that passed before the screen clock.
+var genericBlocks = []struct {
+	account, status, resets string
+}{
+	{"kappa", "rejected", "2027-01-01T15:00:00.000000000Z"},
+	{"gamma", "rejected", "2026-12-01T10:00:00.000000000Z"},
 }
 
 // accounts stores those probes, switches zeta off and signs eta out.
@@ -321,6 +334,14 @@ func (r *rows) accounts() error {
 		if err := r.q.UpsertQuotaWindow(r.ctx, store.UpsertQuotaWindowParams{
 			AccountID: w.account, Pool: w.pool, WindowName: w.name, Status: text(w.status),
 			UsedPct: sql.NullFloat64{Float64: w.used, Valid: true}, ResetsAt: text(w.resets), ObservedAt: stamp(probedAt), Source: "probe",
+		}); err != nil {
+			return err
+		}
+	}
+	for _, w := range genericBlocks {
+		if err := r.q.UpsertQuotaWindow(r.ctx, store.UpsertQuotaWindowParams{
+			AccountID: w.account, Pool: "default", WindowName: corequota.GenericBlockWindow, Status: text(w.status),
+			ResetsAt: text(w.resets), ObservedAt: stamp(probedAt), Source: "probe",
 		}); err != nil {
 			return err
 		}

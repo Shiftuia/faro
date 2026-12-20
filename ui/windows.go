@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/core/quota"
 )
 
 // spans are the window spans the screen names, shortest first; a quota name starting with one of a span's names reads
@@ -58,8 +59,15 @@ type windowView struct {
 // share shows it; any other has nothing to show and is not drawn, never as 0 %. The block rule is the engine's
 // (a rejection that still holds), the end checked against this screen's clock.
 func windowViewOf(w contract.QuotaWindow, now time.Time) (windowView, bool) {
-	v := windowView{Label: windowNameOf(string(w.Window)).label}
 	reset := parseTime(w.ResetsAt)
+	if quota.IsGenericBlock(w) {
+		// A generic block is never a window: while it holds it is a nameless full bar until its end; once passed it is nothing.
+		if w.Freshness != contract.QuotaWindowFreshnessUnknown && reset != nil && reset.After(now) {
+			return windowView{Class: "limit", Value: "100", Until: clockOf(*reset, now)}, true
+		}
+		return windowView{}, false
+	}
+	v := windowView{Label: windowNameOf(string(w.Window)).label}
 	if w.UsedPct != nil {
 		v.Percent = string(*w.UsedPct)
 	}

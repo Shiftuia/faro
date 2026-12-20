@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/core/quota"
 	"github.com/Shiftuia/faro/worker"
 )
 
@@ -172,7 +173,7 @@ func (t *turn) Run(ctx context.Context, cmd *exec.Cmd) (worker.InvocationResult,
 	if out.Failure != nil && out.Failure.Class == contract.FailureClassLimit && pool != "" {
 		rejected := contract.LimitWindowStatusRejected
 		// The pool is the meter; agy names no window inside it, and the failure's reset is the pool's.
-		out.LimitWindows = []contract.LimitWindow{{Pool: &pool, Window: "limit", Status: &rejected, ResetsAt: out.Failure.ResetsAt}}
+		out.LimitWindows = []contract.LimitWindow{{Pool: &pool, Window: quota.GenericBlockWindow, Status: &rejected, ResetsAt: out.Failure.ResetsAt}}
 	}
 	// The handle resumes a conversation only once the CLI has shown that it runs it.
 	if read.confirmed && !read.foreign {

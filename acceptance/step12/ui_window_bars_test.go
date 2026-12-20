@@ -1,6 +1,7 @@
 package step12_test
 
 import (
+	"errors"
 	"net/http"
 	"slices"
 	"strconv"
@@ -38,6 +39,10 @@ var windowsAccounts = []struct {
 	{"reset-a", contract.CLICodex},
 	{"labels-a", contract.CLISubscription},
 	{"labels-b", contract.CLICodex},
+	{"codex-live", contract.CLICodex},
+	{"codex-passed", contract.CLICodex},
+	{"codex-gone", contract.CLICodex},
+	{"agy-hit", contract.CLIAgy},
 }
 
 // windowRow is one quota window the windows fixture stores in an account's default pool.
@@ -57,7 +62,9 @@ func after(d time.Duration) *time.Duration { return &d }
 // warning), claude-limit from v1-five-hour-429.stdout.jsonl (five_hour rejected, seven_day 80 %), codex-a from
 // testdata/codex/rate-limits.rollout.jsonl's last event (primary as five_hour 12.5 %, secondary as seven_day 41 %),
 // codex-hit a limit failure's `limit` window with no share. reset-a holds windows whose reset passed, labels-a and
-// labels-b one distinct share per window name.
+// labels-b one distinct share per window name. Task 78203's generic blocks (a `limit` rejection, no window name, no
+// share): codex-live holds one still ahead beside its two windows, codex-passed one already passed beside its two
+// windows (codex-vpbobrova's third row), codex-gone only a passed one.
 func windowRows() []windowRow {
 	stale := windowsRead - 6*time.Hour
 	return []windowRow{
@@ -77,7 +84,26 @@ func windowRows() []windowRow {
 		{"labels-b", "weekly", "allowed", 50, after(5 * 24 * time.Hour), 0},
 		{"labels-b", "5h", "allowed", 40, after(3 * time.Hour), 0},
 		{"labels-b", "monthly_requests", "allowed", 60, after(20 * 24 * time.Hour), 0},
+		{"codex-live", "five_hour", "allowed", 35, after(3 * time.Hour), 0},
+		{"codex-live", "seven_day", "allowed", 60, after(4 * 24 * time.Hour), 0},
+		{"codex-live", "limit", "rejected", nil, after(50 * time.Minute), 0},
+		{"codex-passed", "five_hour", "allowed", 30, after(2 * time.Hour), 0},
+		{"codex-passed", "seven_day", "allowed", 50, after(5 * 24 * time.Hour), 0},
+		{"codex-passed", "limit", "rejected", nil, after(-5 * time.Minute), 0},
+		{"codex-gone", "limit", "rejected", nil, after(-time.Minute), 0},
 	}
+}
+
+// agyHitPools are agy-hit's stored windows by pool: a generic block still ahead on its gemini pool, two windows in
+// use on its 3p pool. Offsets are from the read, observed at epoch.
+var agyHitPools = []struct {
+	pool, window string
+	status, pct  any
+	resets       time.Duration
+}{
+	{"gemini", "limit", "rejected", nil, 2 * time.Hour},
+	{"3p", "5h", "allowed", 10, 3 * time.Hour},
+	{"3p", "weekly", "allowed", 20, 5 * 24 * time.Hour},
 }
 
 // agyGeminiReset and agyThirdPartyReset are when agy-varya's probed weekly windows reset.
@@ -85,7 +111,7 @@ var agyGeminiReset, agyThirdPartyReset = plus(5 * 24 * time.Hour), plus(5 * time
 
 // windowsFixture configures windowsAccounts, probes agy-varya's usage through the prober fake replaying
 // testdata/agy/usage-v1.5.31.json (agyProbeWindows: gemini weekly blocked at 100 % with its five-hour limit
-// disabled, 3p weekly 17.3 % and five-hour 0 %), stores windowRows and renders the screen at the read.
+// disabled, 3p weekly 17.3 % and five-hour 0 %), stores windowRows and agyHitPools and renders the screen at the read.
 func windowsFixture(t *testing.T) (*fixture, string) {
 	t.Helper()
 	cfg := brokerConfig(t, example[contract.Config](t, "config.example"), "fake")
@@ -107,7 +133,7 @@ func windowsFixture(t *testing.T) (*fixture, string) {
 	e := f.brokerEngine(at(epoch), brokertest.NewFake("held"))
 	e.SetUsageProbers(map[contract.CLI]quota.Prober{contract.CLIAgy: &fakeUsageProber{windows: map[contract.Key][]contract.LimitWindow{
 		"agy-varya": agyProbeWindows(agyGeminiReset, agyThirdPartyReset),
-	}}})
+	}, errs: map[contract.Key]error{"agy-hit": errors.New("fixture: agy-hit's windows are stored, not probed")}}})
 	must(t, e.ProbeUsage(t.Context()))
 	for _, w := range windowRows() {
 		var resets any
@@ -116,6 +142,10 @@ func windowsFixture(t *testing.T) (*fixture, string) {
 		}
 		write(t, f.db, `INSERT INTO quota_windows(account_id,pool,window_name,status,used_pct,resets_at,observed_at,source)
  VALUES(?,'default',?,?,?,?,?,'probe')`, w.account, w.window, w.status, w.pct, resets, plus(w.observed))
+	}
+	for _, w := range agyHitPools {
+		write(t, f.db, `INSERT INTO quota_windows(account_id,pool,window_name,status,used_pct,resets_at,observed_at,source)
+ VALUES('agy-hit',?,?,?,?,?,?,'probe')`, w.pool, w.window, w.status, w.pct, plus(windowsRead+w.resets), plus(0))
 	}
 	return f, page(t, f.screen(at(plus(windowsRead))), "/ui/", http.StatusOK)
 }
@@ -200,8 +230,9 @@ func wantWindows(t *testing.T, c cliWindows, shown []shownWindow) {
 
 // TestUIABlockedWindowIsAFullLimitBarUntilItsEnd pins AC-2's blocked window: a rejected window whose reset is ahead
 // is a full bar drawn in the limit colour (var(--bad)) with its percent when reported and "until" its end's local
-// time, while the account's other window keeps its own share, not red; a blocked window with no reported share is
-// a full bar with no percent; a window that is not blocked is never drawn in the limit colour.
+// time, while the account's other window keeps its own share, not red; a generic block that holds (task 78203) is
+// one full bar with no percent, red like a blocked window; a window that is not blocked, and a generic block that
+// passed, is never drawn in the limit colour.
 func TestUIABlockedWindowIsAFullLimitBarUntilItsEnd(t *testing.T) {
 	f, body := windowsFixture(t)
 	rules := rulesAt(get(t, f.screen(at(epoch)), "/ui/static/faro.css", token).Body.String(), 1280)
@@ -221,8 +252,13 @@ func TestUIABlockedWindowIsAFullLimitBarUntilItsEnd(t *testing.T) {
 
 	hit := uiAccountRow(t, body, "codex-hit")
 	ws = append(ws, windowsOf(t, hit)...)
-	wantWindows(t, cliWindows{"codex-hit", []string{"limit"}, []float64{100}, [][]string{{"until"}}}, windowsOf(t, hit))
 	hides(t, visible(hit), "%")
+	live := uiAccountRow(t, body, "codex-live")
+	ws = append(ws, windowsOf(t, live)...)
+	agyGemini, _ := uiPoolLine(t, body, "agy-hit", "gemini")
+	agyThirdParty, _ := uiPoolLine(t, body, "agy-hit", "3p")
+	ws = append(append(ws, windowsOf(t, agyGemini)...), windowsOf(t, agyThirdParty)...)
+	ws = append(ws, windowsOf(t, uiAccountRow(t, body, "codex-passed"))...)
 
 	gemini, _ := uiPoolLine(t, body, "agy-varya", "gemini")
 	thirdParty, _ := uiPoolLine(t, body, "agy-varya", "3p")

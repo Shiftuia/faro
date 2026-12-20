@@ -283,6 +283,117 @@ func wantEveryAccountState(t *testing.T, reads http.Handler, cfg contract.Config
 	if ended := endedBlocks(t, reads); !slices.ContainsFunc(ended, func(n string) bool { return classOf[n] == "available" }) {
 		t.Errorf("no available account holds a block that ended (accounts with one: %q, rows %v)", ended, classOf)
 	}
+	wantGenericBlockAccounts(t, reads, cfg, screen, classOf)
+}
+
+// genericWindow is the window a limit failure stores when its CLI named none: a generic block, not a window.
+const genericWindow = "limit"
+
+// wantGenericBlockAccounts checks the accounts task 78203's shots show, each read from /v1/quota and drawn on the
+// screen: a Claude subscription that reported a weekly window only, shown as that one window; a Codex account with a
+// generic block still ahead and two windows, reading "limited until" with those two windows and the block's bar and
+// never the word limit; an account whose generic block passed, showing neither it nor "until"; an agy account with
+// two pools; an OpenCode account that shows no window.
+func wantGenericBlockAccounts(t *testing.T, reads http.Handler, cfg contract.Config, screen string, classOf map[string]string) {
+	t.Helper()
+	q := quotaRead(t, reads)
+	cliOf := map[string]contract.CLI{}
+	for _, a := range cfg.Routing.Accounts {
+		cliOf[string(a.ID)] = a.CLI
+	}
+	var weekOnly, liveBlock, passedBlock, agyPools, opencodeNone bool
+	for _, a := range q.Accounts {
+		row, shown := accountRowOf(screen, a.AccountID), classOf[a.AccountID] != "off" && classOf[a.AccountID] != "signed-out"
+		var names []string
+		live, passed := false, false
+		for _, p := range a.Pools {
+			for _, w := range p.Windows {
+				if w.Window != genericWindow {
+					names = append(names, w.Window)
+					continue
+				}
+				ahead := w.Status != nil && *w.Status == "rejected" && w.ResetsAt != nil && *w.ResetsAt > q.ComputedAt
+				live, passed = live || ahead, passed || !ahead
+			}
+		}
+		words := strings.Fields(text(row))
+		wins := strings.Count(row, `class="win`) - strings.Count(row, `class="win-`)
+		switch {
+		case !shown || row == "":
+		case cliOf[a.AccountID] == contract.CLISubscription && slices.Equal(names, []string{"seven_day"}) && !live && !passed:
+			weekOnly = weekOnly || slices.Equal(labelsIn(row), []string{"week"})
+		case cliOf[a.AccountID] == contract.CLICodex && live && len(names) == 2:
+			liveBlock = liveBlock || strings.Contains(text(row), "limited until") && wins == 3 && !slices.Contains(words, genericWindow)
+		case passed && !live:
+			passedBlock = passedBlock || !slices.Contains(words, genericWindow) && !slices.Contains(words, "until")
+		case cliOf[a.AccountID] == contract.CLIAgy && len(a.Pools) >= 2:
+			agyPools = true
+		case cliOf[a.AccountID] == contract.CLIOpencode && len(names) == 0:
+			opencodeNone = opencodeNone || wins == 0 && !strings.Contains(text(row), "%")
+		}
+	}
+	for what, ok := range map[string]bool{
+		"a Claude subscription that reported only its weekly window, shown as that one week window":      weekOnly,
+		"a Codex account limited until a generic block with two windows, its block's bar and no 'limit'": liveBlock,
+		"an account whose generic block passed, showing neither 'limit' nor 'until'":                     passedBlock,
+		"an agy account with two pools":                                 agyPools,
+		"an OpenCode account that reported nothing and shows no window": opencodeNone,
+	} {
+		if !ok {
+			t.Errorf("no seeded account the shots show is %s", what)
+		}
+	}
+}
+
+// accountRowOf is the screen's account row (to its </p>) naming account in its name cell, or "".
+func accountRowOf(screen, account string) string {
+	for _, row := range elements(screen, `<p class="account`) {
+		_, name, _ := strings.Cut(row, `class="acc-name"`)
+		_, name, _ = strings.Cut(name, ">")
+		name, _, _ = strings.Cut(name, "<")
+		if strings.TrimSpace(name) == account {
+			return row
+		}
+	}
+	return ""
+}
+
+// labelsIn are the window labels (class win-label) markup shows, in order.
+func labelsIn(markup string) []string {
+	var out []string
+	for _, part := range strings.Split(markup, `class="win-label"`)[1:] {
+		_, label, _ := strings.Cut(part, ">")
+		label, _, _ = strings.Cut(label, "<")
+		out = append(out, strings.TrimSpace(label))
+	}
+	return out
+}
+
+// quotaWindow and quotaAccount are what /v1/quota says of one window and one account.
+type quotaWindow struct {
+	Window   string  `json:"window"`
+	Status   *string `json:"status"`
+	ResetsAt *string `json:"resets_at"`
+}
+
+type quotaAccount struct {
+	AccountID string `json:"account_id"`
+	Pools     []struct {
+		Windows []quotaWindow `json:"windows"`
+	} `json:"pools"`
+}
+
+// quotaDoc is /v1/quota: its computed_at and its accounts.
+type quotaDoc struct {
+	ComputedAt string         `json:"computed_at"`
+	Accounts   []quotaAccount `json:"accounts"`
+}
+
+func quotaRead(t *testing.T, reads http.Handler) quotaDoc {
+	t.Helper()
+	var q quotaDoc
+	must(t, json.Unmarshal([]byte(get(t, reads, "/v1/quota")), &q))
+	return q
 }
 
 // elements are the slices of page from each start (an opening tag's prefix) to the end of the line element (</p>)

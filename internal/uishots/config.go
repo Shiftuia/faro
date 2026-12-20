@@ -14,11 +14,14 @@ import (
 type account struct{ id, cli string }
 
 // accounts are the configured accounts, one per state the accounts panel shows: alpha is working, beta (agy) is
-// available with a blocked pool, gamma (codex) available, delta (agy) limited with every pool blocked, epsilon's
-// five-hour window has reset, zeta is off, eta signed out and theta (opencode) has no usage to show.
+// available with a blocked pool, gamma (codex) available after a passed generic block, delta (agy) limited with
+// every pool blocked, epsilon's five-hour window has reset, zeta is off, eta signed out, theta (opencode) has no
+// usage to show, iota (subscription) reported only its weekly window and kappa (codex) is limited by a live
+// generic block beside its two windows.
 var accounts = []account{
 	{"alpha", "subscription"}, {"beta", "agy"}, {"gamma", "codex"}, {"delta", "agy"},
 	{"epsilon", "subscription"}, {"zeta", "subscription"}, {"eta", "subscription"}, {"theta", "opencode"},
+	{"iota", "subscription"}, {"kappa", "codex"},
 }
 
 // tokenFile is the account's token_file under state.

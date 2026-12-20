@@ -9,6 +9,16 @@ import (
 	"github.com/Shiftuia/faro/contract"
 )
 
+// GenericBlockWindow is the window name a limit failure stores when its CLI named no window: a generic block,
+// not a window the account reported.
+const GenericBlockWindow = "limit"
+
+// IsGenericBlock reports whether w is a generic block: the rejection a limit failure stored under
+// GenericBlockWindow rather than a window an account reported.
+func IsGenericBlock(w contract.QuotaWindow) bool {
+	return string(w.Window) == GenericBlockWindow && w.Status != nil && *w.Status == contract.LimitWindowStatusRejected
+}
+
 // Prober is the port a usage probe goes through; an adapter implements it for one CLI that can report usage
 // without a model turn. An error is a *Failure.
 type Prober interface {
@@ -33,7 +43,9 @@ type Failure struct {
 	Err    error
 }
 
-func (f *Failure) Error() string { return "quota: usage probe " + string(f.Reason) + ": " + f.Err.Error() }
+func (f *Failure) Error() string {
+	return "quota: usage probe " + string(f.Reason) + ": " + f.Err.Error()
+}
 func (f *Failure) Unwrap() error { return f.Err }
 
 // Schedule is when each account was last probed. It is a value: each change returns a new one.

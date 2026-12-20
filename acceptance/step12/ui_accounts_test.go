@@ -199,10 +199,10 @@ func stateCases() []rowCase {
 			{"window": "seven_day", "status": "allowed", "used_pct": 57, "resets_at": plus(stateNow + 3*24*time.Hour)},
 		}, state: wordLimited, until: plus(stateNow + 30*time.Minute), labels: []string{"5h", "week"}, bars: []float64{100, 57},
 			shows: []string{"100%", "57%", "resets in 3d"}, hidden: []string{"limit reached"}},
+		// Task 78203 AC-1: a generic block whose time has passed is not a window and is not shown at all.
 		{account: "codex-reset-passed", cli: contract.CLICodex, observed: epoch, windows: []object{
 			{"window": "limit", "status": "rejected", "used_pct": nil, "resets_at": plus(time.Hour)},
-		}, state: wordAvailable, labels: []string{"limit"}, bars: []float64{0}, shows: []string{"0%", "reset"},
-			hidden: []string{"no data", "limited", "until"}},
+		}, state: wordAvailable, shows: []string{"no data", "3h ago"}, hidden: []string{"limit", "%", "until"}},
 		{account: "codex-old-rejection", cli: contract.CLICodex, observed: epoch, windows: []object{
 			{"window": "limit", "status": "rejected", "used_pct": nil, "resets_at": nil},
 		}, state: wordAvailable, shows: []string{"no data", "3h ago"}, hidden: []string{"limit", "%"}},
