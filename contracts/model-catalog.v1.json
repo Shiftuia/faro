@@ -29,7 +29,9 @@
       "additionalProperties": false,
       "required": [
         "id",
-        "provider"
+        "provider",
+        "family",
+        "label"
       ],
       "properties": {
         "id": {
@@ -39,6 +41,16 @@
         "provider": {
           "$ref": "common.v1.json#/$defs/key",
           "description": "Open: the provider that prices the model (data only)."
+        },
+        "family": {
+          "$ref": "common.v1.json#/$defs/key",
+          "description": "Open: the model family a client groups the model under; served by GET /v1/models."
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "The model's human name a client shows when it offers the model (for example \"Model X 2\"); served by GET /v1/models."
         },
         "aliases": {
           "type": "array",

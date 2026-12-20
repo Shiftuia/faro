@@ -238,3 +238,17 @@ Each `workdir_roots` row SHALL name a configured client and a root that is an ex
 #### Scenario: The loader and the shipped file (usage: TestLoadModelCatalogReadsTOMLStrictly, TestCatalogRefusesABadRowNamingIt, TestTheShippedCatalogLoadsAndPricesEveryShippedRoute)
 - **WHEN** the file has a float rate, an unknown key, a missing member, an impossible date, an alias another model owns or a source that is no https URL; `config/models.toml` is loaded
 - **THEN** each refusal names its row or key; the shipped file loads and every model in it has a price in force from an https source with a note
+
+### Requirement: The catalog names each model's family and label
+Every model of the catalog SHALL carry a `family` (a key) and a `label` (1 to 80 characters), which a catalog without refuses at start, on reload and in config validate.
+
+#### Scenario: Family and label are required (usage: TestLoadModelCatalogReadsTOMLStrictly, TestTheShippedCatalogLoadsAndPricesEveryShippedRoute)
+- **WHEN** the TOML catalog omits a model's family or label, and the shipped `config/models.toml` is loaded
+- **THEN** the first is refused naming the row; the shipped one loads
+
+### Requirement: A route records the model requested
+`stage_runs.requested_model` SHALL hold the canonical id a task asked its run's model to be, NULL for a run that routed without a request and for every run recorded before migration 0020.
+
+#### Scenario: The stored route (modelrequest: TestARequestedModelRunsOnTheCandidateServingIt, TestATaskWithoutAModelRoutesAsBefore)
+- **WHEN** a run is admitted on a requested model, and one on a task with none
+- **THEN** the first stores the id beside the CLI's model name, and the second stores NULL

@@ -530,8 +530,16 @@ type CatalogModel struct {
 	// match.
 	Aliases []Key `json:"aliases,omitzero"`
 
+	// Open: the model family a client groups the model under; served by GET
+	// /v1/models.
+	Family Key `json:"family"`
+
 	// The canonical model id, as the provider names the model.
 	ID Key `json:"id"`
+
+	// The model's human name a client shows when it offers the model (for example
+	// "Model X 2"); served by GET /v1/models.
+	Label string `json:"label"`
 
 	// Open: the provider that prices the model (data only).
 	Provider Key `json:"provider"`
@@ -1844,16 +1852,23 @@ type EnvVar struct {
 // its main branch, cannot serve its work type (no faro-contract.toml or no [dev]
 // table where the work type needs one, an unknown toolchain, an invalid contract)
 // with 422 repo_contract_unusable, the message naming the repo and what is
-// missing. GET /v1/tasks/{id}/result refuses a task whose work type takes no
-// client result (intake.client_result) with 409 no_client_result. Resume refuses a
-// task that has not ended, or ended landed, with 409 invalid_transition; one that
-// recorded no rw-main output with 409 no_output; a from_stage its work type lacks,
-// or whose run checks out no rw-main output, with 422 schema_invalid at
-// /from_stage, checked in that order; each stores nothing. A write that needs the
-// stage graph of the task's pinned work type (a gate answer, the cancel of a task
-// with a started stage) on a task whose pinned declaration no longer builds one is
-// 409 work_type_unusable, the message naming the pinned name, version and sha256,
-// and stores nothing; the cancel or archive of a task with no started stage never
+// missing. Intake and release refuse a task's model on a work type none of whose
+// stages sets model_override with 422 option_not_allowed at /model; an id that is
+// not a canonical model-catalog id with 422 unknown_model, one detail at /model/id
+// whose message names every choosable id (GET /v1/models); a model no candidate
+// with an enabled account can serve within the task's data-use ceiling, for some
+// stage that sets model_override, with 422 model_unroutable, the message naming
+// the model and the stage; checked in that order, each storing nothing. GET
+// /v1/tasks/{id}/result refuses a task whose work type takes no client result
+// (intake.client_result) with 409 no_client_result. Resume refuses a task that has
+// not ended, or ended landed, with 409 invalid_transition; one that recorded no
+// rw-main output with 409 no_output; a from_stage its work type lacks, or whose
+// run checks out no rw-main output, with 422 schema_invalid at /from_stage,
+// checked in that order; each stores nothing. A write that needs the stage graph
+// of the task's pinned work type (a gate answer, the cancel of a task with a
+// started stage) on a task whose pinned declaration no longer builds one is 409
+// work_type_unusable, the message naming the pinned name, version and sha256, and
+// stores nothing; the cancel or archive of a task with no started stage never
 // builds that graph.
 type Error struct {
 	// Code corresponds to the JSON schema field "code".
@@ -1876,6 +1891,7 @@ const ErrorCodeGateClosed ErrorCode = "gate_closed"
 const ErrorCodeIdempotencyConflict ErrorCode = "idempotency_conflict"
 const ErrorCodeInternal ErrorCode = "internal"
 const ErrorCodeInvalidTransition ErrorCode = "invalid_transition"
+const ErrorCodeModelUnroutable ErrorCode = "model_unroutable"
 const ErrorCodeNoClientResult ErrorCode = "no_client_result"
 const ErrorCodeNoOutput ErrorCode = "no_output"
 const ErrorCodeNotAllowedActor ErrorCode = "not_allowed_actor"
@@ -1888,6 +1904,7 @@ const ErrorCodeResultSchemaInvalid ErrorCode = "result_schema_invalid"
 const ErrorCodeRoleIncompatible ErrorCode = "role_incompatible"
 const ErrorCodeSchemaInvalid ErrorCode = "schema_invalid"
 const ErrorCodeUnauthenticated ErrorCode = "unauthenticated"
+const ErrorCodeUnknownModel ErrorCode = "unknown_model"
 const ErrorCodeUnknownOption ErrorCode = "unknown_option"
 const ErrorCodeUnknownRepo ErrorCode = "unknown_repo"
 const ErrorCodeUnknownRole ErrorCode = "unknown_role"
@@ -3943,6 +3960,43 @@ type ModelCatalog struct {
 	Prices []CatalogPrice `json:"prices"`
 }
 
+type ModelEntry struct {
+	// The catalog's family of the model.
+	Family Key `json:"family"`
+
+	// The canonical catalog id a task's model.id names.
+	ID Key `json:"id"`
+
+	// The catalog's human name of the model.
+	Label string `json:"label"`
+}
+
+// GET /v1/models (needs read): the models a task may request in its model, so a
+// client offers only choosable ones.
+type ModelList struct {
+	// Every model-catalog model, in catalog file order, that some routing-table
+	// candidate resolves to (by id or alias) and whose cli has an account enabled in
+	// the configuration in force; a model only switched-off accounts serve is still
+	// listed (a switch is a wait, not an absence).
+	Models []ModelEntry `json:"models"`
+
+	// Schema corresponds to the JSON schema field "schema".
+	Schema string `json:"schema"`
+}
+
+// A task's request for the model its agent stages run on, applied only to stages
+// whose declaration sets model_override. Routing narrows its candidates to the
+// ones serving this model and never swaps it for another.
+type ModelRequest struct {
+	// Replaces the effort of the routing candidate that serves the model; absent
+	// keeps the candidate's own.
+	Effort *Effort `json:"effort,omitzero"`
+
+	// A canonical model-catalog id (never an alias); intake refuses any other as
+	// unknown_model.
+	ID Key `json:"id"`
+}
+
 // The test author's reasons that the task needs no new or changed test, so a later
 // stage, the review above all, can judge them.
 type NoTests struct {
@@ -4838,6 +4892,11 @@ type Route struct {
 	// Model corresponds to the JSON schema field "model".
 	Model Key `json:"model"`
 
+	// The canonical model-catalog id the task's model request named, when the run
+	// routes by one (a stage whose declaration sets model_override); model is then
+	// the name the CLI runs it under. Absent when the run routes without a request.
+	RequestedModel *Key `json:"requested_model,omitzero"`
+
 	// Source corresponds to the JSON schema field "source".
 	Source RouteSource `json:"source"`
 }
@@ -4929,6 +4988,12 @@ type StageAgent struct {
 	// A config [images.<key>] row: the digest-pinned image the stage's container
 	// runs. Never a digest here.
 	Image Key `json:"image"`
+
+	// May task.model replace the stage's model: when true, a task's model request
+	// narrows the stage's routing candidates to the ones serving the requested model,
+	// in place of the role default. A work type none of whose stages sets it refuses
+	// a task carrying a model.
+	ModelOverride bool `json:"model_override,omitzero"`
 
 	// One rule per outcome of the stage's result schema, every outcome declared: what
 	// the outcome means for the run's tree, its result's members and the task history
@@ -5696,6 +5761,15 @@ type TaskSpec struct {
 	// get no MCP server.
 	McpServers []TaskSpecMcpServersElem `json:"mcp_servers,omitzero"`
 
+	// The model the task's agent stages run on, for the stages whose declaration sets
+	// model_override; a work type with no such stage refuses it (option_not_allowed
+	// at /model). Intake refuses an id the model catalog does not hold as its
+	// canonical id (unknown_model, naming the choosable ids) and a model no
+	// configured enabled account can serve within the task's data-use ceiling
+	// (model_unroutable). Absent: the role default and the routing table decide, as
+	// before.
+	Model *ModelRequest `json:"model,omitzero"`
+
 	// Does this task notify when it ends; absent or null, its work type's
 	// notify_on_end. Intake records the effective value on the task.
 	NotifyOnEnd *bool `json:"notify_on_end,omitzero"`
@@ -6384,6 +6458,11 @@ type Wait struct {
 	// Kind corresponds to the JSON schema field "kind".
 	Kind WaitKind `json:"kind"`
 
+	// account_busy, account_off, account_signed_out, model_unroutable of a run that
+	// routes by its task's model request: the canonical model-catalog id it waits
+	// for; absent otherwise.
+	Model *Key `json:"model,omitzero"`
+
 	// priority: place in (class, enqueue_seq) order.
 	Position *int `json:"position"`
 
@@ -6408,6 +6487,7 @@ const WaitKindBrokerUnavailable WaitKind = "broker_unavailable"
 const WaitKindBrokerWaiting WaitKind = "broker_waiting"
 const WaitKindCheckCapacity WaitKind = "check_capacity"
 const WaitKindHalted WaitKind = "halted"
+const WaitKindModelUnroutable WaitKind = "model_unroutable"
 const WaitKindPaused WaitKind = "paused"
 const WaitKindPriority WaitKind = "priority"
 const WaitKindRepoLease WaitKind = "repo_lease"

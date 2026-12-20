@@ -13,6 +13,7 @@ import (
 	"github.com/Shiftuia/faro/broker"
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/core/node"
+	"github.com/Shiftuia/faro/core/pricing"
 	"github.com/Shiftuia/faro/core/queue"
 	"github.com/Shiftuia/faro/core/quota"
 	"github.com/Shiftuia/faro/store"
@@ -114,6 +115,15 @@ func New(db *sql.DB, cfg contract.Config, roles Roles, now func() time.Time, aft
 // Config is the configuration new work is judged by now: the file as last applied, whether
 // at start or by Reload. A caller that needs one consistent view takes it once.
 func (e *Engine) Config() contract.Config { return e.applied.Load().cfg }
+
+// Catalog is the model catalog new work is judged by now, with Config: the one the last Reload or SetCatalog gave.
+func (e *Engine) Catalog() pricing.Catalog { return e.applied.Load().models }
+
+// SetCatalog hands the catalog the process started with to the engine, before anything is served or scheduled;
+// every later change comes with a Reload.
+func (e *Engine) SetCatalog(models pricing.Catalog) {
+	e.applied.Store(&appliedConfig{cfg: e.Config(), models: models})
+}
 
 // readEngine is an Engine that serves only a read over a fixed cfg.
 func readEngine(cfg contract.Config) *Engine {

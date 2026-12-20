@@ -5,56 +5,78 @@
 [[models]]
 id = "claude-fable-5-2"
 provider = "anthropic"
+family = "claude"
+label = "Claude Fable 5.2"
 aliases = []
 
 [[models]]
 id = "claude-opus-5-5"
 provider = "anthropic"
+family = "claude"
+label = "Claude Opus 5.5"
 aliases = ["opus"]
 
 [[models]]
 id = "claude-opus-5"
 provider = "anthropic"
+family = "claude"
+label = "Claude Opus 5"
 aliases = []
 
 [[models]]
 id = "claude-sonnet-5-5"
 provider = "anthropic"
+family = "claude"
+label = "Claude Sonnet 5.5"
 aliases = ["sonnet"]
 
 [[models]]
 id = "claude-sonnet-4-6"
 provider = "anthropic"
+family = "claude"
+label = "Claude Sonnet 4.6"
 aliases = []
 
 [[models]]
 id = "claude-sonnet-4-5"
 provider = "anthropic"
+family = "claude"
+label = "Claude Sonnet 4.5"
 aliases = ["claude-sonnet-4-5-20250929"]
 
 [[models]]
 id = "claude-haiku-5-5"
 provider = "anthropic"
+family = "claude"
+label = "Claude Haiku 5.5"
 aliases = ["haiku"]
 
 [[models]]
 id = "claude-haiku-4-5"
 provider = "anthropic"
+family = "claude"
+label = "Claude Haiku 4.5"
 aliases = ["claude-haiku-4-5-20251001"]
 
 [[models]]
 id = "gpt-5"
 provider = "openai"
+family = "gpt"
+label = "GPT-5"
 aliases = ["gpt-5-codex"]
 
 [[models]]
 id = "gpt-5.2-codex"
 provider = "openai"
+family = "gpt"
+label = "GPT-5.2 Codex"
 aliases = []
 
 [[models]]
 id = "gemini-3.1-pro-preview"
 provider = "google"
+family = "gemini"
+label = "Gemini 3.1 Pro"
 aliases = ["gemini-3.1-pro-high", "gemini-3.1-pro-low", "gemini-3-pro"]
 
 [[prices]]

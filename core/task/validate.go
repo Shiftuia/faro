@@ -98,7 +98,13 @@ func validateTaskRecord(rec contract.TaskRecord) error {
 // ValidateSpec reports whether a task spec can enter the aggregate: known enums and
 // bounded agent text. Intake rejects a spec here before anything is stored.
 func ValidateSpec(spec contract.TaskSpec) error {
-	return validateTaskSpecEnums(spec)
+	if err := validateTaskSpecEnums(spec); err != nil {
+		return err
+	}
+	if spec.Model != nil {
+		return validateModelRequest(*spec.Model)
+	}
+	return nil
 }
 
 // ValidNotifyRef is the one rule of a notify_ref, on a spec and on the events filter: 1 to 256 printable characters.

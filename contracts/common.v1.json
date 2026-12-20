@@ -781,9 +781,31 @@
         },
         "source": {
           "$ref": "#/$defs/route_source"
+        },
+        "requested_model": {
+          "$ref": "#/$defs/model_id",
+          "description": "The canonical model-catalog id the task's model request named, when the run routes by one (a stage whose declaration sets model_override); model is then the name the CLI runs it under. Absent when the run routes without a request."
         }
       },
       "description": "The resolved route of an agent stage run; a resume reuses it."
+    },
+    "model_request": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/model_id",
+          "description": "A canonical model-catalog id (never an alias); intake refuses any other as unknown_model."
+        },
+        "effort": {
+          "$ref": "#/$defs/effort",
+          "description": "Replaces the effort of the routing candidate that serves the model; absent keeps the candidate's own."
+        }
+      },
+      "description": "A task's request for the model its agent stages run on, applied only to stages whose declaration sets model_override. Routing narrows its candidates to the ones serving this model and never swaps it for another."
     },
     "acceptance_item": {
       "type": "object",

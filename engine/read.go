@@ -43,7 +43,7 @@ func TaskDetailWith(
 	}
 	err = store.ReadTx(ctx, db, func(tx *sql.Tx) error {
 		w := readEngine(cfg).writer(tx).with(skills)
-		w.live = live
+		w.live, w.models = live, live.Catalog
 		agg, err := w.loadTaskForRead(ctx, string(taskID))
 		if err != nil || agg.state.Task == nil {
 			return err

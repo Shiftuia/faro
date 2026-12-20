@@ -267,6 +267,7 @@ func (w *writer) updateRun(ctx context.Context, rec contract.StageRunRecord, in 
 		arg.ResolvedCli = nullable(&route.CLI)
 		arg.ResolvedModel = nullable(&route.Model)
 		arg.ResolvedEffort = nullable(&route.Effort)
+		arg.RequestedModel = nullable(route.RequestedModel)
 		arg.AccountID = nullable(&route.AccountID)
 		arg.RouteSource = nullable(&route.Source)
 	}

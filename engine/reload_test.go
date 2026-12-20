@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/core/pricing"
 )
 
 const (
@@ -116,7 +117,7 @@ func TestReloadRoutesToAnAddedAccountAndStampsNewJobsWithTheCommitThePortNames(t
 	before.Routing.Accounts[0].Enabled = false
 	e := reloadEngine(t, before, nil)
 	e.roles.(*fakeRoles).push(reloadNew)
-	if _, err := e.Reload(t.Context(), reloadConfig(t, "spare"), reloadRev, nil); err != nil {
+	if _, err := e.Reload(t.Context(), reloadConfig(t, "spare"), pricing.Catalog{}, reloadRev, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := e.Schedule(t.Context()); err != nil {
@@ -141,7 +142,7 @@ func TestReloadLeavesAJobAlreadyStartedWithItsCommit(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.roles.(*fakeRoles).push(reloadNew)
-	if _, err := e.Reload(t.Context(), reloadConfig(t, "spare"), reloadRev, nil); err != nil {
+	if _, err := e.Reload(t.Context(), reloadConfig(t, "spare"), pricing.Catalog{}, reloadRev, nil); err != nil {
 		t.Fatal(err)
 	}
 	if job := e.startJobs(t); !strings.Contains(job, skillsStamp(reloadSkills)) || !strings.Contains(job, `"account_id":"`+reloadAccount+`"`) {
@@ -161,7 +162,7 @@ func TestReloadThatTheWorkInFlightCannotRunUnderChangesNothing(t *testing.T) {
 			e := reloadEngine(t, reloadConfig(t, reloadAccount), ptr(true))
 			e.cacheTrim.Store(c.trim)
 			applied := e.count(t, `SELECT count(*) FROM events WHERE kind='config.applied'`)
-			_, err := e.Reload(t.Context(), reloadConfig(t, "spare"), reloadRev, nil)
+			_, err := e.Reload(t.Context(), reloadConfig(t, "spare"), pricing.Catalog{}, reloadRev, nil)
 			if err == nil || !strings.Contains(err.Error(), "does not fit the work in flight") {
 				t.Fatalf("Reload = %v, want the refusal naming the work in flight", err)
 			}

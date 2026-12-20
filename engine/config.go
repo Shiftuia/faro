@@ -11,6 +11,7 @@ import (
 	"slices"
 
 	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/core/pricing"
 	"github.com/Shiftuia/faro/core/queue"
 	"github.com/Shiftuia/faro/resultschema"
 	"github.com/Shiftuia/faro/store"
@@ -34,9 +35,11 @@ func (e *Engine) ApplyConfig(ctx context.Context, revision contract.GitSHA, type
 	return err
 }
 
-// appliedConfig is the configuration in force.
+// appliedConfig is the configuration in force with the model catalog it is judged by: the catalog resolves a
+// task's model request and the CLIs' spellings of a model, so both change together.
 type appliedConfig struct {
-	cfg contract.Config
+	cfg    contract.Config
+	models pricing.Catalog
 }
 
 // Reload records next as the configuration in force, with the declarations it names, and makes
@@ -47,9 +50,9 @@ type appliedConfig struct {
 // the daemon. When the record fails nothing changes
 // and the old configuration stays. It returns the sha256 of the configuration now in force.
 func (e *Engine) Reload(
-	ctx context.Context, next contract.Config, revision contract.GitSHA, types []WorkTypeBody,
+	ctx context.Context, next contract.Config, models pricing.Catalog, revision contract.GitSHA, types []WorkTypeBody,
 ) (contract.SHA256, error) {
-	return e.applyConfig(ctx, appliedConfig{cfg: next}, revision, types, true)
+	return e.applyConfig(ctx, appliedConfig{cfg: next, models: models}, revision, types, true)
 }
 
 // ConfigSHA256 is the config_sha256 a config.applied records for cfg: the one owner of that digest, which
@@ -81,7 +84,7 @@ func (e *Engine) applyConfig(
 		payload.WorkTypes = append(payload.WorkTypes, t.Ref)
 	}
 	err = e.commitThen(ctx, func(w *writer) error {
-		w.cfg = cfg
+		w.cfg, w.models = cfg, next.models
 		payload.AgentSkillsCommit = w.skillsCommit
 		if fitsWork {
 			snapshot, err := w.snapshot(ctx, w.e.timestamp())

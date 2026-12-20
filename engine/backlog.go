@@ -85,7 +85,7 @@ func (e *Engine) ReleaseTask(
 			current := agg.state.Task.Record.WorkType
 			if agg.state.Task.Record.State == contract.TaskStateBacklog {
 				spec := agg.state.Task.Record.Spec
-				ref, _, refusal, err := w.admitSpec(ctx, spec, agg.state.Task.Record.Source)
+				ref, decl, refusal, err := w.admitSpec(ctx, spec, agg.state.Task.Record.Source)
 				if err != nil || refusal != nil {
 					return nil, refusal, err
 				}
@@ -94,6 +94,9 @@ func (e *Engine) ReleaseTask(
 				}
 				if guarded.refusal != nil {
 					return nil, guarded.refusal, nil
+				}
+				if refusal := w.refuseModel(spec, decl.decl, guarded.ceiling); refusal != nil {
+					return nil, refusal, nil
 				}
 				current = ref
 			}

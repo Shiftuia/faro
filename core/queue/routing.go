@@ -5,6 +5,7 @@ import (
 	"slices"
 
 	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/core/pricing"
 	"github.com/Shiftuia/faro/core/task"
 )
 
@@ -17,8 +18,19 @@ type routeOption struct {
 // errRoleUnusable marks an execute run whose role agent-skills no longer offers in a form faro may run (task.CheckRole).
 var errRoleUnusable = errors.New("queue: role unusable")
 
-func resolveExecuteCandidates(cfg contract.Config, roles map[string]contract.RoleBridge, t Task) ([]contract.Candidate, contract.RouteSource, error) {
-	candidates, source, err := task.RouteCandidates(cfg, roles, t.Role, t.WorkType, t.Stage, t.Tier)
+// newRoute is the route of cand on the account acctID, recording the model the task requested, if it did.
+func newRoute(cand contract.Candidate, acctID contract.Key, source contract.RouteSource, req *contract.ModelRequest) contract.Route {
+	route := contract.Route{CLI: cand.CLI, Model: cand.Model, Effort: cand.Effort, AccountID: acctID, Source: source}
+	if req != nil {
+		route.RequestedModel = &req.ID
+	}
+	return route
+}
+
+func resolveExecuteCandidates(
+	cfg contract.Config, roles map[string]contract.RoleBridge, models pricing.Catalog, t Task,
+) ([]contract.Candidate, contract.RouteSource, error) {
+	candidates, source, err := task.RouteCandidates(cfg, roles, models, t.Model, t.Role, t.WorkType, t.Stage, t.Tier)
 	if err != nil {
 		return nil, "", err
 	}
@@ -33,16 +45,16 @@ func resolveExecuteCandidates(cfg contract.Config, roles map[string]contract.Rol
 // ConfiguredRoutes lists the routes routing would try for t in its order, before any switch, sign-in,
 // limit or load: each candidate once per enabled account of its cli, in config order. It is empty
 // when routing does not resolve t. resolveExecuteRoute walks the same candidates and accounts.
-func ConfiguredRoutes(cfg contract.Config, roles map[string]contract.RoleBridge, t Task) []contract.Route {
+func ConfiguredRoutes(cfg contract.Config, roles map[string]contract.RoleBridge, models pricing.Catalog, t Task) []contract.Route {
 	routes := []contract.Route{}
-	candidates, source, err := resolveExecuteCandidates(cfg, roles, t)
+	candidates, source, err := resolveExecuteCandidates(cfg, roles, models, t)
 	if err != nil {
 		return routes
 	}
 	for _, cand := range candidates {
 		for _, acct := range cfg.Routing.Accounts {
 			if acct.Enabled && acct.CLI == cand.CLI {
-				routes = append(routes, contract.Route{CLI: cand.CLI, Model: cand.Model, Effort: cand.Effort, AccountID: acct.ID, Source: source})
+				routes = append(routes, newRoute(cand, acct.ID, source, t.Model))
 			}
 		}
 	}
@@ -59,6 +71,9 @@ type routeResolution struct {
 	options   []routeOption // the usable candidates in order, for the virtual capacity pass
 	// above are the candidates the task's data-use ceiling excluded, in order, for the admission record.
 	above []contract.Candidate
+	// unroutable marks a run whose model request no enabled account can serve any more (the configuration or the
+	// catalog changed since intake): it waits, since the next reload may serve it again, and is never swapped.
+	unroutable bool
 }
 
 // resolveExecuteRoute determines either a currently free route or why there is none: the busy account
@@ -67,6 +82,7 @@ type routeResolution struct {
 func resolveExecuteRoute(
 	cfg contract.Config,
 	roles map[string]contract.RoleBridge,
+	models pricing.Catalog,
 	accountsByID map[contract.Key]contract.Account,
 	st switchState,
 	accountHolders map[contract.Key][]contract.UUID,
@@ -106,7 +122,7 @@ func resolveExecuteRoute(
 		return routeResolution{}, errors.New("queue: waiting execute backoff retry missing pinned route")
 	}
 
-	candidates, source, err := resolveExecuteCandidates(cfg, roles, r.Task)
+	candidates, source, err := resolveExecuteCandidates(cfg, roles, models, r.Task)
 	if err != nil {
 		return routeResolution{}, err
 	}
@@ -144,13 +160,8 @@ func resolveExecuteRoute(
 			holders := accountHolders[acct.ID]
 			if len(holders) < acct.MaxConcurrent {
 				if res.chosen == nil {
-					res.chosen = &contract.Route{
-						CLI:       cand.CLI,
-						Model:     cand.Model,
-						Effort:    cand.Effort,
-						AccountID: acct.ID,
-						Source:    source,
-					}
+					route := newRoute(cand, acct.ID, source, r.Task.Model)
+					res.chosen = &route
 				}
 			} else {
 				for _, h := range holders {
@@ -166,7 +177,11 @@ func resolveExecuteRoute(
 		// Nothing but avoided accounts is configured any more (config changed since the limit):
 		// asking one again is better than leaving the run waiting for a route that cannot come.
 		r.Avoid = nil
-		return resolveExecuteRoute(cfg, roles, accountsByID, st, accountHolders, runOrder, r)
+		return resolveExecuteRoute(cfg, roles, models, accountsByID, st, accountHolders, runOrder, r)
+	}
+	if !foundEnabled && r.Task.Model != nil {
+		res.unroutable = true
+		return res, nil
 	}
 	if !foundEnabled && source == contract.RouteSourceRoleDefault {
 		return routeResolution{}, errors.Join(errRoleUnusable, errors.New("no enabled account for the role's default model"))
@@ -180,17 +195,12 @@ func resolveExecuteRoute(
 	return res, nil
 }
 
-func pickVirtualRoute(options []routeOption, remAcctSlots map[contract.Key]int) *contract.Route {
+func pickVirtualRoute(options []routeOption, req *contract.ModelRequest, remAcctSlots map[contract.Key]int) *contract.Route {
 	for _, opt := range options {
 		for _, acct := range opt.accounts {
 			if remAcctSlots[acct.ID] > 0 {
-				return &contract.Route{
-					CLI:       opt.candidate.CLI,
-					Model:     opt.candidate.Model,
-					Effort:    opt.candidate.Effort,
-					AccountID: acct.ID,
-					Source:    opt.source,
-				}
+				route := newRoute(opt.candidate, acct.ID, opt.source, req)
+				return &route
 			}
 		}
 	}

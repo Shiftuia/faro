@@ -192,6 +192,7 @@ deps:
       - coreGraph
       - coreNode
       - coreOutcomerule
+      - corePricing
   coreOps:
     mayDependOn:
       - contract
@@ -202,6 +203,7 @@ deps:
       - coreNode
       - coreTask
       - coreOps
+      - corePricing
   notify:
     mayDependOn:
       - contract

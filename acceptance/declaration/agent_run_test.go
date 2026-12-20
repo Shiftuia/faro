@@ -1,6 +1,7 @@
 package declaration_test
 
-// agent-run-work-type: the shipped agent.run v3 (v2 with a client's working folder and web) is one execute stage, rw
+// agent-run-work-type: the shipped agent.run v4 (v3, v2 with a client's working folder and web, whose task may request
+// its model) is one execute stage, rw
 // and web on a workdir workspace, whose envelope carries the client's output, ends on its result alone and ends the task on a client failure (ends_on_failure). The loader keeps an
 // ends_on_failure end reachable (failed among terminal_outcomes) and never ends a task on a limit, which is a wait.
 
@@ -65,7 +66,8 @@ func TestAgentRunDeclaresOneExecuteStageWithoutDelivery(t *testing.T) {
 	a := s.Agent
 	equal(t, "role", a.Role, contract.Key("agent-run"))
 	equal(t, "role_override", a.RoleOverride, true)
-	equal(t, "version", d.Ref.Version, 3)
+	equal(t, "version", d.Ref.Version, 4)
+	equal(t, "model_override", a.ModelOverride, true)
 	equal(t, "permissions", encodedText(t, a.Permissions), `["rw","web"]`)
 	equal(t, "workspace", encodedText(t, a.Workspace), `{"many":null,"one":null,"zero":"workdir"}`)
 	equal(t, "image", a.Image, contract.Key("agent"))
@@ -174,6 +176,20 @@ func TestRwPairsWithAWritableWorkspace(t *testing.T) {
 		edit(agent(d))
 		if _, err := loadAgentRun(t, d); err == nil {
 			t.Errorf("%s: agent.run loaded, want the loader's refusal", name)
+		}
+	}
+}
+
+// Only agent.run lets a task request its model: no other shipped work type's agent stage sets model_override, so a
+// request can never put dev.repo's tests, implementation and review on one model family.
+func TestOnlyAgentRunLetsATaskRequestItsModel(t *testing.T) {
+	decls, err := worktype.Load(shipped.AllWorkTypes(t))
+	must(t, err)
+	for _, d := range decls {
+		for _, s := range d.Decl.Stages {
+			if s.Agent != nil && s.Agent.ModelOverride != (d.Ref.Name == "agent.run") {
+				t.Errorf("%s stage %s: model_override %v", d.Ref.Name, s.ID, s.Agent.ModelOverride)
+			}
 		}
 	}
 }

@@ -52,7 +52,7 @@ At most one run per repo SHALL hold its repo lease, taken by a run of any kind w
 - **THEN** it shows `repo_lease` naming the holder until that run ends; `invalid_transition`; the run and its job carry the admitting `seq` as fencing token, and its end frees the repo
 
 ### Requirement: Typed waits (FR-26)
-Every queued task and active run SHALL expose typed waits (`paused`, `halted`, `priority`, `agent_slots`, `account_busy`, `account_off`, `account_signed_out`, `retry_backoff`, `repo_lease`, `broker_unavailable`, `broker_waiting`) from one snapshot by the same `queue.Evaluate` that schedules.
+Every queued task and active run SHALL expose typed waits (`paused`, `halted`, `priority`, `agent_slots`, `account_busy`, `account_off`, `account_signed_out`, `retry_backoff`, `repo_lease`, `broker_unavailable`, `broker_waiting`, `model_unroutable`) from one snapshot by the same `queue.Evaluate` that schedules.
 
 #### Scenario: One evaluator (step12: TestQueueAgreesWithTaskDetail, TestQueueContentionWaits)
 - **WHEN** queue and task detail are read for contended work
@@ -122,3 +122,21 @@ A limit failure that states no `resets_at` SHALL take `limit_reset_after_min` of
 #### Scenario: A default window (opencode: TestLimitResetsAtAppliesAccountDefaultWindow, TestOpencodeLimitWithoutResetSetsDefaultWindowAndFailsOverWithPartial, TestOpencodeLimitWithoutResetRetriesAtDefaultWindowWhenNoFallbackRemains)
 - **WHEN** an opencode limit states no reset, with a paid candidate left, then with none left
 - **THEN** the account is blocked in the quota read until the end plus the window, the stage moves to the paid candidate from its partial commit, or waits until that time
+
+### Requirement: A model request narrows routing and is never swapped
+For a stage that takes it, a task's model request SHALL replace the role default and narrow the candidates to those of the routing table that resolve to the model through the catalog and whose cli has an enabled account, the matched row's first, a requested effort replacing the candidate's; nothing else is tried at admission or at a limit failover.
+
+#### Scenario: Admission picks the model's candidates (modelrequest: TestARequestedModelRunsOnTheCandidateServingIt, TestARequestReachesOtherRowsAndSetsTheEffort, TestARequestReplacesTheRoleDefault, TestATaskWithoutAModelRoutesAsBefore)
+- **WHEN** tasks request Gemini, Sonnet at `max` effort and Gemini under a role with a Haiku default, and one requests nothing
+- **THEN** each runs on the CLI's spelling of its model, the effort of the request when given, and reports `requested_model`; the unrequested task routes as before with no `requested_model`
+
+#### Scenario: A limit stays inside the model (modelrequest: TestALimitFailsOverOnlyInsideTheRequestedModel)
+- **WHEN** the run's account hits a limit, with a second account of the model configured, and with none
+- **THEN** the retry runs on the second at once; with none it waits for the reset on its pinned route, though another model's account is free
+
+### Requirement: A wait for a requested model names it
+A run that routes by a request SHALL carry the model in its `account_busy`, `account_off` and `account_signed_out` waits, and wait `model_unroutable`, never fail, when no enabled account serves the model any more.
+
+#### Scenario: Waits (modelrequest: TestABusyAccountIsAWaitForTheModelNeverASwap, TestASwitchedOffAccountIsAWaitForTheModel, TestAModelLostOnReloadWaitsUntilItIsRoutable)
+- **WHEN** the model's only account is busy, switched off, or disabled by a reload after intake
+- **THEN** the task waits `account_busy`, `account_off` or `model_unroutable` naming the model, other work goes on and the task runs once the account is free, on or enabled again

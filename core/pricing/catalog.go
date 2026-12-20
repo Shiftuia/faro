@@ -39,12 +39,15 @@ type Catalog struct {
 	names map[contract.Key]contract.Key
 	// prices holds each model's rows by effective_from, oldest first.
 	prices map[contract.Key][]price
+	// models are the catalog's models in file order.
+	models []contract.ModelEntry
 }
 
 // New validates a catalog document and names the row of every refusal.
 func New(c contract.ModelCatalog) (Catalog, error) {
 	out := Catalog{names: map[contract.Key]contract.Key{}, prices: map[contract.Key][]price{}}
 	for i, m := range c.Models {
+		out.models = append(out.models, contract.ModelEntry{ID: m.ID, Family: m.Family, Label: m.Label})
 		for _, name := range append([]contract.Key{m.ID}, m.Aliases...) {
 			if owner, taken := out.names[name]; taken {
 				return Catalog{}, errors.New("pricing: models[" + strconv.Itoa(i) + "] " + string(m.ID) + ": the name " + string(name) + " is already the id or alias of " + string(owner))
@@ -141,6 +144,9 @@ func (c Catalog) Resolve(name contract.Key) (contract.Key, bool) {
 	id, ok := c.names[name]
 	return id, ok
 }
+
+// Models are the catalog's models, id, family and label, in file order.
+func (c Catalog) Models() []contract.ModelEntry { return slices.Clone(c.models) }
 
 // ModelName is the name an invocation's estimate and groupings use: the model the CLI reported, else the route's.
 // A reported name that does not resolve never falls back to the route's.

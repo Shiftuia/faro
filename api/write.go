@@ -322,7 +322,8 @@ func status(code contract.ErrorCode) int {
 	switch code {
 	case contract.ErrorCodeSchemaInvalid, contract.ErrorCodeResultSchemaInvalid, contract.ErrorCodeUnknownWorkType, contract.ErrorCodeUnknownRole,
 		contract.ErrorCodeRoleIncompatible, contract.ErrorCodeUnknownRepo, contract.ErrorCodeRepoCount,
-		contract.ErrorCodeOptionNotAllowed, contract.ErrorCodeWorkdirRefused, contract.ErrorCodeUnknownOption, contract.ErrorCodeRepoContractUnusable:
+		contract.ErrorCodeOptionNotAllowed, contract.ErrorCodeWorkdirRefused, contract.ErrorCodeUnknownOption, contract.ErrorCodeRepoContractUnusable,
+		contract.ErrorCodeUnknownModel, contract.ErrorCodeModelUnroutable:
 		return http.StatusUnprocessableEntity
 	case contract.ErrorCodeUnknownTask, contract.ErrorCodeNotFound:
 		return http.StatusNotFound

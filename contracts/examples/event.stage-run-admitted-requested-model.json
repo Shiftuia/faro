@@ -1,0 +1,39 @@
+{
+  "schema": "faro/event.v1",
+  "valid": true,
+  "why": "an agent run of a task that requested a model: route.model is the CLI's name for it, requested_model the catalog id",
+  "instance": {
+    "schema": "faro.event.v1",
+    "id": "0193a1b2-c3d4-7e5f-8a9b-000000000432",
+    "seq": 532,
+    "ts": "2026-11-26T10:00:00Z",
+    "kind": "stage_run.admitted",
+    "task_id": "0193a1b2-c3d4-7e5f-8a9b-000000000001",
+    "stage_run_id": "0193a1b2-c3d4-7e5f-8a9b-000000000003",
+    "actor": {
+      "kind": "system",
+      "id": "core/queue"
+    },
+    "causation_id": null,
+    "causation_kind": null,
+    "causation_attempt": null,
+    "idempotency_key": null,
+    "payload": {
+      "route": {
+        "cli": "agy",
+        "model": "gemini-3.1-pro-high",
+        "effort": "high",
+        "account_id": "google-main",
+        "source": "routing_table",
+        "requested_model": "gemini-3.1-pro-preview"
+      },
+      "repo_lease": null,
+      "waited_s": 0,
+      "wait": {
+        "paused_s": 0,
+        "retry_backoff_s": 0,
+        "contention_s": 0
+      }
+    }
+  }
+}

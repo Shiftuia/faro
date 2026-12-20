@@ -1,0 +1,20 @@
+{
+  "schema": "faro/api-read.v1#/$defs/model_list",
+  "valid": true,
+  "why": "the models a client may request, in catalog order",
+  "instance": {
+    "schema": "faro.api.v1.models",
+    "models": [
+      {
+        "id": "claude-opus-5-5",
+        "family": "claude",
+        "label": "Claude Opus 5.5"
+      },
+      {
+        "id": "gemini-3.1-pro-preview",
+        "family": "gemini",
+        "label": "Gemini 3.1 Pro"
+      }
+    ]
+  }
+}

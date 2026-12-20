@@ -158,3 +158,37 @@ func TestOpenAPIDocumentsTheClientFlow(t *testing.T) {
 		t.Errorf("result_schema_invalid maps to %v, want 422", statuses["result_schema_invalid"])
 	}
 }
+
+// Task 75832: a client that picks the model finds the choosable models (listModels), the request in the spec and
+// the refusals it can meet, each 422, in the document and the schemas it names.
+func TestOpenAPIDocumentsTheModelRequest(t *testing.T) {
+	root := mustParseOpenAPI(t)
+	schemas := loadSchemas(t)
+
+	list := operationAt(t, root, "/v1/models", "get", "listModels")
+	if got := refValue(yamlPath(list, "responses", "200", "content", "application/json", "schema")); got !=
+		"./api-read.v1.json#/$defs/model_list" {
+		t.Errorf("listModels 200 schema = %q, want ./api-read.v1.json#/$defs/model_list", got)
+	}
+	entry := schemaObject(t, schemas, "faro/api-read.v1#/$defs/model_entry")
+	if got := textList(t, entry["required"], "model_entry required"); !slices.Equal(got, []string{"id", "family", "label"}) {
+		t.Errorf("model_entry requires %v", got)
+	}
+
+	props, _ := schemaObject(t, schemas, "faro/task-spec.v1")["properties"].(map[string]any)
+	if m, _ := props["model"].(map[string]any); m["$ref"] != "common.v1.json#/$defs/model_request" {
+		t.Errorf("task-spec.v1 model = %v, want common model_request", props["model"])
+	}
+	request := schemaObject(t, schemas, "faro/common.v1#/$defs/model_request")
+	if got := textList(t, request["required"], "model_request required"); !slices.Equal(got, []string{"id"}) {
+		t.Errorf("model_request requires %v", got)
+	}
+
+	codes := textList(t, schemaObject(t, schemas, "faro/api-write.v1#/$defs/error_code")["enum"], "error_code")
+	statuses, _ := schemaObject(t, schemas, "faro/api-write.v1#/$defs/error")["x-faro-http-status"].(map[string]any)
+	for _, code := range []string{"unknown_model", "model_unroutable"} {
+		if !slices.Contains(codes, code) || fmt.Sprint(statuses[code]) != "422" {
+			t.Errorf("error code %s: listed %v, status %v; want listed and 422", code, slices.Contains(codes, code), statuses[code])
+		}
+	}
+}

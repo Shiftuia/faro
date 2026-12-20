@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/core/pricing"
 )
 
 // ErrUnknownRole is a role agent-skills does not hold at the commit the caller read: a role removed from main
@@ -19,40 +20,49 @@ func (e unknownRole) Error() string        { return ErrUnknownRole.Error() + " "
 func (e unknownRole) Is(target error) bool { return target == ErrUnknownRole }
 
 // RouteCandidates are the candidates routing tries, in order, for a stage of a work type at a
-// tier: the role's own default model when the role has one, else the best matching routing row.
+// tier: the task's model request when the stage takes one (ModelCandidates), else the role's own default
+// model when the role has one, else the best matching routing row.
 // Both the scheduler's admission and the retry ladder's failover read it, so they cannot disagree
 // about what remains. The role default is returned as the config states it; admission validates it.
 func RouteCandidates(
 	cfg contract.Config,
 	roles map[string]contract.RoleBridge,
+	models pricing.Catalog,
+	req *contract.ModelRequest,
 	role, workType, stage contract.Key,
 	tier contract.Tier,
 ) ([]contract.Candidate, contract.RouteSource, error) {
+	var rb contract.RoleBridge
 	if role != "" {
-		rb, ok := roles[string(role)]
-		if !ok {
+		var ok bool
+		if rb, ok = roles[string(role)]; !ok {
 			return nil, "", unknownRole{string(role)}
 		}
-		if rb.DefaultModel != nil {
-			return []contract.Candidate{*rb.DefaultModel}, contract.RouteSourceRoleDefault, nil
-		}
 	}
-	row, err := matchRoutingRow(cfg.Routing.Table, workType, stage, tier)
+	if req != nil {
+		candidates, err := ModelCandidates(cfg, models, *req, workType, stage, tier)
+		return candidates, contract.RouteSourceRoutingTable, err
+	}
+	if rb.DefaultModel != nil {
+		return []contract.Candidate{*rb.DefaultModel}, contract.RouteSourceRoleDefault, nil
+	}
+	i, err := matchRoutingRow(cfg.Routing.Table, workType, stage, tier)
 	if err != nil {
 		return nil, "", err
 	}
-	return row.Candidates, contract.RouteSourceRoutingTable, nil
+	return cfg.Routing.Table[i].Candidates, contract.RouteSourceRoutingTable, nil
 }
 
+// matchRoutingRow is the index of the routing row that matches best: the one with the most exact fields.
 func matchRoutingRow(
 	table []contract.ConfigRoutingTableElem,
 	workType, stage contract.Key,
 	tier contract.Tier,
-) (contract.ConfigRoutingTableElem, error) {
-	var best contract.ConfigRoutingTableElem
+) (int, error) {
+	best := -1
 	bestCount := -1
 	tied := false
-	for _, row := range table {
+	for i, row := range table {
 		wExact, wMatch := matchKeyField(row.WorkType, string(workType))
 		sExact, sMatch := matchKeyField(row.Stage, string(stage))
 		tExact, tMatch := matchKeyField(row.Tier, string(tier))
@@ -61,7 +71,7 @@ func matchRoutingRow(
 		}
 		count := wExact + sExact + tExact
 		if count > bestCount {
-			best = row
+			best = i
 			bestCount = count
 			tied = false
 		} else if count == bestCount {
@@ -69,10 +79,10 @@ func matchRoutingRow(
 		}
 	}
 	if bestCount < 0 {
-		return contract.ConfigRoutingTableElem{}, errors.New("task: no matching routing row")
+		return 0, errors.New("task: no matching routing row")
 	}
 	if tied {
-		return contract.ConfigRoutingTableElem{}, errors.New("task: ambiguous routing table match")
+		return 0, errors.New("task: ambiguous routing table match")
 	}
 	return best, nil
 }
@@ -131,7 +141,13 @@ func routeRemains(env Env, s State, rec contract.StageRunRecord, avoid []contrac
 		role = *rec.Role
 	}
 	owner := s.Task.Record
-	candidates, _, err := RouteCandidates(cfg, env.Roles, role, owner.WorkType.Name, rec.Stage, owner.Spec.Tier)
+	var req *contract.ModelRequest
+	if env.Graph != nil {
+		if stage, ok := env.Graph.Stage(rec.Stage); ok {
+			req = RequestFor(owner.Spec, stage.Agent)
+		}
+	}
+	candidates, _, err := RouteCandidates(cfg, env.Roles, env.Models, req, role, owner.WorkType.Name, rec.Stage, owner.Spec.Tier)
 	if err != nil {
 		return false
 	}

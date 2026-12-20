@@ -27,6 +27,7 @@
     "priority_class": {"$ref": "common.v1.json#/$defs/priority_class"},
     "tier": {"$ref": "common.v1.json#/$defs/tier"},
     "role": {"$ref": "common.v1.json#/$defs/role_id", "description": "Role for the execute stage; must list this work type."},
+    "model": {"$ref": "common.v1.json#/$defs/model_request", "description": "The model the task's agent stages run on, for the stages whose declaration sets model_override; a work type with no such stage refuses it (option_not_allowed at /model). Intake refuses an id the model catalog does not hold as its canonical id (unknown_model, naming the choosable ids) and a model no configured enabled account can serve within the task's data-use ceiling (model_unroutable). Absent: the role default and the routing table decide, as before."},
     "reject_if_paused": {"type": "boolean", "default": false, "description": "Q7: 409 `paused` instead of queueing while paused."},
     "options": {
       "type": "object",

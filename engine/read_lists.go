@@ -237,7 +237,7 @@ func Queue(
 	}
 	err = store.ReadTx(ctx, db, func(tx *sql.Tx) error {
 		w := readEngine(cfg).writer(tx).with(skills)
-		w.live = live
+		w.live, w.models = live, live.Catalog
 		snapshot, err := w.snapshot(ctx, now)
 		if err != nil {
 			return err

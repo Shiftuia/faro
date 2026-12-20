@@ -14,6 +14,7 @@ import (
 	"github.com/Shiftuia/faro/contract/decode"
 	"github.com/Shiftuia/faro/core/graph"
 	"github.com/Shiftuia/faro/core/ops"
+	"github.com/Shiftuia/faro/core/pricing"
 	"github.com/Shiftuia/faro/core/queue"
 	"github.com/Shiftuia/faro/core/task"
 	"github.com/Shiftuia/faro/resultschema"
@@ -32,6 +33,8 @@ type writer struct {
 	// cfg is the configuration as of this transaction's start, so one input never sees a
 	// reload halfway.
 	cfg contract.Config
+	// models is the model catalog applied with cfg.
+	models pricing.Catalog
 	// skillsCommit and roles are the agent-skills commit and the bridge of every role there, read just
 	// before this transaction by a writer that takes or prepares work; empty in a read.
 	skillsCommit contract.GitSHA
@@ -51,7 +54,7 @@ type writer struct {
 
 func (e *Engine) writer(db store.DBTX) *writer {
 	a := e.applied.Load()
-	return &writer{e: e, cfg: a.cfg, q: store.New(db), db: db}
+	return &writer{e: e, cfg: a.cfg, models: a.models, q: store.New(db), db: db}
 }
 
 // skillsView is one reading of the agent-skills port.
@@ -417,11 +420,12 @@ func (w *writer) loadRuns(ctx context.Context, taskID string) ([]task.Run, error
 		}
 		if r.AccountID.Valid {
 			rec.Route = &contract.Route{
-				AccountID: contract.Key(r.AccountID.String),
-				CLI:       contract.CLI(r.ResolvedCli.String),
-				Model:     contract.Key(r.ResolvedModel.String),
-				Effort:    contract.Effort(r.ResolvedEffort.String),
-				Source:    contract.RouteSource(r.RouteSource.String),
+				AccountID:      contract.Key(r.AccountID.String),
+				CLI:            contract.CLI(r.ResolvedCli.String),
+				Model:          contract.Key(r.ResolvedModel.String),
+				Effort:         contract.Effort(r.ResolvedEffort.String),
+				Source:         contract.RouteSource(r.RouteSource.String),
+				RequestedModel: optional[contract.Key](r.RequestedModel),
 			}
 		}
 		capacity, err := storedObservation(r.BrokerRef, r.BrokerStatus, r.BrokerReason, r.BrokerVersion,
@@ -603,7 +607,7 @@ func (w *writer) switches(ctx context.Context, since string) ([]ops.Switch, erro
 // snapshot reads the whole scheduler input at now.
 func (w *writer) snapshot(ctx context.Context, now contract.Timestamp) (queue.Snapshot, error) {
 	snap := queue.Snapshot{
-		Now: now, Config: w.cfg, Roles: w.roles, Runs: map[contract.UUID]queue.Run{},
+		Now: now, Config: w.cfg, Roles: w.roles, Models: w.models, Runs: map[contract.UUID]queue.Run{},
 		CacheTrimActive: w.e.cacheTrim.Load(),
 	}
 	var err error
@@ -713,6 +717,10 @@ func queueRun(cfg contract.Config, agg aggregate, row store.ActiveStageRunsRow) 
 		role = *rec.Role
 	}
 	owner := agg.state.Task.Record
+	var request *contract.ModelRequest
+	if stage, ok := agg.graph.Stage(rec.Stage); ok && rec.Kind == contract.StageKindExecute {
+		request = task.RequestFor(owner.Spec, stage.Agent)
+	}
 	run := queue.Run{
 		Task: queue.Task{
 			ID:            owner.ID,
@@ -724,6 +732,7 @@ func queueRun(cfg contract.Config, agg aggregate, row store.ActiveStageRunsRow) 
 			Role:          role,
 			Tier:          owner.Spec.Tier,
 			ModelDataUse:  owner.ModelDataUse,
+			Model:         request,
 		},
 		Kind:       rec.Kind,
 		State:      contract.ActiveStageRunState(rec.State),

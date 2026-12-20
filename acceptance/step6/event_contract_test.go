@@ -28,6 +28,7 @@ import (
 	"github.com/Shiftuia/faro/cli"
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/contract/decode"
+	"github.com/Shiftuia/faro/core/pricing"
 	"github.com/Shiftuia/faro/core/quota"
 	"github.com/Shiftuia/faro/engine"
 	"github.com/Shiftuia/faro/worktype"
@@ -110,7 +111,7 @@ func emitEveryKind(t *testing.T, r *hostRig) {
 	chat := *next.Notify.Discord
 	chat.DigestAt, chat.Timezone = "00:00", "UTC"
 	next.Notify.Discord = &chat
-	_, err := r.e.Reload(ctx, next, commitSHA(), bodies(t, shipped.AllWorkTypes(t)))
+	_, err := r.e.Reload(ctx, next, pricing.Catalog{}, commitSHA(), bodies(t, shipped.AllWorkTypes(t)))
 	must(t, err)
 
 	// Agent admissions with a route and a repo lease; a check placed on the node, then one on the host: the first
@@ -272,7 +273,7 @@ func TestTheWriterAppendsNoEventItsContractRefuses(t *testing.T) {
 		before := total(t, f, "events")
 		next := f.cfg
 		next.Notify.PerKindMinIntervalS = -1
-		_, err := e.Reload(t.Context(), next, commitSHA(), bodies(t, map[string][]byte{"research.json": shipped.WorkType(t, "research")}))
+		_, err := e.Reload(t.Context(), next, pricing.Catalog{}, commitSHA(), bodies(t, map[string][]byte{"research.json": shipped.WorkType(t, "research")}))
 		if err == nil || !strings.Contains(err.Error(), "config.applied") {
 			t.Fatalf("a reload breaking config.v1: error %v, want one naming config.applied", err)
 		}

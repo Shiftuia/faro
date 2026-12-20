@@ -29,9 +29,15 @@ func TaskResultWith(
 ) (contract.TaskResult, bool, error) {
 	var out contract.TaskResult
 	found := false
-	err := store.ReadTx(ctx, db, func(tx *sql.Tx) error {
-		w := readEngine(cfg).writer(tx)
-		w.live = live
+	// The waits come from the scheduler's own evaluation, which judges a run's route by its role: without the
+	// roles a client polling its result would never see why its run waits for an account.
+	skills, err := live.skills(ctx)
+	if err != nil {
+		return contract.TaskResult{}, false, err
+	}
+	err = store.ReadTx(ctx, db, func(tx *sql.Tx) error {
+		w := readEngine(cfg).writer(tx).with(skills)
+		w.live, w.models = live, live.Catalog
 		agg, err := w.loadTaskForRead(ctx, string(taskID))
 		if err != nil || agg.state.Task == nil {
 			return err

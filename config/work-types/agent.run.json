@@ -1,7 +1,7 @@
 {
   "schema": "faro.work-type.v2",
   "name": "agent.run",
-  "version": 3,
+  "version": 4,
   "summary": "One isolated agent turn for a client service, with the web and, when the task names one, the client's working folder: a brief, a role and input files in; files left in the folder and an output the task's own result_schema checks, read over the API.",
   "notify_on_end": false,
   "ends_on_failure": ["invalid_output"],
@@ -23,6 +23,7 @@
       "agent": {
         "role": "agent-run",
         "role_override": true,
+        "model_override": true,
         "permissions": ["rw", "web"],
         "workspace": {"zero": "workdir", "one": null, "many": null},
         "image": "agent",

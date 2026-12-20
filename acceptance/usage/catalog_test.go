@@ -91,6 +91,8 @@ func TestCatalogRefusesABadRowNamingIt(t *testing.T) {
 const goodTOML = `[[models]]
 id = "claude-opus-5-5"
 provider = "anthropic"
+family = "claude"
+label = "Claude Opus 5.5"
 aliases = ["opus"]
 
 [[prices]]
@@ -120,6 +122,8 @@ func TestLoadModelCatalogReadsTOMLStrictly(t *testing.T) {
 		"a float rate":     {strings.Replace(goodTOML, `input = "5"`, `input = 5.0`, 1), "input"},
 		"an unknown key":   {strings.Replace(goodTOML, `note =`, "currency = \"EUR\"\nnote =", 1), "currency"},
 		"a bad row":        {strings.Replace(goodTOML, `"6.25"`, `"-6.25"`, 1), "2026-11-24"},
+		"a missing family": {strings.Replace(goodTOML, "family = \"claude\"\n", "", 1), "family"},
+		"a missing label":  {strings.Replace(goodTOML, "label = \"Claude Opus 5.5\"\n", "", 1), "label"},
 		"a missing source": {strings.Replace(goodTOML, "source = \"https://example.test/pricing\"\n", "", 1), "source"},
 		"not TOML":         {"[[models]\n", "models.toml"},
 	} {

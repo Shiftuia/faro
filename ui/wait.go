@@ -55,9 +55,9 @@ func renderWait(w contract.Wait) waitLabel {
 		}
 		return waitLabel{Prefix: "halted"}
 	case contract.WaitKindAccountOff:
-		return waitLabel{Prefix: "account off (" + strings.Join(keys(w.Accounts), ", ") + ")"}
+		return waitLabel{Prefix: "account off (" + strings.Join(keys(w.Accounts), ", ") + ")" + forModel(w)}
 	case contract.WaitKindAccountSignedOut:
-		return waitLabel{Prefix: "account signed out (" + strings.Join(keys(w.Accounts), ", ") + ")"}
+		return waitLabel{Prefix: "account signed out (" + strings.Join(keys(w.Accounts), ", ") + ")" + forModel(w)}
 	case contract.WaitKindPriority:
 		n := 0
 		if w.Position != nil {
@@ -69,7 +69,9 @@ func renderWait(w contract.Wait) waitLabel {
 	case contract.WaitKindCheckCapacity:
 		return waitLabel{Prefix: "no node or host capacity for the check (" + runsCount(len(w.Holders)) + ")"}
 	case contract.WaitKindAccountBusy:
-		return waitLabel{Prefix: "account busy (" + runsCount(len(w.Holders)) + ")"}
+		return waitLabel{Prefix: "account busy (" + runsCount(len(w.Holders)) + ")" + forModel(w)}
+	case contract.WaitKindModelUnroutable:
+		return waitLabel{Prefix: "no enabled account serves the model" + forModel(w)}
 	case contract.WaitKindRetryBackoff:
 		return waitLabel{Prefix: "retry at", At: timestampOrZero(w.Until)}
 	case contract.WaitKindRepoLease:
@@ -81,6 +83,14 @@ func renderWait(w contract.Wait) waitLabel {
 	default:
 		return waitLabel{Prefix: string(w.Kind)}
 	}
+}
+
+// forModel names the model a run that routes by a request waits for.
+func forModel(w contract.Wait) string {
+	if w.Model == nil {
+		return ""
+	}
+	return " for " + string(*w.Model)
 }
 
 func runsCount(n int) string { return strconv.Itoa(n) + " runs" }

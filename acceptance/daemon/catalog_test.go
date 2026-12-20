@@ -53,6 +53,8 @@ var pricedInvocations = []struct {
 const catalogModels = `[[models]]
 id = "` + catalogModel + `"
 provider = "anthropic"
+family = "claude"
+label = "Claude Opus 5.5"
 aliases = ["` + catalogAlias + `"]
 `
 

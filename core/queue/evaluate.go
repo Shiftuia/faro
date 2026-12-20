@@ -10,6 +10,7 @@ import (
 
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/core/ops"
+	"github.com/Shiftuia/faro/core/pricing"
 	"github.com/Shiftuia/faro/core/task"
 )
 
@@ -30,6 +31,9 @@ type Task struct {
 	// ModelDataUse is the task's data-use ceiling, snapshotted at intake or release; nil allows paid routes
 	// only (ADR 0037).
 	ModelDataUse *contract.DataUse
+	// Model is the task's request for the model an execute run uses; nil for a claim and for a stage that takes
+	// none. A waiting run it names waits for that model, never for another.
+	Model *contract.ModelRequest
 }
 
 // Run is one active stage run in Snapshot.
@@ -71,7 +75,9 @@ type Snapshot struct {
 	Now    contract.Timestamp
 	Config contract.Config
 	// Roles is the bridge of every role agent-skills holds at the commit the engine read for this evaluation.
-	Roles     map[string]contract.RoleBridge
+	Roles map[string]contract.RoleBridge
+	// Models is the model catalog in force: it resolves a model request and the CLIs' spellings of a model.
+	Models    pricing.Catalog
 	Queued    []Task
 	Runs      map[contract.UUID]Run // active stage runs keyed by run ID
 	Switches  []ops.Switch
@@ -584,7 +590,7 @@ func buildWorkItems(
 			ir.run.Kind == contract.StageKindIntegrate) {
 			continue
 		}
-		item, err := buildWaitingRunItem(s.Config, s.Roles, now, ir, accountsByID, st, agentHolders, accountHolders, repoHolders, runOrder)
+		item, err := buildWaitingRunItem(s.Config, s.Roles, s.Models, now, ir, accountsByID, st, agentHolders, accountHolders, repoHolders, runOrder)
 		if errors.Is(err, errRoleUnusable) {
 			continue // a role main no longer offers holds its run back; it must never stop the others
 		}
@@ -600,6 +606,7 @@ func buildWorkItems(
 func buildWaitingRunItem(
 	cfg contract.Config,
 	roles map[string]contract.RoleBridge,
+	models pricing.Catalog,
 	now time.Time,
 	ir *indexedRun,
 	accountsByID map[contract.Key]contract.Account,
@@ -633,7 +640,7 @@ func buildWaitingRunItem(
 				Holders: nonNilClone(agentHolders),
 			})
 		}
-		res, err := resolveExecuteRoute(cfg, roles, accountsByID, st, accountHolders, runOrder, ir.run)
+		res, err := resolveExecuteRoute(cfg, roles, models, accountsByID, st, accountHolders, runOrder, ir.run)
 		if errors.Is(err, errRoleUnusable) {
 			// No route waits for a role main no longer offers; what else holds the run (a halt, a backoff) still shows.
 			roleUnusable = true
@@ -644,18 +651,26 @@ func buildWaitingRunItem(
 		}
 		item.routeOptions = res.options
 		item.skippedAbove = res.above
+		// A run that routes by a request names the model it waits for.
+		var model *contract.Key
+		if req := ir.run.Task.Model; req != nil {
+			model = &req.ID
+		}
 		switch {
 		case res.chosen != nil:
+		case res.unroutable:
+			waits = append(waits, contract.Wait{Kind: contract.WaitKindModelUnroutable, Model: model, Holders: []contract.UUID{}})
 		case len(res.busy) == 0 && len(res.off)+len(res.signedOut) > 0:
 			if len(res.off) > 0 {
-				waits = append(waits, contract.Wait{Kind: contract.WaitKindAccountOff, Accounts: res.off, Holders: []contract.UUID{}})
+				waits = append(waits, contract.Wait{Kind: contract.WaitKindAccountOff, Accounts: res.off, Model: model, Holders: []contract.UUID{}})
 			}
 			if len(res.signedOut) > 0 {
-				waits = append(waits, contract.Wait{Kind: contract.WaitKindAccountSignedOut, Accounts: res.signedOut, Holders: []contract.UUID{}})
+				waits = append(waits, contract.Wait{Kind: contract.WaitKindAccountSignedOut, Accounts: res.signedOut, Model: model, Holders: []contract.UUID{}})
 			}
 		default:
 			waits = append(waits, contract.Wait{
 				Kind:    contract.WaitKindAccountBusy,
+				Model:   model,
 				Holders: nonNilClone(res.busy),
 			})
 		}
@@ -745,7 +760,7 @@ func selectWorkAndWaits(
 			}
 		case workAdmitExecute:
 			agentRank++
-			route := pickVirtualRoute(item.routeOptions, remAcctSlots)
+			route := pickVirtualRoute(item.routeOptions, item.task.Model, remAcctSlots)
 			repoID := item.run.run.RepoID
 			repoFree := true
 			if repoID != "" {

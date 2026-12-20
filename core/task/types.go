@@ -6,6 +6,7 @@ import (
 
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/core/graph"
+	"github.com/Shiftuia/faro/core/pricing"
 )
 
 // Task holds the task record and its queue ordering sequence.
@@ -34,6 +35,8 @@ type Env struct {
 	AgentSkillsCommit contract.GitSHA
 	// Roles is the bridge of every role agent-skills holds at AgentSkillsCommit: a role is not config's.
 	Roles map[string]contract.RoleBridge
+	// Models is the model catalog in force, which resolves a model request and the CLI's spellings of a model.
+	Models pricing.Catalog
 	// OffAccounts and OffCLIs are the accounts and clis the runtime switches turn off now, the same
 	// ones the router skips: a limit's failover must not count a route it cannot use.
 	OffAccounts, OffCLIs map[string]bool

@@ -1,0 +1,15 @@
+{
+  "schema": "faro/model-catalog.v1",
+  "valid": false,
+  "why": "every model names the family and label GET /v1/models serves",
+  "instance": {
+    "models": [
+      {
+        "id": "gemini-3.1-pro-preview",
+        "provider": "google",
+        "label": "Gemini 3.1 Pro"
+      }
+    ],
+    "prices": []
+  }
+}

@@ -249,6 +249,7 @@ type StageRun struct {
 	TranscriptNormalizer  sql.NullString
 	FaroVersion           sql.NullString
 	FaroCommit            sql.NullString
+	RequestedModel        sql.NullString
 }
 
 type StrandedSince struct {

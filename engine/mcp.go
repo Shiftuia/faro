@@ -97,8 +97,8 @@ func (w *writer) refuseMCPRoutes(spec contract.TaskSpec, decl contract.WorkType)
 		if spec.Role != nil && stage.Agent.RoleOverride {
 			role = *spec.Role
 		}
-		t := queue.Task{WorkType: decl.Name, Stage: stage.ID, Role: role, Tier: spec.Tier}
-		for _, route := range queue.ConfiguredRoutes(w.cfg, w.roles, t) {
+		t := queue.Task{WorkType: decl.Name, Stage: stage.ID, Role: role, Tier: spec.Tier, Model: task.RequestFor(spec, stage.Agent)}
+		for _, route := range queue.ConfiguredRoutes(w.cfg, w.roles, w.models, t) {
 			if !slices.Contains(w.e.mcpCLIs, route.CLI) {
 				detail := "stage " + string(stage.ID) + " may run on " + string(route.CLI) + ", which gives a turn no MCP servers"
 				r := refuse(contract.ErrorCodeOptionNotAllowed, detail)

@@ -95,7 +95,7 @@ func serve(ctx context.Context) error {
 	}
 	defer owned.release()
 
-	reload := newReloader(path, cfg, data, ok.catalog)
+	reload := newReloader(path, cfg, data)
 	cfg, err = config.ResolveRoots(cfg)
 	if err != nil {
 		return err
@@ -134,7 +134,7 @@ func serve(ctx context.Context) error {
 	started := time.Now()
 	open := func(ctx context.Context, writer *engine.Engine) (daemon.Loop, error) {
 		handler := routes(
-			api.NewReadHandlerWith(reader, cfg, api.ReadDeps{Host: hostFacts(cfg, started, reload.health(cfg)), Nodes: writer.NodeBook, Config: writer.Config, Catalog: reload.catalog, Roles: skills}),
+			api.NewReadHandlerWith(reader, cfg, api.ReadDeps{Host: hostFacts(cfg, started, reload.health(cfg)), Nodes: writer.NodeBook, Config: writer.Config, Catalog: reload.catalog(ok.catalog), Roles: skills}),
 			api.NewWriteHandler(writer, cfg),
 		)
 		servers, err := listeners(cfg, handler)
@@ -143,7 +143,7 @@ func serve(ctx context.Context) error {
 		}
 		return func(ctx context.Context) error { return serveBound(ctx, servers) }, nil
 	}
-	opens := []daemon.Serving{reload.serving(), open, notifyServing(db, cfg, sinks, deps.Now), usageServing()}
+	opens := []daemon.Serving{reload.serving(ok.catalog), open, notifyServing(db, cfg, sinks, deps.Now), usageServing()}
 	if len(cfg.Nodes) > 0 {
 		opens = append(opens, nodeServing())
 	}

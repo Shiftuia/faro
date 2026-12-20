@@ -71,7 +71,7 @@ type ReadDeps struct {
 	Roles engine.Roles
 }
 
-// NewReadHandler serves the thirteen read routes with default dependencies: the wall
+// NewReadHandler serves the fourteen read routes with default dependencies: the wall
 // clock, no live broker samples and no host facts, so /v1/health is refused.
 func NewReadHandler(db *sql.DB, cfg contract.Config) http.Handler {
 	return NewReadHandlerWith(db, cfg, ReadDeps{})
@@ -100,6 +100,7 @@ func NewReadHandlerWith(db *sql.DB, cfg contract.Config, deps ReadDeps) http.Han
 	mux.HandleFunc("GET /v1/events", r.authorized(r.events))
 	mux.HandleFunc("GET /v1/insights/{name}", r.authorized(r.insight))
 	mux.HandleFunc("GET /v1/work-types", r.authorized(r.workTypes))
+	mux.HandleFunc("GET /v1/models", r.authorized(r.models))
 	mux.HandleFunc("GET /v1/health", r.health)
 	return mux
 }
@@ -293,6 +294,14 @@ func (r reader) workTypes(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	answer(w, req, doc)
+}
+
+func (r reader) models(w http.ResponseWriter, req *http.Request) {
+	if err := noParameters(req); err != nil {
+		fail(w, req, invalid(err))
+		return
+	}
+	answer(w, req, engine.ChoosableModels(r.cfg(), r.catalog()))
 }
 
 func (r reader) listTasks(w http.ResponseWriter, req *http.Request) {

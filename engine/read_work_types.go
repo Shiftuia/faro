@@ -9,6 +9,7 @@ import (
 
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/core/graph"
+	"github.com/Shiftuia/faro/core/pricing"
 	"github.com/Shiftuia/faro/core/queue"
 	"github.com/Shiftuia/faro/store"
 )
@@ -102,7 +103,7 @@ func workTypeEntryStage(cfg contract.Config, roles map[string]contract.RoleBridg
 		out.Role = &role
 		out.Permissions = slices.Clone(s.Agent.Permissions)
 		task := queue.Task{WorkType: decl.Name, Stage: s.ID, Role: role, Tier: anyTier}
-		out.Routes = queue.ConfiguredRoutes(cfg, roles, task)
+		out.Routes = queue.ConfiguredRoutes(cfg, roles, pricing.Catalog{}, task) // no request: the catalog resolves none
 	}
 	for _, e := range decl.Edges {
 		if e.From != s.ID {

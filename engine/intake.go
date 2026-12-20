@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -176,6 +177,9 @@ func (e *Engine) createTask(
 		if refusal == nil {
 			refusal = guarded.refusal
 		}
+		if refusal == nil {
+			refusal = w.refuseModel(in.spec, graphed.decl, guarded.ceiling)
+		}
 		if refusal != nil {
 			return refusal
 		}
@@ -347,6 +351,9 @@ func (w *writer) checkSpec(
 ) *Refusal {
 	invalid := func(detail string) *Refusal { return refuse(contract.ErrorCodeSchemaInvalid, detail) }
 	if err := task.ValidateSpec(spec); err != nil {
+		if errors.Is(err, task.ErrModelEffort) {
+			return refuseAt(contract.ErrorCodeSchemaInvalid, "/model/effort", err.Error())
+		}
 		return invalid(err.Error())
 	}
 	for i, ac := range spec.Acceptance {

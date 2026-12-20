@@ -658,3 +658,10 @@ A task spec MAY carry `workdir` only for a work type with an agent stage on work
 #### Scenario: The path rule (agentrun: TestGrantedDirGrantsACanonicalDirStrictlyUnderARoot)
 - **WHEN** `GrantedDir` judges a folder under a root, a deeper one, a relative or unclean path, a sibling whose name extends a root's, a symlink or a path through one, a missing folder, a file, a root itself, and any folder with no roots
 - **THEN** it returns the granting root for the first three and refuses the rest with its reason
+
+### Requirement: Only a declared stage takes a model request
+A stage agent SHALL take a task's model request only when its declaration sets `model_override`; `agent.run` v4 sets it on `execute`, and no `dev.repo`, `dev.repo-lite` or `research` stage does, so one request never puts tests, implement and review on one family.
+
+#### Scenario: The flag is data (declaration: TestOnlyAgentRunLetsATaskRequestItsModel)
+- **WHEN** the shipped declarations are loaded
+- **THEN** only `agent.run`'s `execute` sets `model_override`, and `agent.run` is version 4

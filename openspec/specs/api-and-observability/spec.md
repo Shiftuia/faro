@@ -461,3 +461,21 @@ An invocation's list-price estimate SHALL be derived on each read from its store
 #### Scenario: Grouping (step12: TestUsageInsightGroupsByBilling, TestUsageInsightGroupValuesFollowTheRequestOrder, TestUsageInsightGroupsByFaroVersionAndModel, TestUsageInsightRefusesABadGroupBy, TestInsightUsageByWorkTypeAndStage, TestReadUnknownEntities, TestCLIReadCommands)
 - **WHEN** usage is grouped by billing, by cli and account in either order, by faro version and by model; a bad `group_by` is sent; `cost` is asked
 - **THEN** rows sum exactly and a run without invocations still counts in `runs`; billing is the account's mode in the configuration in force, null when unset; a model is its canonical id, else its name as recorded; `422 schema_invalid`; `cost` is `404 not_found`
+
+### Requirement: A model request is judged at intake and release
+Intake and release SHALL refuse a task's `model` as `option_not_allowed` when no agent stage of its work type takes one, `schema_invalid` at `/model/effort` for an unknown effort, `unknown_model` at `/model/id` naming the choosable ids unless the id is a canonical catalog id (an alias is none), and `model_unroutable` when no enabled account can serve it inside the data-use ceiling; all are 422.
+
+#### Scenario: Refusals (modelrequest: TestAnUnknownModelIsRefusedNamingTheChoosableIDs, TestAModelNoEnabledAccountCanServeIsRefused, TestAWorkTypeWithoutModelOverrideRefusesAModel, TestAMalformedModelRequestIsSchemaInvalid, TestReleaseRechecksTheModelRequest)
+- **WHEN** a client submits an unknown id, an alias, a model no enabled account serves, a model on `research`, an unknown effort, and releases a backlog task whose account was disabled
+- **THEN** each is refused with its code and records nothing; the release leaves the task in backlog
+
+#### Scenario: The request is stored (modelrequest: TestAModelRequestIsStoredWithTheTask)
+- **WHEN** a task with a model is submitted again, and with another model
+- **THEN** the spec stores the model, the same spec replays and the other is an idempotency conflict
+
+### Requirement: Models read
+`GET /v1/models` SHALL list, in catalog order, the models that some routing candidate resolves to and whose cli has an account enabled in the configuration in force (id, family, label); it needs read permission and takes no query parameter, and a switched-off account keeps its models listed.
+
+#### Scenario: The list follows reloads (modelrequest: TestTheModelsReadListsTheChoosableModels, TestTheModelsReadFollowsReloads, TestTheModelsReadNeedsReadAndNoParameters)
+- **WHEN** a client reads it, an account is switched off, a reload disables or enables an account or drops a model from the catalog, and a client without read reads it
+- **THEN** the list follows the configuration and catalog in force; the switch changes nothing; the read is forbidden without read and 422 with a parameter

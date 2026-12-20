@@ -1417,6 +1417,10 @@
             "$ref": "common.v1.json#/$defs/account_id"
           },
           "description": "account_off: the switched-off accounts the run could otherwise use; account_signed_out: the signed-out ones; each in routing candidate then config order; absent for every other kind."
+        },
+        "model": {
+          "$ref": "common.v1.json#/$defs/model_id",
+          "description": "account_busy, account_off, account_signed_out, model_unroutable of a run that routes by its task's model request: the canonical model-catalog id it waits for; absent otherwise."
         }
       },
       "description": "Why a queued task or a waiting/starting run does not proceed, computed from the live snapshot at read time, never stored, in precedence order. A flat record: the fields that do not apply to the kind are null or empty (semantic rule)."
@@ -1434,9 +1438,10 @@
         "halted",
         "account_off",
         "account_signed_out",
-        "check_capacity"
+        "check_capacity",
+        "model_unroutable"
       ],
-      "description": "check_capacity: a waiting check run that no healthy node fits now while the host has no capacity free now (only while some placeable node could take it at all; with none the check waits for the host in the broker); its holders are the check runs holding node or host capacity, in creation order, and it is admitted where capacity frees first. paused: pause 1, the drain, is on; nothing is claimed or admitted until it clears, while runs already starting or running go on. halted: pause 2 is on; nothing is claimed or admitted until it clears. account_off: every account the run's routing candidates (or its pinned route) could use is switched off by account_off or cli_off. account_signed_out: as account_off, where at least one of those accounts is signed out (an open account_signed_out alert); a wait of each kind then names its own accounts."
+      "description": "model_unroutable: a run that routes by its task's model request has no candidate serving that model with an enabled account any more (the configuration or the model catalog changed after intake); it waits, naming the model, until a reload makes the model routable again or the task is cancelled. check_capacity: a waiting check run that no healthy node fits now while the host has no capacity free now (only while some placeable node could take it at all; with none the check waits for the host in the broker); its holders are the check runs holding node or host capacity, in creation order, and it is admitted where capacity frees first. paused: pause 1, the drain, is on; nothing is claimed or admitted until it clears, while runs already starting or running go on. halted: pause 2 is on; nothing is claimed or admitted until it clears. account_off: every account the run's routing candidates (or its pinned route) could use is switched off by account_off or cli_off. account_signed_out: as account_off, where at least one of those accounts is signed out (an open account_signed_out alert); a wait of each kind then names its own accounts."
     },
     "nodes": {
       "type": "object",
@@ -2466,6 +2471,30 @@
         "computed_at": {"$ref": "common.v1.json#/$defs/timestamp"}
       },
       "description": "GET /v1/tasks/{id}/result (needs read): what a client polls for one task, read in a number of store statements independent of the task's runs."
+    },
+    "model_list": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema", "models"],
+      "properties": {
+        "schema": {"const": "faro.api.v1.models"},
+        "models": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/model_entry"},
+          "description": "Every model-catalog model, in catalog file order, that some routing-table candidate resolves to (by id or alias) and whose cli has an account enabled in the configuration in force; a model only switched-off accounts serve is still listed (a switch is a wait, not an absence)."
+        }
+      },
+      "description": "GET /v1/models (needs read): the models a task may request in its model, so a client offers only choosable ones."
+    },
+    "model_entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "family", "label"],
+      "properties": {
+        "id": {"$ref": "common.v1.json#/$defs/model_id", "description": "The canonical catalog id a task's model.id names."},
+        "family": {"$ref": "common.v1.json#/$defs/key", "description": "The catalog's family of the model."},
+        "label": {"type": "string", "minLength": 1, "maxLength": 80, "description": "The catalog's human name of the model."}
+      }
     },
     "work_type_list": {
       "type": "object",

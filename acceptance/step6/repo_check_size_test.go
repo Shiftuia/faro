@@ -10,6 +10,7 @@ import (
 	"github.com/Shiftuia/faro/acceptance/internal/brokertest"
 	"github.com/Shiftuia/faro/acceptance/internal/shipped"
 	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/core/pricing"
 	"github.com/Shiftuia/faro/engine"
 	"github.com/Shiftuia/faro/worktype"
 )
@@ -101,7 +102,7 @@ func (r *hostRig) reloadRepoSize(repo contract.Key, cpu, mem *int) {
 			next.Repos[i].CheckMemMiB = mem
 		}
 	}
-	_, err := r.e.Reload(r.t.Context(), next, contract.GitSHA(strings.Repeat("a", 40)), reloadWorkTypeBodies(r.t))
+	_, err := r.e.Reload(r.t.Context(), next, pricing.Catalog{}, contract.GitSHA(strings.Repeat("a", 40)), reloadWorkTypeBodies(r.t))
 	must(r.t, err)
 }
 

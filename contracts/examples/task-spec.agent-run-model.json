@@ -1,0 +1,21 @@
+{
+  "schema": "faro/task-spec.v1",
+  "valid": true,
+  "why": "a client picks the model its agent.run turn runs on: a canonical catalog id and an effort",
+  "instance": {
+    "schema": "faro.task-spec.v1",
+    "idempotency_key": "video-studio:ep12:script",
+    "title": "Write the episode 12 script",
+    "brief_md": "Write the narration script for episode 12 from the outline in the input file.",
+    "work_type": "agent.run",
+    "acceptance": [],
+    "repos": [],
+    "priority_class": "p2",
+    "tier": "S",
+    "role": "agent-run",
+    "model": {
+      "id": "gemini-3.1-pro-preview",
+      "effort": "high"
+    }
+  }
+}

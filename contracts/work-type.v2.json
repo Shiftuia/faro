@@ -399,6 +399,11 @@
           "default": [],
           "description": "rw-main only: stages whose recorded outputs the run may not change; core copies every one of them into the start job's dev.protected_outputs, oldest first, and every path their diffs name is refused by the harvest, matched exactly."
         },
+        "model_override": {
+          "type": "boolean",
+          "default": false,
+          "description": "May task.model replace the stage's model: when true, a task's model request narrows the stage's routing candidates to the ones serving the requested model, in place of the role default. A work type none of whose stages sets it refuses a task carrying a model."
+        },
         "writes_protected_paths": {
           "type": "boolean",
           "default": false,
