@@ -3,12 +3,14 @@ package agycli
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/contract/decode"
+	"github.com/Shiftuia/faro/core/quota"
 	"github.com/Shiftuia/faro/worker"
 )
 
@@ -18,7 +20,7 @@ import (
 // (ADR 0034); upgrade to a typed field when the CLI emits one. This list is the only place a
 // message is read, and nothing else in a stream is.
 var (
-	limitMarkers = []string{"quota", "rate limit", "rate-limited", "too many requests", "resource_exhausted"}
+	limitMarkers = []string{"quota", "rate limit", "rate-limited", "too many requests", "resource_exhausted", "usage limit"}
 	limitCodes   = []string{"429"}
 	authMarkers  = []string{
 		"authentication required", "not signed in", "sign in", "signed out", "unauthenticated", "unauthorized",
@@ -49,10 +51,13 @@ func poolOf(model string) string {
 
 // outcome is what the process came to: the structured candidate of a successful turn, a typed
 // failure, or neither for a successful turn that carries no structured result. A failure the
-// result event states, and a success it states, stand whatever ended the process. Without either
-// a watchdog that fired names the failure; a process cut short by the payload's own end has none,
-// as whatever stopped the payload decides; anything else is a protocol error. Exit status decides
-// nothing.
+// result event or agy's stderr line states, and a success the result states, stand whatever ended
+// the process. Without either a watchdog that fired names the failure; a process cut short by the
+// payload's own end has none, as whatever stopped the payload decides; anything else is a protocol
+// error. Exit status decides nothing.
+//
+// unsettled marks a failure the account's usage may still explain or date: a protocol error agy
+// gave no status for, or a limit with no stated reset, of a turn no watchdog or stop ended.
 func (r *reading) outcome(
 	output contract.OutputContract,
 	run contract.UUID,
@@ -61,42 +66,114 @@ func (r *reading) outcome(
 	exit int,
 	interrupted bool,
 	at time.Time,
-) (*contract.EventPayloadStageRunEndedResult, *contract.EventPayloadStageRunEndedFailure) {
+) (result *contract.EventPayloadStageRunEndedResult, failed *contract.EventPayloadStageRunEndedFailure, unsettled bool) {
 	event, ok := r.terminalEvent()
 	if ok && event.status == statusSuccess && r.confirmed {
-		return r.candidate(output, event), nil
+		return r.candidate(output, event), nil, false
 	}
-	// A failed result states its error as text, or states none and agy's stderr line does.
-	var code *string
-	var agyStatus []string
+	askable := pool != "" && !interrupted && fired != worker.WatchdogStall && fired != worker.WatchdogWall
+	// A failed result states its error as text; agy's stderr line states it beside or instead.
+	var text string
 	if ok && event.status != statusSuccess {
-		message := event.err
-		code = reason(message)
-		if message == "" && r.explained != nil {
-			message, code, agyStatus = r.explained.ShortError, reason(r.explained.Status), []string{r.explained.Status}
+		text = event.err
+	}
+	said, code := text, reason(text)
+	failed = classify(text, at)
+	var agyStatus []string
+	if line := r.explained; failed == nil && line != nil {
+		failed = classify(line.Status+" "+line.ShortError, at)
+		if failed != nil || text == "" {
+			said, code = line.said(), reason(line.Status)
 		}
-		if failed := classify(message, at); failed != nil {
-			failed.ErrorCode = code
-			return nil, sign(failed, exit, string(failed.Class), status(failed), pool)
+		if text == "" {
+			agyStatus = []string{line.Status}
 		}
+	}
+	if failed != nil {
+		failed.ErrorCode, failed.Detail = code, &said
+		unsettled = askable && failed.Class == contract.FailureClassLimit && failed.ResetsAt == nil
+		return nil, sign(failed, exit, string(failed.Class), status(failed), pool), unsettled
 	}
 	switch fired {
 	case worker.WatchdogStall:
 		// Each stall is its own incident, so that it follows the retry ladder.
-		return nil, sign(&contract.EventPayloadStageRunEndedFailure{Class: contract.FailureClassStalled},
-			exit, string(contract.FailureClassStalled), string(run))
+		return nil, sign(&contract.EventPayloadStageRunEndedFailure{
+			Class: contract.FailureClassStalled, Detail: worker.ExitDetail("stall watchdog fired", exit),
+		}, exit, string(contract.FailureClassStalled), string(run)), false
 	case worker.WatchdogWall:
-		return nil, sign(&contract.EventPayloadStageRunEndedFailure{Class: contract.FailureClassBudgetExhausted},
-			exit, string(contract.FailureClassBudgetExhausted), string(fired))
+		return nil, sign(&contract.EventPayloadStageRunEndedFailure{
+			Class: contract.FailureClassBudgetExhausted, Detail: worker.ExitDetail("wall watchdog fired", exit),
+		}, exit, string(contract.FailureClassBudgetExhausted), string(fired)), false
 	case worker.WatchdogExitGrace, "":
 		// The grace only follows a terminal event, so there is one nobody knows.
 		if interrupted {
-			return nil, nil
+			return nil, nil, false
 		}
 	}
-	failed := &contract.EventPayloadStageRunEndedFailure{Class: contract.FailureClassProtocolError, ErrorCode: code}
+	failed = &contract.EventPayloadStageRunEndedFailure{Class: contract.FailureClassProtocolError, ErrorCode: code, Detail: &said}
+	if said == "" {
+		failed.Detail = worker.ExitDetail(r.check(), exit)
+	}
 	// agy's status names the failure in the signature, so that a repeat of it is the same incident.
-	return nil, sign(failed, exit, append([]string{string(failed.Class)}, agyStatus...)...)
+	signed := sign(failed, exit, append([]string{string(failed.Class)}, agyStatus...)...)
+	return nil, signed, askable && r.explained == nil
+}
+
+// settleByUsage folds what the account's usage says into a failure the turn left unsettled: a
+// used-up window of the model's pool makes it a limit of that pool, reset at the latest of its
+// used-up windows' resets and unknown when one of them states none. Window names are not read, so
+// every window follows the one rule. err is why there is no usage to read.
+func settleByUsage(
+	failed *contract.EventPayloadStageRunEndedFailure,
+	exit int,
+	pool string,
+	windows []contract.LimitWindow,
+	err error,
+) {
+	if err != nil {
+		note := "usage lookup failed"
+		var probe *quota.Failure
+		if errors.As(err, &probe) {
+			note = "usage lookup " + string(probe.Reason)
+		}
+		addDetail(failed, note)
+		return
+	}
+	used, undated := false, false
+	var latest time.Time
+	var reset *contract.Timestamp
+	for _, w := range windows {
+		if w.Pool == nil || *w.Pool != pool || w.Status == nil || *w.Status != contract.LimitWindowStatusRejected {
+			continue
+		}
+		used = true
+		if w.ResetsAt == nil {
+			undated = true
+		} else if at, err := time.Parse(time.RFC3339, string(*w.ResetsAt)); err != nil {
+			undated = true
+		} else if reset == nil || at.After(latest) {
+			latest, reset = at, w.ResetsAt
+		}
+	}
+	if !used {
+		addDetail(failed, "usage shows quota left in pool "+pool)
+		return
+	}
+	if undated {
+		reset = nil
+	}
+	if failed.Class != contract.FailureClassLimit {
+		// No HTTP status: nobody stated one.
+		failed.Class = contract.FailureClassLimit
+		sign(failed, exit, string(failed.Class), status(failed), pool)
+	}
+	failed.ResetsAt = reset
+	addDetail(failed, "usage shows pool "+pool+" used up")
+}
+
+func addDetail(failed *contract.EventPayloadStageRunEndedFailure, note string) {
+	detail := *failed.Detail + "; " + note
+	failed.Detail = &detail
 }
 
 // reason is a failed result's error text as the failure's error_code, whole where it fits the

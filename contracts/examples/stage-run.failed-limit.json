@@ -1,0 +1,15 @@
+{
+  "schema": "faro/stage-run.v1",
+  "valid": true,
+  "base": "stage-run.waiting-retry.json",
+  "patch": {
+    "state": "failed",
+    "route": {"cli": "agy", "model": "claude-sonnet-5-5", "effort": "high", "account_id": "agy-owner", "source": "routing_table"},
+    "started_at": "2026-11-26T15:00:00Z",
+    "ended_at": "2026-11-26T15:00:08Z",
+    "running_s": 8,
+    "failure_class": "limit",
+    "failure_signature": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "failure_detail": "Five-hour usage limit reached."
+  }
+}

@@ -78,7 +78,7 @@ func TestClaudeTrailingEmptyResultsAreHarvestedDone(t *testing.T) {
 
 // With no result carrying output the run is no success: the runner reports no candidate, and a failure it reports
 // says why. End to end, a first turn and its repair that both end in empty results only leave the run failed, either
-// invalid_output after the repair or protocol_error at once, with the reason in its validator errors.
+// invalid_output after the repair or protocol_error at once, with the reason recorded.
 func TestClaudeOnlyEmptyResultsStayAFailureWithAReason(t *testing.T) {
 	withProductionRunner(t, func(t *testing.T) {
 		empty := onlyEmptyResults(t, forSession(fixture(t, trailingEmpty), "a1"))
@@ -91,7 +91,7 @@ func TestClaudeOnlyEmptyResultsStayAFailureWithAReason(t *testing.T) {
 			}
 			if got.Failure != nil {
 				eq(t, "failure class", got.Failure.Class, contract.FailureClassProtocolError)
-				checkReason(t, got.Failure.ValidatorErrors, 1)
+				checkReason(t, got.Failure, 1)
 			}
 		})
 		t.Run("worker", func(t *testing.T) {
@@ -108,7 +108,7 @@ func TestClaudeOnlyEmptyResultsStayAFailureWithAReason(t *testing.T) {
 			if class := end.Failure.Class; class == contract.FailureClassInvalidOutput {
 				eq(t, "a reason survives exhaustion", len(end.Failure.ValidatorErrors) > 0, true)
 			} else if class == contract.FailureClassProtocolError {
-				checkReason(t, end.Failure.ValidatorErrors, 1)
+				checkReason(t, end.Failure, 1)
 			} else {
 				t.Fatalf("failure class %s; want invalid_output or protocol_error", class)
 			}
@@ -140,7 +140,7 @@ func TestClaudeEmptyResultsAfterAFailureChangeNothing(t *testing.T) {
 			if got.Result != nil || got.Failure == nil || got.Failure.Class != contract.FailureClassProtocolError {
 				t.Fatalf("failure %+v, candidate %t; want protocol_error and no candidate", got.Failure, got.Result != nil)
 			}
-			checkReason(t, got.Failure.ValidatorErrors, 1)
+			checkReason(t, got.Failure, 1)
 		})
 	})
 }

@@ -70,7 +70,8 @@ func applyEnded(s State, in Input, inTS time.Time, p contract.EventPayloadStageR
 		return requeueUnplaced(s, in, stageDef, closeRun, ids), nil
 	}
 	if !metaOK {
-		recordRunProtocolError(&r.Record, in.Event.Ts, p.RunningS, keptInvs, keptTranscript)
+		recordRunProtocolError(&r.Record, in.Event.Ts, p.RunningS, keptInvs, keptTranscript,
+			"the run's end reported a malformed invocation record or transcript pointer")
 		if recordedCancel {
 			ev := cancelTask(&s, in, contract.StateCauseCancelled, nil, ids)
 			return Output{State: s, Derived: []Derived{ev}, CloseRun: closeRun}, nil
@@ -380,9 +381,7 @@ func recordRunFailed(
 	// still its partial.
 	if p.Failure != nil {
 		rec.PartialOutput = clonePartial(p.Failure.PartialOutput)
-	}
-	if agentCorrectable(class) && p.Failure != nil {
-		rec.FailureDetail = failureDetail(p.Failure.ValidatorErrors)
+		rec.FailureDetail = failureDetail(class, p.Failure)
 	}
 }
 
@@ -407,6 +406,7 @@ func recordRunProtocolError(
 	runningS int,
 	invocations []contract.Invocation,
 	transcript *contract.TranscriptRef,
+	reason string,
 ) {
 	rec.EndedAt = ptr(ts)
 	rec.RunningS = runningS
@@ -416,6 +416,7 @@ func recordRunProtocolError(
 	rec.State = contract.StageRunStateFailed
 	rec.FailureClass = ptr(contract.FailureClassProtocolError)
 	rec.FailureSignature = nil
+	rec.FailureDetail = cutDetail(reason)
 	rec.ResultSchema = nil
 	rec.Result = nil
 	rec.RoutingKey = nil
@@ -1117,23 +1118,49 @@ func accountEnabled(cfg contract.Config, route contract.Route) bool {
 const maxFailureDetail = 1000
 
 // agentCorrectable reports the classes whose end names what the agent can fix: the ladder retries them once and the
-// retry's job carries the end's detail.
+// retry's job carries the run's failure_detail. No other class hands its detail, a CLI's error text, to a prompt.
 func agentCorrectable(class contract.FailureClass) bool {
 	return class == contract.FailureClassInvalidOutput || class == contract.FailureClassPermissionViolation ||
 		class == contract.FailureClassHarvestRefused
 }
 
-// failureDetail is what an end named, one line per validator error (its path and keyword), cut to the bound; nil when
-// it named nothing.
-func failureDetail(errs []contract.EventPayloadStageRunEndedFailureValidatorErrorsElem) *string {
-	lines := make([]string, len(errs))
-	for i, e := range errs {
+// failureDetail is why a run that ends as class failed, never empty: what the end named, one line per validator error
+// (its path and keyword), else the end's own detail, else its typed facts; cut to the bound. A limit that ends as
+// another class says so.
+func failureDetail(class contract.FailureClass, f *contract.EventPayloadStageRunEndedFailure) *string {
+	lines := make([]string, len(f.ValidatorErrors))
+	for i, e := range f.ValidatorErrors {
 		lines[i] = e.Keyword
 		if e.Path != "" {
 			lines[i] = e.Path + ": " + e.Keyword
 		}
 	}
-	return cutDetail(strings.Join(lines, "\n"))
+	text := strings.Join(lines, "\n")
+	if text == "" && f.Detail != nil {
+		text = *f.Detail
+	}
+	if text == "" {
+		text = failureFacts(f)
+	}
+	if f.Class == contract.FailureClassLimit && class != contract.FailureClassLimit {
+		text = "limit with no reset ahead: " + text
+	}
+	return cutDetail(text)
+}
+
+// failureFacts is what an end that gave no reason still typed.
+func failureFacts(f *contract.EventPayloadStageRunEndedFailure) string {
+	facts := string(f.Class)
+	if f.ErrorCode != nil {
+		facts += ", error code " + *f.ErrorCode
+	}
+	if f.HTTPStatus != nil {
+		facts += ", HTTP " + strconv.Itoa(*f.HTTPStatus)
+	}
+	if f.ExitCode != nil {
+		facts += ", exit " + strconv.FormatInt(int64(*f.ExitCode), 10)
+	}
+	return facts
 }
 
 // cutDetail keeps the first maxFailureDetail characters of text, nil when none remain.

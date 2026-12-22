@@ -251,8 +251,10 @@ func (r *fakeReading) outcome(
 
 func fakeFailure(class contract.FailureClass, exit int) *contract.EventPayloadStageRunEndedFailure {
 	code := contract.Int64(exit)
+	detail := "fake CLI " + string(class) + ", exit " + strconv.Itoa(exit)
 	return &contract.EventPayloadStageRunEndedFailure{
-		Class: class, ExitCode: &code, ValidatorErrors: []contract.EventPayloadStageRunEndedFailureValidatorErrorsElem{},
+		Detail: &detail,
+		Class:  class, ExitCode: &code, ValidatorErrors: []contract.EventPayloadStageRunEndedFailureValidatorErrorsElem{},
 	}
 }
 

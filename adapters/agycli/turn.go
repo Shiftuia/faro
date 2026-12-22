@@ -28,6 +28,7 @@ type turn struct {
 	conversation string
 	// model is the route's, which chooses the limit pool a limit failure names.
 	model      string
+	usage      quota.Prober
 	output     contract.OutputContract
 	limits     worker.Limits
 	stageRunID contract.UUID
@@ -88,7 +89,7 @@ func (r *Runner) Turn(in worker.Invocation) (worker.Turn, error) {
 		return nil, fmt.Errorf("adapters/agycli: %w: %w", worker.ErrRefused, err)
 	}
 	t := &turn{
-		output: agent.Result.ID, stageRunID: in.Job.StageRunID, model: string(agent.Route.Model),
+		output: agent.Result.ID, stageRunID: in.Job.StageRunID, model: string(agent.Route.Model), usage: r.usage,
 		home:      string(agent.TokenFile),
 		workspace: filepath.Clean(string(in.Job.Paths.TurnDir())),
 		stdin:     message, stdout: in.Stdout, stderr: in.Stderr,
@@ -156,7 +157,7 @@ func (t *turn) Run(ctx context.Context, cmd *exec.Cmd) (worker.InvocationResult,
 	if keep == nil {
 		keep = &kept
 	}
-	tail := &errorTail{keep: keep}
+	tail := worker.NewLineTail(keep, isErrorLine)
 	out, err := worker.RunCLI(ctx, cmd, worker.CLIRun{Stdin: t.stdin, Stdout: t.stdout, Stderr: tail, Limits: t.limits},
 		func(keep io.Writer) worker.CLIStream { return worker.NewLineStream(keep, read.line) })
 	if err != nil {
@@ -165,11 +166,19 @@ func (t *turn) Run(ctx context.Context, cmd *exec.Cmd) (worker.InvocationResult,
 	if t.stderr == nil {
 		out.Stderr = kept.Bytes()
 	}
-	read.explained = tail.explained()
+	read.explained = readErrorLine(tail.Last())
+	// An AGY_ERROR line is quoted in its own words, not as its JSON.
+	if last := readErrorLine([]byte(out.StderrLine)); last != nil {
+		out.StderrLine = last.said()
+	}
 	out.TerminalEvent = len(read.results) > 0
 	out.Usage = read.accounting()
 	pool := poolOf(t.model)
-	out.Result, out.Failure = read.outcome(t.output, t.stageRunID, pool, out.Watchdog, out.ExitCode, ctx.Err() != nil, time.Now())
+	var unsettled bool
+	out.Result, out.Failure, unsettled = read.outcome(t.output, t.stageRunID, pool, out.Watchdog, out.ExitCode, ctx.Err() != nil, time.Now())
+	if unsettled {
+		t.askUsage(ctx, &out, pool)
+	}
 	if out.Failure != nil && out.Failure.Class == contract.FailureClassLimit && pool != "" {
 		rejected := contract.LimitWindowStatusRejected
 		// The pool is the meter; agy names no window inside it, and the failure's reset is the pool's.
@@ -181,4 +190,19 @@ func (t *turn) Run(ctx context.Context, cmd *exec.Cmd) (worker.InvocationResult,
 		out.SessionID = &conversation
 	}
 	return out, nil
+}
+
+// askUsage settles out's failure by the account's usage, asked once. A stop during the lookup
+// leaves an unexplained failure to whatever stopped the payload.
+func (t *turn) askUsage(ctx context.Context, out *worker.InvocationResult, pool string) {
+	if t.usage == nil {
+		addDetail(out.Failure, "no usage lookup is configured")
+		return
+	}
+	windows, err := t.usage.Usage(ctx, contract.Account{CLI: contract.CLIAgy, TokenFile: contract.AbsPath(t.home)})
+	if ctx.Err() != nil && out.Failure.Class == contract.FailureClassProtocolError {
+		out.Failure = nil
+		return
+	}
+	settleByUsage(out.Failure, out.ExitCode, pool, windows, err)
 }

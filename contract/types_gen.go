@@ -2285,6 +2285,10 @@ type EventPayloadStageRunEndedFailure struct {
 	// Class corresponds to the JSON schema field "class".
 	Class FailureClass `json:"class"`
 
+	// Redacted reason for a reader of the failed run. Excluded from the failure
+	// signature.
+	Detail *string `json:"detail,omitzero"`
+
 	// CLI error type from the terminal event; compared whole. `daemon_restart` on
 	// the `lost` end of a run that a restarted daemon found without a result.
 	ErrorCode *string `json:"error_code"`
@@ -5208,11 +5212,9 @@ type StageRunRecord struct {
 
 	FailureClass *FailureClass `json:"failure_class"`
 
-	// What an invalid_output, permission_violation or harvest_refused end named for
-	// the agent (its validator errors' paths and keywords, a refused path, the
-	// refusal's reason), within 1000 characters; the ladder's retry of the stage
-	// carries it as previous_failure_detail. Absent or null for every other run, so
-	// stored records still decode.
+	// Redacted reason for a failed run, up to 1000 characters. Only invalid_output,
+	// permission_violation and harvest_refused pass it to a retry as
+	// previous_failure_detail. Older failed runs may omit it or carry null.
 	FailureDetail *string `json:"failure_detail,omitzero"`
 
 	// The worker's failure signature. null when the run did not fail, when a limit

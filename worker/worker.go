@@ -170,7 +170,12 @@ type InvocationResult struct {
 	Usage         contract.Usage
 	ModelReported *contract.Key
 	Result        *contract.EventPayloadStageRunEndedResult
-	Failure       *contract.EventPayloadStageRunEndedFailure
+	// Failure always carries a Detail: the CLI's own error text, or the reason the runner classified
+	// it so.
+	Failure *contract.EventPayloadStageRunEndedFailure
+	// StderrLine is the last non-blank line the process wrote to its standard error, empty without
+	// one.
+	StderrLine string
 	// SessionID is the handle that resumes this session, nil unless the CLI showed
 	// that it ran it: a launch alone confirms none. It means something to the
 	// runner alone.

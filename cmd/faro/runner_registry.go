@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"os"
 
 	"github.com/Shiftuia/faro/adapters/agycli"
 	"github.com/Shiftuia/faro/adapters/claudecli"
@@ -19,9 +20,18 @@ func buildRunners() map[contract.CLI]worker.Runner {
 	return map[contract.CLI]worker.Runner{
 		contract.CLISubscription: claudecli.New(),
 		contract.CLICodex:        codexcli.New(),
-		contract.CLIAgy:          agycli.New(),
+		contract.CLIAgy:          buildAgyRunner(),
 		contract.CLIOpencode:     opencodecli.New(),
 	}
+}
+
+// buildAgyRunner is the agy runner with the usage lookup of the agy FARO_AGY names, none without
+// one.
+func buildAgyRunner() *agycli.Runner {
+	if path := os.Getenv(agyEnv); path != "" {
+		return agycli.NewWithUsage(agycli.NewUsageProbeAt(path))
+	}
+	return agycli.New()
 }
 
 // buildNormalizers is the registry of transcript normalizers by route cli: one adapter per CLI that has one,

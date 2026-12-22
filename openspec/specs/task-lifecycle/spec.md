@@ -178,7 +178,7 @@ When one source's last `limits.client_failure_alert_after` ended tasks of client
 - **THEN** one open alert for the first client from its third failure on, with one alert notification, none for the other; the success clears it
 
 ### Requirement: An agent-correctable failure retries once with its detail
-`invalid_output`, `permission_violation` and `harvest_refused` are agent-correctable: one fresh retry, whose job SHALL carry `previous_failure_detail`, what the end named (each validator error's path and keyword, a refused path, the refusal's reason, core's reason for an unfit envelope) within 1000 characters, kept on the run as `failure_detail` and shown as written in the prompt; a second end of the class at the stage SHALL gate, and a retry after any other class carries none.
+`invalid_output`, `permission_violation` and `harvest_refused` are agent-correctable: one fresh retry, whose job SHALL carry `previous_failure_detail`, the run's `failure_detail`, what the end named (each validator error's path and keyword, a refused path, a reason) within 1000 characters, shown as written in the prompt; a second end of the class at the stage SHALL gate, and a retry after any other class carries none.
 
 #### Scenario: The detail reaches the retry (step3: TestInvalidOutputIsRetriedOnceWithItsValidatorErrors, TestPermissionViolationOnAContractIsRetriedOnceNamingThePath, TestHarvestRefusalIsRetriedOnceWithItsReason, TestFailureDetailIsCutTo1000Characters, TestARetryAfterAnotherClassCarriesNoDetail, TestCoreJudgedInvalidOutputIsRetriedOnceThenGates; step6: TestInvalidOutputRetryJobCarriesTheStoredDetail)
 - **WHEN** a run fails `invalid_output` with validator errors or by core's own judgement, `permission_violation` on `contracts/job.v1.json`, `harvest_refused` for `limit`, `gitlink` and `no_change`, or with 200 long errors; a detailed retry then fails `transient`; a new engine builds the retry's job from the store
@@ -253,3 +253,14 @@ A run that ends `failed(permission_violation)` holding `partial_output.protected
 #### Scenario: The gate and its answers (step3: TestAProtectedPartialOpensTheOwnersGateAtOnce, TestApproveProtectedContinuesFromThePartialWithTheEditsApproved, TestRejectProtectedContinuesFromThePartialWithTheEditsReverted, TestCancelOnAProtectedPartialEndsTheTask, TestAPermissionViolationWithoutAPartialStillRetries)
 - **WHEN** a protected refusal keeps its tree, a second one follows an approved continuation, and the gate is answered each way; a `permission_violation` keeps no partial
 - **THEN** one open gate with the three options in order, no deadline and the reason before the diff, at the first end and never behind the breaker; `approve_protected` and `reject_protected` queue the stage with the verdict and `gate_answer`, `cancel` cancels the task; the end without a partial takes the ladder's one retry
+
+### Requirement: Every failed run says why
+Every failed run SHALL store a non-empty `failure_detail`: its validator errors, else the end's `detail` (the CLI's error text or the classifier's reason, with the last stderr line), else its typed facts. The worker SHALL redact and bound a `detail` before the end is reported.
+
+#### Scenario: Stored for every class (step3: TestEveryFailureKeepsItsReasonAndOnlyCorrectableRetriesReceiveIt, TestLegacyFailureWithoutDetailKeepsItsTypedFacts, TestInvalidTranscriptRecordsWhyCoreRejectedTheEnd, TestK6ReclassifiedLimitDropsSignature)
+- **WHEN** each class ends with a detail, an end carries none, core rejects its metadata, or a `limit` has no reset ahead
+- **THEN** the run stores the reason, the typed facts, core's reason, or one starting "limit with no reset ahead"
+
+#### Scenario: Redacted at the worker (step9: TestCollectionAndRestartRedactBeforeValidatingTheFailure, TestFailureDetailIncludesOnlyTheLastNonblankStderrLine, TestJobWithoutItsRunnerStartsNoProcess)
+- **WHEN** a detail holds an MCP token, a bearer word, an address, a long token run, control characters or over 1000 characters, collected or drained after a restart
+- **THEN** each secret is `[redacted]`, the text is one bounded line and the failure keeps its class

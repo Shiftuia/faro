@@ -1486,6 +1486,19 @@
                     ],
                     "description": "Unit ExecMainStatus; the broker adapter says which exit codes of its wrapper mean capacity_lost or spawn_error."
                   },
+                  "detail": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 1000
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "Redacted reason for a reader of the failed run. Excluded from the failure signature."
+                  },
                   "validator_errors": {
                     "type": "array",
                     "items": {

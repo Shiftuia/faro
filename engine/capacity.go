@@ -383,11 +383,13 @@ func (e *Engine) recordRefusal(ctx context.Context, runID contract.UUID, asked c
 // refusal has one signature, so repeated ones trip the same-failure breaker.
 func (w *writer) failRefused(ctx context.Context, run broker.Run) error {
 	sum := sha256.Sum256([]byte("broker_request_refused"))
+	detail := "the broker refused the capacity request"
 	return w.applyRun(ctx, run, contract.EventRecord{Kind: contract.EventKindStageRunEnded},
 		contract.EventPayloadStageRunEnded{
 			State: contract.TerminalStageRunStateFailed,
 			Failure: &contract.EventPayloadStageRunEndedFailure{
 				Class: contract.FailureClassSpawnError, Signature: contract.SHA256(hex.EncodeToString(sum[:])),
+				Detail:          &detail,
 				ValidatorErrors: []contract.EventPayloadStageRunEndedFailureValidatorErrorsElem{},
 			},
 			Invocations: []contract.Invocation{},

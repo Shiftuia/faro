@@ -47,17 +47,20 @@ func (r *reading) outcome(
 			return r.candidate(output), nil
 		}
 		if failed := classify(event.message, at); failed != nil {
+			failed.Detail = &event.message
 			return nil, sign(failed, exit, withCode(failed, string(failed.Class), status(failed))...)
 		}
 	}
 	switch fired {
 	case worker.WatchdogStall:
 		// Each stall is its own incident, so that it follows the retry ladder.
-		return nil, sign(&contract.EventPayloadStageRunEndedFailure{Class: contract.FailureClassStalled},
-			exit, string(contract.FailureClassStalled), string(run))
+		return nil, sign(&contract.EventPayloadStageRunEndedFailure{
+			Class: contract.FailureClassStalled, Detail: worker.ExitDetail("stall watchdog fired", exit),
+		}, exit, string(contract.FailureClassStalled), string(run))
 	case worker.WatchdogWall:
-		return nil, sign(&contract.EventPayloadStageRunEndedFailure{Class: contract.FailureClassBudgetExhausted},
-			exit, string(contract.FailureClassBudgetExhausted), string(fired))
+		return nil, sign(&contract.EventPayloadStageRunEndedFailure{
+			Class: contract.FailureClassBudgetExhausted, Detail: worker.ExitDetail("wall watchdog fired", exit),
+		}, exit, string(contract.FailureClassBudgetExhausted), string(fired))
 	case worker.WatchdogExitGrace, "":
 		// The grace only follows a terminal event, so there is one nobody knows.
 		if interrupted {
@@ -65,9 +68,15 @@ func (r *reading) outcome(
 		}
 	}
 	failed := &contract.EventPayloadStageRunEndedFailure{Class: contract.FailureClassProtocolError}
+	check := "no usable terminal event"
 	// A turn/start the CLI refused ends the process with the message on stderr alone.
 	if strings.Contains(strings.ToLower(r.stderr), inputTooLargeCode) {
 		failed.ErrorCode = refused()
+		check = "turn refused: " + inputTooLargeCode
+	}
+	failed.Detail = worker.ExitDetail(check, exit)
+	if ok && event.message != "" {
+		failed.Detail = &event.message
 	}
 	return nil, sign(failed, exit, withCode(failed, string(failed.Class))...)
 }

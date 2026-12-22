@@ -100,7 +100,7 @@ func (w *Worker) finishHarvest(ctx context.Context, job contract.Job, pending *p
 	req, err := w.resultRequest(ctx, job, pending.result)
 	if err != nil {
 		warnHarvestFailed(ctx, job, err)
-		pending.out.Failure = failure(contract.FailureClassProtocolError, "harvest", nil)
+		pending.out.Failure = failure(contract.FailureClassProtocolError, "harvest", err.Error(), nil)
 		return writeJSON(filepath.Join(runDir, exitFile), pending.out)
 	}
 	out, err := harvest.Harvest(ctx, req)
@@ -119,7 +119,7 @@ func (w *Worker) finishHarvest(ctx context.Context, job contract.Job, pending *p
 		}
 		return writeJSON(filepath.Join(runDir, exitFile), pending.out)
 	case errors.As(err, &refusal):
-		pending.out.Failure = failure(refusal.Class, refusal.Reason, nil)
+		pending.out.Failure = failure(refusal.Class, refusal.Reason, refusal.Error(), nil)
 		pending.out.Failure.ValidatorErrors = refusalErrors(refusal)
 		if keepsRefusedTree(refusal) {
 			return w.keepPartial(ctx, job, pending, "Partial work of "+string(job.Stage)+", refused for its size",
@@ -137,10 +137,10 @@ func (w *Worker) finishHarvest(ctx context.Context, job contract.Job, pending *p
 		}
 		if errors.Is(err, gitx.ErrKilled) && ctx.Err() == nil {
 			// The host's trouble, not the agent's output: the ladder runs the stage again, signed by this run.
-			pending.out.Failure = failure(contract.FailureClassTransient, string(job.StageRunID), nil)
+			pending.out.Failure = failure(contract.FailureClassTransient, string(job.StageRunID), err.Error(), nil)
 			return writeJSON(filepath.Join(runDir, exitFile), pending.out)
 		}
-		pending.out.Failure = failure(contract.FailureClassProtocolError, "harvest:"+step, nil)
+		pending.out.Failure = failure(contract.FailureClassProtocolError, "harvest:"+step, err.Error(), nil)
 		pending.out.Failure.ValidatorErrors = []contract.EventPayloadStageRunEndedFailureValidatorErrorsElem{{Keyword: step}}
 		return writeJSON(filepath.Join(runDir, exitFile), pending.out)
 	}
@@ -173,7 +173,7 @@ func (w *Worker) finishProtectedPartial(ctx context.Context, job contract.Job, p
 		return w.refuseProtected(ctx, job, pending, out)
 	}
 	refusal := &harvest.Refusal{Class: contract.FailureClassPermissionViolation, Reason: "protected", Path: out.ProtectedEdits.Paths[0]}
-	pending.out.Failure = failure(refusal.Class, refusal.Reason, nil)
+	pending.out.Failure = failure(refusal.Class, refusal.Reason, refusal.Error(), nil)
 	pending.out.Failure.ValidatorErrors = refusalErrors(refusal)
 	pending.out.Failure.PartialOutput = &contract.PartialOutput{
 		RepoID: job.Repos[0].RepoID, Base: out.Base, Start: job.Dev.Start, Commit: out.Commit, Ref: out.Ref, ProtectedEdit: edit,
@@ -186,7 +186,7 @@ func (w *Worker) finishProtectedPartial(ctx context.Context, job contract.Job, p
 func (w *Worker) refuseProtected(ctx context.Context, job contract.Job, pending *pendingHarvest, out *harvest.Output) error {
 	w.deleteOutRefs(ctx, job)
 	refusal := &harvest.Refusal{Class: contract.FailureClassPermissionViolation, Reason: "protected", Path: out.ProtectedEdits.Paths[0]}
-	pending.out.Failure = failure(refusal.Class, refusal.Reason, nil)
+	pending.out.Failure = failure(refusal.Class, refusal.Reason, refusal.Error(), nil)
 	pending.out.Failure.ValidatorErrors = refusalErrors(refusal)
 	return writeJSON(filepath.Join(string(job.Paths.RunDir), exitFile), pending.out)
 }

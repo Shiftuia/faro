@@ -28,8 +28,8 @@ type reading struct {
 	confirmed, foreign bool
 	malformed          bool
 	results            []resultEvent
-	// explained is agy's AGY_ERROR line from stderr, which states a failure whose result event
-	// carries no error text; nil when there is none.
+	// explained is agy's AGY_ERROR line from stderr, which states a failure the result event does
+	// not; nil when there is none.
 	explained *agyError
 }
 
@@ -92,6 +92,24 @@ func (r *reading) terminalEvent() (resultEvent, bool) {
 		return resultEvent{}, false
 	}
 	return r.results[0], true
+}
+
+// check says which way a stream that came to no success failed, for a failure the CLI gave no
+// words for.
+func (r *reading) check() string {
+	switch {
+	case r.foreign:
+		return "result of another conversation"
+	case r.malformed:
+		return "malformed result line"
+	case len(r.results) == 0:
+		return "no result event"
+	case len(r.results) > 1:
+		return "more than one result event"
+	case r.results[0].status != statusSuccess:
+		return "result names no error"
+	}
+	return "success of no confirmed conversation"
 }
 
 // accounting is the usage of the process: the result event states it, and without one nothing is

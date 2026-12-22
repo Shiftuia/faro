@@ -61,8 +61,8 @@ type CommandResult struct {
 func (w *Worker) execCheck(ctx context.Context, job contract.Job) error {
 	runDir := string(job.Paths.RunDir)
 	out := exitRecord{Invocations: []contract.Invocation{}}
-	end := func(class contract.FailureClass, detail string) error {
-		out.Failure = failure(class, detail, nil)
+	end := func(class contract.FailureClass, detail, reason string) error {
+		out.Failure = failure(class, detail, reason, nil)
 		return writeJSON(filepath.Join(runDir, exitFile), out)
 	}
 	interrupted := func() error {
@@ -71,10 +71,10 @@ func (w *Worker) execCheck(ctx context.Context, job contract.Job) error {
 	}
 	if job.Spec.Check == nil || job.Dev == nil || len(job.Repos) != 1 || job.Repos[0].Checkout == nil ||
 		job.Spec.Check.TimeoutS == nil || job.Spec.Check.OutputBytes == nil {
-		return end(contract.FailureClassProtocolError, "check")
+		return end(contract.FailureClassProtocolError, "check", "the check job is incomplete")
 	}
 	if w.deps.Sandbox == nil {
-		return end(contract.FailureClassSpawnError, "sandbox")
+		return end(contract.FailureClassSpawnError, "sandbox", "no sandbox runs a check on this host")
 	}
 	ran, err := w.runChecked(ctx, job)
 	if err != nil {
@@ -84,9 +84,9 @@ func (w *Worker) execCheck(ctx context.Context, job contract.Job) error {
 		var step *integrateFailure
 		if errors.As(err, &step) {
 			if errors.Is(err, gitx.ErrKilled) {
-				return end(contract.FailureClassTransient, string(job.StageRunID))
+				return end(contract.FailureClassTransient, string(job.StageRunID), err.Error())
 			}
-			return end(step.class, step.detail)
+			return end(step.class, step.detail, err.Error())
 		}
 		class := contract.FailureClassSpawnError
 		// A node the toolchain's read-only sources are missing on is no transient spawn failure.
@@ -94,7 +94,7 @@ func (w *Worker) execCheck(ctx context.Context, job contract.Job) error {
 			class = contract.FailureClassToolchainMissing
 		}
 		slog.WarnContext(ctx, "worker_check_sandbox_failed", "stage_run_id", string(job.StageRunID), "class", string(class), "error", err.Error())
-		return end(class, "sandbox")
+		return end(class, "sandbox", err.Error())
 	}
 	v := ran.verdict
 	result := checkresult.Result(withArgv(job, v.argv), v.result.ExitCode, v.result.Signal, v.result.TimedOut,
@@ -113,9 +113,9 @@ func (w *Worker) execCheck(ctx context.Context, job contract.Job) error {
 		}
 		var step *integrateFailure
 		if errors.As(err, &step) && errors.Is(err, gitx.ErrKilled) {
-			return end(contract.FailureClassTransient, string(job.StageRunID))
+			return end(contract.FailureClassTransient, string(job.StageRunID), err.Error())
 		}
-		return end(contract.FailureClassProtocolError, "rebase")
+		return end(contract.FailureClassProtocolError, "rebase", err.Error())
 	}
 	if err := writeJSON(filepath.Join(runDir, resultFile), stored); err != nil {
 		return err

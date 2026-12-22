@@ -38,13 +38,22 @@ type UsageProbe struct{ run UsageRunner }
 
 var _ quota.Prober = (*UsageProbe)(nil)
 
-// NewUsageProbe is a UsageProbe that runs the agy on the daemon's PATH.
-func NewUsageProbe() *UsageProbe { return &UsageProbe{run: execUsage} }
+// Path is the agy on this process's PATH, for a process that hands it to NewUsageProbeAt in another.
+func Path() (string, error) { return exec.LookPath(binary) }
 
-func execUsage(ctx context.Context, env []string) ([]byte, error) {
+// NewUsageProbe is a UsageProbe that runs the agy on the daemon's PATH.
+func NewUsageProbe() *UsageProbe { return NewUsageProbeAt(binary) }
+
+// NewUsageProbeAt is a UsageProbe that runs the agy at path, for a process whose own PATH may hold
+// none.
+func NewUsageProbeAt(path string) *UsageProbe {
+	return &UsageProbe{run: func(ctx context.Context, env []string) ([]byte, error) { return execUsage(ctx, path, env) }}
+}
+
+func execUsage(ctx context.Context, path string, env []string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, usageTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, binary, "usage", "--json")
+	cmd := exec.CommandContext(ctx, path, "usage", "--json")
 	cmd.Env = env
 	cmd.WaitDelay = time.Second
 	pipe, err := cmd.StdoutPipe()

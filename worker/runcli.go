@@ -65,8 +65,9 @@ func RunCLI(ctx context.Context, cmd *exec.Cmd, run CLIRun, open func(keep io.Wr
 		keepErr = &stderrBuf
 	}
 	events := open(keepOut)
+	said := NewLineTail(keepErr, func(line []byte) bool { return len(bytes.TrimSpace(line)) > 0 })
 	cmd.Stdin = bytes.NewReader(run.Stdin)
-	cmd.Stdout, cmd.Stderr = events, keepErr
+	cmd.Stdout, cmd.Stderr = events, said
 	// The CLI leads its own process group, so that what it starts ends with it.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	// How long the streams may stay open after the process has gone.
@@ -78,7 +79,60 @@ func RunCLI(ctx context.Context, cmd *exec.Cmd, run CLIRun, open func(keep io.Wr
 	events.Finish()
 	return InvocationResult{
 		Stdout: stdoutBuf.Bytes(), Stderr: stderrBuf.Bytes(), ExitCode: ExitCode(cmd.ProcessState), Watchdog: fired,
+		StderrLine: string(said.Last()),
 	}, nil
+}
+
+// maxTailLineBytes bounds the line a LineTail holds: a longer one is log noise.
+const maxTailLineBytes = 16 << 10
+
+// LineTail passes a stream on to keep, unchanged, and holds the last line match accepts, so that a
+// stream is read once, in bounded memory, whatever size it grows to.
+type LineTail struct {
+	keep  io.Writer
+	match func(line []byte) bool
+
+	mu            sync.Mutex
+	partial, last []byte
+	tooLong       bool
+}
+
+var _ io.Writer = (*LineTail)(nil)
+
+// NewLineTail returns a tail keeping every byte to keep.
+func NewLineTail(keep io.Writer, match func(line []byte) bool) *LineTail {
+	return &LineTail{keep: keep, match: match}
+}
+
+func (t *LineTail) Write(p []byte) (int, error) {
+	n, err := t.keep.Write(p)
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	for _, b := range p[:n] {
+		if b == '\n' {
+			if !t.tooLong && t.match(t.partial) {
+				t.last = append(t.last[:0], t.partial...)
+			}
+			t.partial, t.tooLong = t.partial[:0], false
+			continue
+		}
+		if len(t.partial) >= maxTailLineBytes {
+			t.tooLong = true
+			continue
+		}
+		t.partial = append(t.partial, b)
+	}
+	return n, err
+}
+
+// Last is the last line match accepted, a line the stream never ended included; nil without one.
+func (t *LineTail) Last() []byte {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if !t.tooLong && len(t.partial) > 0 && t.match(t.partial) {
+		return bytes.Clone(t.partial)
+	}
+	return bytes.Clone(t.last)
 }
 
 // maxLineBytes bounds the line held to be read as one event: what the strict decoder takes, so a

@@ -56,15 +56,15 @@ func atStep(step string, err error) error {
 func (w *Worker) execIntegrate(ctx context.Context, job contract.Job) error {
 	runDir := string(job.Paths.RunDir)
 	out := exitRecord{Invocations: []contract.Invocation{}}
-	end := func(class contract.FailureClass, detail, keyword string) error {
-		out.Failure = failure(class, detail, nil)
+	end := func(class contract.FailureClass, detail, keyword, reason string) error {
+		out.Failure = failure(class, detail, reason, nil)
 		// The step is the run's reason, as for a harvest (task 1596): the journal alone left task 3051's failure blank.
 		out.Failure.ValidatorErrors = []contract.EventPayloadStageRunEndedFailureValidatorErrorsElem{{Keyword: keyword}}
 		return writeJSON(filepath.Join(runDir, exitFile), out)
 	}
 	if len(job.Repos) != 1 || job.Dev == nil || job.Dev.Base == nil || job.Repos[0].Checkout == nil ||
 		job.Repos[0].Checkout.DiffBase == nil || job.Repos[0].LivePath == nil {
-		return end(contract.FailureClassProtocolError, "integrate", "integrate")
+		return end(contract.FailureClassProtocolError, "integrate", "integrate", "the integrate job is incomplete")
 	}
 	result := contract.IntegrateResult{Status: contract.IntegrateStatusSkipped, Main: *job.Dev.Base, Attempts: 1,
 		Paths: []contract.RelPath{}}
@@ -81,11 +81,11 @@ func (w *Worker) execIntegrate(ctx context.Context, job contract.Job) error {
 			if errors.As(err, &f) {
 				if errors.Is(err, gitx.ErrKilled) {
 					// Signed by its own run so that a ladder is not cut short by the same-failure breaker.
-					return end(contract.FailureClassTransient, string(job.StageRunID), f.detail)
+					return end(contract.FailureClassTransient, string(job.StageRunID), f.detail, err.Error())
 				}
-				return end(f.class, f.detail, f.detail)
+				return end(f.class, f.detail, f.detail, err.Error())
 			}
-			return end(contract.FailureClassProtocolError, "integrate", "integrate")
+			return end(contract.FailureClassProtocolError, "integrate", "integrate", err.Error())
 		}
 	}
 	raw, err := json.Marshal(result)

@@ -63,7 +63,7 @@ if [ -f "$plan.refresh" ]; then
     # agy refreshing its own sign-in state in the home it was given.
     (umask 077 && /bin/mkdir -p "$HOME/.gemini" && /bin/cat "$plan.refresh" >"$HOME/.gemini/oauth_creds.json")
 fi
-while IFS= read -r line; do
+while IFS= read -r line || [ -n "$line" ]; do
     case "$line" in
         *__FARO_CONVERSATION__*) printf '%s%s%s\n' "${line%%__FARO_CONVERSATION__*}" "$conversation" "${line#*__FARO_CONVERSATION__}" ;;
         *) printf '%s\n' "$line" ;;

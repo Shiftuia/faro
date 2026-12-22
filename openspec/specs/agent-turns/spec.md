@@ -30,7 +30,7 @@ The CLI SHALL get the job's derived wire copy through its native schema flag (`-
 - **THEN** no result is reported and the stop decides; a cancel keeps the turn's `invalid_output`
 
 ### Requirement: Typed terminal fields classify (FR-30)
-Only typed terminal-event fields SHALL classify a turn: a success or typed `auth` or `limit` stands whatever ended the process; else a stall is `stalled`, the wall budget `budget_exhausted`, anything else `protocol_error`; without a terminal event, stream usage SHALL be summed with `partial: true`. The session's last non-empty result SHALL be the terminal event; every `protocol_error` SHALL record the failed check and the exit status in `validator_errors`.
+Only typed terminal-event fields SHALL classify a turn: a success or typed `auth` or `limit` stands whatever ended the process; else a stall is `stalled`, the wall budget `budget_exhausted`, anything else `protocol_error`; without a terminal event, stream usage SHALL be summed with `partial: true`. The session's last non-empty result SHALL be the terminal event; every `protocol_error` of Claude SHALL record the failed check and the exit status in `detail`.
 
 #### Scenario: Classifier (step2: TestAC11Classifier, TestPart2FiveHour429)
 - **WHEN** recorded streams end in success, 401, a five-hour 429, a malformed line or a truncation
@@ -38,7 +38,7 @@ Only typed terminal-event fields SHALL classify a turn: a success or typed `auth
 
 #### Scenario: Last result decides, protocol errors say why (step9: TestClaudeLastSuccessfulResultDecidesWhateverTheExitStatus, TestClaudeExitOneAfterASuccessfulResultIsHarvestedDone, TestClaudeProtocolErrorRecordsWhichCheckFailed, TestClaudeProtocolErrorReasonReachesTheStageRun)
 - **WHEN** a stream's last result is a success with structured output after an earlier success, and the CLI exits 1
-- **THEN** the run succeeds from the last result's output, the exit status only a warning, and each `protocol_error` names its failed check and exit status in `validator_errors`
+- **THEN** the run succeeds from the last result's output, the exit status only a warning, and each `protocol_error` names its failed check and exit status in `detail`
 
 #### Scenario: Empty trailing results decide nothing (step9: TestClaudeEmptyResultsAfterTheRealOneAreIgnored, TestClaudeTrailingEmptyResultsAreHarvestedDone, TestClaudeOnlyEmptyResultsStayAFailureWithAReason, TestClaudeEmptyResultsAfterAFailureChangeNothing)
 - **WHEN** empty results (no turns, no text, no structured output) follow the last result that carries output, and the CLI exits 1
@@ -254,10 +254,10 @@ A limit message of agy that states a span after "reset after" or "resets in" SHA
 - **THEN** the pool's window `limit` is rejected with that reset, the pool is blocked until it, and a later success clears it
 
 ### Requirement: An agy failure is typed from its stderr line
-A failed agy result that carries no error text SHALL be typed from the last line of the run's own stderr that starts with `AGY_ERROR: ` and holds a JSON object with a `status`: its `short_error` is classified as an error text is, and its `status` is the failure's `error_code` and part of a `protocol_error`'s signature. The line SHALL never override a success, and a malformed, over-long or absent line SHALL leave the failure a `protocol_error` with no `error_code`.
+A failed agy turn that its result's error text does not type SHALL be typed from the last stderr line that starts with `AGY_ERROR: ` and holds a JSON object with a `status`, whatever the stream's shape: `status` and `short_error` are classified together. The line SHALL never override a success. With no error text, `status` is the `error_code` and part of a `protocol_error`'s signature.
 
 #### Scenario: A third-party limit and a missing entity (agy: TestAgyErrorOnStderrTypesAThirdPartyLimit, TestAgyErrorIsTheLastLineOfTheRunsOwnStderr, TestAgyNonRetryableErrorNamesItsStatus, TestAgyErrorResultWithoutAReadableLineStaysAProtocolError, TestAgyErrorLineNeverOverridesASuccess)
-- **WHEN** an error result's stderr ends in a 429 `RESOURCE_EXHAUSTED` line stating "Resets in 4h34m55s", a 404 `NOT_FOUND` line, or an unreadable one
+- **WHEN** a failed turn's stderr ends in a 429 `RESOURCE_EXHAUSTED` line stating "Resets in 4h34m55s", a 404 `NOT_FOUND` line, or an unreadable one
 - **THEN** the first is a `limit` on the pool of the route's model with that reset, the second a `protocol_error` whose `error_code` is `NOT_FOUND` and whose signature differs from the unexplained one, the third the unexplained `protocol_error`
 
 ### Requirement: A turn of a fourth CLI
@@ -299,3 +299,14 @@ A stage run SHALL record the faro build (version and commit) its `stage_run.star
 #### Scenario: A started run (step9: TestAStartedRunRecordsTheFaroBuildThatRanIt)
 - **WHEN** a worker built as version `v1.4.1-0.20261218090000-aaaaaaaaaaaa+dirty` starts a run
 - **THEN** the event, the run's `faro_build` and the manifest's `faro_revision` carry that version and commit
+
+### Requirement: An agy limit is known from its usage
+An agy failure that is a `protocol_error` with no `AGY_ERROR` status, or a `limit` with no stated reset, SHALL be settled by one `agy usage --json` of its account: a used-up window of the model's pool makes it a `limit` of that pool, reset at the latest of those windows' resets, none when one states none. A watchdog or stopped turn SHALL ask nothing.
+
+#### Scenario: Used-up windows (agy: TestAgyExhaustedWindowsDecideUnexplainedFailuresByPool, TestAgyUsageLimitTextStaysALimitWithOrWithoutAReset; step12: TestAgyUsageLimitFallsThroughOrWaitsForItsReset)
+- **WHEN** a five-hour, weekly or other window of the model's pool is used up and the turn ends with no explanation, or on "usage limit" text
+- **THEN** the run ends `limit` with the pool's window `limit` rejected, no `http_status` unless the CLI stated one, and the ladder moves to the next candidate or waits for the reset
+
+#### Scenario: No evidence (agy: TestAgyUnexplainedFailureNeedsEvidenceFromItsOwnPool, TestAgyDecidedTurnsDoNotConsultUsage, TestAgyWatchdogEndsSkipUsage)
+- **WHEN** only the other pool is used up, the model has no pool, the lookup fails or none is configured, a watchdog ends the turn, or the CLI's own words already decide it
+- **THEN** the class stands, with a detail saying why the run failed

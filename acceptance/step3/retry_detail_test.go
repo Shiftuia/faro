@@ -71,7 +71,7 @@ func wantDetail(t *testing.T, job contract.Job, class contract.FailureClass, wor
 func wantRunDetail(t *testing.T, w *world, id contract.UUID, detail string) {
 	t.Helper()
 	if got := w.run(id).FailureDetail; got == nil || *got != detail {
-		t.Errorf("failed run's failure_detail %v, want the retry's detail %q", got, detail)
+		t.Errorf("failed run's failure_detail %v, want %q", got, detail)
 	}
 }
 
@@ -83,11 +83,16 @@ func TestInvalidOutputIsRetriedOnceWithItsValidatorErrors(t *testing.T) {
 	sig := w.sig()
 	errs := []contract.EventPayloadStageRunEndedFailureValidatorErrorsElem{
 		vErr("/status", "enum"), vErr("/question/options/0/id", "pattern")}
-	res := w.accept(w.endedFailNaming(r, contract.FailureClassInvalidOutput, sig, errs...))
+	in := w.endedFailNaming(r, contract.FailureClassInvalidOutput, sig, errs...)
+	in.Payload.(contract.EventPayloadStageRunEnded).Failure.Detail = ptr("lower priority CLI message")
+	res := w.accept(in)
 	next := mustRetry(t, w, res, r, contract.FailureClassInvalidOutput, retryWant{attempt: 2})
 	job := w.startRetry(next)
 	detail := wantDetail(t, job, contract.FailureClassInvalidOutput, "/status", "enum", "/question/options/0/id", "pattern")
 	wantRunDetail(t, w, r, detail)
+	if strings.Contains(detail, "lower priority CLI message") {
+		t.Error("validator errors should be the only correction sent to the agent")
+	}
 
 	res = w.accept(w.endedFailNaming(next, contract.FailureClassInvalidOutput, sig, errs...))
 	mustFailureGate(t, w, res, next, contract.FailureClassInvalidOutput, sig)
@@ -189,7 +194,71 @@ func TestARetryAfterAnotherClassCarriesNoDetail(t *testing.T) {
 	if in := job.Spec.Agent.Inputs; in.PreviousFailureDetail != nil {
 		t.Errorf("the retry after a transient end carries previous_failure_detail %q, want none", *in.PreviousFailureDetail)
 	}
-	if got := w.run(next).FailureDetail; got != nil {
-		t.Errorf("a transient end kept failure_detail %q, want none", *got)
+	if got := w.run(next).FailureDetail; got == nil || !strings.Contains(*got, "transient") {
+		t.Error("a legacy transient end must still identify its class on the run")
+	}
+}
+
+// A reader gets the diagnosis even when the next agent must not see it.
+func TestEveryFailureKeepsItsReasonAndOnlyCorrectableRetriesReceiveIt(t *testing.T) {
+	for _, class := range allFailureClasses(t) {
+		t.Run(string(class), func(t *testing.T) {
+			w := newWorld(t)
+			run := w.toRunning()
+			sig := w.sig()
+			var reset *time.Time
+			if class == contract.FailureClassLimit {
+				reset = ptr(w.now.Add(time.Hour))
+			}
+			in := w.endedFail(run, class, sig, reset)
+			reason := "diagnosis for " + string(class)
+			in.Payload.(contract.EventPayloadStageRunEnded).Failure.Detail = &reason
+			w.accept(in)
+			mustStoredFailure(t, w, run, class, &sig)
+			wantRunDetail(t, w, run, reason)
+			next := w.last()
+			if next == run {
+				return
+			}
+			if at := w.run(next).RetryAfter; at != nil {
+				w.now = parseTS(t, *at)
+			}
+			job := w.startRetry(next)
+			if class == contract.FailureClassInvalidOutput || class == contract.FailureClassPermissionViolation ||
+				class == contract.FailureClassHarvestRefused {
+				wantDetail(t, job, class, reason)
+			} else if job.Spec.Agent.Inputs.PreviousFailureDetail != nil {
+				t.Errorf("a retry after %s received the run's private diagnosis", class)
+			}
+		})
+	}
+}
+
+func TestLegacyFailureWithoutDetailKeepsItsTypedFacts(t *testing.T) {
+	w := newWorld(t)
+	run := w.toRunning()
+	in := w.endedFail(run, contract.FailureClassProtocolError, w.sig(), nil)
+	f := in.Payload.(contract.EventPayloadStageRunEnded).Failure
+	f.ErrorCode, f.HTTPStatus, f.ExitCode = ptr("NOT_FOUND"), ptr(404), ptr(contract.Int64(3))
+	w.accept(in)
+	detail := w.run(run).FailureDetail
+	for _, fact := range []string{"protocol_error", "NOT_FOUND", "404", "3"} {
+		if detail == nil || !strings.Contains(*detail, fact) {
+			t.Errorf("legacy failure detail omits %q", fact)
+		}
+	}
+}
+
+func TestInvalidTranscriptRecordsWhyCoreRejectedTheEnd(t *testing.T) {
+	w := newWorld(t)
+	run := w.toRunning()
+	in := w.endedOK(run, contract.StageOutcomeDone)
+	end := in.Payload.(contract.EventPayloadStageRunEnded)
+	end.Transcript = &contract.TranscriptRef{Path: "/work/transcript", SHA256: w.sig(), Bytes: 10, OffsetStart: 8, OffsetEnd: 4}
+	in.Payload = end
+	w.accept(in)
+	mustStoredFailure(t, w, run, contract.FailureClassProtocolError, nil)
+	if d := w.run(run).FailureDetail; d == nil || strings.TrimSpace(*d) == "" {
+		t.Error("core recorded no reason for rejecting the terminal metadata")
 	}
 }

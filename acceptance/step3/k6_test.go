@@ -26,6 +26,9 @@ func TestK6ReclassifiedLimitDropsSignature(t *testing.T) {
 			res := w.accept(w.endedFail(run, contract.FailureClassLimit, w.sig(), reset))
 			mustFailureGateNoSignature(t, w, res, run, contract.FailureClassProtocolError)
 			mustStoredFailure(t, w, run, contract.FailureClassProtocolError, nil)
+			if d := w.run(run).FailureDetail; d == nil || !strings.HasPrefix(*d, "limit with no reset ahead") {
+				t.Error("the run does not explain why the limit became a protocol error")
+			}
 		})
 	}
 }

@@ -9,6 +9,7 @@ package agycli
 
 import (
 	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/core/quota"
 	"github.com/Shiftuia/faro/worker"
 )
 
@@ -24,12 +25,19 @@ const (
 )
 
 // Runner is the worker.Runner of the Antigravity CLI.
-type Runner struct{}
+type Runner struct {
+	// usage tells what a failed turn's own words do not, nil for no lookup.
+	usage quota.Prober
+}
 
 var _ worker.Runner = (*Runner)(nil)
 
-// New returns the runner.
+// New returns the runner with no usage lookup.
 func New() *Runner { return &Runner{} }
+
+// NewWithUsage returns the runner that asks usage about a failure its turn left unexplained or
+// undated.
+func NewWithUsage(usage quota.Prober) *Runner { return &Runner{usage: usage} }
 
 // NamesOwnSessions reports that the CLI names each conversation itself: a fresh turn takes no
 // session id from its caller.

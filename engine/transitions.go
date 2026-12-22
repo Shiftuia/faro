@@ -228,8 +228,9 @@ func classify(r runReport, ended contract.EventPayloadStageRunEnded) (contract.E
 		// The signature names the run: each of these is its own incident.
 		sum := sha256.Sum256([]byte("engine:" + string(class) + ":" + string(r.record.ID)))
 		out.State = contract.TerminalStageRunStateFailed
+		detail := "the result of a stopping run does not fit its stage"
 		out.Failure = &contract.EventPayloadStageRunEndedFailure{
-			Class: class, Signature: contract.SHA256(hex.EncodeToString(sum[:])),
+			Class: class, Signature: contract.SHA256(hex.EncodeToString(sum[:])), Detail: &detail,
 			ValidatorErrors: []contract.EventPayloadStageRunEndedFailureValidatorErrorsElem{},
 		}
 	}

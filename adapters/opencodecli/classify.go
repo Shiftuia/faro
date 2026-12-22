@@ -39,12 +39,14 @@ func (r *reading) outcome(
 	interrupted bool,
 	at time.Time,
 ) (*contract.EventPayloadStageRunEndedResult, *contract.EventPayloadStageRunEndedFailure) {
-	if event, ok := r.terminalEvent(); ok {
+	event, ok := r.terminalEvent()
+	if ok {
 		switch {
 		case !event.failed && r.confirmed:
 			return r.candidate(output), nil
 		case event.failed:
 			if failed := classify(event.message, at); failed != nil {
+				failed.Detail = &event.message
 				return nil, sign(failed, exit, string(failed.Class), status(failed))
 			}
 		}
@@ -52,18 +54,25 @@ func (r *reading) outcome(
 	switch fired {
 	case worker.WatchdogStall:
 		// Each stall is its own incident, so that it follows the retry ladder.
-		return nil, sign(&contract.EventPayloadStageRunEndedFailure{Class: contract.FailureClassStalled},
-			exit, string(contract.FailureClassStalled), string(run))
+		return nil, sign(&contract.EventPayloadStageRunEndedFailure{
+			Class: contract.FailureClassStalled, Detail: worker.ExitDetail("stall watchdog fired", exit),
+		}, exit, string(contract.FailureClassStalled), string(run))
 	case worker.WatchdogWall:
-		return nil, sign(&contract.EventPayloadStageRunEndedFailure{Class: contract.FailureClassBudgetExhausted},
-			exit, string(contract.FailureClassBudgetExhausted), string(fired))
+		return nil, sign(&contract.EventPayloadStageRunEndedFailure{
+			Class: contract.FailureClassBudgetExhausted, Detail: worker.ExitDetail("wall watchdog fired", exit),
+		}, exit, string(contract.FailureClassBudgetExhausted), string(fired))
 	case worker.WatchdogExitGrace, "":
 		// The grace only follows a terminal event, so there is one nobody knows.
 		if interrupted {
 			return nil, nil
 		}
 	}
-	failed := &contract.EventPayloadStageRunEndedFailure{Class: contract.FailureClassProtocolError}
+	failed := &contract.EventPayloadStageRunEndedFailure{
+		Class: contract.FailureClassProtocolError, Detail: worker.ExitDetail("no usable terminal event", exit),
+	}
+	if ok && event.message != "" {
+		failed.Detail = &event.message
+	}
 	return nil, sign(failed, exit, string(failed.Class))
 }
 

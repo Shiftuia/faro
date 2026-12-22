@@ -1,0 +1,7 @@
+{
+  "schema": "faro/event.v1",
+  "valid": false,
+  "why": "Older events may omit a failure detail. A supplied string must contain at least one character.",
+  "base": "event.stage-run-ended-failed-limit.json",
+  "patch": {"payload": {"failure": {"detail": ""}}}
+}

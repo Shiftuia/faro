@@ -41,3 +41,10 @@ the last AGY_ERROR line of the run's own stderr types an error result that carri
 classifier (429 a limit on the run model's pool, reset by its "Resets in"); a non-retryable one names its status in
 `error_code` and leaves the shared protocol-error signature; a missing, truncated or non-object line, or limit words
 outside it, keep today's protocol error; a success stays one whatever stderr warned.
+
+For task 82227 the original stdout and stderr of #82111 were unavailable.
+`usage-3p-5h-derived.json` uses the bucket values reported for that task in the
+shape of the recorded `agy usage --json` reply `usage-v1.5.31.json`.
+`quota_outcome_test.go` derives missing or changed result events from
+`agy-error-3p-limit` and varies the usage buckets to exercise overlapping windows.
+Only the original stderr and the unchanged weekly usage reply are captures.

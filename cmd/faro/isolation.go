@@ -16,6 +16,10 @@ const (
 // reads no config. Unset makes the payload's harvest fail loudly (no scanner).
 const gitleaksEnv = "FARO_GITLEAKS"
 
+// agyEnv carries the agy the daemon found on its own PATH to the unit payload, whose explicit
+// environment may hold none: the payload asks it for an account's usage. Unset means no lookup.
+const agyEnv = "FARO_AGY"
+
 func isLowerHex(s string) bool {
 	if s == "" {
 		return false

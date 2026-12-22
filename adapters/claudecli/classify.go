@@ -44,6 +44,7 @@ func (r *Reading) Outcome(
 			return candidate(output, event["structured_output"]), nil
 		}
 		if failed := apiFailure(event); failed != nil {
+			failed.Detail = r.reason(event, ok, exit)
 			if failed.Class != contract.FailureClassLimit {
 				return nil, sign(failed, exit, string(failed.Class), status(failed), code(failed))
 			}
@@ -58,11 +59,13 @@ func (r *Reading) Outcome(
 	switch fired {
 	case worker.WatchdogStall:
 		// Each stall is its own incident, so that it follows the retry ladder.
-		return nil, sign(&contract.EventPayloadStageRunEndedFailure{Class: contract.FailureClassStalled},
-			exit, string(contract.FailureClassStalled), string(run))
+		return nil, sign(&contract.EventPayloadStageRunEndedFailure{
+			Class: contract.FailureClassStalled, Detail: worker.ExitDetail("stall watchdog fired", exit),
+		}, exit, string(contract.FailureClassStalled), string(run))
 	case worker.WatchdogWall:
-		return nil, sign(&contract.EventPayloadStageRunEndedFailure{Class: contract.FailureClassBudgetExhausted},
-			exit, string(contract.FailureClassBudgetExhausted), string(fired))
+		return nil, sign(&contract.EventPayloadStageRunEndedFailure{
+			Class: contract.FailureClassBudgetExhausted, Detail: worker.ExitDetail("wall watchdog fired", exit),
+		}, exit, string(contract.FailureClassBudgetExhausted), string(fired))
 	case worker.WatchdogExitGrace, "":
 		// The grace only follows a terminal event, so there is one nobody knows.
 		if interrupted {
@@ -73,14 +76,13 @@ func (r *Reading) Outcome(
 	if ok {
 		failed.ErrorCode, failed.HTTPStatus = errorCode(event), httpStatus(event)
 	}
-	signed := sign(failed, exit, string(failed.Class), status(failed), code(failed))
 	// The reason is no part of the signature: it names the exit status, which the signature leaves out.
-	signed.ValidatorErrors = r.reason(event, ok, exit)
-	return nil, signed
+	failed.Detail = r.reason(event, ok, exit)
+	return nil, sign(failed, exit, string(failed.Class), status(failed), code(failed))
 }
 
 // reason says which check of the stream failed, with the exit status, for a reader of the stage run.
-func (r *Reading) reason(event map[string]json.RawMessage, decided bool, exit int) []contract.EventPayloadStageRunEndedFailureValidatorErrorsElem {
+func (r *Reading) reason(event map[string]json.RawMessage, decided bool, exit int) *string {
 	var check, detail string
 	switch {
 	case r.foreign:
@@ -97,9 +99,7 @@ func (r *Reading) reason(event map[string]json.RawMessage, decided bool, exit in
 	default:
 		check, detail = "result_not_success", "last result is no clean success"
 	}
-	return []contract.EventPayloadStageRunEndedFailureValidatorErrorsElem{
-		{Path: check, Keyword: fmt.Sprintf("%s, exit %d", detail, exit)},
-	}
+	return worker.ExitDetail(check+": "+detail, exit)
 }
 
 // succeeded reports the one shape of success: an explicit false is_error, no API

@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Shiftuia/faro/adapters/agycli"
 	"github.com/Shiftuia/faro/adapters/podman"
 	"github.com/Shiftuia/faro/adapters/systemd"
 	"github.com/Shiftuia/faro/contract"
@@ -38,6 +39,9 @@ func hostPorts(cfg contract.Config) (worker.Systemd, worker.AgentRuntime, error)
 	}
 	if cfg.Harvest != nil {
 		env[gitleaksEnv] = string(cfg.Harvest.Gitleaks)
+	}
+	if path, err := agycli.Path(); err == nil {
+		env[agyEnv] = path
 	}
 	nodes, err := nodesEnvValue(cfg)
 	if err != nil {

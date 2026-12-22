@@ -96,7 +96,7 @@
           "type": "null"
         }
       ],
-      "description": "What an invalid_output, permission_violation or harvest_refused end named for the agent (its validator errors' paths and keywords, a refused path, the refusal's reason), within 1000 characters; the ladder's retry of the stage carries it as previous_failure_detail. Absent or null for every other run, so stored records still decode."
+      "description": "Redacted reason for a failed run, up to 1000 characters. Only invalid_output, permission_violation and harvest_refused pass it to a retry as previous_failure_detail. Older failed runs may omit it or carry null."
     },
     "stop_cause": {
       "anyOf": [

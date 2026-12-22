@@ -162,11 +162,16 @@ func (h *handling) read(
 	proof.gitKilled = h.gitKilled
 	h.w.refreshTranscript(job, proof.exit)
 	h.keepTranscript(ctx, proof.exit)
-	end, refused, err = conclude(proof, record, unit, restarted)
+	concluded := func() (contract.EventPayloadStageRunEnded, bool, error) {
+		end, refused, err := conclude(proof, record, unit, restarted)
+		redactFailure(job, end.Failure)
+		return end, refused, err
+	}
+	end, refused, err = concluded()
 	if err == nil && !reportable(end) {
 		// The payload's records would make a report the writer cannot read.
 		proof.exit, proof.result, proof.corrupt = nil, nil, true
-		end, refused, err = conclude(proof, record, unit, restarted)
+		end, refused, err = concluded()
 	}
 	return end, refused, err
 }
@@ -314,9 +319,9 @@ func conclude(
 			return end, false, errors.New("worker: unknown stop cause " + string(*cause))
 		}
 	}
-	fail := func(class contract.FailureClass, detail string) {
+	fail := func(class contract.FailureClass, detail, reason string) {
 		end.State = contract.TerminalStageRunStateFailed
-		end.Failure = failure(class, detail, unit.ExitCode)
+		end.Failure = failure(class, detail, reason, unit.ExitCode)
 	}
 	run := string(record.ID)
 	switch {
@@ -325,39 +330,45 @@ func conclude(
 	case restarted && !proof.entered:
 		// X-48: daemon_restart marks only a run whose payload never entered. One
 		// that did is concluded the same way any other run's evidence would be.
-		fail(contract.FailureClassLost, run)
+		fail(contract.FailureClassLost, run, "the daemon restarted before the payload entered")
 		code := daemonRestart
 		end.Failure.ErrorCode = &code
 	case lost:
-		fail(contract.FailureClassCapacityLost, run)
+		fail(contract.FailureClassCapacityLost, run, "the run's capacity was lost")
 	case proof.exit != nil && proof.exit.Failure != nil && !proof.corrupt:
 		end.State, end.Failure = contract.TerminalStageRunStateFailed, proof.exit.Failure
 	case stopped:
 		end.State = contract.TerminalStageRunStateStopped
 	case unit.TimedOut:
-		fail(contract.FailureClassBudgetExhausted, "")
+		fail(contract.FailureClassBudgetExhausted, "", "the unit timed out")
 	case proof.fetchTimedOut:
 		// One signature, as a spawn that fails the same way twice: the breaker stops
 		// a remote that stays silent.
-		fail(contract.FailureClassGitFetchTimeout, "")
+		fail(contract.FailureClassGitFetchTimeout, "", "the fetch of a repo outlived its time limit")
 	case proof.gitKilled:
 		// Signed by its own run: the same host load on two attempts must not trip the same-failure breaker.
-		fail(contract.FailureClassTransient, run)
+		fail(contract.FailureClassTransient, run, "git was killed or timed out while the run was prepared")
 	case proof.toolchainMissing:
-		fail(contract.FailureClassToolchainMissing, "")
+		fail(contract.FailureClassToolchainMissing, "", "no config row provides the repo's toolchain")
 	case proof.rebaseConflict:
-		fail(contract.FailureClassRebaseConflict, "")
-	case proof.corrupt || proof.misfit:
-		fail(contract.FailureClassProtocolError, "")
+		fail(contract.FailureClassRebaseConflict, "", "the change does not apply on main")
+	case proof.corrupt:
+		fail(contract.FailureClassProtocolError, "", "a run record or declaration cannot be read")
+	case proof.misfit:
+		fail(contract.FailureClassProtocolError, "", "the stored result does not satisfy the stage contract")
 	case proof.entered && (proof.exit == nil || proof.exit.Interrupted):
 		// The payload ran and vanished. Each loss is its own incident.
-		fail(contract.FailureClassLost, run)
+		fail(contract.FailureClassLost, run, "the payload vanished without finishing its exit record")
 	case proof.entered:
-		fail(contract.FailureClassProtocolError, "")
+		fail(contract.FailureClassProtocolError, "", "the payload ended without a result or a failure")
 	default:
 		class, detail := unentered(proof.exits, record, unit)
 		refused = class == contract.FailureClassCapacityLost
-		fail(class, detail)
+		status := "none"
+		if unit.ExitCode != nil {
+			status = strconv.Itoa(*unit.ExitCode)
+		}
+		fail(class, detail, "the unit ended before its payload entered, exit status "+status)
 	}
 	return end, refused, nil
 }
@@ -385,10 +396,11 @@ func unentered(
 	return contract.FailureClassSpawnError, code
 }
 
-// failure is a failure the worker found. Its signature covers only the class and
-// detail: what repeats under one signature trips the same-failure breaker.
-func failure(class contract.FailureClass, detail string, exit *int) *contract.EventPayloadStageRunEndedFailure {
+// failure is a failure the worker found, reason saying why for a reader. Its signature covers only
+// the class and detail: what repeats under one signature trips the same-failure breaker.
+func failure(class contract.FailureClass, detail, reason string, exit *int) *contract.EventPayloadStageRunEndedFailure {
 	out := &contract.EventPayloadStageRunEndedFailure{
+		Detail:          &reason,
 		Class:           class,
 		Signature:       digest([]byte("worker:" + string(class) + ":" + detail)),
 		ValidatorErrors: []contract.EventPayloadStageRunEndedFailureValidatorErrorsElem{},

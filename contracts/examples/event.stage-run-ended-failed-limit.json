@@ -24,6 +24,7 @@
         "http_status": 429,
         "resets_at": "2026-11-26T15:00:00Z",
         "exit_code": 1,
+        "detail": "Five-hour usage limit reached.",
         "validator_errors": []
       },
       "running_s": 300,

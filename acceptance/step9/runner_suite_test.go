@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/Shiftuia/faro/acceptance/internal/livewait"
@@ -118,6 +119,9 @@ func TestJobWithoutItsRunnerStartsNoProcess(t *testing.T) {
 	f.count(t, 0)
 	eq(t, "unit starts", units.starts, 1)
 	checkOutcome(t, job, state.end, contract.FailureClassProtocolError)
+	if d := state.end.Failure.Detail; d == nil || !strings.Contains(strings.ToLower(*d), "runner") {
+		t.Error("worker did not explain the missing runner")
+	}
 	exit := exitRecord(t, job)
 	if exit.Failure == nil || exit.Failure.Class != contract.FailureClassProtocolError || len(exit.Invocations) != 0 {
 		t.Fatalf("exit.json = %+v, want protocol_error with no invocation", exit)

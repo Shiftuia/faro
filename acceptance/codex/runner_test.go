@@ -249,6 +249,9 @@ func TestCodexRecordedFailuresAreTyped(t *testing.T) {
 			if got.Failure == nil || got.Failure.Class != tc.class {
 				t.Fatalf("failure %+v, want %s", got.Failure, tc.class)
 			}
+			if tc.capture == "usage-limit" && (got.Failure.Detail == nil || !strings.Contains(*got.Failure.Detail, "You've hit your usage limit.")) {
+				t.Error("failure detail lost the terminal error message")
+			}
 			if got.Result != nil || !got.TerminalEvent {
 				t.Errorf("result %v, terminal %v: want a typed terminal failure and no candidate", got.Result, got.TerminalEvent)
 			}

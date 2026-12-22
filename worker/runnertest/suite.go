@@ -423,6 +423,7 @@ func failed(t *testing.T, got worker.InvocationResult, class contract.FailureCla
 	}
 	check(t, got.Failure.Class == class, "failure %s, want %s", got.Failure.Class, class)
 	check(t, got.Result == nil, "a failed turn kept a candidate")
+	check(t, got.Failure.Detail != nil && strings.TrimSpace(*got.Failure.Detail) != "", "%s carries no detail", class)
 }
 
 func hasWindow(windows []contract.LimitWindow, name string, status contract.LimitWindowStatus) bool {

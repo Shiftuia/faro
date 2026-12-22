@@ -70,7 +70,7 @@ func TestClaudeExitOneAfterASuccessfulResultIsHarvestedDone(t *testing.T) {
 }
 
 // Every protocol_error of the Claude runner states on the run which check of the stream failed, with the exit
-// status, as a reason in its validator errors: a reader of the stage run learns why without the raw stream. Different
+// status, in the failure detail: a reader of the stage run learns why without the raw stream. Different
 // checks read differently.
 func TestClaudeProtocolErrorRecordsWhichCheckFailed(t *testing.T) {
 	withProductionRunner(t, func(t *testing.T) {
@@ -108,7 +108,7 @@ func TestClaudeProtocolErrorRecordsWhichCheckFailed(t *testing.T) {
 				}
 				exit := got.Failure.ExitCode
 				eq(t, "failure exit code", exit != nil && int(*exit) == row.code, true)
-				reason := checkReason(t, got.Failure.ValidatorErrors, row.code)
+				reason := checkReason(t, got.Failure, row.code)
 				if row.distinct {
 					for other, seen := range reasons {
 						if seen == reason {
@@ -132,29 +132,30 @@ func TestClaudeProtocolErrorReasonReachesTheStageRun(t *testing.T) {
 		checkOutcome(t, job, state.end, contract.FailureClassProtocolError)
 		exit := state.end.Failure.ExitCode
 		eq(t, "failure exit code", exit != nil && *exit == 3, true)
-		checkReason(t, state.end.Failure.ValidatorErrors, 3)
+		checkReason(t, state.end.Failure, 3)
 	})
 }
 
-// checkReason asserts a recorded reason: at least one entry, each keyword printable text, the exit status among its
-// words. It returns the reason's text with the exit status taken out.
-func checkReason(t *testing.T, errs []contract.EventPayloadStageRunEndedFailureValidatorErrorsElem, code int) string {
+// A protocol error explains the failed check and exit status without inventing a validator error.
+func checkReason(t *testing.T, failure *contract.EventPayloadStageRunEndedFailure, code int) string {
 	t.Helper()
-	if len(errs) == 0 {
+	eq(t, "protocol error validator errors", len(failure.ValidatorErrors), 0)
+	if failure.Detail == nil || strings.TrimSpace(*failure.Detail) == "" {
 		t.Fatal("a protocol_error recorded no reason")
 	}
-	var words []string
-	for _, e := range errs {
-		if strings.TrimSpace(e.Keyword) == "" || strings.ContainsFunc(e.Keyword+e.Path, func(r rune) bool { return !unicode.IsPrint(r) }) {
-			t.Errorf("reason entry %+v is not printable text", e)
-		}
-		words = append(words, strings.FieldsFunc(e.Path+" "+e.Keyword, func(r rune) bool { return !unicode.IsDigit(r) && !unicode.IsLetter(r) && r != '_' })...)
+	if strings.ContainsFunc(*failure.Detail, func(r rune) bool { return !unicode.IsPrint(r) }) {
+		t.Error("reason is not printable text")
 	}
+	words := strings.FieldsFunc(*failure.Detail, func(r rune) bool { return !unicode.IsDigit(r) && !unicode.IsLetter(r) && r != '_' })
 	exit := strconv.Itoa(code)
 	if !slices.Contains(words, exit) {
-		t.Errorf("reason %+v does not name exit status %s", errs, exit)
+		t.Errorf("reason does not name exit status %s", exit)
 	}
-	return strings.Join(slices.DeleteFunc(words, func(w string) bool { return w == exit }), " ")
+	words = slices.DeleteFunc(words, func(w string) bool { return w == exit })
+	if len(words) == 0 {
+		t.Error("reason names only the exit status")
+	}
+	return strings.Join(words, " ")
 }
 
 // exitWarnings counts the WARN records that carry the given exit status under an attribute naming the exit.

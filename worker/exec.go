@@ -70,7 +70,8 @@ func (w *Worker) Exec(ctx context.Context, runDir string) (err error) {
 		if !ok {
 			// INV-3: a cli the payload's registry has no runner for ends
 			// protocol_error before any process starts.
-			out := exitRecord{Invocations: []contract.Invocation{}, Failure: failure(contract.FailureClassProtocolError, "runner", nil)}
+			out := exitRecord{Invocations: []contract.Invocation{}, Failure: failure(contract.FailureClassProtocolError, "runner",
+				"no runner is registered for cli "+string(agent.Route.CLI), nil)}
 			return writeJSON(filepath.Join(runDir, exitFile), out)
 		}
 		invocation.Runner = cliRunner
@@ -142,12 +143,13 @@ func (w *Worker) execDeliver(ctx context.Context, job contract.Job) error {
 	spec := job.Spec.Deliver
 	deliverer, ok := w.deps.Deliverers[spec.Target]
 	if !ok {
-		out.Failure = failure(contract.FailureClassProtocolError, "deliverer", nil)
+		out.Failure = failure(contract.FailureClassProtocolError, "deliverer",
+			"no deliverer is registered for target "+string(spec.Target), nil)
 		return writeJSON(filepath.Join(runDir, exitFile), out)
 	}
 	repo, ok := deliverRepo(job)
 	if !ok {
-		out.Failure = failure(contract.FailureClassProtocolError, "repo", nil)
+		out.Failure = failure(contract.FailureClassProtocolError, "repo", "the deliver job names no repo to deliver", nil)
 		return writeJSON(filepath.Join(runDir, exitFile), out)
 	}
 	outcome, err := deliverer.Deliver(ctx, DeliverRequest{Spec: *spec, Repo: repo, Scratch: string(job.Paths.Workspace)})
@@ -160,7 +162,7 @@ func (w *Worker) execDeliver(ctx context.Context, job contract.Job) error {
 	case !ok:
 		// An undeclared reason, an outcome with none or two parts set, or a malformed
 		// ref/commit: nothing a Deliverer may say, so nothing is stored (X-56).
-		out.Failure = failure(contract.FailureClassProtocolError, "deliver", nil)
+		out.Failure = failure(contract.FailureClassProtocolError, "deliver", "the deliverer's outcome is malformed", nil)
 	case body != nil:
 		result := contract.EventPayloadStageRunEndedResult{
 			Schema: contract.OutputContractFaroDeliveryV2, RoutingKey: contract.StageOutcome(body["status"].(string)), Body: body,
@@ -169,7 +171,7 @@ func (w *Worker) execDeliver(ctx context.Context, job contract.Job) error {
 			return err
 		}
 	default:
-		out.Failure = failure(outcome.Failure, "deliver", nil)
+		out.Failure = failure(outcome.Failure, "deliver", "the delivery failed as "+string(outcome.Failure), nil)
 	}
 	return writeJSON(filepath.Join(runDir, exitFile), out)
 }
@@ -314,7 +316,7 @@ func (w *Worker) turns(
 			if errors.Is(err, ErrRefused) {
 				class = contract.FailureClassProtocolError
 			}
-			out.Failure, out.Interrupted = failure(class, "process", nil), false
+			out.Failure, out.Interrupted = failure(class, "process", err.Error(), nil), false
 			return nil, errors.Join(err, writeJSON(filepath.Join(runDir, exitFile), out))
 		}
 		ended, code := w.timestamp(), contract.Int64(got.ExitCode)
@@ -355,7 +357,8 @@ func (w *Worker) turns(
 			case closed:
 				// A run being stopped starts no CLI: this turn is its last, as it is.
 			case left <= 0:
-				result, cause = nil, failure(contract.FailureClassBudgetExhausted, "wall", nil)
+				result, cause = nil, failure(contract.FailureClassBudgetExhausted, "wall",
+					"the wall budget ran out before a repair turn", nil)
 				out.Watchdog = WatchdogWall
 			default:
 				out.Interrupted = true
@@ -489,7 +492,7 @@ func (w *Worker) refuseJob(runDir string, cause error) error {
 	if err := w.enterPayload(runDir); err != nil {
 		return errors.Join(fmt.Errorf("worker: job: %w", cause), err)
 	}
-	out := exitRecord{Invocations: []contract.Invocation{}, Failure: failure(contract.FailureClassProtocolError, "job", nil)}
+	out := exitRecord{Invocations: []contract.Invocation{}, Failure: failure(contract.FailureClassProtocolError, "job", cause.Error(), nil)}
 	for _, v := range decode.Violations(cause) {
 		out.Failure.ValidatorErrors = append(out.Failure.ValidatorErrors,
 			contract.EventPayloadStageRunEndedFailureValidatorErrorsElem{Path: v.Path, Keyword: v.Keyword})
@@ -515,6 +518,7 @@ func settle(
 ) (*contract.EventPayloadStageRunEndedResult, *contract.EventPayloadStageRunEndedFailure) {
 	if got.Failure != nil {
 		typed := *got.Failure
+		typed.Detail = withStderr(typed.Detail, got.StderrLine)
 		if typed.ValidatorErrors == nil {
 			typed.ValidatorErrors = []contract.EventPayloadStageRunEndedFailureValidatorErrorsElem{}
 		}
@@ -534,7 +538,7 @@ func invalidOutput(
 	exit int,
 	broken []contract.EventPayloadStageRunEndedFailureValidatorErrorsElem,
 ) *contract.EventPayloadStageRunEndedFailure {
-	out := failure(contract.FailureClassInvalidOutput, string(output), &exit)
+	out := failure(contract.FailureClassInvalidOutput, string(output), "the result does not satisfy the stage contract", &exit)
 	out.ValidatorErrors = broken
 	return out
 }
