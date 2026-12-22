@@ -47,7 +47,7 @@ func (m *Manager) accept(ctx context.Context, run Run, gen int, got answer) erro
 		LeaseID: got.lease.LeaseID, Seq: got.seq, Slice: got.slice,
 	}
 	if got.lease.State == wire.LeaseStateGranted {
-		m.keepGrant(run.StageRunID, grant{ref: ref, env: got.env})
+		m.keepGrant(run.StageRunID, grant{ref: ref, env: got.env, memMaxMiB: got.memMaxMiB})
 	}
 	if run.Job == nil {
 		return nil
@@ -62,11 +62,12 @@ func (m *Manager) accept(ctx context.Context, run Run, gen int, got answer) erro
 	return saveReference(string(run.Job.Paths.RunDir), ref)
 }
 
-// grant is a granted lease as read: what lease.json names and the environment its
-// unit starts with.
+// grant is a granted lease as read: what lease.json names, the environment its
+// unit starts with, and its memory ceiling when bounded.
 type grant struct {
-	ref LeaseRef
-	env map[string]string
+	ref       LeaseRef
+	env       map[string]string
+	memMaxMiB *int
 }
 
 func (m *Manager) keepGrant(run contract.UUID, read grant) {

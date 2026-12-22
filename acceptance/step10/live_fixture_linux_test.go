@@ -24,6 +24,7 @@ import (
 	"github.com/Shiftuia/faro/acceptance/internal/livewait"
 	"github.com/Shiftuia/faro/acceptance/internal/shipped"
 	"github.com/Shiftuia/faro/acceptance/internal/skillstest"
+	"github.com/Shiftuia/faro/contract"
 )
 
 // The live gate drives the host's own systemctl, Podman and go, and checks that no agent CLI is on its PATH.
@@ -35,11 +36,12 @@ const liveStopGrace = 60 * time.Second
 type liveFixture struct {
 	root, socket, config string
 	image                string
+	workType             string
 	client               *http.Client
 	swapCap              bool
 }
 
-func newLiveFixture(t *testing.T, mode string) *liveFixture {
+func newLiveFixture(t *testing.T, mode, workType string) *liveFixture {
 	t.Helper()
 	if os.Getenv("FARO_REALPROC") != "1" {
 		t.Skip("set FARO_REALPROC=1 on the disposable Linux test account")
@@ -56,7 +58,7 @@ func newLiveFixture(t *testing.T, mode string) *liveFixture {
 	hostres := requiredEnv(t, "FARO_REALPROC_BROKER_SOCKET")
 	credential := requiredEnv(t, "FARO_REALPROC_BROKER_CREDENTIAL_FILE")
 	version := requiredEnv(t, "FARO_REALPROC_BROKER_VERSION")
-	f := &liveFixture{root: shortDir(t), image: image, swapCap: swapCapable(t, version)}
+	f := &liveFixture{root: shortDir(t), image: image, workType: workType, swapCap: swapCapable(t, version)}
 	f.socket, f.config = filepath.Join(f.root, "api", "faro.sock"), filepath.Join(f.root, "config.toml")
 	for _, dir := range []string{"api", "data", "state", "runs", "workspaces", "temp", "types", "skills", "repo", "live", "account", "backup"} {
 		must(t, os.Mkdir(filepath.Join(f.root, dir), 0700))
@@ -126,17 +128,35 @@ func (f *liveFixture) prepareRepos(t *testing.T, denied []string, mode, port str
 	for _, path := range []string{repo, skills} {
 		git(t, path, "init", "-b", "main", "--object-format=sha1")
 	}
-	writeJSON(t, filepath.Join(repo, "probe.json"), map[string]any{"mode": mode, "host_port": port, "forbidden": denied})
+	probe := map[string]any{"mode": mode, "host_port": port, "forbidden": denied}
+	writeJSON(t, filepath.Join(repo, "probe.json"), probe)
+	if f.workType == "agent.run" {
+		dir := filepath.Join(f.root, "client", "episode")
+		must(t, os.MkdirAll(dir, 0700))
+		writeJSON(t, filepath.Join(dir, "probe.json"), probe)
+	}
+	if f.workType == "dev.repo" {
+		body := strings.Replace(devContract(devTable("agent", "[]", "128")), `"fixture"`, `"hostres"`, 1)
+		must(t, os.WriteFile(filepath.Join(repo, "faro-contract.toml"), []byte(body), 0600))
+	}
 	git(t, repo, "add", ".")
 	git(t, repo, "commit", "-qm", "synthetic container probe")
 	remote := filepath.Join(f.root, "remote")
 	git(t, repo, "clone", "--bare", "--no-hardlinks", ".", remote)
 	git(t, repo, "remote", "add", "origin", remote)
-	role := filepath.Join(skills, "roles", "research")
-	must(t, os.MkdirAll(role, 0700))
-	manifest := skillstest.Manifest("research", skillstest.RO("research"))
-	must(t, os.WriteFile(filepath.Join(role, "role.yaml"), []byte(manifest), 0600))
-	must(t, os.WriteFile(filepath.Join(role, "instructions.md"), []byte("Run the synthetic probe."), 0600))
+	var decl contract.WorkType
+	must(t, json.Unmarshal(shipped.WorkType(t, f.workType), &decl))
+	for _, stage := range decl.Stages {
+		if stage.Agent == nil {
+			continue
+		}
+		id := string(stage.Agent.Role)
+		role := filepath.Join(skills, "roles", id)
+		must(t, os.MkdirAll(role, 0700))
+		manifest := skillstest.Manifest(id, skillstest.Bridge(stage.Agent.Permissions, decl.Name))
+		must(t, os.WriteFile(filepath.Join(role, "role.yaml"), []byte(manifest), 0600))
+		must(t, os.WriteFile(filepath.Join(role, "instructions.md"), []byte("Run the synthetic probe."), 0600))
+	}
 	git(t, skills, "add", ".")
 	git(t, skills, "commit", "-qm", "fixture role")
 	// faro's agent-skills clone follows its origin's main, as the host's does.
@@ -149,11 +169,12 @@ func (f *liveFixture) prepareRepos(t *testing.T, denied []string, mode, port str
 func (f *liveFixture) prepareDeclaration(t *testing.T) {
 	t.Helper()
 	var decl map[string]any
-	must(t, json.Unmarshal(shipped.WorkType(t, "research"), &decl))
-	stages := decl["stages"].([]any)
-	stages[0].(map[string]any)["capacity"] = "light"
-	writeJSON(t, filepath.Join(f.root, "types", "research.json"), decl)
-	shipped.WriteWorkTypes(t, filepath.Join(f.root, "types"), shipped.Schemas(t))
+	must(t, json.Unmarshal(shipped.WorkType(t, f.workType), &decl))
+	if f.workType == "research" {
+		decl["stages"].([]any)[0].(map[string]any)["capacity"] = "light"
+	}
+	writeJSON(t, filepath.Join(f.root, "types", f.workType+".json"), decl)
+	shipped.WriteWorkTypes(t, filepath.Join(f.root, "types"), shipped.SchemasOf(t, f.workType))
 }
 
 func (f *liveFixture) writeConfig(t *testing.T, hostres, credential string) {
@@ -176,6 +197,21 @@ func (f *liveFixture) writeConfig(t *testing.T, hostres, credential string) {
 	repo := repos[0].(map[string]any)
 	repo["path"], repo["remote"], repo["live_path"] = join("repo"), join("remote"), join("live")
 	cfg["repos"] = repos[:1]
+	if f.workType == "agent.run" || f.workType == "dev.repo" {
+		// Neither first turn harvests a repo. Both declarations include rw stages.
+		cfg["harvest"] = map[string]any{"gitleaks": "/bin/false"}
+		cfg["git"] = map[string]any{"credential_helper": "/bin/false", "author": map[string]any{"name": faroAuthor.Name, "email": faroAuthor.Email}}
+	}
+	switch f.workType {
+	case "agent.run":
+		cfg["owner"] = map[string]any{"actor": "reviewer"}
+		cfg["workdir_roots"] = []any{map[string]any{"client": "faro-cli", "root": join("client")}}
+		cfg["roles"].(map[string]any)["rw_allowed"] = []any{"agent-run"}
+	case "dev.repo":
+		git(t, f.root, "clone", "--no-hardlinks", "remote", "live")
+		capacity := cfg["capacity"].(map[string]any)
+		capacity["agent-build"], capacity["check"] = capacity["agent"], capacity["agent"]
+	}
 	routing := cfg["routing"].(map[string]any)
 	tokenFile := join("state/account.token")
 	must(t, os.WriteFile(tokenFile, []byte("CLAUDE_CODE_OAUTH_TOKEN=step10-probe-placeholder\n"), 0600))

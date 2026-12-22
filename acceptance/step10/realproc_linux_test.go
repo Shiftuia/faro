@@ -114,11 +114,44 @@ func TestRealprocOOMSettlesWithoutSwap(t *testing.T) {
 	live.awaitContainerRemoved(t)
 }
 
+// AC-1. Read from inside each live container's cgroup namespace. The parent
+// slice remains the independent source of the expected byte count.
+func TestRealprocAgentContainersSeeTheirLeaseMemoryMax(t *testing.T) {
+	for _, workType := range []string{"agent.run", "dev.repo"} {
+		t.Run(workType, func(t *testing.T) {
+			live := launchWorkTypeProbe(t, "memory", workType)
+			want := readCgroup(t, live.leaseCG, "memory.max")
+			got := commandOutput(t, "podman", "exec", runName(live.run), "/bin/sh", "-c",
+				`read -r limit < /sys/fs/cgroup/memory.max && echo "$limit"`)
+			if got != want {
+				t.Errorf("%s container memory.max = %q, lease slice has %q bytes", workType, got, want)
+			}
+			live.cancel(t)
+			live.settled(t, contract.StageRunStateStopped)
+			live.awaitContainerRemoved(t)
+		})
+	}
+}
+
 func launchProbe(t *testing.T, mode string) liveRun {
 	t.Helper()
-	f := newLiveFixture(t, mode)
+	return launchWorkTypeProbe(t, mode, "research")
+}
+
+func launchWorkTypeProbe(t *testing.T, mode, workType string) liveRun {
+	t.Helper()
+	f := newLiveFixture(t, mode, workType)
 	spec := example[map[string]any](t, "task-spec.research")
+	spec["work_type"] = workType
 	spec["idempotency_key"] = "step10:" + mode
+	stage := contract.Key("execute")
+	switch workType {
+	case "agent.run":
+		spec["repos"], spec["result_schema"] = []any{}, agentRunSchema()
+		spec["workdir"] = filepath.Join(f.root, "client", "episode")
+	case "dev.repo":
+		spec["tier"], stage = "M", "design"
+	}
 	var reply struct {
 		TaskID contract.UUID `json:"task_id"`
 	}
@@ -131,10 +164,10 @@ func launchProbe(t *testing.T, mode string) liveRun {
 	livewait.Until(t, "a running probe with a held broker reservation", func() bool {
 		detail := live.detail(t)
 		for _, run := range detail.StageRuns {
-			if run.Stage == "execute" && run.State == contract.StageRunStateFailed {
+			if run.Stage == stage && run.State == contract.StageRunStateFailed {
 				t.Fatalf("production daemon failed the probe: class=%s", optional(run.FailureClass))
 			}
-			if run.Stage == "execute" && run.State == contract.StageRunStateRunning &&
+			if run.Stage == stage && run.State == contract.StageRunStateRunning &&
 				run.Capacity != nil && run.Capacity.Status == contract.BrokerStatusHeld {
 				live.run = run.ID
 				return live.readReport(t)

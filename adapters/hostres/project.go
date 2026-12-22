@@ -18,6 +18,8 @@ type answer struct {
 	requestID string
 	seq       contract.Seq
 	slice     *string
+	// memMaxMiB is the grant's memory ceiling in MiB, nil for unlimited or a view without a grant.
+	memMaxMiB *int
 	// env is the environment of the grant, nil for a view without one.
 	env map[string]string
 }
@@ -46,6 +48,7 @@ func (m *Manager) fetch(ctx context.Context, r request) (answer, error) {
 		if slice, ok := view.Grant.Slice.(string); ok {
 			out.slice = &slice
 		}
+		out.memMaxMiB = view.Grant.MemMaxMiB
 		if out.env, err = grantEnv(view.Grant.Env); err != nil {
 			return answer{}, err
 		}

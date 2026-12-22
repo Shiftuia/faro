@@ -61,7 +61,7 @@ Only the watcher SHALL long-poll a recorded lease, and an event SHALL only trigg
 - **THEN** the read view is stored, a lost one stopping a `starting` run once; no second stop; one import and notification, `broker_warnings_24h` up
 
 ### Requirement: Launcher command
-`Launch` SHALL read the lease anew, hand the grant off and return `<hostres> exec -- <payload>` with the grant's slice and environment through the executable resolved at startup; no grant SHALL be `ErrUnavailable`.
+`Launch` SHALL read the lease anew, hand the grant off and return `<hostres> exec -- <payload>` with the grant's slice, memory maximum and environment through the executable resolved at startup; no grant SHALL be `ErrUnavailable`.
 
 #### Scenario: Unix broker composition (daemon: TestServeHostresOverUnix)
 - **WHEN** `faro serve` runs against a private slots broker

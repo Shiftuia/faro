@@ -20,6 +20,58 @@ import (
 	"github.com/godbus/dbus/v5"
 )
 
+// AC-1. The same agent capacity can receive different ceilings. Inspect what
+// the daemon actually sends to the user manager before any payload starts.
+func TestAgentUnitMirrorsOnlyTheGrantedMemoryMaximum(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, mode string
+		maxMiB     int
+	}{
+		{"above-four-GiB", "cgroup", 4608},
+		{"different-broker-policy", "cgroup", 3370},
+		{"no-limit", "slots", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newServeFixture(t)
+			installFakePodman(t, f.root)
+			broker := &fakeBrokerSocket{mode: tc.mode, maxMiB: tc.maxMiB}
+			broker.listen(t, f.path("hostres.sock"))
+			started := make(chan map[string]dbus.Variant, 1)
+			manager := &fakeUserManager{}
+			manager.start = func(_ string, props map[string]dbus.Variant) *dbus.Error {
+				started <- props
+				return nil
+			}
+			startFixtureBus(t, f.path("bus"), manager)
+			f.start(t, faroExecutable(t, f.root))
+			client := unixClient(t, f.path("api/faro.sock"))
+			eventually(t, "serve listeners", func() bool {
+				status, _, err := apiRequest(t.Context(), client, http.MethodGet, "/v1/health", nil)
+				return err == nil && status == http.StatusOK
+			})
+			pilotSubmit(t, client)
+			props := received(t, started, "agent unit properties", func() string { return readOptional(f.path("faro.log")) })
+			if _, ok := props["MemorySwapMax"]; ok {
+				t.Error("unit overrides the broker's swap policy")
+			}
+			limit, present := props["MemoryMax"]
+			if tc.mode == "slots" {
+				if present {
+					t.Errorf("MemoryMax = %v for a null grant limit, want property omitted", limit)
+				}
+				return
+			}
+			if slice := props["Slice"].Value(); slice != testSlice {
+				t.Errorf("Slice = %v, want %s", slice, testSlice)
+			}
+			if want := uint64(tc.maxMiB) << 20; limit.Value() != want {
+				t.Errorf("MemoryMax = %v, want uint64 %d bytes from grant.mem_max_mib = %d", limit.Value(), want, tc.maxMiB)
+			}
+		})
+	}
+}
+
 // The shipped serve and payload, composed with every adapter, run a research
 // task's first turn in an independent checkout and per-run container to a
 // typed blocked result and its decision gate. This keeps the fixture

@@ -92,9 +92,19 @@ func (m *Manager) Launch(ctx context.Context, run broker.Run, payload []string) 
 		return none, unavailable(errors.New("hostres: the run no longer accepts the grant"))
 	}
 	return broker.Launch{
-		Argv:  slices.Concat([]string{m.executable, "exec", "--"}, payload),
-		Env:   kept.env,
-		Slice: ref.Slice,
-		Exits: launcherExits(),
+		Argv:           slices.Concat([]string{m.executable, "exec", "--"}, payload),
+		Env:            kept.env,
+		Slice:          ref.Slice,
+		MemoryMaxBytes: memoryMaxBytes(kept.memMaxMiB),
+		Exits:          launcherExits(),
 	}, nil
+}
+
+// memoryMaxBytes is the grant's memory ceiling in bytes, nil when unlimited.
+func memoryMaxBytes(mib *int) *uint64 {
+	if mib == nil {
+		return nil
+	}
+	limit := uint64(*mib) << 20
+	return &limit
 }

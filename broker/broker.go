@@ -35,6 +35,8 @@ type Launch struct {
 	Env  map[string]string
 	// Slice is the resource group the unit is placed in, nil for none.
 	Slice *string
+	// MemoryMaxBytes is the grant's memory ceiling in bytes, nil for unlimited.
+	MemoryMaxBytes *uint64
 	// Exits says what an exit status of the unit means when the payload was never
 	// entered: the failure the wrapper reports with it.
 	Exits map[int]contract.FailureClass

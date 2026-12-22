@@ -175,6 +175,9 @@ func (s *Systemd) StartTransientUnit(ctx context.Context, spec worker.UnitSpec) 
 	if spec.Launch.Slice != nil {
 		properties = append(properties, property{"Slice", dbus.MakeVariant(*spec.Launch.Slice)})
 	}
+	if spec.Launch.MemoryMaxBytes != nil {
+		properties = append(properties, property{"MemoryMax", dbus.MakeVariant(*spec.Launch.MemoryMaxBytes)})
+	}
 	if spec.RuntimeMax > 0 {
 		properties = append(properties, property{"RuntimeMaxUSec", dbus.MakeVariant(uint64(spec.RuntimeMax / time.Microsecond))})
 	}

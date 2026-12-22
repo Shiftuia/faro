@@ -27,6 +27,8 @@ const (
 type fakeBrokerSocket struct {
 	t                   *testing.T
 	endpoint            string
+	mode                string
+	maxMiB              int
 	mu                  sync.Mutex
 	request             map[string]any
 	confirmed, released bool
@@ -41,10 +43,16 @@ func startFakeBroker(t *testing.T, socket string) {
 
 func startFakeBrokerWithFeed(t *testing.T, socket string, head *int, stream http.HandlerFunc) {
 	t.Helper()
+	fake := &fakeBrokerSocket{mode: "cgroup", stream: stream, head: head}
+	fake.listen(t, socket)
+}
+
+func (b *fakeBrokerSocket) listen(t *testing.T, socket string) {
+	t.Helper()
 	ln, err := net.Listen("unix", socket)
 	fixtureMust(t, err)
-	fake := &fakeBrokerSocket{t: t, endpoint: "unix://" + socket, stream: stream, head: head}
-	srv := &http.Server{Handler: fake, ReadHeaderTimeout: liveWait(t)}
+	b.t, b.endpoint = t, "unix://"+socket
+	srv := &http.Server{Handler: b, ReadHeaderTimeout: liveWait(t)}
 	go func() { _ = srv.Serve(ln) }()
 	t.Cleanup(func() { fixtureMust(t, srv.Close()) })
 }
@@ -78,7 +86,7 @@ func (b *fakeBrokerSocket) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			classes[class] = map[string]int{"queued": 0, "charged": 0, "granted": 0, "timed_out": 0}
 		}
 		b.reply(w, http.StatusOK, map[string]any{
-			"host_id": "fixture-host", "mode": "cgroup", "instance_id": testInstance,
+			"host_id": "fixture-host", "mode": b.mode, "instance_id": testInstance,
 			"started_at": testBrokerTime, "now": testBrokerTime, "last_event_seq": b.head,
 			"classes": classes, "alerts": map[string]int{},
 			"capacity": map[string]any{"cpu_capacity_tokens": 4, "cpu_charged_tokens": 0, "mem_budget_mib": 2048, "mem_charged_mib": 0, "gpu_held": false},
@@ -86,7 +94,7 @@ func (b *fakeBrokerSocket) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "GET /v1/health":
 		b.reply(w, http.StatusOK, map[string]any{
 			"status": "ok", "contract_version": map[string]int{"major": 2, "minor": 0, "patch": 1},
-			"host_id": "fixture-host", "mode": "cgroup", "instance_id": testInstance,
+			"host_id": "fixture-host", "mode": b.mode, "instance_id": testInstance,
 			"started_at": testBrokerTime, "recovering": false, "checks": []any{},
 		})
 	case "POST /v1/sessions":
@@ -184,14 +192,21 @@ func (b *fakeBrokerSocket) view() map[string]any {
 	cpu, _ := b.request["cpu_tokens"].(float64)
 	mem, _ := b.request["mem_mib"].(float64)
 	threads := strconv.Itoa(max(int(cpu), 1))
-	view["grant"] = map[string]any{
-		"mode": "cgroup", "slice": testSlice, "cpu_weight": 100, "mem_high_mib": int(mem), "mem_max_mib": int(mem),
+	grant := map[string]any{
+		"mode": b.mode, "slice": testSlice, "cpu_weight": 100, "mem_high_mib": int(mem), "mem_max_mib": int(mem),
 		"threads": max(int(cpu), 1), "env": map[string]string{
 			"HOSTRES_LEASE": testHostresLease, "HOSTRES_SLICE": testSlice, "HOSTRES_CPU": strconv.Itoa(int(cpu)),
 			"HOSTRES_MEM_MIB": strconv.Itoa(int(mem)), "HOSTRES_GPU": "none", "HOSTRES_ENDPOINT": b.endpoint,
 			"OMP_NUM_THREADS": threads, "OPENBLAS_NUM_THREADS": threads, "MKL_NUM_THREADS": threads, "NUMEXPR_MAX_THREADS": threads,
 		},
 	}
+	if b.mode == "slots" {
+		grant["slice"], grant["cpu_weight"], grant["mem_high_mib"], grant["mem_max_mib"] = nil, nil, nil, nil
+		delete(grant["env"].(map[string]string), "HOSTRES_SLICE")
+	} else if b.maxMiB != 0 {
+		grant["mem_max_mib"] = b.maxMiB
+	}
+	view["grant"] = grant
 	return view
 }
 

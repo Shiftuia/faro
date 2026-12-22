@@ -28,11 +28,15 @@ Outside a `dir` workspace Prepare SHALL fetch each declared remote and branch in
 - **AND** X-41 residual: a fetch killed mid-update leaves a ref lock that fails later fetches of that clone
 
 ### Requirement: The unit inside its lease
-A run's transient unit SHALL start from the grant's placement and environment with `TimeoutStopSec=stop_grace_s` and `RuntimeMaxSec`, each executable an absolute path checked at startup; supervisor, Git, delivery, broker calls and result validation SHALL stay on the host.
+A run's transient unit SHALL start from the grant's placement, environment and memory maximum (`MemoryMax` in bytes when the grant sets one) with `TimeoutStopSec=stop_grace_s` and `RuntimeMaxSec`, each executable an absolute path checked at startup; supervisor, Git, delivery, broker calls and result validation SHALL stay on the host.
 
 #### Scenario: Placement (step10: TestLeasePlacementCases)
 - **WHEN** the payload's cgroup, slice or unit name differs from the grant
 - **THEN** it refuses before any container command
+
+#### Scenario: Memory ceiling (faro: TestAgentUnitMirrorsOnlyTheGrantedMemoryMaximum; step10: TestRealprocAgentContainersSeeTheirLeaseMemoryMax)
+- **WHEN** the broker grants a memory maximum in MiB; a grant without one
+- **THEN** the unit carries `MemoryMax` in bytes and no `MemorySwapMax`, the container's `/sys/fs/cgroup/memory.max` reads the lease slice's limit, and an unlimited grant omits `MemoryMax`
 
 ### Requirement: A private CLI directory per run
 Each run SHALL get `<run dir>/cli` (`0700`) as the CLI's config directory, each selected skill installed read-only from the pinned commit's `skills.yaml` into `cli/skills/<skill id>`; no account home SHALL be mounted unless the turn's runner names it as its CLI's account, in which case that one home SHALL be mounted read-write at its own path and never copied, and nothing SHALL be installed into the checkout.
