@@ -181,9 +181,9 @@ func TestTheShippedCatalogLoadsAndPricesEveryShippedRoute(t *testing.T) {
 		if !priced[m.ID] {
 			continue
 		}
-		e := c.Estimate(m.ID, invocation(inForce, "", contract.Usage{InputTokens: 1000000, OutputTokens: 1000000}))
+		e := c.Estimate(m.ID, invocation(shippedInForce, "", contract.Usage{InputTokens: 1000000, OutputTokens: 1000000}))
 		if e.USD == nil || len(e.Unpriced) != 0 {
-			t.Errorf("%s has no price in force on %s: %+v", m.ID, inForce, e)
+			t.Errorf("%s has no price in force on %s: %+v", m.ID, shippedInForce, e)
 		}
 		pricedProviders[m.Provider] = true
 	}
@@ -198,8 +198,8 @@ func TestTheShippedCatalogLoadsAndPricesEveryShippedRoute(t *testing.T) {
 		}
 	}
 	alias, okAlias := c.Resolve(opusAlias)
-	reported, okReported := c.Resolve(opus)
+	reported, okReported := c.Resolve(opus56)
 	if !okAlias || !okReported || alias != reported {
-		t.Fatalf("route %s -> %s, %v; reported %s -> %s, %v; want one model", opusAlias, alias, okAlias, opus, reported, okReported)
+		t.Fatalf("route %s -> %s, %v; reported %s -> %s, %v; want one model", opusAlias, alias, okAlias, opus56, reported, okReported)
 	}
 }

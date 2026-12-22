@@ -29,7 +29,7 @@ default model is Haiku, which no routing candidate serves.
 |---|---|
 | AC-1 | `TestAModelRequestIsStoredWithTheTask`, `TestAnUnknownModelIsRefusedNamingTheChoosableIDs`, `TestAWorkTypeWithoutModelOverrideRefusesAModel`, `TestAMalformedModelRequestIsSchemaInvalid`, `TestReleaseRechecksTheModelRequest`, `TestATaskWithoutAModelRoutesAsBefore`; declaration: `TestOnlyAgentRunLetsATaskRequestItsModel`; the unchanged step4, opencode and agy routing suites |
 | AC-2 | `TestAModelNoEnabledAccountCanServeIsRefused`, `TestARequestedModelRunsOnTheCandidateServingIt`, `TestARequestReachesOtherRowsAndSetsTheEffort`, `TestARequestReplacesTheRoleDefault`, `TestABusyAccountIsAWaitForTheModelNeverASwap`, `TestASwitchedOffAccountIsAWaitForTheModel`, `TestAModelLostOnReloadWaitsUntilItIsRoutable`, `TestALimitFailsOverOnlyInsideTheRequestedModel` |
-| AC-3 | `TestTheModelsReadListsTheChoosableModels`, `TestTheModelsReadFollowsReloads`, `TestTheModelsReadNeedsReadAndNoParameters`; usage: `TestLoadModelCatalogReadsTOMLStrictly` (family and label required); step1's example and OpenAPI suites |
+| AC-3 | `TestTheModelsReadListsTheChoosableModels`, `TestTheModelsReadFollowsReloads`, `TestTheModelsReadNeedsReadAndNoParameters`, `TestTheModelsReadWithShippedCatalogShowsClaude56Labels`; usage: `TestLoadModelCatalogReadsTOMLStrictly` (family and label required); step1's example and OpenAPI suites |
 
 Status: every refusal of this class is 422 (the `x-faro-http-status` table owns codes), so AC-1's "400" reads as
 "a client error".

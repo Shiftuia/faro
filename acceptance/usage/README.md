@@ -44,7 +44,7 @@ package worker // Dependencies.Build contract.FaroBuild replaces Revision; the m
 | AC-2c | TestSumMarksALowerBoundAndListsUnpriced | a mixed sum is a lower bound listing each unpriced name once; nothing priced is `usd` null. |
 | AC-3 | TestACodexInvocationWithoutReportedCostGetsAnEstimate | a CLI reporting no cost or model is priced through its route alias; `cost_usd` stays null. |
 | AC-2b | TestLoadModelCatalogReadsTOMLStrictly | `config.LoadModelCatalog` reads the TOML; a float rate, an unknown key, a bad row, a missing member or bad TOML refuse it, named. |
-| AC-2b, AC-3 | TestTheShippedCatalogLoadsAndPricesEveryShippedRoute | the shipped config/models.toml loads; each model and alias resolves to its id; a model with a price row has one in force on 2026-12-18 (a subscription-only model has none); every row has an https source and a note; `opus` and `claude-opus-5-5` are one model; `anthropic`, `openai` (codex) and `google` (agy) models are priced. Which names the host's routes and recorded runs use is review's check against `faro insights models`. |
+| AC-2b, AC-3 | TestTheShippedCatalogLoadsAndPricesEveryShippedRoute | the shipped config/models.toml loads; each model and alias resolves to its id; a model with a price row has one in force on 2026-12-21 (a subscription-only model has none); every row has an https source and a note; `opus` and `claude-opus-5-6` are one model; `anthropic`, `openai` (codex) and `google` (agy) models are priced. Which names the host's routes and recorded runs use is review's check against `faro insights models`. |
 
 ## Live routes in the catalog (task 77980)
 
@@ -56,3 +56,5 @@ update it with the template. A free model is a price row with zero input and out
 | AC-1 | TestEveryModelAShippedRoutingTableNamesResolvesInTheCatalog | every candidate model of `acceptance/deploy/testdata/full.toml` and `testdata/live-routing.toml` resolves in config/models.toml; none reads `unresolved`. |
 | AC-1 | TestTheCatalogOffersEveryLiveRoutedModel | `gpt-6.3-astra`, `gpt-6.2-astra` (family `gpt`), `gemini-4-neon-high` (`gemini`) and `claude-sonnet-5-5` (`claude`) are offered by id with a label. |
 | AC-1 | TestTheOpencodeFreeModelsAreOfferedByVendorAndCostNothing | the three `opencode/*-free` models are offered with a label, each under its own vendor family (never `opencode`), and cost exactly 0 with nothing unpriced. |
+| AC-1 (80876) | TestShippedCatalogAddsClaude56MovesAliasesAndKeeps55History | `claude-opus-5-6` and `claude-sonnet-5-6` exist under `anthropic`/`claude` with labels and own `opus`/`sonnet`; 5.5 models remain without aliases. |
+| AC-1 (80876) | TestShippedCatalogPricesClaude56AndHistorical55Runs | 5.6 models carry `[[prices]]` rows citing Anthropic's pricing page in force on `2026-12-21` ($4/$20/$0.20/$5 Opus, $2/$10/$0.10/$2.50 Sonnet); 5.5 history stays priced. |

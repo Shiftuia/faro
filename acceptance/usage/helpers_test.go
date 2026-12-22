@@ -9,9 +9,12 @@ import (
 )
 
 const (
-	opus      contract.Key = "claude-opus-5-5"
-	opusAlias contract.Key = "opus"
-	codex     contract.Key = "gpt-5.5-codex"
+	opus        contract.Key = "claude-opus-5-5"
+	opus56      contract.Key = "claude-opus-5-6"
+	opusAlias   contract.Key = "opus"
+	sonnet56    contract.Key = "claude-sonnet-5-6"
+	sonnetAlias contract.Key = "sonnet"
+	codex       contract.Key = "gpt-5.5-codex"
 )
 
 func must(t *testing.T, err error) {
@@ -77,7 +80,10 @@ func invocation(started string, reported contract.Key, u contract.Usage) contrac
 	return inv
 }
 
-const inForce = "2026-12-18T09:00:00Z"
+const (
+	inForce        = "2026-12-18T09:00:00Z"
+	shippedInForce = "2026-12-21T00:00:00Z"
+)
 
 // wantUSD compares an estimate's usd with an exact decimal; "" wants null.
 func wantUSD(t *testing.T, got contract.CostEstimate, want string) {

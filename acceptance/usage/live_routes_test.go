@@ -71,7 +71,7 @@ func TestEveryModelAShippedRoutingTableNamesResolvesInTheCatalog(t *testing.T) {
 			if _, ok := c.Resolve(model); !ok {
 				t.Errorf("%s routes to %s, which config/models.toml does not resolve", path, model)
 			}
-			e := c.Estimate(model, invocation(inForce, "", contract.Usage{InputTokens: 1000, OutputTokens: 1000}))
+			e := c.Estimate(model, invocation(shippedInForce, "", contract.Usage{InputTokens: 1000, OutputTokens: 1000}))
 			for _, u := range e.Unpriced {
 				if u.Reason == contract.UnpricedModelReasonUnresolved {
 					t.Errorf("%s routes to %s, whose cost reads unresolved: %+v", path, model, e)

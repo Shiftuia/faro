@@ -2,8 +2,11 @@ package modelrequest_test
 
 import (
 	"net/http"
+	"path/filepath"
 	"testing"
 
+	"github.com/Shiftuia/faro/acceptance/internal/shipped"
+	"github.com/Shiftuia/faro/config"
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/core/pricing"
 )
@@ -56,4 +59,36 @@ func TestTheModelsReadNeedsReadAndNoParameters(t *testing.T) {
 	f := newFixture(t)
 	refused(t, f.get("/v1/models", writerToken, schemaModels, http.StatusForbidden), "forbidden", "")
 	refused(t, f.get("/v1/models?family=gemini", studioToken, schemaModels, http.StatusUnprocessableEntity), "schema_invalid", "")
+}
+
+// AC-1 (task 80876): with the shipped config/models.toml and unchanged opus/sonnet alias routes, GET /v1/models
+// exposes the 5.6 models and labels for model pickers and no longer maps those alias routes to 5.5.
+func TestTheModelsReadWithShippedCatalogShowsClaude56Labels(t *testing.T) {
+	f := newFixture(t)
+	shippedCatalog, err := config.LoadModelCatalog(filepath.Join(shipped.Root(t), "config", "models.toml"))
+	must(t, err)
+	f.reloadWith(f.cfg, shippedCatalog)
+
+	got := f.get("/v1/models", studioToken, schemaModels, http.StatusOK)
+	byID := map[string]object{}
+	for _, raw := range got["models"].([]any) {
+		entry := raw.(object)
+		byID[entry["id"].(string)] = entry
+	}
+	for id, wantLabel := range map[string]string{
+		"claude-opus-5-6":   "Claude Opus 5.6",
+		"claude-sonnet-5-6": "Claude Sonnet 5.6",
+	} {
+		entry, ok := byID[id]
+		if !ok {
+			t.Fatalf("GET /v1/models did not offer %s; got %v", id, modelIDs(got))
+		}
+		want(t, id+" family", entry["family"], any("claude"))
+		want(t, id+" label", entry["label"], any(wantLabel))
+	}
+	for _, stale := range []string{"claude-opus-5-5", "claude-sonnet-5-5"} {
+		if _, ok := byID[stale]; ok {
+			t.Errorf("GET /v1/models still mapped opus/sonnet alias route to %s", stale)
+		}
+	}
 }

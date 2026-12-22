@@ -4,10 +4,13 @@ import (
 	"encoding/json"
 	"math/big"
 	"net/http"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/Shiftuia/faro/acceptance/internal/shipped"
 	"github.com/Shiftuia/faro/api"
+	"github.com/Shiftuia/faro/config"
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/core/pricing"
 )
@@ -509,4 +512,50 @@ func TestUITaskHeaderShowsReportedCostBesideTheEstimate(t *testing.T) {
 	hides(t, text, "$1.50")
 
 	shows(t, costFigures(t, f, listCatalog(t), string(noPrice)), "Estimate (list price)", "future-model", "no_price")
+}
+
+// TestShippedCatalogAttributesAndPricesClaude56AndHistorical55Runs pins AC-1 (task 80876): with the shipped
+// config/models.toml, stage runs reporting claude-opus-5-6 or claude-sonnet-5-6 (ModelReported) and alias-routed
+// runs on 2026-12-21 are attributed to 5.6 and priced at 5.6 rates, while historical runs reporting 5.5 stay
+// attributed to 5.5 and priced.
+func TestShippedCatalogAttributesAndPricesClaude56AndHistorical55Runs(t *testing.T) {
+	f := setup(t)
+	c, err := config.LoadModelCatalog(filepath.Join(shipped.Root(t), "config", "models.toml"))
+	must(t, err)
+	const (
+		dec18     = "2026-12-18T12:00:00.000000000Z"
+		dec21     = "2026-12-21T12:00:00.000000000Z"
+		dec22     = "2026-12-22T00:00:00.000000000Z"
+		opusOne   = "0.0001454" // 10×4 + 5×20 + 2×0.2 + 1×5 per Mtok
+		opusTwo   = "0.0002908"
+		sonnetOne = "0.0000727" // 10×2 + 5×10 + 2×0.1 + 1×2.5 per Mtok
+		sonnetTwo = "0.0001454"
+	)
+	opusReported := f.endedRun(t, 10, dec21, "subscription", "opus", "primary-account", invSeed{model: "claude-opus-5-6", started: dec21})
+	f.endedRun(t, 11, dec21, "subscription", "opus", "primary-account", invSeed{started: dec21})
+	sonnetReported := f.endedRun(t, 12, dec21, "subscription", "sonnet", "primary-account", invSeed{model: "claude-sonnet-5-6", started: dec21})
+	f.endedRun(t, 13, dec21, "subscription", "sonnet", "primary-account", invSeed{started: dec21})
+	opus55 := f.endedRun(t, 14, dec18, "subscription", "opus", "primary-account", invSeed{model: "claude-opus-5-5", started: dec18})
+	f.endedRun(t, 15, dec18, "subscription", "sonnet", "primary-account", invSeed{model: "claude-sonnet-5-5", started: dec18})
+
+	h := f.reads(at(dec22), withCatalog(c))
+	for _, tc := range []struct {
+		run        contract.UUID
+		model, usd string
+	}{
+		{opusReported, "claude-opus-5-6", opusOne},
+		{sonnetReported, "claude-sonnet-5-6", sonnetOne},
+		{opus55, "claude-opus-5-5", opusOne},
+	} {
+		doc := read(t, h, runPath(tc.run), schemaStageRun)
+		want(t, list(t, doc["invocations"])[0].(object)["model_reported"], any(tc.model))
+		wantEstimate(t, doc["estimate"], tc.usd, false)
+	}
+
+	doc := read(t, h, insightPath("usage", "2026-12-18T00:00:00Z", "2026-12-22T00:00:00Z")+"&group_by=model", schemaInsight)
+	want(t, len(list(t, doc["rows"])), 4)
+	wantGroup(t, usageRow(t, doc, "claude-opus-5-6"), 2, 2, 20, "", opusTwo)
+	wantGroup(t, usageRow(t, doc, "claude-sonnet-5-6"), 2, 2, 20, "", sonnetTwo)
+	wantGroup(t, usageRow(t, doc, "claude-opus-5-5"), 1, 1, 10, "", opusOne)
+	wantGroup(t, usageRow(t, doc, "claude-sonnet-5-5"), 1, 1, 10, "", sonnetOne)
 }
