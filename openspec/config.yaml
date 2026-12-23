@@ -19,9 +19,10 @@ context: |
 
 rules:
   specs:
-    - A requirement is one behaviour in one short SHALL statement (under 500 characters); details go in its WHEN/THEN scenarios, each naming existing tests as (package: TestName).
-    - Specs state what code and tests do today; unbuilt behaviour is a task in faro's task list, and an accepted gap is an AND residual clause.
-    - Do not restate what a schema, openspec/decisions.md or AGENTS.md already owns; cite it.
-    - Keep stable ids (INV-n, FR-n, NFR-n, scenario ids, X-n) on the requirement or scenario they describe; never renumber or reuse one.
-    - Every behaviour change is a delta under openspec/changes/<id>/; run go run github.com/Shiftuia/doccheck/v3@v3.0.0 preview <id> before writing code, so the archived result is checked against the byte budget, requirement length and strict validation; archive at merge and never commit openspec/changes/archive.
-    - No placeholder Purpose text and no person or agent names.
+    - "A requirement is one behaviour in one short SHALL statement (under 500 characters); details go in its WHEN/THEN scenarios, each naming existing tests as (package: TestName)."
+    - "Edit a spec in place: a change widens the requirement that already covers a behaviour (its SHALL or a scenario) and adds a requirement only for a behaviour none covers; history lives in git, so a spec holds no dated note. The task that touches a capability compacts what it touched."
+    - "Specs state what code and tests do today; unbuilt behaviour is a task in faro's task list, and an accepted gap is an AND residual clause."
+    - "Do not restate what a schema, openspec/decisions.md or AGENTS.md already owns; cite it."
+    - "Keep stable ids (INV-n, FR-n, NFR-n, scenario ids, X-n) on the requirement or scenario they describe; never renumber or reuse one."
+    - "Every behaviour change is a delta under openspec/changes/<id>/; run go run github.com/Shiftuia/doccheck/v3@v3.0.0 preview <id> before writing code, so the archived result is checked against the byte budget, requirement length and strict validation; archive at merge and never commit openspec/changes/archive."
+    - "No placeholder Purpose text and no person or agent names."
