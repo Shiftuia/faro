@@ -100,7 +100,12 @@ func (p *UsageProbe) Usage(ctx context.Context, account contract.Account) ([]con
 	if !filepath.IsAbs(home) || filepath.Clean(home) != home {
 		return nil, fmt.Errorf("adapters/agycli: account home %q must be absolute", home)
 	}
-	env := []string{homeEnv + "=" + home, "AGY_CLI_DISABLE_AUTO_UPDATE=true", "PATH=" + os.Getenv("PATH")}
+	env := []string{homeEnv + "=" + home, "AGY_CLI_DISABLE_AUTO_UPDATE=true"}
+	for _, name := range inherited() {
+		if v, ok := os.LookupEnv(name); ok {
+			env = append(env, name+"="+v)
+		}
+	}
 	out, err := p.run(ctx, env)
 	if err != nil {
 		return nil, &quota.Failure{Reason: quota.Unreachable, Err: err}

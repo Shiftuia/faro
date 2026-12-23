@@ -388,11 +388,15 @@ No field of a quota document (a reported window, the quota read, the signed-in w
 - **THEN** no open string or object; each refused, a lowercase name of up to 64 bytes accepted
 
 ### Requirement: Quota in the header
-The screen SHALL show the accounts in one block: one row per account naming it and its CLI, one status word (`working`, `available`, `limited until` a local time, `off`, `signed out`), its 24 h cost unless zero, and last every window `/v1/quota` gives it as its own bar, or `no data`. An account SHALL be limited only while every pool with windows is blocked. Rows go usable, limited soonest back, then off and signed out behind one `N off` disclosure.
+The screen SHALL show the accounts in one block: one row per account naming it and its CLI, one status word (`working`, `available`, `limited until` a local time, `off`, `signed out`), its 24 h cost unless zero, as an API-price estimate, and last every window `/v1/quota` gives it as its own bar, or `no data`. An account SHALL be limited only while every pool with windows is blocked. Rows go usable, limited soonest back, then off and signed out behind one `N off` disclosure.
 
 #### Scenario: Account rows (step12: TestUIAccountsUsableFirstThenLimitedSoonestThenOffCollapsed, TestUIAccountRowStates, TestUIABlockThatEndedAMinuteAgoReadsAvailable, TestUIAccountRowIsOneLineAndOnlyALimitIsRed, TestUIAccountCostStaysOnItsRowOnAPhone, TestUIAccountThatWorkedReadsAvailableWithItsLastSuccess, TestUIAccountColumnsShareOneTemplateOnADesktop, TestUIAccountsWrapOnAPhone)
 - **WHEN** accounts are fresh, stale, off, limited, past a reset, a minute past a block's end, never observed, signed out and running a slot-holding run
-- **THEN** one row each in rank order, off and signed out inside `#accounts-off`; an ended block is no limit; the header says "used" once; rows share one grid on a desktop and stack one line per window on a phone; a completed turn after the last rejection reads `available` with `last ok` and its age; a stale reading carries its age; no data carries the age of the last observation, when there is one; the 24 h spend shows only when known and not zero, on its row on a phone too; on a desktop the header, account and pool rows share one grid whose last, right-aligned column holds the windows and a pool indents only its name; on a phone each window is a full-width line; only a limit is red, working teal, off and signed out muted; never a window id, a fake 0 % or "—"; the status line names no account
+- **THEN** one row each in rank order, off and signed out inside `#accounts-off`; an ended block is no limit; the header says "used" once; rows share one grid on a desktop and stack one line per window on a phone; a completed turn after the last rejection reads `available` with `last ok` and its age; a stale reading carries its age; no data carries the age of the last observation, when there is one; the 24 h spend shows only when known and not zero, on its row on a phone too; on a desktop the header, account and pool rows share one grid whose last, right-aligned column holds the windows and a pool indents only its name; on a phone each window is a full-width line; of the status words only a limit is red, working teal, off and signed out muted; never a window id, a fake 0 % or "—"; the status line names no account
+
+#### Scenario: A dollar sum is an estimate (step12: TestUISubscriptionDollarFiguresSayAPIPriceEstimate)
+- **WHEN** account rows and the 24 h counter show a cost, on `/ui/` and `/ui/live`
+- **THEN** each says in words or tooltip that it is an API-price estimate, never money paid
 
 ### Requirement: Resume is an intake write
 `POST /v1/tasks/{id}/resume` (permission `submit`) SHALL create the task through intake's path: `201 intake_response`, or `200` with the first task for the same key and request. A refusal SHALL store nothing and consume no key.
@@ -443,6 +447,17 @@ An account with one pool SHALL show its windows on its own row, never naming the
 #### Scenario: Pool lines (step12: TestUIEveryCLIShowsEachOfItsWindows, TestUIABlockedWindowIsAFullLimitBarUntilItsEnd, TestUIAResetWindowShowsZeroUsedAndStays, TestUIWindowLabelsNameTheirSpan, TestUIQuotaAPoolBlockThatEndedIsNoLimit)
 - **WHEN** a Claude subscription, a Codex, an agy and an OpenCode account are read from their captures; the agy account has `gemini` blocked with its 5h window not applying and `3p` at 17.3 %; a window is blocked with and without a share; windows reset before the read; windows are named `five_hour`, `5h`, `seven_day`, `weekly`, `seven_day_opus` and an unknown name; the blocks ended a minute before the read
 - **THEN** Claude and Codex show `5h` and `week` on their rows; agy reads `available` with a `3p` sub-row (`5h` 0 %, `week` 17.3 %) and a `gemini` sub-row (a full red `week` until its end, no 5h, no 0 %); OpenCode shows no bar; a blocked window is a full red bar until its end; a reset one reads `0%` and `reset`; the labels read `5h`, `week`, `Opus week` and the unknown name's words, the plain week last; with ended blocks nothing says limited
+
+#### Scenario: Usage shown before a limit (step12: TestUIAgyAccountShowsGroupWindowsBeforeAnyLimit; daemon: TestServeProbesAgyUsageBeforeAnyLimit)
+- **WHEN** agy accounts were probed before any limit holds, one two hours ago and one whose probe fails
+- **THEN** each pool shows its weekly and five-hour windows with share and reset, the old ones with their age; the failed one reads `last ok` and its age
+
+### Requirement: Bar colour
+A window bar's colour SHALL follow its share used by one rule for every CLI: calm below 70 %, warning from 70 %, alarm from 90 %, so a blocked window's full bar is alarm. The screen SHALL draw bars itself, never as the browser's native meter.
+
+#### Scenario: Bar colour (step12: TestUILimitBarColourFollowsUsedShareAndLimitStateAcrossCLIs)
+- **WHEN** Claude, Codex and agy windows are at 23, 80 and 92 %, blocked, or past their reset
+- **THEN** 23 % and a reset one are calm, 80 and 92 % are not, a blocked one is alarm, alike for every CLI at 1280 px and on a phone
 
 ### Requirement: Estimates are derived at read time from the catalog in force
 An invocation's list-price estimate SHALL be derived on each read from its stored tokens and the catalog price in force at its start, never stored and never merged into the CLI-reported `cost_usd`: null with the name shown when the model is unresolved or unpriced, a lower bound when usage is partial or a class has no rate.

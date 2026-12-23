@@ -8,6 +8,7 @@ import (
 	"io"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -43,15 +44,12 @@ func (t *turn) Command() []string { return append([]string{binary}, t.args...) }
 func (t *turn) Env() []string     { return t.env }
 func (t *turn) Workspace() string { return t.workspace }
 
-// Inherit is the shared runtime environment less HOME, which the turn sets to the account's home.
-func (t *turn) Inherit() []string {
-	var inherit []string
-	for _, v := range worker.RuntimeEnv {
-		if v != homeEnv {
-			inherit = append(inherit, v)
-		}
-	}
-	return inherit
+// Inherit is what every CLI child of this adapter takes from the host, a turn and a usage probe alike.
+func (t *turn) Inherit() []string { return inherited() }
+
+// inherited is the shared runtime environment less HOME, which is set to the account's home.
+func inherited() []string {
+	return slices.DeleteFunc(slices.Clone(worker.RuntimeEnv), func(v string) bool { return v == homeEnv })
 }
 
 // Mounts names the account's home, which a container mounts read-write at its own path: the CLI

@@ -57,6 +57,10 @@ func isZeroDecimal(raw string) bool {
 	return ok && r.Sign() == 0
 }
 
+// spendNote says what an account's or the strip's dollar figure is: the tokens at API prices, which a subscription
+// does not charge per run.
+const spendNote = "API-price estimate, not a bill: subscription use costs nothing per run"
+
 // moneyOrDash is the one producer of money text: "—" for a nil cost, since
 // an unreported cost is never a free $0.00; otherwise a dollar sign and two
 // decimals, "~" prefixed while the sum is partial. Every rendered cost on

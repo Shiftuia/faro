@@ -86,7 +86,7 @@ func buildCounts(reads screenReads, now time.Time) countsView {
 	if reads.queueFail == nil {
 		v.Queued = itoa(len(reads.queue.Tasks))
 		sum, partial := spendAcross(reads.queue.Accounts)
-		v.Spend = moneyOrDash(sum, partial)
+		v.Spend, v.SpendNote = moneyOrDash(sum, partial), spendNote
 	}
 	if reads.backlogFail == nil {
 		v.Backlog = itoa(len(reads.backlog.Items))

@@ -77,6 +77,8 @@ type nodeRow struct {
 // the template shows no digit rather than a false zero.
 type countsView struct {
 	Running, Gated, Queued, Backlog, Failed, Spend string
+	// SpendNote is the tooltip that says Spend is an estimate, not money paid.
+	SpendNote string
 }
 
 // nowItem is one Now lane: a running or blocked task.

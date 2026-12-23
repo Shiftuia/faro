@@ -55,8 +55,9 @@ func accountViewOf(a contract.QueueAccount, reads screenReads, now time.Time) ac
 	v := accountView{ID: string(a.AccountID), CLI: string(a.CLI)}
 	if a.Usage24H.CostUSD != nil && !isZeroDecimal(string(*a.Usage24H.CostUSD)) {
 		v.Spend = moneyOrDash(a.Usage24H.CostUSD, a.Usage24H.Partial)
+		v.SpendTitle = spendNote
 		if a.Usage7D.CostUSD != nil {
-			v.SpendTitle = "24h, 7d " + moneyOrDash(a.Usage7D.CostUSD, a.Usage7D.Partial)
+			v.SpendTitle += " (24h, 7d " + moneyOrDash(a.Usage7D.CostUSD, a.Usage7D.Partial) + ")"
 		}
 	}
 	signedOut, limited := false, false

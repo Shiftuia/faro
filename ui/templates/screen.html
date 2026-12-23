@@ -29,14 +29,14 @@
 
 {{define "time"}}{{if .Text}}<time datetime="{{.Title}}" title="{{.Hint}}" data-local>{{.Text}}</time>{{end}}{{end}}
 
-{{define "window"}}<span class="win{{if .Class}} win-{{.Class}}{{end}}"><span class="win-label" title="{{.Label}}">{{.Label}}</span> <meter class="bar" min="0" max="100" value="{{.Value}}"></meter> <span class="win-pct">{{if .Percent}}{{.Percent}}%{{end}}</span> <span class="win-when">{{if .Until.Text}}until {{template "time" .Until}}{{else}}{{.Reset}}{{end}}{{if .Age}} <span class="acc-age">{{.Age}}</span>{{end}}</span></span>{{end}}
+{{define "window"}}<span class="win{{if .Band}} win-{{.Band}}{{end}}{{if .Class}} win-{{.Class}}{{end}}"><span class="win-label" title="{{.Label}}">{{.Label}}</span> <meter class="bar" min="0" max="100" value="{{.Value}}"></meter> <span class="win-pct">{{if .Percent}}{{.Percent}}%{{end}}</span> <span class="win-when">{{if .Until.Text}}until {{template "time" .Until}}{{else}}{{.Reset}}{{end}}{{if .Age}} <span class="acc-age">{{.Age}}</span>{{end}}</span></span>{{end}}
 
 {{define "windows"}}<span class="acc-wins">{{range .Windows}}{{template "window" .}}{{end}}{{if .Note}}<span class="acc-note">{{.Note}}</span>{{end}}</span>{{end}}
 
 {{define "account"}}<p class="account{{if .Class}} account-{{.Class}}{{end}}">
 <span class="acc-name" title="{{.ID}}">{{.ID}}</span> <span class="acc-cli">{{.CLI}}</span>
 <span class="state">{{.State}}{{if .Until.Text}} until {{template "time" .Until}}{{end}}</span>
-<span class="acc-spend" title="{{.SpendTitle}}">{{.Spend}}</span>
+<span class="acc-spend" title="{{.SpendTitle}}">{{if .Spend}}{{.Spend}} est.{{end}}</span>
 {{template "windows" .}}
 </p>{{range .Pools}}
 <p class="pool{{if .Class}} pool-{{.Class}}{{end}}"><span class="acc-name" title="{{.Name}}">{{.Name}}</span> <span class="acc-cli"></span>
@@ -63,7 +63,7 @@
 <span id="count-queued">queued {{.Queued}}</span>
 <span id="count-backlog">backlog {{.Backlog}}</span>
 <span id="count-failed">failed in 24h {{.Failed}}</span>
-<span id="count-spend">spend in 24h {{.Spend}}</span>
+<span id="count-spend" title="{{.SpendNote}}">est. API spend in 24h {{.Spend}}</span>
 {{end}}
 
 {{define "now"}}<h2>Now{{if .Items}} ({{len .Items}}){{end}}</h2>

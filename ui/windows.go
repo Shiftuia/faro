@@ -2,6 +2,7 @@ package ui
 
 import (
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -46,12 +47,34 @@ func windowNameOf(name string) windowName {
 	return windowName{label: strings.Join(tokens, " ")}
 }
 
+// Bar bands are the one colour rule of every window bar, whatever the CLI, by the share used: calm (no band) below
+// warnFromPct, warn from there, bad from badFromPct. A blocked window is a full bar, so it is bad.
+const (
+	bandWarn = "warn"
+	bandBad  = "bad"
+
+	warnFromPct = 70
+	badFromPct  = 90
+)
+
 // windowView is one limit window as a small bar: Value is the meter's value, Percent the used share it says (empty
 // when none is reported), Reset the text for when it resets, Until the end of a block and Age how old a stale
-// reading is. Class is "limit" for a blocked window, else empty.
+// reading is. Class is "limit" for a blocked window, else empty; Band is the colour band of its bar, empty when calm.
 type windowView struct {
-	Label, Class, Value, Percent, Reset, Age string
-	Until                                    timeCell
+	Label, Class, Band, Value, Percent, Reset, Age string
+	Until                                          timeCell
+}
+
+// bandOf is the colour band of a bar by its value, the share used.
+func bandOf(value string) string {
+	used, err := strconv.ParseFloat(value, 64)
+	switch {
+	case err != nil || used < warnFromPct:
+		return ""
+	case used < badFromPct:
+		return bandWarn
+	}
+	return bandBad
 }
 
 // windowViewOf is the one rule for whether a window shows and how it reads, first match wins: a blocked window is a
@@ -59,6 +82,15 @@ type windowView struct {
 // share shows it; any other has nothing to show and is not drawn, never as 0 %. The block rule is the engine's
 // (a rejection that still holds), the end checked against this screen's clock.
 func windowViewOf(w contract.QuotaWindow, now time.Time) (windowView, bool) {
+	v, ok := readWindow(w, now)
+	if ok {
+		v.Band = bandOf(v.Value)
+	}
+	return v, ok
+}
+
+// readWindow is the reading of one window, before its band is set.
+func readWindow(w contract.QuotaWindow, now time.Time) (windowView, bool) {
 	reset := parseTime(w.ResetsAt)
 	if quota.IsGenericBlock(w) {
 		// A generic block is never a window: while it holds it is a nameless full bar until its end; once passed it is nothing.

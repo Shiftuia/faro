@@ -184,16 +184,23 @@ th[data-key=tier] { width: 2.25rem; }
 #accounts .win { display: grid; grid-template-columns: 5.6em minmax(3rem, 1fr) 3.2em auto; gap: 0.5rem; align-items: center; width: 100%; }
 #accounts .win-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #accounts .win-pct { text-align: right; }
-#accounts .bar { width: 100%; height: 0.55rem; }
+/* A bar is drawn by these rules alone: native meter chrome (appearance) would draw its own green on WebKit, so every
+   window bar has a track and a fill here, and the band class of its window (none when calm, warn, bad: one rule for
+   every CLI) picks the fill. */
+#accounts .bar { width: 100%; height: 0.55rem; appearance: none; -webkit-appearance: none; background: var(--line); border: 0; border-radius: 3px; }
+#accounts .bar::-webkit-meter-bar { background: var(--line); border: 0; border-radius: 3px; }
+#accounts .bar::-webkit-meter-optimum-value { background: var(--teal); border-radius: 3px; }
+#accounts .bar::-moz-meter-bar { background: var(--teal); border-radius: 3px; }
+#accounts .win-warn .bar::-webkit-meter-optimum-value { background: var(--warn); }
+#accounts .win-warn .bar::-moz-meter-bar { background: var(--warn); }
+#accounts .win-bad .bar::-webkit-meter-optimum-value { background: var(--bad); }
+#accounts .win-bad .bar::-moz-meter-bar { background: var(--bad); }
 /* The age of a stale reading follows the reset text; the brackets keep "resets in 12d 19d ago" from reading as one phrase. */
 #accounts .win-when .acc-age::before { content: "("; }
 #accounts .win-when .acc-age::after { content: ")"; }
 #accounts .win-limit .win-when { color: var(--bad); font-weight: 600; }
-#accounts .win-limit .bar { accent-color: var(--bad); }
-#accounts .win-limit .bar::-webkit-meter-optimum-value { background: var(--bad); }
-#accounts .win-limit .bar::-moz-meter-bar { background: var(--bad); }
 @media (min-width: 900px) {
-  #accounts { --acc-cols: 7.5rem 5.5rem 11.5rem 3.5rem minmax(0, 1fr); }
+  #accounts { --acc-cols: 7.5rem 5.5rem 11.5rem 5.5rem minmax(0, 1fr); }
   #accounts .acc-head, #accounts .account, #accounts .pool { align-items: center; }
   #accounts .acc-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #accounts .acc-col { display: block; }

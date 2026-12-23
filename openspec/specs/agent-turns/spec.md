@@ -236,7 +236,7 @@ A reported window SHALL carry the share used as `used_pct`, 100 × the CLI's `ut
 - **THEN** 84, 102.5 and null with no pool; the `limit` window of the gemini or 3p pool, rejected, with no share
 
 ### Requirement: The agy usage probe
-The agy adapter SHALL implement the usage probe by running `agy usage --json` in the account's home and reading only `status` and `command.data.groups[].buckets[]`: a bucket's pool is its id up to the first dash, its window its `window`, its share used 100 × (1 − `remaining_fraction`) rounded to one decimal, rejected at no remaining share, and its reset `reset_time` or none while the window has not started; a `disabled` bucket SHALL be allowed with no share and no reset.
+The agy adapter SHALL implement the usage probe as `agy usage --json` under the account's home and a turn's host environment, reading only `status` and `command.data.groups[].buckets[]`: pool the id up to its first dash, window `window`, share used 100 × (1 − `remaining_fraction`) to one decimal, rejected at none remaining, reset `reset_time` (none before the window starts); a `disabled` bucket SHALL be allowed with no share or reset.
 
 #### Scenario: A recorded usage (agy: TestAgyUsageProbeParsesPinnedCaptureAndSetsAccountHome, TestAgyUsageProbePoolsMatchTurnLimitPools)
 - **WHEN** the capture of agy 1.5.31 is read
