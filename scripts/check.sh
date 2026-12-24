@@ -54,7 +54,7 @@ if [[ "$(go-arch-lint version 2>&1)" != *"$go_arch_lint_version"* ]]; then
   exit 1
 fi
 
-DOCCHECK_VERSION=v3.1.0
+DOCCHECK_VERSION=v3.2.0
 
 # Documentation rules (allowlist, budgets, references, ids, named tests, comment rules, invariant coverage),
 # plus every open change previewed: archived in a scratch copy and checked, so a delta that would break the
