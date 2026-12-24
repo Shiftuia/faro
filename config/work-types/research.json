@@ -1,7 +1,7 @@
 {
   "schema": "faro.work-type.v2",
   "name": "research",
-  "version": 7,
+  "version": 8,
   "summary": "Read-only, offline research over 0, 1 or several repos (by repo count) → vault (F-6).",
   "notify_on_end": true,
   "intake": {
@@ -10,7 +10,8 @@
     "aliases": [
       {"name": "research.repo", "repos": "one"},
       {"name": "research.multi", "repos": "many"}
-    ]
+    ],
+    "mcp": true
   },
   "gate_kinds": ["decision", "failure"],
   "decision_auto_default": false,

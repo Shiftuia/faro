@@ -342,20 +342,35 @@ One data-driven table component in `static/faro.js` SHALL serve Backlog and Fini
 - **THEN** it holds `getTaskResult`, `createTask` takes `application/json` and `multipart/form-data` with the `spec` and `input` parts, and every `$ref` resolves
 
 ### Requirement: MCP servers at intake
-A spec of a work type that takes a client result MAY name at most 8 `mcp_servers` of `{name, url, bearer_token}`, which Faro never interprets; any other work type SHALL refuse them `option_not_allowed`. The bearer token SHALL live only in an owner-only file under `<run_root>/mcp/<task hex>/`, removed once the task is done or cancelled, and the stored spec, reads, events and logs SHALL carry the literal `redacted` in its place.
+A spec MAY name MCP registry entries in `mcp` where its work type's `intake.mcp` allows them, each with a url and token only for a `client` entry; intake SHALL refuse, in the order and with the codes `task-spec.v1` states, what the registry, the entry or a route cannot serve. A supplied token SHALL live only in an owner-only file under `<run_root>/mcp/<task hex>/`, removed once the task ends, and the stored spec, reads, events and logs SHALL carry the literal `redacted` in its place.
 
-#### Scenario: Checked (agentrun: TestMCPServersAreCheckedAtIntake)
-- **WHEN** a research task names a server; a name is repeated or holds anything but ASCII letters, digits, `-` and `_`; a url has no scheme, another scheme than http or https or no host; a token has a line break
-- **THEN** `option_not_allowed` for the first, else `422 schema_invalid` at `/mcp_servers/<i>/<member>`, with no task, event or file kept and the key free
+#### Scenario: Checked (agentrun: TestMCPServersAreCheckedAtIntake, TestAWorkTypeWithoutMCPRefusesServers, TestAnEmptyRegistryKnowsNoServer)
+- **WHEN** the work type takes none; a name is repeated or malformed, or in no registry; an entry is another work type's or role's; a `client` entry lacks its url or token or has an unusable one; another kind is given either
+- **THEN** each is refused at its place, naming the entry, with no task, event or file kept and the key free
 
-#### Scenario: A route without MCP (agentrun: TestMCPServersOnARouteWithoutMCPAreRefusedAtSubmit)
-- **WHEN** servers are named by a task whose role's default model is on agy, or whose routing row fails over to agy
-- **THEN** `422 option_not_allowed` at `/mcp_servers` names the CLI and nothing is kept; without servers the same task is admitted
+#### Scenario: A route that cannot serve it (agentrun: TestMCPServersOnARouteWithoutMCPAreRefusedAtSubmit, TestAnAccountLoginServerNeedsAHomeOnEveryRoute)
+- **WHEN** the task's role default or a routing candidate is on a CLI that gives no server of the kind; an `account_login` entry meets a candidate account without an `mcp_home`
+- **THEN** `422 option_not_allowed` at `/mcp` names the CLI or the account; without the server the same task is admitted
+
+#### Scenario: The job (agentrun: TestMCPEntriesReachTheJobWithTheirCredentialKind, TestAgentRunMCPServersReachTheJobByTokenFile)
+- **WHEN** a task names an entry of each kind
+- **THEN** its job names those servers alone, each with its url and at most a token file or the account's sign-in, and the account's `mcp_home` only with the latter
 
 #### Scenario: The token stays secret (agentrun: TestMCPTokenIsRedactedEverywhereAndGoneWhenTheTaskEnds)
-- **WHEN** a task with a server ends succeeded, failed or cancelled
+- **WHEN** a task with a `client` server ends succeeded, failed or cancelled
 - **THEN** until then one `0600` file holds the token and no database file, log, read or event does; afterwards no file does
-- **AND** a task with MCP servers cannot be resumed: its token is gone and its stored spec holds only the redaction
+- **AND** a task that supplied a token cannot be resumed: the token is gone and its stored spec holds only the redaction
+
+#### Scenario: The old key (agentrun: TestTheOldMCPServersKeyIsReadAsMCP; mcp: TestTheUpgradeRenamesStoredMCPServers)
+- **WHEN** a client still sends `mcp_servers`, alone or beside `mcp`; a database that stored it is upgraded
+- **THEN** alone it is read as `mcp`, until video-studio's caller sends `mcp`, and both together are refused; the stored specs and events hold `mcp`
+
+### Requirement: MCP registry read
+`GET /v1/mcp`, `faro mcp list` and the read-only `/ui/mcp`, linked from the screen, SHALL show the registry in force in file order: each entry's name, url, credential kind, who may name it and, for `account_login`, the sign-in state of every account with an `mcp_home`, read when asked and never stored; never a secret or its path. They need read permission, and the read takes no query parameter.
+
+#### Scenario: The three views (step12: TestTheMCPReadListsTheRegistry, TestCLIMCPListPrintsTheRegistry, TestUIMCPShowsTheRegistryReadOnly)
+- **WHEN** a registry of every kind is read with one account signed in, one signed out and one without a home; none is configured; the page's read fails
+- **THEN** each view shows every entry and both states, the account without a home nowhere; the list is empty; the page shows no entry
 
 ### Requirement: Input files at intake
 `POST /v1/tasks` SHALL take `multipart/form-data`: the `spec` part, then one `input` part per manifest entry in its order, named as the entry. Intake SHALL stream each part to disk while hashing it, refuse a part that disagrees with its entry or a missing or extra part with `schema_invalid` at `/inputs/<i>`, keep no file on a refusal or repeat, and store a created task's files under `<run_root>/inputs/<task hex>/`, never in the database.

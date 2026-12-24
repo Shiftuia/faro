@@ -192,3 +192,20 @@ func TestOpenAPIDocumentsTheModelRequest(t *testing.T) {
 		}
 	}
 }
+
+// A client that gives a task an MCP server finds the registry read (listMcpServers) and the refusal of a name the
+// registry does not hold, a 422, in the document and the schemas it names.
+func TestOpenAPIDocumentsTheMCPRegistry(t *testing.T) {
+	root := mustParseOpenAPI(t)
+	schemas := loadSchemas(t)
+	list := operationAt(t, root, "/v1/mcp", "get", "listMcpServers")
+	if got := refValue(yamlPath(list, "responses", "200", "content", "application/json", "schema")); got !=
+		"./api-read.v1.json#/$defs/mcp_list" {
+		t.Errorf("listMcpServers 200 schema = %q, want ./api-read.v1.json#/$defs/mcp_list", got)
+	}
+	codes := textList(t, schemaObject(t, schemas, "faro/api-write.v1#/$defs/error_code")["enum"], "error_code")
+	statuses, _ := schemaObject(t, schemas, "faro/api-write.v1#/$defs/error")["x-faro-http-status"].(map[string]any)
+	if !slices.Contains(codes, "unknown_mcp_server") || fmt.Sprint(statuses["unknown_mcp_server"]) != "422" {
+		t.Errorf("unknown_mcp_server: listed %v, status %v; want listed and 422", slices.Contains(codes, "unknown_mcp_server"), statuses["unknown_mcp_server"])
+	}
+}

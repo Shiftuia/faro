@@ -2496,6 +2496,46 @@
         "label": {"type": "string", "minLength": 1, "maxLength": 80, "description": "The catalog's human name of the model."}
       }
     },
+    "mcp_list": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema", "servers"],
+      "properties": {
+        "schema": {"const": "faro.api.v1.mcp"},
+        "servers": {
+          "type": "array",
+          "items": {"$ref": "#/$defs/mcp_entry"},
+          "description": "Every entry of the MCP registry in force, in file order."
+        }
+      },
+      "description": "GET /v1/mcp (needs read): the MCP servers a task may name in its mcp, who may, and which accounts are signed in. Never a secret or the path of one."
+    },
+    "mcp_entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "url", "source", "work_types", "roles", "accounts"],
+      "properties": {
+        "name": {"$ref": "common.v1.json#/$defs/mcp_server_name"},
+        "url": {"anyOf": [{"$ref": "common.v1.json#/$defs/mcp_server_url"}, {"type": "null"}], "description": "Null for kind client: each task gives its own."},
+        "source": {"$ref": "common.v1.json#/$defs/mcp_source_kind"},
+        "work_types": {"type": "array", "items": {"$ref": "common.v1.json#/$defs/work_type_name"}, "description": "The work types that may name it; empty when the entry limits none."},
+        "roles": {"type": "array", "items": {"$ref": "common.v1.json#/$defs/role_id"}, "description": "The roles that may be given it; empty when the entry limits none."},
+        "accounts": {"type": "array", "items": {"$ref": "#/$defs/mcp_account"}, "description": "For kind account_login every account with an mcp_home, in configuration order; empty for any other kind."}
+      }
+    },
+    "mcp_account": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["account", "sign_in"],
+      "properties": {
+        "account": {"$ref": "common.v1.json#/$defs/account_id"},
+        "sign_in": {"$ref": "#/$defs/mcp_sign_in"}
+      }
+    },
+    "mcp_sign_in": {
+      "enum": ["signed_in", "signed_out", "unknown"],
+      "description": "Whether the account's mcp_home holds a sign-in for the server, read when asked and never stored. unknown: the CLI's record there cannot be read."
+    },
     "work_type_list": {
       "type": "object",
       "additionalProperties": false,

@@ -119,7 +119,11 @@ func createTask(e *engine.Engine) write {
 
 // specOf decodes a task spec and hashes what the caller sent, before alias expansion or defaults.
 func specOf(body []byte) (contract.TaskSpec, contract.SHA256, error) {
-	spec, err := request[contract.TaskSpec]("faro/task-spec.v1", body)
+	named, err := renameInlineMCP(body)
+	if err != nil {
+		return contract.TaskSpec{}, "", err
+	}
+	spec, err := request[contract.TaskSpec]("faro/task-spec.v1", named)
 	if err != nil {
 		return spec, "", err
 	}
@@ -323,7 +327,7 @@ func status(code contract.ErrorCode) int {
 	case contract.ErrorCodeSchemaInvalid, contract.ErrorCodeResultSchemaInvalid, contract.ErrorCodeUnknownWorkType, contract.ErrorCodeUnknownRole,
 		contract.ErrorCodeRoleIncompatible, contract.ErrorCodeUnknownRepo, contract.ErrorCodeRepoCount,
 		contract.ErrorCodeOptionNotAllowed, contract.ErrorCodeWorkdirRefused, contract.ErrorCodeUnknownOption, contract.ErrorCodeRepoContractUnusable,
-		contract.ErrorCodeUnknownModel, contract.ErrorCodeModelUnroutable:
+		contract.ErrorCodeUnknownModel, contract.ErrorCodeModelUnroutable, contract.ErrorCodeUnknownMcpServer:
 		return http.StatusUnprocessableEntity
 	case contract.ErrorCodeUnknownTask, contract.ErrorCodeNotFound:
 		return http.StatusNotFound

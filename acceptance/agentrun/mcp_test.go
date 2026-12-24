@@ -13,64 +13,84 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Shiftuia/faro/acceptance/internal/mcptest"
 	"github.com/Shiftuia/faro/acceptance/internal/skillstest"
+	"github.com/Shiftuia/faro/adapters/mcpsource"
 	"github.com/Shiftuia/faro/contract"
 )
 
-// Task 47613: an agent.run task may name MCP servers (task-spec.v1 mcp_servers, job.v1 agent.mcp_servers, as
-// committed). The tests compile against one engine method and one worker function:
-//
-//	// SetMCPCLIs names the CLIs whose runner gives a turn the MCP servers its job names; intake refuses a task
-//	// naming mcp_servers unless every candidate route of its execute stage is on one of them, none until it is
-//	// called. The composition root sets it from the runner registry, as it does SetProbedCLIs.
-//	func (e *Engine) SetMCPCLIs(clis []contract.CLI)
-//	// MCPCLIs are the CLIs of runners that give a turn MCP servers (Claude's; not agy's).
-//	func MCPCLIs(runners map[contract.CLI]Runner) []contract.CLI
-//
-// Intake writes each token to an owner-only 0600 file holding the token alone, which the job names as token_file,
-// and removes it when the task ends, in the end's own commit; it lives under one of the configured roots, where is
-// the implementer's. Step10
-// pins the Claude turn (TestAgentRunTurnGetsTheTasksMCPServersAndNoOther): its --mcp-config is a host path the
-// container sees at its own path, under the run's CLI directory.
+// A task names entries of the MCP registry (task-spec.v1 mcp) and its start job names exactly those servers
+// (job.v1 agent.mcp_servers), each with what its credential kind needs and never a secret's value. The Go surface the
+// tests compile against is in acceptance/mcp/README.md. Step10 pins the Claude turn
+// (TestAgentRunTurnGetsTheTasksMCPServersAndNoOther).
 
 // The client's MCP server: a studio endpoint on the host, reached from the agent container over Podman's default
 // network, and its per-run bearer token, a value no record of faro's may hold.
 const (
 	studioURL   = "http://host.containers.internal:8790/mcp"
 	studioToken = "studio-run-7f3a9c-c41b8e2d-bearer"
+	// The other entries' server and the account home the elevenlabs entry is signed in to.
+	notesURL = "https://notes.example.invalid/mcp"
+	mcpHome  = "/home/fixture/.claude-mcp/primary"
 )
 
 func studio() object {
 	return object{"name": "studio", "url": studioURL, "bearer_token": studioToken}
 }
 
-// withMCP is s naming servers as its mcp_servers.
+// named is an element naming a registry entry and nothing else.
+func named(name string) object { return object{"name": name} }
+
+// withMCP is s naming servers as its mcp.
 func withMCP(s object, servers ...object) object {
 	list := make([]any, 0, len(servers))
 	for _, server := range servers {
 		list = append(list, server)
 	}
-	s["mcp_servers"] = list
+	s["mcp"] = list
 	return s
 }
 
-// mcpCLIs are the CLIs whose runner gives a turn MCP servers in these fixtures: Claude's alone.
-var mcpCLIs = []contract.CLI{contract.CLISubscription}
+// mcpKinds are the credential kinds each CLI's runner gives a turn in these fixtures: Claude's alone gives any.
+func mcpKinds() map[contract.CLI][]contract.McpSourceKind {
+	return map[contract.CLI][]contract.McpSourceKind{contract.CLISubscription: mcptest.Kinds()}
+}
 
-// newMCPFixture is newFixtureOn whose engine knows mcpCLIs as the CLIs that take MCP servers.
+// newMCPFixture is newFixtureOn whose account has an mcp_home and whose engine knows mcpKinds and a registry of one
+// or more entries per kind: studio and music_library-2 (client), elevenlabs (account_login), library (none, research's
+// too), notes (none, research's alone) and vault (secret_file, the critic role's alone).
 func newMCPFixture(t *testing.T, roles *skillstest.Roles, edit func(*contract.Config)) *fixture {
 	t.Helper()
-	f := newFixtureOn(t, "held", roles, edit)
-	f.e.SetMCPCLIs(mcpCLIs)
+	f := newFixtureOn(t, "held", roles, func(cfg *contract.Config) {
+		home := contract.AbsPath(mcpHome)
+		cfg.Routing.Accounts[0].McpHome = &home
+		edit(cfg)
+	})
+	f.vaultFile = filepath.Join(t.TempDir(), "vault.token")
+	must(t, os.WriteFile(f.vaultFile, []byte("vault-secret\n"), 0o600))
+	secret := contract.AbsPath(f.vaultFile)
+	vault := mcptest.Entry("vault", contract.McpSourceKindSecretFile, notesURL, "agent.run")
+	vault.SecretFile, vault.Roles = &secret, []contract.Key{"critic"}
+	f.e.SetMCPCLIs(mcpKinds())
+	f.e.SetMCPRegistry(mcptest.Registry(t, mcpsource.All(mcptest.Logins{}),
+		mcptest.Entry("studio", contract.McpSourceKindClient, "", "agent.run"),
+		mcptest.Entry("music_library-2", contract.McpSourceKindClient, "", "agent.run"),
+		mcptest.Entry("elevenlabs", contract.McpSourceKindAccountLogin, mcptest.ElevenLabsURL, "agent.run"),
+		mcptest.Entry("library", contract.McpSourceKindNone, notesURL, "agent.run", "research"),
+		mcptest.Entry("notes", contract.McpSourceKindNone, notesURL, "research"),
+		vault))
 	return f
 }
 
-// jobMCPServers is the task's start job's agent.mcp_servers as raw JSON, "absent" when it has none.
-func (f *fixture) jobMCPServers(task contract.UUID) string {
+// startAgent is member of the task's start job's agent as raw JSON or text, "absent" when it has none.
+func (f *fixture) startAgent(task contract.UUID, member string) string {
 	f.t.Helper()
-	return scalar[string](f.t, f.peer, `SELECT COALESCE(json_extract(o.payload_json,'$.job.spec.agent.mcp_servers'),'absent')
-		FROM outbox o JOIN stage_runs r ON r.id=o.stage_run_id WHERE r.task_id=? AND o.kind='start_job'`, task)
+	return scalar[string](f.t, f.peer, `SELECT COALESCE(json_extract(o.payload_json,'$.job.spec.agent.'||?),'absent')
+		FROM outbox o JOIN stage_runs r ON r.id=o.stage_run_id WHERE r.task_id=? AND o.kind='start_job'`, member, task)
 }
+
+// jobMCPServers is the task's start job's agent.mcp_servers.
+func (f *fixture) jobMCPServers(task contract.UUID) string { return f.startAgent(task, "mcp_servers") }
 
 // tokenFile is the token_file the task's start job names for its one MCP server.
 func (f *fixture) tokenFile(task contract.UUID) string {
@@ -214,13 +234,13 @@ func TestMCPTokenIsRedactedEverywhereAndGoneWhenTheTaskEnds(t *testing.T) {
 							Name        string `json:"name"`
 							URL         string `json:"url"`
 							BearerToken string `json:"bearer_token"`
-						} `json:"mcp_servers"`
+						} `json:"mcp"`
 					} `json:"spec"`
 				} `json:"task"`
 			}
 			must(t, json.Unmarshal(f.get("/v1/tasks/"+string(task)), &detail))
 			if s := detail.Task.Spec.MCPServers; len(s) != 1 || s[0].Name != "studio" || s[0].URL != studioURL || s[0].BearerToken == studioToken {
-				t.Fatalf("task show mcp_servers %+v, want studio's name and url with the token redacted", s)
+				t.Fatalf("task show mcp %+v, want studio's name and url with the token redacted", s)
 			}
 
 			end.end(f, task)
@@ -241,42 +261,125 @@ func TestMCPTokenIsRedactedEverywhereAndGoneWhenTheTaskEnds(t *testing.T) {
 	}
 }
 
-// AC-1: mcp_servers is a client-result work type's option, and each entry is checked at intake: a research task
-// naming one is option_not_allowed; a repeated name, a name outside ASCII letters, digits, '-' and '_', a url that
-// is no absolute http(s) URL and a token with a control character are schema_invalid at that entry. A refused
-// intake stores nothing, no token file included.
+// AC-2: each kind of entry reaches the job with what its credential needs: a server without a credential has its url
+// alone, a secret file its path, an account sign-in the mark of one, and then only the agent has the account's
+// mcp_home. The servers are exactly those the task names, in its order.
+func TestMCPEntriesReachTheJobWithTheirCredentialKind(t *testing.T) {
+	f := newMCPFixture(t, skillstest.New(fixtureCommit, agentRunRoles()), func(*contract.Config) {})
+	all := withMCP(spec("mcp-kinds"), named("elevenlabs"), named("library"), named("vault"))
+	all["role"] = "critic"
+	task := f.created(clientAToken, all)
+	must(t, f.e.Schedule(t.Context()))
+	var servers []contract.AgentSpecMcpServersElem
+	must(t, json.Unmarshal([]byte(f.jobMCPServers(task)), &servers))
+	vaultPath := contract.AbsPath(f.vaultFile)
+	want(t, "job mcp_servers", string(encoded(t, servers)), string(encoded(t, []contract.AgentSpecMcpServersElem{
+		{Name: "elevenlabs", URL: mcptest.ElevenLabsURL, AccountLogin: true},
+		{Name: "library", URL: notesURL},
+		{Name: "vault", URL: notesURL, TokenFile: &vaultPath},
+	})))
+	want(t, "job mcp_home", f.startAgent(task, "mcp_home"), mcpHome)
+	want(t, "payloads holding the secret", f.count("SELECT 1 FROM outbox WHERE instr(payload_json, 'vault-secret') > 0"), 0)
+
+	g := newMCPFixture(t, skillstest.New(fixtureCommit, agentRunRoles()), func(*contract.Config) {})
+	plain := g.created(clientAToken, withMCP(spec("mcp-no-login"), named("library")))
+	must(t, g.e.Schedule(t.Context()))
+	want(t, "job mcp_home without an account sign-in", g.startAgent(plain, "mcp_home"), "absent")
+}
+
+// AC-1, AC-2: a task may name only entries the registry holds and its work type and role may request, each with the
+// members its kind takes; every refusal is at its place and stores nothing, no token file included.
 func TestMCPServersAreCheckedAtIntake(t *testing.T) {
 	f := newMCPFixture(t, skillstest.New(fixtureCommit, agentRunRoles()), func(*contract.Config) {})
-	research := example[object](t, "task-spec.research")
-	research["idempotency_key"], research["repos"] = "research-mcp", []any{}
-	refused(t, f.submit(ownerToken, withMCP(research, studio()), http.StatusUnprocessableEntity), "option_not_allowed", "")
-	f.nothingRecorded("research-mcp")
-
-	with := func(field string, value any) object {
-		s := studio()
-		s[field] = value
-		return s
+	with := func(entry object, field string, value any) object {
+		if value == nil {
+			delete(entry, field)
+		} else {
+			entry[field] = value
+		}
+		return entry
 	}
 	for _, tc := range []struct {
 		name    string
 		servers []object
+		code    string
 		at      string
 	}{
-		{"repeated name", []object{studio(), with("url", "http://host.containers.internal:8791/mcp")}, "/mcp_servers/1/name"},
-		{"name with a space", []object{with("name", "the studio")}, "/mcp_servers/0/name"},
-		{"name with a dot", []object{with("name", "studio.v2")}, "/mcp_servers/0/name"},
-		{"no scheme", []object{with("url", "host.containers.internal:8790/mcp")}, "/mcp_servers/0/url"},
-		{"another scheme", []object{with("url", "ftp://host.containers.internal/mcp")}, "/mcp_servers/0/url"},
-		{"no host", []object{with("url", "http:///mcp")}, "/mcp_servers/0/url"},
-		{"token with a line break", []object{with("bearer_token", "studio\r\nX-Injected: 1")}, "/mcp_servers/0/bearer_token"},
+		{"repeated name", []object{studio(), with(studio(), "url", "http://host.containers.internal:8791/mcp")}, "schema_invalid", "/mcp/1/name"},
+		{"name with a space", []object{with(studio(), "name", "the studio")}, "schema_invalid", "/mcp/0/name"},
+		{"name with a dot", []object{with(studio(), "name", "studio.v2")}, "schema_invalid", "/mcp/0/name"},
+		{"no such entry", []object{named("library"), named("missing-entry")}, "unknown_mcp_server", "/mcp/1/name"},
+		{"another work type's entry", []object{named("notes")}, "option_not_allowed", "/mcp/0"},
+		{"another role's entry", []object{named("library"), named("vault")}, "option_not_allowed", "/mcp/1"},
+		{"no scheme", []object{with(studio(), "url", "host.containers.internal:8790/mcp")}, "schema_invalid", "/mcp/0/url"},
+		{"another scheme", []object{with(studio(), "url", "ftp://host.containers.internal/mcp")}, "schema_invalid", "/mcp/0/url"},
+		{"no host", []object{with(studio(), "url", "http:///mcp")}, "schema_invalid", "/mcp/0/url"},
+		{"token with a line break", []object{with(studio(), "bearer_token", "studio\r\nX-Injected: 1")}, "schema_invalid", "/mcp/0/bearer_token"},
+		{"client entry without a url", []object{with(studio(), "url", nil)}, "schema_invalid", "/mcp/0/url"},
+		{"client entry without a token", []object{with(studio(), "bearer_token", nil)}, "schema_invalid", "/mcp/0/bearer_token"},
+		{"url for a registered server", []object{with(named("elevenlabs"), "url", studioURL)}, "schema_invalid", "/mcp/0/url"},
+		{"token for a registered server", []object{with(named("library"), "bearer_token", studioToken)}, "schema_invalid", "/mcp/0/bearer_token"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			key := "mcp-" + strings.ReplaceAll(tc.name, " ", "-")
-			refused(t, f.submit(clientAToken, withMCP(spec(key), tc.servers...), http.StatusUnprocessableEntity), "schema_invalid", tc.at)
+			key := "mcp-" + strings.ReplaceAll(strings.ReplaceAll(tc.name, " ", "-"), "'", "")
+			reply := f.submit(clientAToken, withMCP(spec(key), tc.servers...), http.StatusUnprocessableEntity)
+			refused(t, reply, tc.code, tc.at)
+			if last := tc.servers[len(tc.servers)-1]["name"].(string); tc.code != "schema_invalid" && !strings.Contains(reply["message"].(string), last) {
+				t.Errorf("the refusal %q does not name %s", reply["message"], last)
+			}
 			f.nothingRecorded(key)
 		})
 	}
-	f.created(clientAToken, withMCP(spec("mcp-two"), studio(), with("name", "music_library-2")))
+	f.created(clientAToken, withMCP(spec("mcp-two"), studio(), with(studio(), "name", "music_library-2")))
+	research := example[object](t, "task-spec.research")
+	research["idempotency_key"], research["repos"] = "research-mcp", []any{}
+	f.created(ownerToken, withMCP(research, named("notes")))
+}
+
+// AC-2: naming servers is the work type's to allow (intake.mcp): where its declaration does not, the task is refused
+// at /mcp whatever it names, and the same task without servers is admitted.
+func TestAWorkTypeWithoutMCPRefusesServers(t *testing.T) {
+	f := newFixtureDeclared(t, "held", skillstest.New(fixtureCommit, agentRunRoles()), func(*contract.Config) {},
+		func(files map[string][]byte) {
+			var doc object
+			must(t, json.Unmarshal(files["agent.run.json"], &doc))
+			delete(doc["intake"].(object), "mcp")
+			files["agent.run.json"] = encoded(t, doc)
+		})
+	f.e.SetMCPCLIs(mcpKinds())
+	f.e.SetMCPRegistry(mcptest.Registry(t, mcpsource.All(mcptest.Logins{}), mcptest.Entry("library", contract.McpSourceKindNone, notesURL, "agent.run")))
+	refused(t, f.submit(clientAToken, withMCP(spec("mcp-off"), named("library")), http.StatusUnprocessableEntity), "option_not_allowed", "/mcp")
+	f.nothingRecorded("mcp-off")
+	f.created(clientAToken, spec("mcp-off"))
+}
+
+// AC-1: with no registry every named server is unknown.
+func TestAnEmptyRegistryKnowsNoServer(t *testing.T) {
+	f := newFixture(t)
+	f.e.SetMCPCLIs(mcpKinds())
+	refused(t, f.submit(clientAToken, withMCP(spec("mcp-none"), studio()), http.StatusUnprocessableEntity), "unknown_mcp_server", "/mcp/0/name")
+	f.nothingRecorded("mcp-none")
+}
+
+// AC-2: until video-studio sends mcp, the old top-level key mcp_servers is read as mcp at the API edge alone: the task
+// stores mcp and its job has the server; a repeat of the same bytes is the same task; both keys together are refused.
+// The test goes with the rename once that repository's caller is deployed.
+func TestTheOldMCPServersKeyIsReadAsMCP(t *testing.T) {
+	f := newMCPFixture(t, skillstest.New(fixtureCommit, agentRunRoles()), func(*contract.Config) {})
+	old := withMCP(spec("mcp-old-key"), studio())
+	old["mcp_servers"] = old["mcp"]
+	refused(t, f.submit(clientAToken, old, http.StatusUnprocessableEntity), "schema_invalid", "")
+	f.nothingRecorded("mcp-old-key")
+	delete(old, "mcp")
+	task := f.created(clientAToken, old)
+	want(t, "stored mcp name", scalar[string](t, f.peer, "SELECT json_extract(spec_json,'$.mcp[0].name') FROM tasks WHERE id=?", task), "studio")
+	want(t, "stored mcp_servers", f.count("SELECT 1 FROM tasks WHERE json_extract(spec_json,'$.mcp_servers') IS NOT NULL"), 0)
+	again := f.submit(clientAToken, old, http.StatusOK)
+	want(t, "the repeat's task", again["task_id"], any(string(task)))
+	must(t, f.e.Schedule(t.Context()))
+	if raw, err := os.ReadFile(f.tokenFile(task)); err != nil || string(raw) != studioToken {
+		t.Errorf("token_file holds %q (%v), want the token alone", raw, err)
+	}
 }
 
 // geminiCritic is an agent.run role whose role.yaml routes it to agy.
@@ -292,14 +395,14 @@ func withAgy(cfg *contract.Config) {
 		TokenFile: "/home/fixture/.agy-home", Enabled: true, MaxConcurrent: 1})
 }
 
-// AC-1, AC-3: a task naming MCP servers is refused at submit, option_not_allowed at /mcp_servers naming the CLI,
+// AC-1, AC-3: a task naming MCP servers is refused at submit, option_not_allowed at /mcp naming the CLI,
 // when any candidate route of its execute stage runs on a CLI whose runner gives a turn no MCP servers: a role
 // whose default model is on agy, and a routing row that would fail over to agy. Nothing is stored, and the same
-// task without mcp_servers is admitted on either route.
+// task without servers is admitted on either route.
 func TestMCPServersOnARouteWithoutMCPAreRefusedAtSubmit(t *testing.T) {
 	requireNamesAgy := func(t *testing.T, reply object) {
 		t.Helper()
-		refused(t, reply, "option_not_allowed", "/mcp_servers")
+		refused(t, reply, "option_not_allowed", "/mcp")
 		if !strings.Contains(string(encoded(t, reply)), string(contract.CLIAgy)) {
 			t.Errorf("the refusal %v does not name the CLI", reply)
 		}
@@ -310,7 +413,7 @@ func TestMCPServersOnARouteWithoutMCPAreRefusedAtSubmit(t *testing.T) {
 	s["role"] = "gemini-critic"
 	requireNamesAgy(t, f.submit(clientAToken, s, http.StatusUnprocessableEntity))
 	f.nothingRecorded("mcp-agy-role")
-	delete(s, "mcp_servers")
+	delete(s, "mcp")
 	f.created(clientAToken, s)
 
 	failover := func(cfg *contract.Config) {
@@ -325,4 +428,47 @@ func TestMCPServersOnARouteWithoutMCPAreRefusedAtSubmit(t *testing.T) {
 	requireNamesAgy(t, g.submit(clientAToken, withMCP(spec("mcp-agy-failover"), studio()), http.StatusUnprocessableEntity))
 	g.nothingRecorded("mcp-agy-failover")
 	g.created(clientAToken, spec("mcp-agy-failover"))
+}
+
+// AC-2: an entry reached with the account's sign-in is admitted only when every route could be signed in: a candidate
+// account without an mcp_home refuses the task naming the account, and a CLI whose runner gives a turn servers but not
+// of this kind refuses it naming the CLI. A server of another kind is not held to either.
+func TestAnAccountLoginServerNeedsAHomeOnEveryRoute(t *testing.T) {
+	f := newMCPFixture(t, skillstest.New(fixtureCommit, agentRunRoles()), func(cfg *contract.Config) {
+		spare := cfg.Routing.Accounts[0]
+		spare.ID, spare.McpHome = "spare-account", nil
+		cfg.Routing.Accounts = append(cfg.Routing.Accounts, spare)
+	})
+	reply := f.submit(clientAToken, withMCP(spec("mcp-no-home"), named("elevenlabs")), http.StatusUnprocessableEntity)
+	refused(t, reply, "option_not_allowed", "/mcp")
+	if !strings.Contains(reply["message"].(string), "spare-account") {
+		t.Errorf("the refusal %q does not name the account", reply["message"])
+	}
+	f.nothingRecorded("mcp-no-home")
+	f.created(clientAToken, withMCP(spec("mcp-no-home"), named("library")))
+
+	g := newMCPFixture(t, skillstest.New(fixtureCommit, agentRunRoles()), func(*contract.Config) {})
+	g.e.SetMCPCLIs(map[contract.CLI][]contract.McpSourceKind{contract.CLISubscription: {contract.McpSourceKindClient}})
+	reply = g.submit(clientAToken, withMCP(spec("mcp-no-kind"), named("elevenlabs")), http.StatusUnprocessableEntity)
+	refused(t, reply, "option_not_allowed", "/mcp")
+	if !strings.Contains(reply["message"].(string), string(contract.CLISubscription)) {
+		t.Errorf("the refusal %q does not name the CLI", reply["message"])
+	}
+	g.created(clientAToken, withMCP(spec("mcp-no-kind"), studio()))
+}
+
+// AC-2: a run whose account is not signed in to a server blocks its task on the failure gate and notifies the owner,
+// with no retry; the account itself is not signed out, so the next task runs on it.
+func TestASignedOutMCPServerBlocksItsTaskAndKeepsTheAccount(t *testing.T) {
+	f := newMCPFixture(t, skillstest.New(fixtureCommit, agentRunRoles()), withAgentSink)
+	task := f.created(clientAToken, withMCP(spec("mcp-signed-out"), named("elevenlabs")))
+	f.fail(f.claim(task), "mcp_signed_out", nil)
+	want(t, "task", f.state(task), "blocked/-")
+	want(t, "failure gates", f.count("SELECT 1 FROM gates WHERE task_id=? AND kind='failure' AND state='open'", task), 1)
+	want(t, "runs", f.count("SELECT 1 FROM stage_runs WHERE task_id=?", task), 1)
+	want(t, "gate notifications", f.count(`SELECT 1 FROM outbox WHERE kind='send_notification' AND task_id=?
+		AND json_extract(payload_json,'$.template')='gate_opened'`, task), 1)
+	next := f.created(clientAToken, spec("after-signed-out"))
+	f.finish(f.claim(next), done(validOutput()))
+	want(t, "the next task on the account", f.state(next), "done/succeeded")
 }

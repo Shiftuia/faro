@@ -69,6 +69,7 @@ func commandTable() []command {
 		{name: "insights", args: "usage|time|failure_rate|models --from T --to T [--group-by a,b]"},
 		{name: "health"},
 		{name: "work-type list"},
+		{name: "mcp list"},
 		{name: "maintenance gc", args: "[--wait-s N]", local: true},
 		{name: "maintenance backup", args: "[--wait-s N]", local: true},
 		{name: "maintenance migrate-transcripts", args: "[--wait-s N]", local: true},

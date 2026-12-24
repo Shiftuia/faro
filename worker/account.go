@@ -12,22 +12,38 @@ import (
 // signs in and refreshes in place there, and a refresh invalidates every copy, so no secret is ever handed
 // over: the account is its home, which a turn names and a container mounts. Checked again before every
 // container turn. The returned error never names what the home holds.
-func CheckHomeAccount(path string) error {
+func CheckHomeAccount(path string) error { return checkAccountHome("token_file", path) }
+
+// CheckMCPHome validates an account's mcp_home, where its CLI keeps MCP sign-ins (ADR 0038): a dedicated home by
+// CheckHomeAccount's rule, which only its owner may enter.
+func CheckMCPHome(path string) error {
+	if err := checkAccountHome("mcp_home", path); err != nil {
+		return err
+	}
+	info, err := os.Lstat(path)
+	if err != nil || info.Mode().Perm() != 0o700 {
+		return fmt.Errorf("mcp_home %s is not mode 0700", path)
+	}
+	return nil
+}
+
+// checkAccountHome is the dedicated-home rule; member names the configuration member in the error.
+func checkAccountHome(member, path string) error {
 	if !filepath.IsAbs(path) || filepath.Clean(path) != path || path == "/" {
-		return fmt.Errorf("token_file %s must be an absolute, clean path to the account's HOME", path)
+		return fmt.Errorf("%s %s must be an absolute, clean path to the account's HOME", member, path)
 	}
 	info, err := os.Lstat(path)
 	if err != nil {
-		return fmt.Errorf("token_file %s does not exist", path)
+		return fmt.Errorf("%s %s does not exist", member, path)
 	}
 	if info.Mode()&os.ModeSymlink != 0 {
-		return fmt.Errorf("token_file %s is a symlink", path)
+		return fmt.Errorf("%s %s is a symlink", member, path)
 	}
 	if !info.IsDir() {
-		return fmt.Errorf("token_file %s is not a directory", path)
+		return fmt.Errorf("%s %s is not a directory", member, path)
 	}
 	if own, err := os.UserHomeDir(); err == nil && holds(path, own) {
-		return fmt.Errorf("token_file %s is or contains the faro user's own HOME: use a dedicated home per account", path)
+		return fmt.Errorf("%s %s is or contains the faro user's own HOME: use a dedicated home per account", member, path)
 	}
 	return nil
 }

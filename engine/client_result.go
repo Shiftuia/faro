@@ -61,20 +61,17 @@ func validInputName(name string) bool {
 	return true
 }
 
-// refuseClientResult applies the declaration's client_result intake rule to a spec: inputs, mcp_servers and a
-// result_schema only where the work type takes a client result, and there the schema is required and must fit the agent keyword
+// refuseClientResult applies the declaration's client_result intake rule to a spec: inputs and a result_schema
+// only where the work type takes a client result, and there the schema is required and must fit the agent keyword
 // profile and its size bound.
 func refuseClientResult(spec contract.TaskSpec, decl contract.WorkType) *Refusal {
 	if !decl.Intake.ClientResult {
-		if spec.ResultSchema != nil || len(spec.Inputs) > 0 || len(spec.McpServers) > 0 {
-			return refuse(contract.ErrorCodeOptionNotAllowed, "this work type takes no inputs, result_schema or mcp_servers")
+		if spec.ResultSchema != nil || len(spec.Inputs) > 0 {
+			return refuse(contract.ErrorCodeOptionNotAllowed, "this work type takes no inputs or result_schema")
 		}
 		return nil
 	}
 	if refusal := InputsRefusal(spec); refusal != nil {
-		return refusal
-	}
-	if refusal := mcpServersRefusal(spec); refusal != nil {
 		return refusal
 	}
 	unfit := func(keyword, detail string) *Refusal {

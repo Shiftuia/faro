@@ -1253,8 +1253,7 @@
             "additionalProperties": false,
             "required": [
               "name",
-              "url",
-              "token_file"
+              "url"
             ],
             "properties": {
               "name": {
@@ -1265,12 +1264,21 @@
               },
               "token_file": {
                 "$ref": "common.v1.json#/$defs/abs_path",
-                "description": "The owner-only 0600 file intake wrote, holding the server's bearer token alone; never the token value."
+                "description": "The owner-only 0600 file holding the server's bearer token alone, intake's for a token the task supplied and the registry's for a secret file; never the token value. Absent for a server that takes no bearer token."
+              },
+              "account_login": {
+                "type": "boolean",
+                "default": false,
+                "description": "The server is reached with the sign-in the account's mcp_home holds; such a server names no token_file."
               }
             }
           },
           "maxItems": 8,
-          "description": "The task's MCP servers, copied by core from its spec. The runner gives every turn of the run these servers and no other (through a 0600 config file under the run's CLI directory that the adapter writes and that names only these servers), each token read from its token_file and never in argv; the config is gone once the run ends. A runner that gives a turn no MCP servers refuses the job. Absent when the task has none."
+          "description": "The MCP registry entries the task names, resolved by core when the job is built. The runner gives every turn of the run these servers and no other (through a 0600 config file under the run's CLI directory that the adapter writes and that names only these servers), each token read from its token_file and never in argv; the config is gone once the run ends. A runner that gives a turn no MCP servers refuses the job. Absent when the task has none."
+        },
+        "mcp_home": {
+          "$ref": "common.v1.json#/$defs/abs_path",
+          "description": "The account's mcp_home, present exactly when a server of mcp_servers has account_login: the turn's CLI then keeps its state there, mounted read-write, shared and never copied."
         },
         "agent_skills_commit": {
           "$ref": "common.v1.json#/$defs/git_sha",

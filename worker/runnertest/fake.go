@@ -210,6 +210,9 @@ func (f *Fake) Turn(in worker.Invocation) (worker.Turn, error) {
 	if agent.OutputMode != contract.OutputModeNative {
 		return nil, fmt.Errorf("runnertest: %w: unsupported output mode %q", worker.ErrRefused, agent.OutputMode)
 	}
+	if len(agent.McpServers) > 0 {
+		return nil, fmt.Errorf("runnertest: %w: the fake gives a turn no MCP servers", worker.ErrRefused)
+	}
 	home := filepath.Join(string(in.Job.Paths.RunDir), "cli")
 	workspace := filepath.Clean(string(in.Job.Paths.TurnDir()))
 	session := agent.Session.SessionID

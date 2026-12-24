@@ -81,6 +81,19 @@ func (r *Reading) Outcome(
 	return nil, sign(failed, exit, string(failed.Class), status(failed), code(failed))
 }
 
+// signedOut is the failure of a turn in which a server it reaches with the account's sign-in asked for a new one,
+// nil when none did. signIns is the advice by server name.
+func (r *Reading) signedOut(signIns map[string]string, exit int) *contract.EventPayloadStageRunEndedFailure {
+	for _, server := range r.needsAuth {
+		if advice, ok := signIns[server]; ok {
+			return sign(&contract.EventPayloadStageRunEndedFailure{
+				Class: contract.FailureClassMcpSignedOut, Detail: &advice,
+			}, exit, string(contract.FailureClassMcpSignedOut), server)
+		}
+	}
+	return nil
+}
+
 // reason says which check of the stream failed, with the exit status, for a reader of the stage run.
 func (r *Reading) reason(event map[string]json.RawMessage, decided bool, exit int) *string {
 	var check, detail string

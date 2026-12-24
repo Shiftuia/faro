@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/worker"
@@ -25,21 +26,28 @@ type mcpConfig struct {
 type mcpServer struct {
 	Type    string            `json:"type"`
 	URL     string            `json:"url"`
-	Headers map[string]string `json:"headers"`
+	Headers map[string]string `json:"headers,omitempty"`
 }
 
-// planMCP reads each server's token file and builds the config naming exactly these servers, so a token file that
-// is gone or unusable refuses the job before any process starts.
+// planMCP reads each server's token file, where it names one, and builds the config naming exactly these servers,
+// so a token file that is gone or unusable refuses the job before any process starts. A server without one gets no
+// header.
 func planMCP(home string, servers []contract.AgentSpecMcpServersElem) (mcpConfig, error) {
 	cfg := struct {
 		Servers map[string]mcpServer `json:"mcpServers"`
 	}{map[string]mcpServer{}}
 	for _, s := range servers {
-		token, err := os.ReadFile(string(s.TokenFile))
-		if err != nil || len(token) == 0 {
-			return mcpConfig{}, fmt.Errorf("adapters/claudecli: %w: the token file of MCP server %s is unreadable or empty", worker.ErrRefused, s.Name)
+		server := mcpServer{Type: "http", URL: string(s.URL)}
+		if s.TokenFile != nil {
+			raw, err := os.ReadFile(string(*s.TokenFile))
+			// A secret file written by hand ends in a newline; a token never does.
+			token := strings.TrimSuffix(string(raw), "\n")
+			if err != nil || token == "" {
+				return mcpConfig{}, fmt.Errorf("adapters/claudecli: %w: the token file of MCP server %s is unreadable or empty", worker.ErrRefused, s.Name)
+			}
+			server.Headers = map[string]string{"Authorization": "Bearer " + token}
 		}
-		cfg.Servers[string(s.Name)] = mcpServer{Type: "http", URL: string(s.URL), Headers: map[string]string{"Authorization": "Bearer " + string(token)}}
+		cfg.Servers[string(s.Name)] = server
 	}
 	body, err := json.Marshal(cfg)
 	if err != nil {

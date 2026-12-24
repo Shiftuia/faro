@@ -9,6 +9,7 @@ import (
 
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/core/graph"
+	"github.com/Shiftuia/faro/core/mcp"
 	"github.com/Shiftuia/faro/core/node"
 )
 
@@ -970,6 +971,7 @@ func buildExecuteJob(
 	if !ok {
 		return nil, "", contract.JobSpec{}, nil, errors.New("task: stage " + string(stageDef.ID) + " has no result schema")
 	}
+	servers := mcpServersOf(env, taskRec)
 	spec := contract.JobSpec{
 		Type: contract.JobSpecTypeAgent,
 		Agent: &contract.AgentSpec{
@@ -996,7 +998,8 @@ func buildExecuteJob(
 				Acceptance: append([]contract.AcceptanceItem{}, taskRec.Spec.Acceptance...),
 				Inputs:     slices.Clone(taskRec.Spec.Inputs),
 			},
-			McpServers: mcpServersOf(env.Config.Server.RunRoot, taskRec),
+			McpServers: servers,
+			McpHome:    mcpHomeOf(env.Config, run.Route.AccountID, servers),
 			Inputs:     inputs,
 			Outcomes:   resolveOutcomes(env.Graph, stageDef, s.Runs),
 
@@ -1006,16 +1009,32 @@ func buildExecuteJob(
 	return repos, wsKind, spec, dev, nil
 }
 
-// mcpServersOf is the job's view of the task's MCP servers: each one's name and url and the file holding its
-// token, never the token. Nil when the task names none, so the job's member is absent.
-func mcpServersOf(runRoot contract.AbsPath, rec contract.TaskRecord) []contract.AgentSpecMcpServersElem {
+// mcpServersOf is the job's view of the servers the task names, each as its credential source says a session
+// reaches it: never a token's value. Nil when the task names none, so the job's member is absent.
+func mcpServersOf(env Env, rec contract.TaskRecord) []contract.AgentSpecMcpServersElem {
 	var out []contract.AgentSpecMcpServersElem
-	for _, s := range rec.Spec.McpServers {
-		out = append(out, contract.AgentSpecMcpServersElem{
-			Name: s.Name, URL: s.URL, TokenFile: MCPTokenFile(runRoot, rec.ID, s.Name),
-		})
+	for _, s := range rec.Spec.Mcp {
+		// Intake, reload and start keep every named entry in the registry; a server missing here has no url and
+		// fails the job rather than running without it.
+		server := contract.AgentSpecMcpServersElem{Name: s.Name}
+		if entry, ok := env.MCP.Lookup(s.Name); ok {
+			session := mcp.Session{Given: s, TokenFile: MCPTokenFile(env.Config.Server.RunRoot, rec.ID, s.Name)}
+			server = env.MCP.Source(entry).Access(entry, session)
+		}
+		out = append(out, server)
 	}
 	return out
+}
+
+// mcpHomeOf is the account's mcp_home when a server uses the account's own sign-in, else nil.
+func mcpHomeOf(cfg contract.Config, account contract.Key, servers []contract.AgentSpecMcpServersElem) *contract.AbsPath {
+	if !slices.ContainsFunc(servers, func(s contract.AgentSpecMcpServersElem) bool { return s.AccountLogin }) {
+		return nil
+	}
+	if i := slices.IndexFunc(cfg.Routing.Accounts, func(a contract.Account) bool { return a.ID == account }); i >= 0 {
+		return copyPtr(cfg.Routing.Accounts[i].McpHome)
+	}
+	return nil
 }
 
 // decisionKeysOf is stage's own routing keys, among keys, whose edge opens a decision gate: the

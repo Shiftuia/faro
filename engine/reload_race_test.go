@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/core/mcp"
 	"github.com/Shiftuia/faro/core/pricing"
 )
 
@@ -26,7 +27,7 @@ func TestReloadConcurrentWithDispatchAndReadsIsRaceFree(t *testing.T) {
 			if i%2 == 0 {
 				next = two
 			}
-			if _, err := e.Reload(ctx, next, pricing.Catalog{}, reloadRev, nil); err != nil {
+			if _, err := e.Reload(ctx, next, pricing.Catalog{}, mcp.Registry{}, reloadRev, nil); err != nil {
 				errs <- err
 			}
 		}

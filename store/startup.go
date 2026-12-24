@@ -129,6 +129,37 @@ func checkActiveTasks(ctx context.Context, tx DBTX, idx startupIndex) ([]string,
 	return conflicts, nil
 }
 
+// CheckMCPServers verifies that every task not yet ended names only MCP servers the registry holds: its job is
+// built from them. It stands beside CheckIntegrity because the registry is a file of its own, not the config.
+func CheckMCPServers(ctx context.Context, db DBTX, held []contract.McpServerName) error {
+	rows, err := db.QueryContext(ctx, `
+		SELECT t.id, m.value ->> 'name'
+		FROM tasks t, json_each(t.spec_json, '$.mcp') m
+		WHERE t.state NOT IN ('done', 'cancelled')
+		ORDER BY t.seq, m.key`)
+	if err != nil {
+		return fmt.Errorf("store: query named MCP servers: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var conflicts []string
+	for rows.Next() {
+		var taskID, name string
+		if err := rows.Scan(&taskID, &name); err != nil {
+			return fmt.Errorf("store: scan named MCP server: %w", err)
+		}
+		if !slices.Contains(held, contract.McpServerName(name)) {
+			conflicts = append(conflicts, fmt.Sprintf("task %s names MCP server %q, which the registry does not hold", taskID, name))
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("store: iterate named MCP servers: %w", err)
+	}
+	if len(conflicts) > 0 {
+		return fmt.Errorf("store: startup integrity conflicts: %s", strings.Join(conflicts, "; "))
+	}
+	return nil
+}
+
 // outcomeRuleConflicts is each execute stage of a live task's pinned declaration that declares no outcome rules: a
 // declaration stored before they existed would judge its runs by none, so the task is drained first (ADR 0028). A
 // declaration that does not decode in full is a conflict of its own.

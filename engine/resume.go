@@ -95,10 +95,10 @@ func (w *writer) admitResume(
 		return none, declaration{}, nil, err
 	}
 	old := agg.state.Task.Record
-	if len(old.Spec.Inputs) > 0 || len(old.Spec.McpServers) > 0 {
-		// The input files live in the ended task's own directory, which no other task reads; the MCP tokens
-		// are gone with its end and its stored spec holds only their redaction.
-		return none, declaration{}, refuse(contract.ErrorCodeSchemaInvalid, "a task with input files or MCP servers cannot be resumed"), nil
+	if len(old.Spec.Inputs) > 0 || suppliedMCPToken(old.Spec) {
+		// The input files live in the ended task's own directory, which no other task reads; a token the task
+		// supplied is gone with its end and its stored spec holds only the redaction.
+		return none, declaration{}, refuse(contract.ErrorCodeSchemaInvalid, "a task with input files or its own MCP server tokens cannot be resumed"), nil
 	}
 	spec := old.Spec
 	spec.IdempotencyKey = req.IdempotencyKey

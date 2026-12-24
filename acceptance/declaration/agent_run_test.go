@@ -1,6 +1,6 @@
 package declaration_test
 
-// agent-run-work-type: the shipped agent.run v4 (v3, v2 with a client's working folder and web, whose task may request
+// agent-run-work-type: the shipped agent.run v5 (v4 taking MCP registry entries; v3, v2 with a client's working folder and web, whose task may request
 // its model) is one execute stage, rw
 // and web on a workdir workspace, whose envelope carries the client's output, ends on its result alone and ends the task on a client failure (ends_on_failure). The loader keeps an
 // ends_on_failure end reachable (failed among terminal_outcomes) and never ends a task on a limit, which is a wait.
@@ -48,6 +48,7 @@ func TestAgentRunDeclaresOneExecuteStageWithoutDelivery(t *testing.T) {
 	equal(t, "notify_on_end", w.NotifyOnEnd, false)
 	equal(t, "decision_auto_default", w.DecisionAutoDefault, false)
 	equal(t, "intake.client_result", w.Intake.ClientResult, true)
+	equal(t, "intake.mcp", w.Intake.Mcp, true)
 	equal(t, "intake.repos", encodedText(t, w.Intake.Repos), `["zero"]`)
 	equal(t, "intake.aliases", len(w.Intake.Aliases), 0)
 	equal(t, "ends_on_failure", encodedText(t, w.EndsOnFailure), `["invalid_output"]`)
@@ -66,7 +67,7 @@ func TestAgentRunDeclaresOneExecuteStageWithoutDelivery(t *testing.T) {
 	a := s.Agent
 	equal(t, "role", a.Role, contract.Key("agent-run"))
 	equal(t, "role_override", a.RoleOverride, true)
-	equal(t, "version", d.Ref.Version, 4)
+	equal(t, "version", d.Ref.Version, 5)
 	equal(t, "model_override", a.ModelOverride, true)
 	equal(t, "permissions", encodedText(t, a.Permissions), `["rw","web"]`)
 	equal(t, "workspace", encodedText(t, a.Workspace), `{"many":null,"one":null,"zero":"workdir"}`)
@@ -190,6 +191,18 @@ func TestOnlyAgentRunLetsATaskRequestItsModel(t *testing.T) {
 			if s.Agent != nil && s.Agent.ModelOverride != (d.Ref.Name == "agent.run") {
 				t.Errorf("%s stage %s: model_override %v", d.Ref.Name, s.ID, s.Agent.ModelOverride)
 			}
+		}
+	}
+}
+
+// Which work types take MCP registry entries is their data: agent.run and research do; the dev types, which have not
+// opted in, do not.
+func TestAgentRunAndResearchTakeMCPEntries(t *testing.T) {
+	decls, err := worktype.Load(shipped.AllWorkTypes(t))
+	must(t, err)
+	for _, d := range decls {
+		if want := d.Ref.Name == "agent.run" || d.Ref.Name == "research"; d.Decl.Intake.Mcp != want {
+			t.Errorf("%s intake.mcp %t, want %t", d.Ref.Name, d.Decl.Intake.Mcp, want)
 		}
 	}
 }

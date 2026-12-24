@@ -1,0 +1,17 @@
+{
+  "schema": "faro/mcp-registry.v1",
+  "valid": false,
+  "why": "a credential kind no source adapter serves",
+  "instance": {
+    "servers": [
+      {
+        "name": "elevenlabs",
+        "url": "https://api.elevenlabs.io/v1/mcp-creative",
+        "source": "vendor",
+        "work_types": [
+          "agent.run"
+        ]
+      }
+    ]
+  }
+}

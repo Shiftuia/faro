@@ -113,6 +113,7 @@ func Run(t *testing.T, bound time.Duration, newPair func(t *testing.T) (worker.R
 	t.Run("an invocation the runner cannot serve starts no process", s.refused)
 	t.Run("the turn carries no credential and the token file is checked", s.credentials)
 	t.Run("the runner declares its capabilities on the port", s.capabilities)
+	t.Run("MCP servers are given as declared or refused", s.mcpServers)
 }
 
 type suite struct {
@@ -333,6 +334,41 @@ func (s suite) capabilities(t *testing.T) {
 		holds = holds || (err == nil && filepath.IsLocal(rel)) || dir == token
 	}
 	check(t, holds, "mounts %q do not hold the account's token file %s", mounts, token)
+}
+
+// mcpServers: a runner that gives a turn MCP servers says which credential kinds, and refuses a turn whose account
+// is signed out of a server it reaches with a sign-in; one that gives none refuses a job naming a server. Either
+// refusal precedes any process.
+func (s suite) mcpServers(t *testing.T) {
+	r, cli := s.newPair(t)
+	job := agentJob(t, cli)
+	const server, url = contract.McpServerName("library"), contract.McpServerURL("https://library.example.invalid/mcp")
+	job.Spec.Agent.McpServers = []contract.AgentSpecMcpServersElem{{Name: server, URL: url}}
+	given, ok := r.(worker.MCPRunner)
+	if !ok {
+		_, err := r.Turn(invocation(job, r, nil))
+		check(t, errors.Is(err, worker.ErrRefused), "a runner giving no MCP server planned a turn naming one: %v", err)
+		check(t, cli.Calls(t) == 0, "a refused invocation started %d processes", cli.Calls(t))
+		return
+	}
+	kinds := given.GivesMCP()
+	check(t, len(kinds) > 0, "an MCP runner that gives no credential kind")
+	if _, err := r.Turn(invocation(job, r, nil)); err != nil {
+		t.Fatalf("a turn naming a server without a credential: %v", err)
+	}
+	if !slices.Contains(kinds, contract.McpSourceKindAccountLogin) {
+		return
+	}
+	home := contract.AbsPath(filepath.Join(filepath.Dir(string(job.Paths.TempRoot)), "mcp-home"))
+	if err := os.Mkdir(string(home), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	state := given.MCPSignIn(home, server, url)
+	check(t, state == contract.McpSignInSignedOut, "an empty home reads %q, want signed_out", state)
+	job.Spec.Agent.McpServers[0].AccountLogin, job.Spec.Agent.McpHome = true, &home
+	_, err := r.Turn(invocation(job, r, nil))
+	check(t, errors.Is(err, worker.ErrMCPSignedOut), "Turn of a signed-out account = %v, want ErrMCPSignedOut", err)
+	check(t, cli.Calls(t) == 0, "a refused invocation started %d processes", cli.Calls(t))
 }
 
 func (s suite) turn(t *testing.T, in worker.Invocation) worker.InvocationResult {

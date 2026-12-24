@@ -6,6 +6,7 @@ import (
 
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/core/graph"
+	"github.com/Shiftuia/faro/core/mcp"
 	"github.com/Shiftuia/faro/core/pricing"
 )
 
@@ -42,6 +43,8 @@ type Env struct {
 	OffAccounts, OffCLIs map[string]bool
 	// SignedOut are the accounts whose login expired: the router skips them too.
 	SignedOut map[string]bool
+	// MCP is the MCP registry in force, which resolves the servers a task names.
+	MCP mcp.Registry
 	// ClientOutputSchema is the applied task's result_schema in RFC 8785 form, set by the writer because core
 	// imports no encoding/json (INV-1); nil for a task without one.
 	ClientOutputSchema *string

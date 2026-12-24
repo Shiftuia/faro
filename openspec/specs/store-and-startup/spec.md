@@ -234,6 +234,21 @@ Each `workdir_roots` row SHALL name a configured client and a root that is an ex
 - **WHEN** the file has a float rate, an unknown key, a missing member (a model's family or label), an impossible date, an alias another model owns or a source that is no https URL; `config/models.toml` is loaded
 - **THEN** each refusal names its row or key; the shipped file loads and every model in it has a price in force from an https source with a note
 
+### Requirement: The MCP registry is a faro-owned file loaded with the config
+`mcp_registry_file` SHALL name a TOML file of `faro/mcp-registry.v1`, one row per MCP server with its url, credential kind and who may request it, read strictly at start, on every reload and by config validate: a bad row, or one that drops an entry an open task names, refuses start and keeps the old registry on reload, naming the entry; none named is the empty registry. An account's `mcp_home` SHALL be an owner-only directory, no link, not holding the faro user's home.
+
+#### Scenario: Rows and kinds (mcp: TestTheRegistryHoldsAnEntryOfEachCredentialKind, TestABadRegistryRowIsRefusedByName, TestWhoMayRequestAnEntryIsItsData, TestEachCredentialSourceKeepsThePort)
+- **WHEN** a row of each kind is loaded; a row has no requester, a wrong or needless url or secret file, or a repeated name
+- **THEN** each source gives a session its url and at most one credential reference; the refusal names the row and no secret
+
+#### Scenario: Start and reload (daemon: TestServeRefusesABadMCPRowOrHomeNamingIt, TestServeShowsSignInsAndFollowsRegistryReloads, TestARegistryKeepsTheEntriesOfOpenTasks)
+- **WHEN** serve starts on a bad row or home; a reload adds an entry, holds a bad row or drops an open task's entry; that task ends
+- **THEN** start and validate refuse by name; the added entry is served, the other reloads keep the old registry; the smaller registry then starts
+
+#### Scenario: The loader and the shipped file (mcp: TestTheRegistryFileIsReadStrictly, TestTheShippedRegistryHoldsElevenLabsAndStudioMedia)
+- **WHEN** the file has an unknown key, a missing member or an unknown kind; the file Faro ships is loaded
+- **THEN** each is refused; the shipped file holds `elevenlabs` (`account_login`) and `studio-media` (`client`), both for `agent.run` alone
+
 ### Requirement: A route records the model requested
 `stage_runs.requested_model` SHALL hold the canonical id a task asked its run's model to be, NULL for a run that routed without a request and for every run recorded before migration 0020.
 

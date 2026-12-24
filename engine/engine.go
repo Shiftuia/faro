@@ -52,9 +52,9 @@ type Engine struct {
 	afterRead func()
 	// probedCLIs are the CLIs whose accounts get a quota probe; see SetProbedCLIs.
 	probedCLIs []contract.CLI
-	// mcpCLIs are the CLIs whose runner gives a turn MCP servers; see SetMCPCLIs.
-	mcpCLIs []contract.CLI
-	// endedMCP are the tasks with MCP servers that the transaction in flight ended: their token files go once
+	// mcpCLIs are the credential kinds each CLI's runner gives a turn; see SetMCPCLIs.
+	mcpCLIs map[contract.CLI][]contract.McpSourceKind
+	// endedMCP are the tasks with MCP tokens of their own that the transaction in flight ended: their token files go once
 	// it commits. Only the writer's turn touches it.
 	endedMCP []contract.UUID
 	// intakeGuard, when set, names why a task's repos cannot take work; see SetIntakeGuard.
@@ -122,7 +122,9 @@ func (e *Engine) Catalog() pricing.Catalog { return e.applied.Load().models }
 // SetCatalog hands the catalog the process started with to the engine, before anything is served or scheduled;
 // every later change comes with a Reload.
 func (e *Engine) SetCatalog(models pricing.Catalog) {
-	e.applied.Store(&appliedConfig{cfg: e.Config(), models: models})
+	next := *e.applied.Load()
+	next.models = models
+	e.applied.Store(&next)
 }
 
 // readEngine is an Engine that serves only a read over a fixed cfg.

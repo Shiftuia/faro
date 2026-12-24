@@ -12,6 +12,7 @@ import (
 	"github.com/Shiftuia/faro/adapters/sshnode"
 	"github.com/Shiftuia/faro/adapters/webhook"
 	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/core/mcp"
 	"github.com/Shiftuia/faro/daemon"
 	"github.com/Shiftuia/faro/dispatch"
 	"github.com/Shiftuia/faro/engine"
@@ -20,12 +21,16 @@ import (
 )
 
 // checkStartupIntegrity runs the same read-only check Engine.Startup opens
-// with (INV-23), so a refusal comes before registerVocabulary (called next,
-// by the caller) writes anything: an incompatible task or a mismatched
-// fingerprint must leave the database and the socket exactly as they were.
-func checkStartupIntegrity(ctx context.Context, db *sql.DB, cfg contract.Config) error {
+// with (INV-23), and that the MCP registry holds every server an open task
+// names, so a refusal comes before registerVocabulary (called next, by the
+// caller) writes anything: an incompatible task or a mismatched fingerprint
+// must leave the database and the socket exactly as they were.
+func checkStartupIntegrity(ctx context.Context, db *sql.DB, cfg contract.Config, registry mcp.Registry) error {
 	err := store.ReadTx(ctx, db, func(tx *sql.Tx) error {
-		return store.CheckStartup(ctx, tx, cfg)
+		if err := store.CheckStartup(ctx, tx, cfg); err != nil {
+			return err
+		}
+		return store.CheckMCPServers(ctx, tx, registry.Names())
 	})
 	if err != nil {
 		return fmt.Errorf("engine: startup: %w", err)

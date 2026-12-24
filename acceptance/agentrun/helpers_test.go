@@ -100,6 +100,8 @@ type fixture struct {
 	write    http.Handler
 	read     http.Handler
 	step     int
+	// vaultFile is the secret file of newMCPFixture's vault entry.
+	vaultFile string
 }
 
 func client(name, token string, may ...contract.ConfigClientsElemMayElem) contract.ConfigClientsElem {
@@ -176,6 +178,14 @@ func newFixtureWith(t *testing.T, status string, edit func(*contract.Config)) *f
 // newFixtureOn is newFixtureWith whose engine reads its roles and agent-skills commit from roles.
 func newFixtureOn(t *testing.T, status string, roles *skillstest.Roles, edit func(*contract.Config)) *fixture {
 	t.Helper()
+	return newFixtureDeclared(t, status, roles, edit, func(map[string][]byte) {})
+}
+
+// newFixtureDeclared is newFixtureOn on the shipped declarations as declare changes their files.
+func newFixtureDeclared(
+	t *testing.T, status string, roles *skillstest.Roles, edit func(*contract.Config), declare func(files map[string][]byte),
+) *fixture {
+	t.Helper()
 	dir := t.TempDir()
 	f := &fixture{t: t, dbPath: filepath.Join(dir, "faro.db"), now: instant(epoch), roles: roles}
 	f.cfg = agentRunConfig(t, dir)
@@ -192,6 +202,7 @@ func newFixtureOn(t *testing.T, status string, roles *skillstest.Roles, edit fun
 	files["schemas/result.agent-run.v1.json"] = shipped.Read(t, "config/work-types/schemas/result.agent-run.v1.json")
 	files["agent.run.json"] = shipped.WorkType(t, "agent.run")
 	files["research.json"] = shipped.WorkType(t, "research")
+	declare(files)
 	decls, err := worktype.Load(files)
 	must(t, err)
 	var bodies []engine.WorkTypeBody

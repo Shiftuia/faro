@@ -34,13 +34,14 @@ func makeBoundedDecoder[T any](schemaKey string) boundedDecoder {
 }
 
 var staticDecoders = map[string]boundedDecoder{
-	// Root object schemas (17)
+	// Root object schemas (18)
 	"faro/command.v1":               makeBoundedDecoder[contract.CommandRecord]("faro/command.v1"),
 	"faro/config.v1":                makeBoundedDecoder[contract.Config]("faro/config.v1"),
 	"faro/delivery.v2":              makeBoundedDecoder[contract.DeliveryResult]("faro/delivery.v2"),
 	"faro/event.v1":                 makeBoundedDecoder[contract.EventRecord]("faro/event.v1"),
 	"faro/gate.v1":                  makeBoundedDecoder[contract.GateRecord]("faro/gate.v1"),
 	"faro/job.v1":                   makeBoundedDecoder[contract.Job]("faro/job.v1"),
+	"faro/mcp-registry.v1":          makeBoundedDecoder[contract.McpRegistry]("faro/mcp-registry.v1"),
 	"faro/model-catalog.v1":         makeBoundedDecoder[contract.ModelCatalog]("faro/model-catalog.v1"),
 	"faro/repo-contract.v1":         makeBoundedDecoder[contract.RepoContract]("faro/repo-contract.v1"),
 	"faro/result.check.v1":          makeBoundedDecoder[contract.CheckResult]("faro/result.check.v1"),
@@ -52,11 +53,12 @@ var staticDecoders = map[string]boundedDecoder{
 	"faro/transcript.v1":            makeBoundedDecoder[contract.TranscriptV1JSON]("faro/transcript.v1"),
 	"faro/work-type.v2":             makeBoundedDecoder[contract.WorkType]("faro/work-type.v2"),
 
-	// api-read.v1 $defs (13)
+	// api-read.v1 $defs (14)
 	"faro/api-read.v1#/$defs/events_page":         makeBoundedDecoder[contract.EventsPage]("faro/api-read.v1#/$defs/events_page"),
 	"faro/api-read.v1#/$defs/health":              makeBoundedDecoder[contract.Health]("faro/api-read.v1#/$defs/health"),
 	"faro/api-read.v1#/$defs/insight":             makeBoundedDecoder[contract.Insight]("faro/api-read.v1#/$defs/insight"),
 	"faro/api-read.v1#/$defs/maintenance_command": makeBoundedDecoder[contract.MaintenanceCommand]("faro/api-read.v1#/$defs/maintenance_command"),
+	"faro/api-read.v1#/$defs/mcp_list":            makeBoundedDecoder[contract.McpList]("faro/api-read.v1#/$defs/mcp_list"),
 	"faro/api-read.v1#/$defs/model_list":          makeBoundedDecoder[contract.ModelList]("faro/api-read.v1#/$defs/model_list"),
 	"faro/api-read.v1#/$defs/nodes":               makeBoundedDecoder[contract.Nodes]("faro/api-read.v1#/$defs/nodes"),
 	"faro/api-read.v1#/$defs/queue":               makeBoundedDecoder[contract.Queue]("faro/api-read.v1#/$defs/queue"),
@@ -154,6 +156,7 @@ var readAnswers = map[string]bool{
 	"faro/api-read.v1#/$defs/health":              true,
 	"faro/api-read.v1#/$defs/insight":             true,
 	"faro/api-read.v1#/$defs/maintenance_command": true,
+	"faro/api-read.v1#/$defs/mcp_list":            true,
 	"faro/api-read.v1#/$defs/nodes":               true,
 	"faro/api-read.v1#/$defs/queue":               true,
 	"faro/api-read.v1#/$defs/quota":               true,

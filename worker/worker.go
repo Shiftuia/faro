@@ -156,6 +156,10 @@ type Warning struct {
 // and the same job would be refused again.
 var ErrRefused = errors.New("worker: the runner refuses the invocation")
 
+// ErrMCPSignedOut marks a turn that cannot start because its account is not signed in to an MCP server it needs:
+// the run fails mcp_signed_out, which asks the owner at once and leaves the account routable for other work.
+var ErrMCPSignedOut = errors.New("worker: an MCP server the turn needs is signed out")
+
 // InvocationResult is what a finished CLI process left. Result and Failure come
 // from the typed terminal event; at most one is set. A terminal event with
 // neither is a turn that succeeded without a structured result. Result is the
@@ -253,15 +257,18 @@ func UsageReportingCLIs(runners map[contract.CLI]Runner) []contract.CLI {
 // MCPRunner is implemented by a Runner whose CLI gives a turn the MCP servers its job names (agent_spec.mcp_servers).
 // A Runner without it refuses a job that names any, and intake refuses a task whose route could reach it.
 type MCPRunner interface {
-	GivesMCPServers() bool
+	// GivesMCP lists the credential kinds of the servers it can give a turn.
+	GivesMCP() []contract.McpSourceKind
+	// MCPSignIn reads whether the account home holds the CLI's own sign-in to the server at url.
+	MCPSignIn(home contract.AbsPath, server contract.McpServerName, url contract.McpServerURL) contract.McpSignIn
 }
 
-// MCPCLIs are the CLIs of runners that give a turn the MCP servers its job names.
-func MCPCLIs(runners map[contract.CLI]Runner) []contract.CLI {
-	var out []contract.CLI
+// MCPCLIs are the credential kinds each runner that gives MCP servers can give, by CLI.
+func MCPCLIs(runners map[contract.CLI]Runner) map[contract.CLI][]contract.McpSourceKind {
+	out := map[contract.CLI][]contract.McpSourceKind{}
 	for cli, r := range runners {
-		if m, ok := r.(MCPRunner); ok && m.GivesMCPServers() {
-			out = append(out, cli)
+		if m, ok := r.(MCPRunner); ok {
+			out[cli] = m.GivesMCP()
 		}
 	}
 	return out

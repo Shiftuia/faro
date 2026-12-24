@@ -1,0 +1,64 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "faro/mcp-registry.v1",
+  "title": "MCP registry (config/mcp.toml)",
+  "description": "The one registry of the MCP servers a task may be given, a TOML file config.mcp_registry_file names. Loaded with the configuration at start and on every reload; a refused row refuses the load and is named. Semantic rules: names are unique and well formed; url is present and an absolute http(s) URL for every kind but client, and absent for client; secret_file is present exactly for kind secret_file and passes its check (an owner-only 0600 regular file, no symlink, holding one non-empty token of visible ASCII); at least one of work_types and roles is not empty.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "servers"
+  ],
+  "properties": {
+    "servers": {
+      "type": "array",
+      "maxItems": 64,
+      "items": {
+        "$ref": "#/$defs/mcp_registry_entry"
+      }
+    }
+  },
+  "$defs": {
+    "mcp_registry_entry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "source"
+      ],
+      "properties": {
+        "name": {
+          "$ref": "common.v1.json#/$defs/mcp_server_name",
+          "description": "The name a task gives in mcp and the agent sees the server's tools under."
+        },
+        "url": {
+          "$ref": "common.v1.json#/$defs/mcp_server_url"
+        },
+        "source": {
+          "$ref": "common.v1.json#/$defs/mcp_source_kind"
+        },
+        "secret_file": {
+          "$ref": "common.v1.json#/$defs/abs_path",
+          "description": "The file holding the server's bearer token; never served by a read."
+        },
+        "work_types": {
+          "type": "array",
+          "uniqueItems": true,
+          "default": [],
+          "items": {
+            "$ref": "common.v1.json#/$defs/work_type_name"
+          },
+          "description": "The work types whose tasks may name the entry. Empty: this list limits none."
+        },
+        "roles": {
+          "type": "array",
+          "uniqueItems": true,
+          "default": [],
+          "items": {
+            "$ref": "common.v1.json#/$defs/role_id"
+          },
+          "description": "The roles whose turns may be given the entry; every agent stage of the task must run one of them. Empty: this list limits none."
+        }
+      }
+    }
+  }
+}

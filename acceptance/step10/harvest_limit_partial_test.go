@@ -28,6 +28,7 @@ import (
 	"github.com/Shiftuia/faro/adapters/gitleaks"
 	"github.com/Shiftuia/faro/broker"
 	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/core/mcp"
 	"github.com/Shiftuia/faro/core/pricing"
 	"github.com/Shiftuia/faro/dispatch"
 	"github.com/Shiftuia/faro/engine"
@@ -158,7 +159,7 @@ func dispatchHarvestFlow(
 		}
 		if flow.onGateReload != nil {
 			flow.onGateReload(cfg.Harvest)
-			_, err := writer.Reload(ctx, *cfg, pricing.Catalog{}, rev, bodies)
+			_, err := writer.Reload(ctx, *cfg, pricing.Catalog{}, mcp.Registry{}, rev, bodies)
 			must(t, err)
 		}
 		answerFailureGate(t, writer, *open, "retry")

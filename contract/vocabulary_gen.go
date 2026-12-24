@@ -69,6 +69,7 @@ var KnownFailureClassValues = []FailureClass{
 	FailureClass("invalid_output"),
 	FailureClass("limit"),
 	FailureClass("lost"),
+	FailureClass("mcp_signed_out"),
 	FailureClass("permission_violation"),
 	FailureClass("protocol_error"),
 	FailureClass("rebase_conflict"),

@@ -111,7 +111,7 @@ A Runner SHALL declare whether its CLI names its own sessions, and each of its t
 - **AND** agy keeps no transcript record, so a resume of a lost conversation ends `protocol_error`
 
 ### Requirement: MCP servers of a task
-A job naming `agent.mcp_servers` SHALL give every turn of its run those servers and no other, as `--mcp-config` with `--strict-mcp-config` and one `mcp__<server>` entry per server in `--allowedTools`, a token never in an argv; a runner whose CLI gives a turn no MCP servers SHALL refuse such a job before any process starts. A job naming none SHALL get no `--mcp-config` and no `mcp__` entry.
+A job naming `agent.mcp_servers` SHALL give every turn of its run those servers and no other, as `--mcp-config` with `--strict-mcp-config` and one `mcp__<server>` entry per server in `--allowedTools`, a token never in an argv; a runner SHALL declare the credential kinds it gives and one that gives none SHALL refuse such a job before any process starts. A job naming none SHALL get no `--mcp-config` and no `mcp__` entry.
 
 #### Scenario: The turn's servers (step10: TestAgentRunTurnGetsTheTasksMCPServersAndNoOther; step9: TestClaudeRunnerPreapprovesTheTurnsMCPServers)
 - **WHEN** an `agent.run` task names a server and its Claude `ro` or `rw` turn runs; a task names none
@@ -120,7 +120,18 @@ A job naming `agent.mcp_servers` SHALL give every turn of its run those servers 
 
 #### Scenario: A runner without MCP (agy: TestAgyGivesNoMCPServersAndRefusesAJobNamingOne)
 - **WHEN** an agy job names a server
-- **THEN** the turn is refused before any process starts, and the runner registry's MCP CLIs hold Claude's alone
+- **THEN** the turn is refused before any process starts, and the runner registry's MCP CLIs hold Claude's alone, with every credential kind
+
+### Requirement: The account's own sign-in to an MCP server
+A turn with an `account_login` server SHALL use the account's `mcp_home` as its CLI's config directory, mounted read-write, never copied, its run's skills still given, and name that server by url alone: the CLI adds and refreshes the sign-in. A home with no sign-in for the server's name and url SHALL end the run `mcp_signed_out` before the CLI starts, naming the server, account and sign-in command; so does a CLI reporting it needs a new one. Any other turn SHALL neither mount nor name the home.
+
+#### Scenario: Signed in (step9: TestATurnWithAnAccountLoginRunsInTheAccountsMCPHome; step10: TestAnAccountLoginTurnMountsTheAccountsMCPHome)
+- **WHEN** a turn names such a server, and a retry resumes its session; the account's next turn has only a client's server
+- **THEN** both run in the home, where the transcript lies, the MCP config staying under the run's directory with no header for the server; the last runs in the run's own directory
+
+#### Scenario: Signed out (step9: TestASignedOutMCPServerFailsTheRunByName, TestTheClaudeRunnerReadsAnAccountsMCPSignIn; agentrun: TestASignedOutMCPServerBlocksItsTaskAndKeepsTheAccount)
+- **WHEN** the home holds no sign-in, or one for another server or url; its record cannot be read
+- **THEN** no CLI starts, the task blocks on its failure gate with no retry and the account stays routable; the read answers `unknown`
 
 ### Requirement: Writable turns
 A turn of a run whose stage declares `rw` SHALL run the CLI non-interactively with `Bash`, `Edit` and `Write` pre-approved and no MCP server it was not given, never bypassing permissions: the container is the boundary (ADR 0026). A turn without `rw` SHALL keep its arguments.

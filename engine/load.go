@@ -13,6 +13,7 @@ import (
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/contract/decode"
 	"github.com/Shiftuia/faro/core/graph"
+	"github.com/Shiftuia/faro/core/mcp"
 	"github.com/Shiftuia/faro/core/ops"
 	"github.com/Shiftuia/faro/core/pricing"
 	"github.com/Shiftuia/faro/core/queue"
@@ -33,8 +34,9 @@ type writer struct {
 	// cfg is the configuration as of this transaction's start, so one input never sees a
 	// reload halfway.
 	cfg contract.Config
-	// models is the model catalog applied with cfg.
-	models pricing.Catalog
+	// models and registry are the model catalog and MCP registry applied with cfg.
+	models   pricing.Catalog
+	registry mcp.Registry
 	// skillsCommit and roles are the agent-skills commit and the bridge of every role there, read just
 	// before this transaction by a writer that takes or prepares work; empty in a read.
 	skillsCommit contract.GitSHA
@@ -54,7 +56,7 @@ type writer struct {
 
 func (e *Engine) writer(db store.DBTX) *writer {
 	a := e.applied.Load()
-	return &writer{e: e, cfg: a.cfg, models: a.models, q: store.New(db), db: db}
+	return &writer{e: e, cfg: a.cfg, models: a.models, registry: a.registry, q: store.New(db), db: db}
 }
 
 // skillsView is one reading of the agent-skills port.

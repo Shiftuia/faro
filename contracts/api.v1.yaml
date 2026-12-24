@@ -261,6 +261,13 @@ paths:
       responses:
         '200': {description: Choosable models., content: {application/json: {schema: {$ref: './api-read.v1.json#/$defs/model_list'}}}}
         default: {$ref: '#/components/responses/Error'}
+  /v1/mcp:
+    get:
+      operationId: listMcpServers
+      description: The MCP registry in force, in file order, each entry with its url, credential kind, who may name it and, for kind account_login, each account's sign-in state. Needs read; any query parameter is 422 schema_invalid.
+      responses:
+        '200': {description: MCP registry entries., content: {application/json: {schema: {$ref: './api-read.v1.json#/$defs/mcp_list'}}}}
+        default: {$ref: '#/components/responses/Error'}
   /v1/work-types:
     get:
       operationId: listWorkTypes

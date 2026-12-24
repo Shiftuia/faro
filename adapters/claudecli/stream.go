@@ -43,6 +43,8 @@ type Reading struct {
 	// warned are the windows it warned about, in the order it first did.
 	warned []worker.Warning
 	model  string
+	// needsAuth are the MCP servers the CLI reported it could not use without signing in again.
+	needsAuth []string
 	// usage is each message's, as far as the stream showed it.
 	usage map[string]tokens
 	// windows is every usage window with a name the runner can keep verbatim:
@@ -107,6 +109,7 @@ func (r *Reading) line(raw []byte) (typed, terminal bool) {
 	case "system":
 		if text(event["subtype"]) == "init" {
 			r.reportModel(text(event["model"]))
+			r.reportServers(event["mcp_servers"])
 		}
 	case "assistant":
 		r.message(object(event["message"]))
@@ -219,6 +222,22 @@ func (r *Reading) message(message map[string]json.RawMessage) {
 		return
 	}
 	r.usage[id] = r.usage[id].atLeast(used)
+}
+
+// reportServers keeps the servers the init event names as needing a sign-in.
+func (r *Reading) reportServers(raw json.RawMessage) {
+	var servers []struct {
+		Name   string `json:"name"`
+		Status string `json:"status"`
+	}
+	if json.Unmarshal(raw, &servers) != nil {
+		return
+	}
+	for _, s := range servers {
+		if s.Status == "needs-auth" {
+			r.needsAuth = append(r.needsAuth, s.Name)
+		}
+	}
 }
 
 // reportModel keeps the first model the stream names that a record can hold.

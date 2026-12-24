@@ -1,0 +1,15 @@
+# The MCP servers a task may be given (faro/mcp-registry.v1): a task names entries in `mcp`, and its agent turns get
+# exactly those servers. config.mcp_registry_file names this file; `faro mcp list` shows what is in force.
+
+# Speech, image, video and lipsync on the workspace's credits. Sign in once per Claude account (docs/deploy.md).
+[[servers]]
+name = "elevenlabs"
+url = "https://api.elevenlabs.io/v1/mcp-creative"
+source = "account_login"
+work_types = ["agent.run"]
+
+# Video Studio's media tools: Studio mints a url and token for each step attempt and sends them with the task.
+[[servers]]
+name = "studio-media"
+source = "client"
+work_types = ["agent.run"]

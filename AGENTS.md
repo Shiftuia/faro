@@ -36,13 +36,13 @@ A task touching `ui/` runs `scripts/ui-shots.sh` (not in `make check`) and reads
 | Path | What it is |
 |---|---|
 | `contracts`, `contract`, `contract/decode`, `internal/contractgen`, `jcs` | schemas; generated models; strict decoders; the folder path rule; the generator; RFC 8785 canonical JSON (stdlib leaf) |
-| `core/{task,ops,queue,graph,outcomerule,money,pricing}`, `notify` | the pure core |
+| `core/{task,ops,queue,graph,outcomerule,money,pricing,mcp}`, `notify` | the pure core |
 | `worktype`, `config`, `roles` | declarations; strict TOML config; role manifests at the pinned commit |
 | `store`, `db` | the only SQLite access; migrations and queries |
 | `engine`, `dispatch`, `api`, `cli`, `ui` | single writer; dispatch; `/v1`/`/ui` handlers; HTTP client |
 | `broker`, `adapters/hostres` | the broker port with `none` and `fake`; the hostres adapter |
 | `worker`, `worker/prepare`, `worker/delivertest`, `worker/runnertest`, `gitx` | stage runs on the host; checkout, pins and workspaces; the Deliverer suite; hardened git |
-| `adapters/claudecli`, `adapters/agycli`, `adapters/podman`, `adapters/systemd`, `adapters/vault`, `adapters/discord`, `adapters/webhook` | Runner adapters; container, service-manager, Deliverer, Notifier; the signed-webhook agent sink |
+| `adapters/claudecli`, `adapters/agycli`, `adapters/mcpsource`, `adapters/podman`, `adapters/systemd`, `adapters/vault`, `adapters/discord`, `adapters/webhook` | Runner, MCP-source, container, service-manager, Deliverer and Notifier adapters; webhook sink |
 | `cmd/faro` | `faro serve`, client commands, `worker exec`; composes the adapters |
 | `acceptance/<step>`, `internal/fakebin`, `tools`, `scripts` | acceptance suites; test fakes on PATH, never ETXTBSY; `archcheck`; `check.sh` |
 
@@ -50,7 +50,7 @@ A task touching `ui/` runs `scripts/ui-shots.sh` (not in `make check`) and reads
 - Any byte change to an applied migration, comments included, refuses every existing database.
 - Released schemas are frozen.
 - sqlc copies query comments into Go: keep `queue.sql` ASCII-only, qualify columns, cast where it would emit `interface{}`.
-- go-arch-lint deep scan is off for `engine`/`dispatch`/`adapterHostres`/`worker`; vocabulary test splits identifiers (`HostresRef` matches).
+- Deep scan is off for `engine`/`dispatch`/`adapterHostres`/`adapterMcpsource`/`worker`; vocabulary test splits identifiers (`HostresRef` matches).
 - `ConfirmCapacity` and `HoldOpenBrokerRuns` callbacks run inside a writer transaction: keep them short, never call the engine.
 - Never `git worktree repair` or `prune`; `runGit` ends git with SIGTERM to free locks.
 - `RepoCheckout` is test-only; production uses `IndependentCheckout`. A `Systemd` fake answers probes after every earlier submission; its `StopUnit` replaces a queued start and accepts an unknown unit.

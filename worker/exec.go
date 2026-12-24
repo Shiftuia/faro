@@ -313,8 +313,11 @@ func (w *Worker) turns(
 				return nil, err
 			}
 			class := contract.FailureClassSpawnError
-			if errors.Is(err, ErrRefused) {
+			switch {
+			case errors.Is(err, ErrRefused):
 				class = contract.FailureClassProtocolError
+			case errors.Is(err, ErrMCPSignedOut):
+				class = contract.FailureClassMcpSignedOut
 			}
 			out.Failure, out.Interrupted = failure(class, "process", err.Error(), nil), false
 			return nil, errors.Join(err, writeJSON(filepath.Join(runDir, exitFile), out))

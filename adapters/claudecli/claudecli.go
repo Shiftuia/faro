@@ -8,6 +8,7 @@
 package claudecli
 
 import (
+	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/worker"
 )
 
@@ -43,8 +44,14 @@ func (*Runner) NamesOwnSessions() bool { return false }
 // ReportsUsage is true: its stream names the account's usage windows on every run.
 func (*Runner) ReportsUsage() bool { return true }
 
-// GivesMCPServers is true: --mcp-config hands a turn the servers its job names.
-func (*Runner) GivesMCPServers() bool { return true }
+// GivesMCP is every kind: --mcp-config names a server with a bearer header or without one, and the CLI then adds
+// the sign-in its config directory holds.
+func (*Runner) GivesMCP() []contract.McpSourceKind {
+	return []contract.McpSourceKind{
+		contract.McpSourceKindNone, contract.McpSourceKindSecretFile,
+		contract.McpSourceKindAccountLogin, contract.McpSourceKindClient,
+	}
+}
 
 // New returns the runner.
 func New() *Runner { return &Runner{} }

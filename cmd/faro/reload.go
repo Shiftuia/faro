@@ -15,6 +15,7 @@ import (
 
 	"github.com/Shiftuia/faro/config"
 	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/core/mcp"
 	"github.com/Shiftuia/faro/core/pricing"
 	"github.com/Shiftuia/faro/daemon"
 	"github.com/Shiftuia/faro/engine"
@@ -84,6 +85,16 @@ func (r *reloader) catalog(initial pricing.Catalog) func() pricing.Catalog {
 	}
 }
 
+// mcp is the MCP registry in force, like catalog.
+func (r *reloader) mcp(initial mcp.Registry) func() mcp.Registry {
+	return func() mcp.Registry {
+		if w := r.writer.Load(); w != nil {
+			return w.MCPRegistry()
+		}
+		return initial
+	}
+}
+
 // config is the configuration in force: the engine's once it exists, the one started with until then.
 func (r *reloader) config(initial contract.Config) func() contract.Config {
 	return func() contract.Config {
@@ -95,11 +106,12 @@ func (r *reloader) config(initial contract.Config) func() contract.Config {
 }
 
 // serving registers for SIGHUP before any listener is bound, so a signal sent as soon as the
-// socket answers is never the default action that ends the process. It hands the engine the catalog the
-// process started with, so the one holder of the catalog in force exists before anything is scheduled or read.
-func (r *reloader) serving(initial pricing.Catalog) daemon.Serving {
+// socket answers is never the default action that ends the process. It hands the engine the catalog and MCP
+// registry the process started with, so the one holder of each in force exists before anything is scheduled or read.
+func (r *reloader) serving(initial pricing.Catalog, registry mcp.Registry) daemon.Serving {
 	return func(_ context.Context, writer *engine.Engine) (daemon.Loop, error) {
 		writer.SetCatalog(initial)
+		writer.SetMCPRegistry(registry)
 		r.writer.Store(writer)
 		hup := make(chan os.Signal, 1)
 		signal.Notify(hup, syscall.SIGHUP)
@@ -160,7 +172,7 @@ func (r *reloader) apply(ctx context.Context, writer *engine.Engine, data []byte
 	for _, t := range ok.types {
 		bodies = append(bodies, engine.WorkTypeBody{Ref: t.Ref, JSON: t.JSON, Schemas: t.Schemas})
 	}
-	sum, err := writer.Reload(ctx, ok.cfg, ok.catalog, build().Commit, bodies)
+	sum, err := writer.Reload(ctx, ok.cfg, ok.catalog, ok.registry, build().Commit, bodies)
 	if err != nil {
 		return nil, err
 	}

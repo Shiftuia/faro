@@ -50,6 +50,7 @@ func New(reads http.Handler) http.Handler {
 	mux.HandleFunc("/ui/tasks/{id}", s.get(s.task))
 	mux.HandleFunc("/ui/tasks/{id}/live", s.get(s.taskLive))
 	mux.HandleFunc("/ui/work-types", s.get(s.workTypes))
+	mux.HandleFunc("/ui/mcp", s.get(s.mcpServers))
 	mux.HandleFunc("/ui/static/faro.css", s.get(s.asset("static/faro.css", "text/css; charset=utf-8")))
 	mux.HandleFunc("/ui/static/faro.js", s.get(s.asset("static/faro.js", "text/javascript; charset=utf-8")))
 	mux.HandleFunc("/ui/", s.get(s.notFound))

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"math/big"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
@@ -36,6 +37,10 @@ type turn struct {
 	// mcp is the --mcp-config file Run writes for the process's life and removes after it; zero for a job with no
 	// MCP servers.
 	mcp mcpConfig
+	// signIns are the servers the turn reaches with the account's own sign-in, by name, with the advice that
+	// signs the account in again.
+	signIns map[string]string
+	mounts  []string
 }
 
 var _ worker.Turn = (*turn)(nil)
@@ -45,9 +50,9 @@ func (t *turn) Env() []string     { return t.env }
 func (t *turn) Inherit() []string { return worker.RuntimeEnv }
 func (t *turn) Workspace() string { return t.workspace }
 
-// Mounts is empty: the account's token is handed over by value, never kept in a home the CLI
-// refreshes.
-func (t *turn) Mounts() []string { return nil }
+// Mounts is the account's mcp_home for a turn that uses a sign-in held there, else empty: the account's token is
+// handed over by value, never kept in a home the CLI refreshes.
+func (t *turn) Mounts() []string { return t.mounts }
 
 // Turn plans in's CLI process, or says why it will not start one. Refused
 // before any process starts.
@@ -61,12 +66,16 @@ func (r *Runner) Turn(in worker.Invocation) (worker.Turn, error) {
 	}
 	t := &turn{
 		output: agent.Result.ID, stageRunID: in.Job.StageRunID,
-		home:      filepath.Join(string(in.Job.Paths.RunDir), "cli"),
+		home:      configHome(in.Job),
 		workspace: filepath.Clean(string(in.Job.Paths.TurnDir())),
 		stdin:     in.Stdin, stdout: in.Stdout, stderr: in.Stderr,
 	}
-	if !filepath.IsAbs(t.home) || !filepath.IsAbs(t.workspace) {
-		return nil, fmt.Errorf("adapters/claudecli: %w: CLI home %q and workspace %q must be absolute", worker.ErrRefused, t.home, t.workspace)
+	own := runHome(in.Job)
+	if !filepath.IsAbs(own) || !filepath.IsAbs(t.workspace) {
+		return nil, fmt.Errorf("adapters/claudecli: %w: CLI home %q and workspace %q must be absolute", worker.ErrRefused, own, t.workspace)
+	}
+	if err := r.checkSignIns(agent); err != nil {
+		return nil, err
 	}
 	t.session = agent.Session.SessionID
 	var selector string
@@ -128,15 +137,12 @@ func (r *Runner) Turn(in worker.Invocation) (worker.Turn, error) {
 	if rw || len(agent.McpServers) > 0 {
 		t.args = append(t.args, "--strict-mcp-config")
 	}
-	if len(agent.McpServers) > 0 {
-		if t.mcp, err = planMCP(t.home, agent.McpServers); err != nil {
-			return nil, err
-		}
-		t.args = append(t.args, "--mcp-config", t.mcp.path)
-		for _, s := range agent.McpServers {
-			allowed = append(allowed, "mcp__"+string(s.Name))
-		}
+	t.env = []string{homeEnv + "=" + t.home, "PWD=" + t.workspace}
+	tools, err := t.giveMCP(agent, own)
+	if err != nil {
+		return nil, err
 	}
+	allowed = append(allowed, tools...)
 	if slices.Contains(agent.Permissions, contract.PermissionWeb) {
 		allowed = append(allowed, webTools)
 	}
@@ -144,11 +150,44 @@ func (r *Runner) Turn(in worker.Invocation) (worker.Turn, error) {
 		t.args = append(t.args, "--allowedTools", strings.Join(allowed, ","))
 	}
 	t.args = append(t.args, selector, t.session)
-	t.env = []string{homeEnv + "=" + t.home, "PWD=" + t.workspace}
 	t.limits = worker.InvocationLimits(in)
 	t.transcriptPath = TranscriptPath(t.home, t.workspace, t.session)
 	t.transcriptBefore = worker.FileSize(t.transcriptPath)
 	return t, nil
+}
+
+// giveMCP hands t the servers its job names and returns the tools to pre-approve, one mcp__<name> per server. own
+// is the run's CLI directory, where the config file lies whatever the config directory is.
+func (t *turn) giveMCP(agent *contract.AgentSpec, own string) ([]string, error) {
+	if len(agent.McpServers) == 0 {
+		return nil, nil
+	}
+	var err error
+	if t.mcp, err = planMCP(own, agent.McpServers); err != nil {
+		return nil, err
+	}
+	t.args = append(t.args, "--mcp-config", t.mcp.path)
+	// The CLI waits for its MCP servers before the first turn instead of starting without their tools.
+	t.env = append(t.env, "MCP_CONNECTION_NONBLOCKING=0")
+	tools := make([]string, len(agent.McpServers))
+	for i, s := range agent.McpServers {
+		tools[i] = "mcp__" + string(s.Name)
+	}
+	if t.home == own {
+		return tools, nil
+	}
+	t.mounts, t.signIns = []string{t.home}, map[string]string{}
+	for _, s := range agent.McpServers {
+		if s.AccountLogin {
+			t.signIns[string(s.Name)] = signInAdvice(agent.Route.AccountID, t.home, s.Name, "no longer signed in")
+		}
+	}
+	// The role's skills are installed in the run's own directory, which is not the config directory here; as a
+	// plugin directory the CLI reads them from it.
+	if info, err := os.Lstat(filepath.Join(own, "skills")); err == nil && info.IsDir() {
+		t.args = append(t.args, "--plugin-dir", own)
+	}
+	return tools, nil
 }
 
 // Run supervises cmd under the job's watchdogs through the shared CLI runner and reads the
@@ -174,6 +213,11 @@ func (t *turn) Run(ctx context.Context, cmd *exec.Cmd) (worker.InvocationResult,
 		out.SessionFallback = &fallback
 	}
 	out.Result, out.Failure = read.Outcome(t.output, t.stageRunID, out.Watchdog, out.ExitCode, ctx.Err() != nil)
+	// A sign-in the server no longer takes shows only here: whatever the model made of the turn without those
+	// tools, the run fails by name.
+	if failed := read.signedOut(t.signIns, out.ExitCode); failed != nil && ctx.Err() == nil {
+		out.Result, out.Failure = nil, failed
+	}
 	// The handle resumes a session only once the CLI has shown that it runs it.
 	if read.Confirmed() {
 		session := t.session

@@ -295,6 +295,8 @@ td.wrap { white-space: normal; overflow-wrap: anywhere; }
   td.title { white-space: nowrap; }
 }
 
+#mcp td { overflow-wrap: anywhere; }
+
 /* Pipelines page, desktop only: one block per pipeline, its stages one row of boxes. */
 #work-types .pipeline { padding: 0.5rem 0; border-bottom: 1px solid var(--line); }
 #work-types .pipeline:last-child { border-bottom: 0; }

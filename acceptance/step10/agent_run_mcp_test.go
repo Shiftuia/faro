@@ -15,12 +15,15 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Shiftuia/faro/acceptance/internal/mcptest"
 	"github.com/Shiftuia/faro/contract"
 )
 
 const (
 	mcpURL   = "http://host.containers.internal:8790/mcp"
 	mcpToken = "studio-run-step10-5d2e9b71-bearer"
+	// libraryURL is the registry's library entry, a server without a credential.
+	libraryURL = "https://library.example.invalid/mcp"
 )
 
 // claudeMCPConfig is the part of Claude's --mcp-config file a turn's servers live in.
@@ -60,7 +63,7 @@ func filesHolding(t *testing.T, root, secret string) []string {
 	return out
 }
 
-// AC-1, AC-2, AC-3: the turn of an agent.run task naming an MCP server runs Claude with --mcp-config and
+// AC-2: the turn of an agent.run task naming an MCP registry entry runs Claude with --mcp-config and
 // --strict-mcp-config, and pre-approves that server's tools in --allowedTools as mcp__<server>, its one MCP entry, so
 // the non-interactive turn can call them; while it runs, that config is an owner-only file holding the task's server alone, as a
 // streamable HTTP server with its token as a bearer Authorization header. No podman argv names the token, and
@@ -149,5 +152,62 @@ func TestAgentRunTurnGetsTheTasksMCPServersAndNoOther(t *testing.T) {
 				t.Errorf("job mcp_servers %+v, want none", out.published.Spec.Agent.McpServers)
 			}
 		})
+	})
+}
+
+// AC-2: a turn whose server is reached with the account's sign-in has the account's mcp_home mounted read-write at its
+// own path as the CLI's config directory, and its --mcp-config names the task's servers alone by url, no header among
+// them: the CLI adds the sign-in itself. The home keeps its sign-in after the run. The same account's turn with only a
+// client's server neither mounts nor names the home.
+func TestAnAccountLoginTurnMountsTheAccountsMCPHome(t *testing.T) {
+	t.Parallel()
+	withAdapter(t, func(t *testing.T) {
+		for _, login := range []bool{true, false} {
+			t.Run(map[bool]string{true: "account sign-in", false: "client's server"}[login], func(t *testing.T) {
+				t.Parallel()
+				f := preparedRun(t)
+				home := filepath.Join(filepath.Dir(string(f.job.Paths.TempRoot)), "mcp-home")
+				mcptest.SignIn(t, home, "elevenlabs", mcptest.ElevenLabsURL)
+				servers := []map[string]any{{"name": "studio-media", "url": mcpURL, "bearer_token": mcpToken}}
+				if login {
+					servers = []map[string]any{{"name": "elevenlabs"}, {"name": "library"}}
+				}
+				out := runAgentRun(t, f, agentRun{output: validAgentRunOutput(), mcpServers: servers, mcpHome: home})
+				if r := onlyRun(t, out.detail); r.State != contract.StageRunStateSucceeded {
+					t.Fatalf("run %v, want succeeded", ended(out.detail.StageRuns))
+				}
+				readOnly, mounted := bindMounts(created(t, f))[home]
+				if mounted != login || readOnly {
+					t.Errorf("mcp_home mounted %t (read-only %t), want %t read-write", mounted, readOnly, login)
+				}
+				turns := turnCalls(t, f)
+				if len(turns) == 0 {
+					t.Fatal("no agent turn ran")
+				}
+				for _, call := range turns {
+					if hasOption(call, "--env", "CLAUDE_CONFIG_DIR="+home) != login {
+						t.Errorf("turn %q names the mcp_home as its config directory: want %t", call, login)
+					}
+				}
+				if !login {
+					return
+				}
+				for _, snap := range f.fake.mcpConfigs(t) {
+					var cfg claudeMCPConfig
+					must(t, json.Unmarshal([]byte(snap.Body), &cfg))
+					if names := slices.Sorted(maps.Keys(cfg.MCPServers)); !slices.Equal(names, []string{"elevenlabs", "library"}) {
+						t.Fatalf("the config names servers %v, want elevenlabs and library", names)
+					}
+					for name, url := range map[string]string{"elevenlabs": mcptest.ElevenLabsURL, "library": libraryURL} {
+						if s := cfg.MCPServers[name]; s.Type != "http" || s.URL != url || len(s.Headers) != 0 {
+							t.Errorf("%s config %+v, want type http at %s without headers", name, s, url)
+						}
+					}
+				}
+				if held := filesHolding(t, home, "fixture-refresh"); len(held) != 1 {
+					t.Errorf("after the run the sign-in is held by %v, want the home's own file", held)
+				}
+			})
+		}
 	})
 }

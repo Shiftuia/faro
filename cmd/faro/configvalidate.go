@@ -8,6 +8,7 @@ import (
 
 	"github.com/Shiftuia/faro/config"
 	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/core/mcp"
 	"github.com/Shiftuia/faro/core/pricing"
 	"github.com/Shiftuia/faro/dispatch"
 	"github.com/Shiftuia/faro/roles"
@@ -21,6 +22,7 @@ type validated struct {
 	cfg          contract.Config
 	types        []config.WorkType
 	catalog      pricing.Catalog
+	registry     mcp.Registry
 	runners      map[contract.CLI]worker.Runner
 	sinks        dispatch.Sinks
 	systemd      worker.Systemd
@@ -29,7 +31,7 @@ type validated struct {
 }
 
 // validateServe runs, in order, every check faro serve makes before opening its database: load,
-// runners, deliverers, stage needs, the listener, the notifier, roles and their skills at the pin, the broker
+// runners, the MCP registry, deliverers, stage needs, the listener, the notifier, roles and their skills at the pin, the broker
 // choice, host ports, the hostres executable, the image probes and the own executable. It takes
 // no lock and creates no directory, database, broker connection or listener; a missing image is
 // probed only when cfg configures a broker, as serve does.
@@ -52,6 +54,10 @@ func validateServeAs(ctx context.Context, path string, data []byte, merge func(c
 	}
 	runners := buildRunners()
 	if err := checkRunners(cfg, runners); err != nil {
+		return validated{}, &codedError{codeSchemaInvalid, err}
+	}
+	registry, err := loadMCPRegistry(cfg, runners)
+	if err != nil {
 		return validated{}, &codedError{codeSchemaInvalid, err}
 	}
 	deliverers, err := buildDeliverers()
@@ -99,7 +105,7 @@ func validateServeAs(ctx context.Context, path string, data []byte, merge func(c
 		return validated{}, err
 	}
 	return validated{
-		cfg: cfg, types: types, catalog: catalog, runners: runners, sinks: dispatch.Sinks{Chat: chatNotifier, Agent: agentNotifier},
+		cfg: cfg, types: types, catalog: catalog, registry: registry, runners: runners, sinks: dispatch.Sinks{Chat: chatNotifier, Agent: agentNotifier},
 		systemd: systemdPort, agentRuntime: agentRuntime, executable: executable,
 	}, nil
 }

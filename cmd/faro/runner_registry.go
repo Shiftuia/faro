@@ -52,8 +52,9 @@ func buildUsageProbers() map[contract.CLI]quota.Prober {
 
 // checkRunners refuses at startup an account whose cli names no runner in
 // runners, and validates every other account's token file, a disabled one
-// included, through that runner (ADR 0029, ADR 0030), before this process
-// opens its database or any listener. The error never names the token value.
+// included, through that runner (ADR 0029, ADR 0030), and its mcp_home where it
+// names one (ADR 0038), before this process opens its database or any listener.
+// The error never names the token value.
 func checkRunners(cfg contract.Config, runners map[contract.CLI]worker.Runner) error {
 	for i, a := range cfg.Routing.Accounts {
 		runner, ok := runners[a.CLI]
@@ -62,6 +63,11 @@ func checkRunners(cfg contract.Config, runners map[contract.CLI]worker.Runner) e
 		}
 		if _, err := runner.Secrets(string(a.TokenFile)); err != nil {
 			return fmt.Errorf("config: routing.accounts[%d].token_file: %w", i, err)
+		}
+		if a.McpHome != nil {
+			if err := worker.CheckMCPHome(string(*a.McpHome)); err != nil {
+				return fmt.Errorf("config: routing.accounts[%d].mcp_home: %w", i, err)
+			}
 		}
 	}
 	return nil

@@ -232,6 +232,10 @@
       "maxLength": 2048,
       "description": "An MCP server's streamable HTTP endpoint: an absolute http or https URL with a host (semantic rule). The agent's container reaches it over Podman's default rootless network, the host itself as host.containers.internal."
     },
+    "mcp_source_kind": {
+      "enum": ["none", "secret_file", "account_login", "client"],
+      "description": "Where an MCP server's credential comes from. none: the server takes none. secret_file: a bearer token in an owner-only file the registry names. account_login: the sign-in the agent CLI itself holds and refreshes in the account's mcp_home. client: the client gives the url and a bearer token in each task."
+    },
     "task_input": {
       "type": "object",
       "additionalProperties": false,
@@ -488,9 +492,10 @@
         "toolchain_missing",
         "harvest_refused",
         "secret_in_output",
-        "rebase_conflict"
+        "rebase_conflict",
+        "mcp_signed_out"
       ],
-      "description": "Open: a key the reference data registers. unreconciled: a side effect may have happened and its probe cannot decide; always a failure gate. toolchain_missing: the repo contract's [dev] toolchain names no config [images.<key>] row (an rw-main or check run), or a mount source of the resolved row is no directory on the host when the run prepares. harvest_refused: an rw-main run's tree breaks a harvest rule (limit, no_change, gitlink, git_dir, link, mode). secret_in_output: the secret scanner found a secret in a changed file, link target, path or the commit message. rebase_conflict: a rebasing check's change from its checkout's diff_base to its commit does not apply on the main branch's pin; before any container, always a failure gate. The key rule applies."
+      "description": "Open: a key the reference data registers. unreconciled: a side effect may have happened and its probe cannot decide; always a failure gate. toolchain_missing: the repo contract's [dev] toolchain names no config [images.<key>] row (an rw-main or check run), or a mount source of the resolved row is no directory on the host when the run prepares. harvest_refused: an rw-main run's tree breaks a harvest rule (limit, no_change, gitlink, git_dir, link, mode). secret_in_output: the secret scanner found a secret in a changed file, link target, path or the commit message. rebase_conflict: a rebasing check's change from its checkout's diff_base to its commit does not apply on the main branch's pin; before any container, always a failure gate. mcp_signed_out: the run's account is not signed in to an MCP server its task names; always a failure gate, its detail naming the server, the account and the sign-in command, and the account itself stays routable. The key rule applies."
     },
     "stop_cause": {
       "enum": [

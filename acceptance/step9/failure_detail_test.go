@@ -70,8 +70,11 @@ func TestCollectionAndRestartRedactBeforeValidatingTheFailure(t *testing.T) {
 			cmd, job := jobFixture(t, f, 1)
 			path := filepath.Join(f.root, "notes.token")
 			write(t, path, []byte(mcp))
+			tokenFile := contract.AbsPath(path)
 			job.Spec.Agent.McpServers = []contract.AgentSpecMcpServersElem{{
-				Name: "notes", URL: "http://host.containers.internal:8790/mcp", TokenFile: contract.AbsPath(path),
+				Name: "notes", URL: "http://host.containers.internal:8790/mcp", TokenFile: &tokenFile,
+			}, {
+				Name: "library", URL: "http://host.containers.internal:8791/mcp",
 			}}
 			units := &unitFake{}
 			process := diagnosticProcess{Process: bind().process, detail: tc.raw}

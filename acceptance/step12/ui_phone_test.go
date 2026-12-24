@@ -24,7 +24,7 @@ const (
 var desktopPx = []float64{contentWidthPx, 1280, 1600}
 
 // viewportPages are every page the UI answers, with the status each answers in fitFixture: the screen, a task page,
-// the work types, the small page of a refused method and the page of an unknown path.
+// the work types, the MCP registry, the small page of a refused method and the page of an unknown path.
 var viewportPages = []struct {
 	method, path string
 	status       int
@@ -32,6 +32,7 @@ var viewportPages = []struct {
 	{http.MethodGet, "/ui/", http.StatusOK},
 	{http.MethodGet, "/ui/tasks/" + id(71), http.StatusOK},
 	{http.MethodGet, "/ui/work-types", http.StatusOK},
+	{http.MethodGet, "/ui/mcp", http.StatusOK},
 	{http.MethodPost, "/ui/", http.StatusMethodNotAllowed},
 	{http.MethodGet, "/ui/no-such-page", http.StatusNotFound},
 }

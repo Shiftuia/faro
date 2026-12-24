@@ -188,6 +188,11 @@ func parse(args []string) (request, error) {
 			return request{}, usageErr("work-type takes the subcommand list")
 		}
 		return request{path: "/v1/work-types", schema: readSchema + "work_type_list", render: workTypeLines}, nil
+	case "mcp":
+		if len(rest) != 1 || rest[0] != "list" {
+			return request{}, usageErr("mcp takes the subcommand list")
+		}
+		return request{path: "/v1/mcp", schema: readSchema + "mcp_list"}, nil
 	case "queue":
 		if len(rest) != 0 {
 			return request{}, usageErr("queue takes no argument")

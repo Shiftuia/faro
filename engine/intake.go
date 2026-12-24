@@ -205,9 +205,9 @@ func (e *Engine) createTask(
 				return fmt.Errorf("engine: place input files of task %s: %w", taskID, err)
 			}
 		}
-		if len(in.spec.McpServers) > 0 {
+		if suppliedMCPToken(in.spec) {
 			tokenDir = string(task.MCPTokenDir(w.cfg.Server.RunRoot, taskID))
-			if err := placeMCPTokens(w.cfg.Server.RunRoot, taskID, in.spec.McpServers); err != nil {
+			if err := placeMCPTokens(w.cfg.Server.RunRoot, taskID, in.spec.Mcp); err != nil {
 				return fmt.Errorf("engine: place MCP tokens of task %s: %w", taskID, err)
 			}
 		}
@@ -402,7 +402,7 @@ func (w *writer) checkSpec(
 	if refusal := w.refuseRoles(spec, workType, decl.decl); refusal != nil {
 		return refusal
 	}
-	return w.refuseMCPRoutes(spec, decl.decl)
+	return w.refuseMCP(spec, decl.decl)
 }
 
 // refuseRoles judges every role the spec's stages would run in against agent-skills as read for this

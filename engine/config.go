@@ -11,6 +11,7 @@ import (
 	"slices"
 
 	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/core/mcp"
 	"github.com/Shiftuia/faro/core/pricing"
 	"github.com/Shiftuia/faro/core/queue"
 	"github.com/Shiftuia/faro/resultschema"
@@ -35,24 +36,27 @@ func (e *Engine) ApplyConfig(ctx context.Context, revision contract.GitSHA, type
 	return err
 }
 
-// appliedConfig is the configuration in force with the model catalog it is judged by: the catalog resolves a
-// task's model request and the CLIs' spellings of a model, so both change together.
+// appliedConfig is the configuration in force with the files it is judged by, which change together: the model
+// catalog resolves a task's model request and the CLIs' spellings of a model, the MCP registry the servers it names.
 type appliedConfig struct {
-	cfg    contract.Config
-	models pricing.Catalog
+	cfg      contract.Config
+	models   pricing.Catalog
+	registry mcp.Registry
 }
 
 // Reload records next as the configuration in force, with the declarations it names, and makes
 // it the one every later input, read and handler uses; an input already applying keeps what it
 // started with. The scheduler must be able to evaluate the work already in the database under next
-// and every active task and run must still have, before admission, its account (store.CheckIntegrity):
+// and every active task and run must still have, before admission, its account (store.CheckIntegrity) and every
+// open task the MCP servers it names:
 // otherwise nothing changes and the error says why, since the scheduler's own failure on it would end
 // the daemon. When the record fails nothing changes
 // and the old configuration stays. It returns the sha256 of the configuration now in force.
 func (e *Engine) Reload(
-	ctx context.Context, next contract.Config, models pricing.Catalog, revision contract.GitSHA, types []WorkTypeBody,
+	ctx context.Context, next contract.Config, models pricing.Catalog, registry mcp.Registry,
+	revision contract.GitSHA, types []WorkTypeBody,
 ) (contract.SHA256, error) {
-	return e.applyConfig(ctx, appliedConfig{cfg: next, models: models}, revision, types, true)
+	return e.applyConfig(ctx, appliedConfig{cfg: next, models: models, registry: registry}, revision, types, true)
 }
 
 // ConfigSHA256 is the config_sha256 a config.applied records for cfg: the one owner of that digest, which
@@ -84,7 +88,7 @@ func (e *Engine) applyConfig(
 		payload.WorkTypes = append(payload.WorkTypes, t.Ref)
 	}
 	err = e.commitThen(ctx, func(w *writer) error {
-		w.cfg, w.models = cfg, next.models
+		w.cfg, w.models, w.registry = cfg, next.models, next.registry
 		payload.AgentSkillsCommit = w.skillsCommit
 		if fitsWork {
 			snapshot, err := w.snapshot(ctx, w.e.timestamp())
@@ -98,6 +102,9 @@ func (e *Engine) applyConfig(
 			}
 			if err := store.CheckIntegrity(ctx, w.db, cfg); err != nil {
 				return fmt.Errorf("engine: config does not fit the work in flight: %w", err)
+			}
+			if err := store.CheckMCPServers(ctx, w.db, next.registry.Names()); err != nil {
+				return fmt.Errorf("engine: MCP registry does not fit the work in flight: %w", err)
 			}
 		}
 		same, err := w.sameConfigApplied(ctx, payload)

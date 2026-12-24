@@ -476,6 +476,10 @@
       "$ref": "common.v1.json#/$defs/abs_path",
       "description": "The faro/model-catalog.v1 TOML file of canonical models, aliases and dated prices; read at start and on every reload, a bad row refusing the load. Absent means an empty catalog: every estimate is null and names its model unresolved."
     },
+    "mcp_registry_file": {
+      "$ref": "common.v1.json#/$defs/abs_path",
+      "description": "The faro/mcp-registry.v1 TOML file of the MCP servers a task may name; read at start and on every reload, a bad row refusing the load, as does one that drops an entry an open task names. Absent means an empty registry: every task naming a server is refused."
+    },
     "nodes": {
       "type": "array",
       "maxItems": 16,
@@ -991,6 +995,10 @@
         "token_file": {
           "$ref": "common.v1.json#/$defs/abs_path",
           "description": "Owner-only 0600 regular file holding the account's OAuth token; the file format is runner-specific (ADR 0029). A runner whose account is a home directory its CLI signs in and refreshes in place names that home, or a login file in it, and checks it itself; nothing in it is copied (ADR 0033)."
+        },
+        "mcp_home": {
+          "$ref": "common.v1.json#/$defs/abs_path",
+          "description": "A dedicated directory (owner-only 0700, no symlink, never holding the faro user's own home) where the owner signs this account's CLI in to MCP servers of kind account_login; the CLI refreshes the sign-ins in place and nothing in it is copied. Used only by a turn with such a server. Absent: no task naming one is admitted while the account is a candidate."
         },
         "max_concurrent": {
           "type": "integer",

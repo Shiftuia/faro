@@ -22,6 +22,7 @@ import (
 	"github.com/Shiftuia/faro/broker"
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/contract/decode"
+	"github.com/Shiftuia/faro/core/mcp"
 	"github.com/Shiftuia/faro/core/pricing"
 	"github.com/Shiftuia/faro/engine"
 	"github.com/Shiftuia/faro/store"
@@ -257,7 +258,7 @@ func (f *fixture) reload(edit func(*contract.Config)) {
 
 func (f *fixture) reloadWith(cfg contract.Config, models pricing.Catalog) {
 	f.t.Helper()
-	_, err := f.e.Reload(f.t.Context(), cfg, models, revision, f.bodies)
+	_, err := f.e.Reload(f.t.Context(), cfg, models, mcp.Registry{}, revision, f.bodies)
 	must(f.t, err)
 	f.cfg, f.models = cfg, models
 }

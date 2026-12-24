@@ -39,7 +39,7 @@ A run's transient unit SHALL start from the grant's placement, environment and m
 - **THEN** the unit carries `MemoryMax` in bytes and no `MemorySwapMax` and the container's `/sys/fs/cgroup/memory.max` reads the lease slice's limit; no `MemoryMax`
 
 ### Requirement: A private CLI directory per run
-Each run SHALL get `<run dir>/cli` (`0700`) as its CLI's config directory, with each selected skill installed read-only from the pinned commit's `skills.yaml` into `cli/skills/<skill id>` and nothing in the checkout; no account home SHALL be mounted unless the turn's runner names it as its CLI's account, and then that one home read-write at its own path, never copied.
+Each run SHALL get `<run dir>/cli` (`0700`) as its CLI's config directory (an `account_login` turn: the `mcp_home`), with each selected skill installed read-only from the pinned commit's `skills.yaml` into `cli/skills/<skill id>` and nothing in the checkout; no account home SHALL be mounted unless the turn's runner names it, as its CLI's account or its `mcp_home`, and then that one home read-write at its own path, never copied.
 
 #### Scenario: Skills (step10b: TestPrepareCreatesCLIDirWithoutTouchingCheckout; roles: TestInstallSkillsRefusesSymlinksAndCollisionsUnderTheCLIDir)
 - **WHEN** a checkout tracks a skills symlink; a skill's target nests; a symlink sits in the skills tree
@@ -48,7 +48,7 @@ Each run SHALL get `<run dir>/cli` (`0700`) as its CLI's config directory, with 
 #### Scenario: An account home (codex: TestCodexAccountHomeIsMountedNeverCopied, TestCodexEachTurnUsesItsOwnAccountsHome)
 - **WHEN** a turn of a CLI whose account is a home runs in a container, its CLI refreshing its login; two turns use two accounts
 - **THEN** the container mounts that account's home and names it in the turn's environment, the refresh lands in the account's own file and no copy of the login exists under the run's paths; each turn sees its own account's home alone
-- **AND** X-64 residual: the agent and every dependency it runs can read and rewrite the mounted account's login and settings, and a concurrent or later run on that account uses what they leave; no isolation is added (owner baseline: a single user's agents with open internet), and only the turn's runner names which account is mounted
+- **AND** X-64 residual, an `mcp_home` included: the agent and every dependency it runs can read and rewrite the mounted account's login and settings, and a concurrent or later run on that account uses what they leave; no isolation is added (owner baseline: a single user's agents with open internet), and only the turn's runner names which account is mounted
 
 #### Scenario: An agy account home (agy: TestAgyAccountHomeIsMountedNeverCopied, TestAgyEachTurnUsesItsOwnAccountsHome)
 - **WHEN** an agy turn runs in a container, agy refreshing its sign-in; two turns use two accounts

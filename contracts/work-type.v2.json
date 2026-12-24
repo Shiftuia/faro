@@ -100,6 +100,11 @@
           "type": "boolean",
           "default": false,
           "description": "Does a task of this type carry its client's result_schema (required) and input files (optional): its execute stage's envelope output is checked against the task's schema, and the task's files are copied read-only into the workspace's inputs/. False: intake refuses both with option_not_allowed."
+        },
+        "mcp": {
+          "type": "boolean",
+          "default": false,
+          "description": "May a task of this type name MCP registry entries (task-spec mcp). False: intake refuses them with option_not_allowed at /mcp."
         }
       }
     },

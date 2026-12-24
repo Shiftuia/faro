@@ -18,6 +18,7 @@ import (
 
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/contract/decode"
+	"github.com/Shiftuia/faro/core/mcp"
 	"github.com/Shiftuia/faro/core/node"
 	"github.com/Shiftuia/faro/core/pricing"
 	"github.com/Shiftuia/faro/engine"
@@ -66,12 +67,14 @@ type ReadDeps struct {
 	// Catalog answers the model catalog in force at each request, like Config; nil is the empty catalog, which
 	// prices nothing.
 	Catalog func() pricing.Catalog
+	// MCP answers the MCP registry in force at each request, like Config; nil is the empty registry.
+	MCP func() mcp.Registry
 	// Roles is the agent-skills port the waits and the work types' routed models read the roles from; nil
 	// means no role is known to a read.
 	Roles engine.Roles
 }
 
-// NewReadHandler serves the fourteen read routes with default dependencies: the wall
+// NewReadHandler serves the fifteen read routes with default dependencies: the wall
 // clock, no live broker samples and no host facts, so /v1/health is refused.
 func NewReadHandler(db *sql.DB, cfg contract.Config) http.Handler {
 	return NewReadHandlerWith(db, cfg, ReadDeps{})
@@ -101,6 +104,7 @@ func NewReadHandlerWith(db *sql.DB, cfg contract.Config, deps ReadDeps) http.Han
 	mux.HandleFunc("GET /v1/insights/{name}", r.authorized(r.insight))
 	mux.HandleFunc("GET /v1/work-types", r.authorized(r.workTypes))
 	mux.HandleFunc("GET /v1/models", r.authorized(r.models))
+	mux.HandleFunc("GET /v1/mcp", r.authorized(r.mcpList))
 	mux.HandleFunc("GET /v1/health", r.health)
 	return mux
 }

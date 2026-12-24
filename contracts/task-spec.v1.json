@@ -59,20 +59,20 @@
       "maxItems": 100,
       "description": "Input files, only for a work type whose intake takes a client result (option_not_allowed elsewhere). Names unique, sizes together at most 26214400 bytes (25 MiB) (semantic rules, schema_invalid). With entries, the request is multipart/form-data: the part named spec holds this document, then one part named input per entry, in order, its filename the entry's name and its bytes the entry's size and sha256. The hash covers the manifest, so the files' digests."
     },
-    "mcp_servers": {
+    "mcp": {
       "type": "array",
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["name", "url", "bearer_token"],
+        "required": ["name"],
         "properties": {
-          "name": {"$ref": "common.v1.json#/$defs/mcp_server_name"},
-          "url": {"$ref": "common.v1.json#/$defs/mcp_server_url"},
-          "bearer_token": {"type": "string", "minLength": 1, "maxLength": 4096, "description": "A secret the agent CLI sends the server as Authorization: Bearer <token>; visible ASCII only (byte loop, semantic rule). Intake keeps it only in an owner-only file for the task's life, removed when the task ends; the stored spec, its reads and its events carry the literal redacted in its place."}
+          "name": {"$ref": "common.v1.json#/$defs/mcp_server_name", "description": "An entry of the MCP registry (GET /v1/mcp)."},
+          "url": {"$ref": "common.v1.json#/$defs/mcp_server_url", "description": "Required for an entry of kind client, refused for any other: its url is the registry's."},
+          "bearer_token": {"type": "string", "minLength": 1, "maxLength": 4096, "description": "Required for an entry of kind client, refused for any other. A secret the agent CLI sends the server as Authorization: Bearer <token>; visible ASCII only (byte loop, semantic rule). Intake keeps it only in an owner-only file for the task's life, removed when the task ends; the stored spec, its reads and its events carry the literal redacted in its place."}
         }
       },
       "maxItems": 8,
-      "description": "MCP servers the client provides for this task's agent turns, opaque to faro: only for a work type whose intake takes a client result (option_not_allowed elsewhere); names unique, each name, url and token by its rule (semantic rules, schema_invalid at the entry); and every candidate route of the execute stage must run on a CLI whose runner gives a turn MCP servers, else option_not_allowed at /mcp_servers naming the CLI. Absent or empty, the turns get no MCP server."
+      "description": "The MCP registry entries this task's agent turns get, and no other server. Checked in this order, each refusal storing nothing: the work type takes entries (intake.mcp, else option_not_allowed at /mcp); each name is well formed and listed once (schema_invalid at the entry); the registry holds it (unknown_mcp_server at the entry's name); the entry allows the work type and the role of every agent stage (option_not_allowed at the entry); url and bearer_token fit the entry's kind (schema_invalid at the member); every candidate route of every agent stage runs on a CLI whose runner gives a turn a server of that kind, on accounts with an mcp_home for account_login (option_not_allowed at /mcp naming the CLI or the account). Absent or empty, the turns get no MCP server."
     },
     "workdir": {
       "$ref": "common.v1.json#/$defs/abs_path",

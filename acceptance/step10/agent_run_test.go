@@ -26,7 +26,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Shiftuia/faro/acceptance/internal/mcptest"
 	"github.com/Shiftuia/faro/acceptance/internal/shipped"
+	"github.com/Shiftuia/faro/adapters/mcpsource"
 	"github.com/Shiftuia/faro/api"
 	"github.com/Shiftuia/faro/broker"
 	"github.com/Shiftuia/faro/contract"
@@ -59,8 +61,10 @@ type agentRun struct {
 	declined map[string]any
 	// afterIntake runs once intake stored the files, before the run is dispatched.
 	afterIntake func(t *testing.T, cfg contract.Config, task contract.UUID)
-	// mcpServers is the spec's mcp_servers; nil leaves the member out.
+	// mcpServers is the spec's mcp; nil leaves the member out.
 	mcpServers []map[string]any
+	// mcpHome is the account's mcp_home; empty gives it none.
+	mcpHome string
 	// workdir is the spec's workdir; empty leaves the member out.
 	workdir string
 	// root is the client's one workdir_roots row; empty gives it none.
@@ -96,7 +100,7 @@ func postAgentRun(t *testing.T, handler http.Handler, run agentRun) contract.UUI
 		"brief_md": agentRunBrief, "work_type": "agent.run", "acceptance": []any{}, "repos": []any{},
 		"priority_class": "p2", "tier": "S", "result_schema": agentRunSchema(), "inputs": entries}
 	if mcpServers != nil {
-		spec["mcp_servers"] = mcpServers
+		spec["mcp"] = mcpServers
 	}
 	if run.workdir != "" {
 		spec["workdir"] = run.workdir
@@ -187,10 +191,18 @@ func runAgentRun(t *testing.T, f runFixture, run agentRun) agentRunOutcome {
 	if run.root != "" {
 		cfg.WorkdirRoots = []contract.ConfigWorkdirRootsElem{{Client: cfg.Clients[0].Name, Root: contract.AbsPath(run.root)}}
 	}
+	if run.mcpHome != "" {
+		home := contract.AbsPath(run.mcpHome)
+		cfg.Routing.Accounts[0].McpHome = &home
+	}
 	rev := contract.GitSHA(strings.Repeat("a", 40))
 	local := broker.NewNone()
 	writer := engine.NewWithBroker(db, cfg, suiteRoles(), fixtureClock, nil, local)
-	writer.SetMCPCLIs([]contract.CLI{contract.CLISubscription})
+	writer.SetMCPCLIs(map[contract.CLI][]contract.McpSourceKind{contract.CLISubscription: mcptest.Kinds()})
+	writer.SetMCPRegistry(mcptest.Registry(t, mcpsource.All(mcptest.Logins{}),
+		mcptest.Entry("studio-media", contract.McpSourceKindClient, "", "agent.run"),
+		mcptest.Entry("elevenlabs", contract.McpSourceKindAccountLogin, mcptest.ElevenLabsURL, "agent.run"),
+		mcptest.Entry("library", contract.McpSourceKindNone, libraryURL, "agent.run")))
 	files := map[string][]byte{"agent.run.json": shipped.WorkType(t, "agent.run"),
 		"schemas/result.agent-run.v1.json": shipped.Read(t, "config/work-types/schemas/result.agent-run.v1.json")}
 	decls, err := worktype.Load(files)

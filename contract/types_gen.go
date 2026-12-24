@@ -51,6 +51,13 @@ type Account struct {
 
 	MaxConcurrent int `json:"max_concurrent"`
 
+	// A dedicated directory (owner-only 0700, no symlink, never holding the faro
+	// user's own home) where the owner signs this account's CLI in to MCP servers of
+	// kind account_login; the CLI refreshes the sign-ins in place and nothing in it
+	// is copied. Used only by a turn with such a server. Absent: no task naming one
+	// is admitted while the account is a candidate.
+	McpHome *AbsPath `json:"mcp_home,omitzero"`
+
 	// Owner-only 0600 regular file holding the account's OAuth token; the file format
 	// is runner-specific (ADR 0029). A runner whose account is a home directory its
 	// CLI signs in and refreshes in place names that home, or a login file in it, and
@@ -133,12 +140,17 @@ type AgentSpec struct {
 	// Inputs corresponds to the JSON schema field "inputs".
 	Inputs AgentSpecInputs `json:"inputs"`
 
-	// The task's MCP servers, copied by core from its spec. The runner gives every
-	// turn of the run these servers and no other (through a 0600 config file under
-	// the run's CLI directory that the adapter writes and that names only these
-	// servers), each token read from its token_file and never in argv; the config is
-	// gone once the run ends. A runner that gives a turn no MCP servers refuses the
-	// job. Absent when the task has none.
+	// The account's mcp_home, present exactly when a server of mcp_servers has
+	// account_login: the turn's CLI then keeps its state there, mounted read-write,
+	// shared and never copied.
+	McpHome *AbsPath `json:"mcp_home,omitzero"`
+
+	// The MCP registry entries the task names, resolved by core when the job is
+	// built. The runner gives every turn of the run these servers and no other
+	// (through a 0600 config file under the run's CLI directory that the adapter
+	// writes and that names only these servers), each token read from its token_file
+	// and never in argv; the config is gone once the run ends. A runner that gives a
+	// turn no MCP servers refuses the job. Absent when the task has none.
 	McpServers []AgentSpecMcpServersElem `json:"mcp_servers,omitzero"`
 
 	// Filled by core from the stage's pinned outcome rules (work-type outcomes),
@@ -236,12 +248,17 @@ type AgentSpecInputsGateAnswer struct {
 }
 
 type AgentSpecMcpServersElem struct {
+	// The server is reached with the sign-in the account's mcp_home holds; such a
+	// server names no token_file.
+	AccountLogin bool `json:"account_login,omitzero"`
+
 	// Name corresponds to the JSON schema field "name".
 	Name McpServerName `json:"name"`
 
-	// The owner-only 0600 file intake wrote, holding the server's bearer token alone;
-	// never the token value.
-	TokenFile AbsPath `json:"token_file"`
+	// The owner-only 0600 file holding the server's bearer token alone, intake's for
+	// a token the task supplied and the registry's for a secret file; never the token
+	// value. Absent for a server that takes no bearer token.
+	TokenFile *AbsPath `json:"token_file,omitzero"`
 
 	// URL corresponds to the JSON schema field "url".
 	URL McpServerURL `json:"url"`
@@ -824,6 +841,12 @@ type Config struct {
 	// Faro schedules no maintenance: an operator-owned timer outside it runs GC and
 	// backups. Nothing reads `gc_every_s` or `backup_every_s`.
 	Maintenance ConfigMaintenance `json:"maintenance,omitzero"`
+
+	// The faro/mcp-registry.v1 TOML file of the MCP servers a task may name; read at
+	// start and on every reload, a bad row refusing the load, as does one that drops
+	// an entry an open task names. Absent means an empty registry: every task naming
+	// a server is refused.
+	McpRegistryFile *AbsPath `json:"mcp_registry_file,omitzero"`
 
 	// The faro/model-catalog.v1 TOML file of canonical models, aliases and dated
 	// prices; read at start and on every reload, a bad row refusing the load. Absent
@@ -1858,7 +1881,9 @@ type EnvVar struct {
 // whose message names every choosable id (GET /v1/models); a model no candidate
 // with an enabled account can serve within the task's data-use ceiling, for some
 // stage that sets model_override, with 422 model_unroutable, the message naming
-// the model and the stage; checked in that order, each storing nothing. GET
+// the model and the stage; checked in that order, each storing nothing. Intake
+// refuses a task naming an MCP server the registry does not hold with 422
+// unknown_mcp_server, one detail at /mcp/<i>/name whose message names it. GET
 // /v1/tasks/{id}/result refuses a task whose work type takes no client result
 // (intake.client_result) with 409 no_client_result. Resume refuses a task that has
 // not ended, or ended landed, with 409 invalid_transition; one that recorded no
@@ -1904,6 +1929,7 @@ const ErrorCodeResultSchemaInvalid ErrorCode = "result_schema_invalid"
 const ErrorCodeRoleIncompatible ErrorCode = "role_incompatible"
 const ErrorCodeSchemaInvalid ErrorCode = "schema_invalid"
 const ErrorCodeUnauthenticated ErrorCode = "unauthenticated"
+const ErrorCodeUnknownMcpServer ErrorCode = "unknown_mcp_server"
 const ErrorCodeUnknownModel ErrorCode = "unknown_model"
 const ErrorCodeUnknownOption ErrorCode = "unknown_option"
 const ErrorCodeUnknownRepo ErrorCode = "unknown_repo"
@@ -2620,6 +2646,7 @@ const FailureClassHarvestRefused FailureClass = "harvest_refused"
 const FailureClassInvalidOutput FailureClass = "invalid_output"
 const FailureClassLimit FailureClass = "limit"
 const FailureClassLost FailureClass = "lost"
+const FailureClassMcpSignedOut FailureClass = "mcp_signed_out"
 const FailureClassPermissionViolation FailureClass = "permission_violation"
 const FailureClassProtocolError FailureClass = "protocol_error"
 const FailureClassRebaseConflict FailureClass = "rebase_conflict"
@@ -3941,6 +3968,79 @@ type MaintenanceResultNormalizeTranscripts struct {
 	Normalized int `json:"normalized"`
 }
 
+type McpAccount struct {
+	// Account corresponds to the JSON schema field "account".
+	Account Key `json:"account"`
+
+	// SignIn corresponds to the JSON schema field "sign_in".
+	SignIn McpSignIn `json:"sign_in"`
+}
+
+type McpEntry struct {
+	// For kind account_login every account with an mcp_home, in configuration order;
+	// empty for any other kind.
+	Accounts []McpAccount `json:"accounts"`
+
+	// Name corresponds to the JSON schema field "name".
+	Name McpServerName `json:"name"`
+
+	// The roles that may be given it; empty when the entry limits none.
+	Roles []Key `json:"roles"`
+
+	// Source corresponds to the JSON schema field "source".
+	Source McpSourceKind `json:"source"`
+
+	// Null for kind client: each task gives its own.
+	URL *McpServerURL `json:"url"`
+
+	// The work types that may name it; empty when the entry limits none.
+	WorkTypes []Key `json:"work_types"`
+}
+
+// GET /v1/mcp (needs read): the MCP servers a task may name in its mcp, who may,
+// and which accounts are signed in. Never a secret or the path of one.
+type McpList struct {
+	// Schema corresponds to the JSON schema field "schema".
+	Schema string `json:"schema"`
+
+	// Every entry of the MCP registry in force, in file order.
+	Servers []McpEntry `json:"servers"`
+}
+
+// The one registry of the MCP servers a task may be given, a TOML file
+// config.mcp_registry_file names. Loaded with the configuration at start and on
+// every reload; a refused row refuses the load and is named. Semantic rules: names
+// are unique and well formed; url is present and an absolute http(s) URL for every
+// kind but client, and absent for client; secret_file is present exactly for kind
+// secret_file and passes its check (an owner-only 0600 regular file, no symlink,
+// holding one non-empty token of visible ASCII); at least one of work_types and
+// roles is not empty.
+type McpRegistry struct {
+	// Servers corresponds to the JSON schema field "servers".
+	Servers []McpRegistryEntry `json:"servers"`
+}
+
+type McpRegistryEntry struct {
+	// The name a task gives in mcp and the agent sees the server's tools under.
+	Name McpServerName `json:"name"`
+
+	// The roles whose turns may be given the entry; every agent stage of the task
+	// must run one of them. Empty: this list limits none.
+	Roles []Key `json:"roles,omitzero"`
+
+	// The file holding the server's bearer token; never served by a read.
+	SecretFile *AbsPath `json:"secret_file,omitzero"`
+
+	// Source corresponds to the JSON schema field "source".
+	Source McpSourceKind `json:"source"`
+
+	// URL corresponds to the JSON schema field "url".
+	URL *McpServerURL `json:"url,omitzero"`
+
+	// The work types whose tasks may name the entry. Empty: this list limits none.
+	WorkTypes []Key `json:"work_types,omitzero"`
+}
+
 // An MCP server's name, the key the agent CLI's MCP config names it by: ASCII
 // letters, digits, '-' and '_' only (byte loop, semantic rule).
 type McpServerName string
@@ -3949,6 +4049,19 @@ type McpServerName string
 // host (semantic rule). The agent's container reaches it over Podman's default
 // rootless network, the host itself as host.containers.internal.
 type McpServerURL string
+
+type McpSignIn string
+
+const McpSignInSignedIn McpSignIn = "signed_in"
+const McpSignInSignedOut McpSignIn = "signed_out"
+const McpSignInUnknown McpSignIn = "unknown"
+
+type McpSourceKind string
+
+const McpSourceKindAccountLogin McpSourceKind = "account_login"
+const McpSourceKindClient McpSourceKind = "client"
+const McpSourceKindNone McpSourceKind = "none"
+const McpSourceKindSecretFile McpSourceKind = "secret_file"
 
 // Faro's one catalog of models and their dated list prices, a TOML file
 // config.model_catalog_file names. Loaded with the configuration at start and on
@@ -5754,14 +5867,18 @@ type TaskSpec struct {
 	// task record carries the current set.
 	Labels []TaskLabel `json:"labels,omitzero"`
 
-	// MCP servers the client provides for this task's agent turns, opaque to faro:
-	// only for a work type whose intake takes a client result (option_not_allowed
-	// elsewhere); names unique, each name, url and token by its rule (semantic rules,
-	// schema_invalid at the entry); and every candidate route of the execute stage
-	// must run on a CLI whose runner gives a turn MCP servers, else
-	// option_not_allowed at /mcp_servers naming the CLI. Absent or empty, the turns
-	// get no MCP server.
-	McpServers []TaskSpecMcpServersElem `json:"mcp_servers,omitzero"`
+	// The MCP registry entries this task's agent turns get, and no other server.
+	// Checked in this order, each refusal storing nothing: the work type takes
+	// entries (intake.mcp, else option_not_allowed at /mcp); each name is well formed
+	// and listed once (schema_invalid at the entry); the registry holds it
+	// (unknown_mcp_server at the entry's name); the entry allows the work type and
+	// the role of every agent stage (option_not_allowed at the entry); url and
+	// bearer_token fit the entry's kind (schema_invalid at the member); every
+	// candidate route of every agent stage runs on a CLI whose runner gives a turn a
+	// server of that kind, on accounts with an mcp_home for account_login
+	// (option_not_allowed at /mcp naming the CLI or the account). Absent or empty,
+	// the turns get no MCP server.
+	Mcp []TaskSpecMcpElem `json:"mcp,omitzero"`
 
 	// The model the task's agent stages run on, for the stages whose declaration sets
 	// model_override; a work type with no such stage refuses it (option_not_allowed
@@ -5832,18 +5949,20 @@ type TaskSpec struct {
 	Workdir *AbsPath `json:"workdir,omitzero"`
 }
 
-type TaskSpecMcpServersElem struct {
-	// A secret the agent CLI sends the server as Authorization: Bearer <token>;
-	// visible ASCII only (byte loop, semantic rule). Intake keeps it only in an
-	// owner-only file for the task's life, removed when the task ends; the stored
-	// spec, its reads and its events carry the literal redacted in its place.
-	BearerToken string `json:"bearer_token"`
+type TaskSpecMcpElem struct {
+	// Required for an entry of kind client, refused for any other. A secret the agent
+	// CLI sends the server as Authorization: Bearer <token>; visible ASCII only (byte
+	// loop, semantic rule). Intake keeps it only in an owner-only file for the task's
+	// life, removed when the task ends; the stored spec, its reads and its events
+	// carry the literal redacted in its place.
+	BearerToken *string `json:"bearer_token,omitzero"`
 
-	// Name corresponds to the JSON schema field "name".
+	// An entry of the MCP registry (GET /v1/mcp).
 	Name McpServerName `json:"name"`
 
-	// URL corresponds to the JSON schema field "url".
-	URL McpServerURL `json:"url"`
+	// Required for an entry of kind client, refused for any other: its url is the
+	// registry's.
+	URL *McpServerURL `json:"url,omitzero"`
 }
 
 type TaskSpecOptions struct {
@@ -6705,6 +6824,10 @@ type WorkTypeIntake struct {
 	// task's schema, and the task's files are copied read-only into the workspace's
 	// inputs/. False: intake refuses both with option_not_allowed.
 	ClientResult bool `json:"client_result,omitzero"`
+
+	// May a task of this type name MCP registry entries (task-spec mcp). False:
+	// intake refuses them with option_not_allowed at /mcp.
+	Mcp bool `json:"mcp,omitzero"`
 
 	// The repo counts intake accepts: zero, one, many (two or more).
 	Repos []RepoCount `json:"repos"`

@@ -1,0 +1,27 @@
+{
+  "schema": "faro/task-spec.v1",
+  "valid": true,
+  "why": "a registered server by name, and a client-minted one with the client's url and token",
+  "instance": {
+    "schema": "faro.task-spec.v1",
+    "idempotency_key": "video-studio:ep12:script",
+    "title": "Write the episode 12 script",
+    "brief_md": "Write the narration script for episode 12 from the outline in the input file.",
+    "work_type": "agent.run",
+    "acceptance": [],
+    "repos": [],
+    "priority_class": "p2",
+    "tier": "S",
+    "role": "agent-run",
+    "mcp": [
+      {
+        "name": "elevenlabs"
+      },
+      {
+        "name": "studio-media",
+        "url": "http://host.containers.internal:8790/mcp",
+        "bearer_token": "attempt-token"
+      }
+    ]
+  }
+}

@@ -260,8 +260,8 @@ func TestOpencodeTurnRefusesInvalidInvocations(t *testing.T) {
 		contract.CLISubscription: claudecli.New(),
 		contract.CLIOpencode:     opencodecli.New(),
 	})
-	if slices.Contains(clis, contract.CLIOpencode) {
-		t.Errorf("worker.MCPCLIs returned %q, want opencode excluded", clis)
+	if _, ok := clis[contract.CLIOpencode]; ok {
+		t.Errorf("worker.MCPCLIs returned %v, want opencode excluded", clis)
 	}
 	for _, tc := range []struct {
 		name   string
@@ -269,7 +269,7 @@ func TestOpencodeTurnRefusesInvalidInvocations(t *testing.T) {
 	}{
 		{"no-agent", func(j *contract.Job) { j.Spec.Agent = nil }},
 		{"mcp-servers", func(j *contract.Job) {
-			j.Spec.Agent.McpServers = []contract.AgentSpecMcpServersElem{{Name: "srv", URL: "https://example.invalid/mcp", TokenFile: "/tmp/tok"}}
+			j.Spec.Agent.McpServers = []contract.AgentSpecMcpServersElem{{Name: "srv", URL: "https://example.invalid/mcp"}}
 		}},
 		{"non-native-output", func(j *contract.Job) { j.Spec.Agent.OutputMode = "text" }},
 		{"empty-model", func(j *contract.Job) { j.Spec.Agent.Route.Model = "" }},

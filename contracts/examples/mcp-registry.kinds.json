@@ -1,0 +1,41 @@
+{
+  "schema": "faro/mcp-registry.v1",
+  "valid": true,
+  "why": "one entry of each credential kind",
+  "instance": {
+    "servers": [
+      {
+        "name": "elevenlabs",
+        "url": "https://api.elevenlabs.io/v1/mcp-creative",
+        "source": "account_login",
+        "work_types": [
+          "agent.run"
+        ]
+      },
+      {
+        "name": "studio-media",
+        "source": "client",
+        "work_types": [
+          "agent.run"
+        ]
+      },
+      {
+        "name": "library",
+        "url": "https://library.example.invalid/mcp",
+        "source": "none",
+        "roles": [
+          "research"
+        ]
+      },
+      {
+        "name": "vault",
+        "url": "https://vault.example.invalid/mcp",
+        "source": "secret_file",
+        "secret_file": "/home/shiftuia/.config/faro/mcp/vault.token",
+        "work_types": [
+          "research"
+        ]
+      }
+    ]
+  }
+}

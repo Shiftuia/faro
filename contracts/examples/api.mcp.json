@@ -1,0 +1,39 @@
+{
+  "schema": "faro/api-read.v1#/$defs/mcp_list",
+  "valid": true,
+  "why": "the registry with one account signed in and one not",
+  "instance": {
+    "schema": "faro.api.v1.mcp",
+    "servers": [
+      {
+        "name": "elevenlabs",
+        "url": "https://api.elevenlabs.io/v1/mcp-creative",
+        "source": "account_login",
+        "work_types": [
+          "agent.run"
+        ],
+        "roles": [],
+        "accounts": [
+          {
+            "account": "primary",
+            "sign_in": "signed_in"
+          },
+          {
+            "account": "spare",
+            "sign_in": "signed_out"
+          }
+        ]
+      },
+      {
+        "name": "studio-media",
+        "url": null,
+        "source": "client",
+        "work_types": [
+          "agent.run"
+        ],
+        "roles": [],
+        "accounts": []
+      }
+    ]
+  }
+}

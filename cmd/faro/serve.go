@@ -125,7 +125,7 @@ func serve(ctx context.Context) error {
 	// The startup integrity check (INV-23) comes before any write; only then do
 	// the build's reference rows register, before the recovery runDaemon's own
 	// writer performs needs any of them.
-	if err := checkStartupIntegrity(ctx, db, cfg); err != nil {
+	if err := checkStartupIntegrity(ctx, db, cfg, ok.registry); err != nil {
 		return err
 	}
 	if err := registerVocabulary(ctx, db, cfg, skills, bodies); err != nil {
@@ -134,7 +134,7 @@ func serve(ctx context.Context) error {
 	started := time.Now()
 	open := func(ctx context.Context, writer *engine.Engine) (daemon.Loop, error) {
 		handler := routes(
-			api.NewReadHandlerWith(reader, cfg, api.ReadDeps{Host: hostFacts(cfg, started, reload.health(cfg)), Nodes: writer.NodeBook, Config: writer.Config, Catalog: reload.catalog(ok.catalog), Roles: skills}),
+			api.NewReadHandlerWith(reader, cfg, api.ReadDeps{Host: hostFacts(cfg, started, reload.health(cfg)), Nodes: writer.NodeBook, Config: writer.Config, Catalog: reload.catalog(ok.catalog), MCP: reload.mcp(ok.registry), Roles: skills}),
 			api.NewWriteHandler(writer, cfg),
 		)
 		servers, err := listeners(cfg, handler)
@@ -143,7 +143,7 @@ func serve(ctx context.Context) error {
 		}
 		return func(ctx context.Context) error { return serveBound(ctx, servers) }, nil
 	}
-	opens := []daemon.Serving{reload.serving(ok.catalog), open, notifyServing(db, cfg, sinks, deps.Now), usageServing()}
+	opens := []daemon.Serving{reload.serving(ok.catalog, ok.registry), open, notifyServing(db, cfg, sinks, deps.Now), usageServing()}
 	if len(cfg.Nodes) > 0 {
 		opens = append(opens, nodeServing())
 	}

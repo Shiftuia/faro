@@ -66,8 +66,11 @@ func redactDetail(job contract.Job, text string) string {
 	}, text)
 	if agent := job.Spec.Agent; agent != nil {
 		for _, server := range agent.McpServers {
+			if server.TokenFile == nil {
+				continue
+			}
 			// A token file that is gone leaves the shape rules below.
-			raw, err := os.ReadFile(string(server.TokenFile))
+			raw, err := os.ReadFile(string(*server.TokenFile))
 			if token := strings.TrimSpace(string(raw)); err == nil && token != "" {
 				text = strings.ReplaceAll(text, token, redacted)
 			}

@@ -53,6 +53,9 @@ components:
     in: core/pricing
   coreQueue:
     in: core/queue
+  # The MCP registry and its credential-source port, in core's own words (ADR 0038).
+  coreMcp:
+    in: core/mcp
   notify:
     in: notify
   engine:
@@ -85,6 +88,8 @@ components:
     in: worktype
   adapterDiscord:
     in: adapters/discord
+  adapterMcpsource:
+    in: adapters/mcpsource
   adapterWebhook:
     in: adapters/webhook
   adapterClaudecli:
@@ -186,10 +191,14 @@ deps:
     mayDependOn:
       - contract
       - coreMoney
+  coreMcp:
+    mayDependOn:
+      - contract
   coreTask:
     mayDependOn:
       - contract
       - coreGraph
+      - coreMcp
       - coreNode
       - coreOutcomerule
       - corePricing
@@ -225,6 +234,7 @@ deps:
       - contract
       - contractDecode
       - coreGraph
+      - coreMcp
       - coreNode
       - coreQuota
       - coreTask
@@ -239,6 +249,7 @@ deps:
     mayDependOn:
       - contract
       - contractDecode
+      - coreMcp
       - coreNode
       - corePricing
       - engine
@@ -271,6 +282,14 @@ deps:
     mayDependOn:
       - contract
       - notify
+  # The credential sources of the MCP registry, one per kind behind core/mcp's port; none names a CLI.
+  # The composition root injects the runners' sign-in reader into the adapter, which deep scan reads as an edge
+  # back into cmdFaro, so it is off here too; its imports stay checked.
+  adapterMcpsource:
+    deepScan: false
+    mayDependOn:
+      - contract
+      - coreMcp
   adapterWebhook:
     mayDependOn:
       - contract
@@ -458,6 +477,7 @@ deps:
       - adapterGitleaks
       - adapterHostres
       - adapterLocalbranch
+      - adapterMcpsource
       - adapterOpencodecli
       - adapterPodman
       - adapterSshnode
@@ -470,6 +490,7 @@ deps:
       - config
       - contract
       - contractDecode
+      - coreMcp
       - coreNode
       - coreQuota
       - corePricing
@@ -515,6 +536,7 @@ deps:
     mayDependOn:
       - contract
       - contractDecode
+      - coreMcp
       - coreNode
       - corePricing
       - worktype

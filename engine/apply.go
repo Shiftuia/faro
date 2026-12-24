@@ -253,7 +253,7 @@ func (w *writer) applyTask(ctx context.Context, ev contract.EventRecord, payload
 	if err := w.watchClientFailures(ctx, agg, out.State); err != nil {
 		return outcome{}, err
 	}
-	if rec := out.State.Task.Record; len(rec.Spec.McpServers) > 0 &&
+	if rec := out.State.Task.Record; suppliedMCPToken(rec.Spec) &&
 		(rec.State == contract.TaskStateDone || rec.State == contract.TaskStateCancelled) {
 		w.e.endedMCP = append(w.e.endedMCP, rec.ID)
 	}
@@ -332,7 +332,7 @@ func (w *writer) applyOps(
 // taskEnv is the context the task aggregate applies in, with the switches in effect now.
 func (w *writer) taskEnv(ctx context.Context, agg aggregate) (task.Env, error) {
 	env := task.Env{
-		Graph: agg.graph, Config: w.cfg, AgentSkillsCommit: w.skillsCommit, Roles: w.roles, Models: w.models,
+		Graph: agg.graph, Config: w.cfg, AgentSkillsCommit: w.skillsCommit, Roles: w.roles, Models: w.models, MCP: w.registry,
 		OffAccounts: map[string]bool{}, OffCLIs: map[string]bool{}, SignedOut: map[string]bool{},
 	}
 	if rec := agg.state.Task; rec != nil && rec.Record.Spec.ResultSchema != nil {

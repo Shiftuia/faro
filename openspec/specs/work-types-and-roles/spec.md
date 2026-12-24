@@ -432,7 +432,11 @@ A read-only job whose stage has an earlier succeeded run on another output SHALL
 
 #### Scenario: Declaration (declaration: TestAgentRunDeclaresOneExecuteStageWithoutDelivery)
 - **WHEN** the shipped declaration loads
-- **THEN** it holds that stage, its edges, outcomes and `intake.client_result`, and its envelope's `output` and `declined` are nullable members
+- **THEN** it holds that stage, its edges, outcomes, `intake.client_result` and `intake.mcp`, and its envelope's `output` and `declined` are nullable members
+
+#### Scenario: MCP is opted into (declaration: TestAgentRunAndResearchTakeMCPEntries)
+- **WHEN** the shipped declarations load
+- **THEN** `agent.run` and `research` alone set `intake.mcp`
 
 #### Scenario: Loader rules (declaration: TestEndsOnFailureNeedsAFailedEndAndNoWait)
 - **WHEN** a declaration lists `ends_on_failure` without the terminal outcome `failed`, or lists `limit`

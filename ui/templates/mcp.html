@@ -1,0 +1,30 @@
+{{define "mcp.html"}}<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Faro MCP servers</title>
+<link rel="stylesheet" href="static/faro.css">
+<script src="static/faro.js" defer></script>
+</head>
+<body>
+<p><a href="./">back to the screen</a></p>
+<main id="live" data-refresh="off">
+<h1>MCP servers</h1>
+{{if .Error}}<p class="error">{{.Error}}</p>
+{{else if not .Rows}}<p>The registry holds no server.</p>
+{{else}}<table id="mcp">
+<thead><tr><th>name</th><th>url</th><th>kind</th><th>work types</th><th>roles</th><th>sign-in</th></tr></thead>
+<tbody>{{range .Rows}}<tr>
+<td data-label="name">{{.Name}}</td>
+<td data-label="url">{{.URL}}</td>
+<td data-label="kind">{{.Kind}}</td>
+<td data-label="work types">{{.WorkTypes}}</td>
+<td data-label="roles">{{.Roles}}</td>
+<td data-label="sign-in">{{range .Accounts}}<div>{{.Account}}: {{.State}}</div>{{else}}not needed or no account{{end}}</td>
+</tr>{{end}}</tbody>
+</table>
+{{end}}</main>
+</body>
+</html>
+{{end}}

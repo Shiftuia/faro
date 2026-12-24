@@ -7,6 +7,7 @@ import (
 	"github.com/Shiftuia/faro/acceptance/internal/brokertest"
 	"github.com/Shiftuia/faro/acceptance/internal/shipped"
 	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/core/mcp"
 	"github.com/Shiftuia/faro/core/pricing"
 	"github.com/Shiftuia/faro/engine"
 	"github.com/Shiftuia/faro/worktype"
@@ -78,7 +79,7 @@ func TestRunOnARemovedAccountFailsWithoutStoppingTheDaemonOrARestart(t *testing.
 				}
 
 				next := withoutPrimary(f.cfg, how, c.spareCLI)
-				_, err := e.Reload(t.Context(), next, pricing.Catalog{}, commitSHA(), reloadBodies(t))
+				_, err := e.Reload(t.Context(), next, pricing.Catalog{}, mcp.Registry{}, commitSHA(), reloadBodies(t))
 				must(t, err)
 				now = instant(minute)
 				endRun(t, f, e, task, run1, cmd1, session1, c.failure)
@@ -124,7 +125,7 @@ func TestRestartWhileARunHoldsARemovedAccountStarts(t *testing.T) {
 			must(t, e.Submit(t.Context(), startedReport(t, f, task, run1, cmd1, session1)))
 
 			next := withoutPrimary(f.cfg, how, contract.CLISubscription)
-			_, err = e.Reload(t.Context(), next, pricing.Catalog{}, commitSHA(), reloadBodies(t))
+			_, err = e.Reload(t.Context(), next, pricing.Catalog{}, mcp.Registry{}, commitSHA(), reloadBodies(t))
 			must(t, err)
 
 			restarted := engine.NewWithBroker(f.db, next, suiteRoles(), func() time.Time { return now }, nil, brokertest.NewFake("held"))
