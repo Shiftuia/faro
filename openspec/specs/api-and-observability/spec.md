@@ -166,7 +166,7 @@ A task summary SHALL carry `closed_at`, its outcome's `delivery_ref`, a `running
 - **THEN** the page reads with its own tasks and its cursor; the page holding the unwritable sum is refused `internal`
 
 ### Requirement: Read-only UI with one script
-The `/ui/` pages SHALL be HTML built only from strictly decoded in-process `/v1` reads under the caller's `Authorization` (ADR 0022), with relative links, no form, button or write, no inline script, `on*` or `style` attribute, `static/faro.js` as their only script and a CSP allowing script and fetch from `self` only; a failed read SHALL show its error in the blocks it feeds, never empty rows or a zero cost.
+The `/ui/` pages SHALL be HTML built only from strictly decoded in-process `/v1` reads under the caller's `Authorization` (ADR 0022), with relative links, no served form or control and no write, no inline script, `on*` or `style` attribute, `static/faro.js` as their only script (it alone adds filter controls and buttons) and a CSP allowing script and fetch from `self` only; a failed read SHALL show its error in the blocks it feeds, never empty rows or a zero cost.
 
 #### Scenario: Pages (step12: TestUITaskPage, TestUIBlockErrors)
 - **WHEN** a task page; links, fragments and the script under a stripped prefix; any read fails; the task page's own read fails
@@ -186,20 +186,20 @@ The `/ui/` pages SHALL be HTML built only from strictly decoded in-process `/v1`
 - **THEN** a status dot, `N of M agent slots busy` (`M agent slots` without the queue), the revision and "as of" muted, "paused" only while paused, the broker only when not ok, alerts as kind and subject; "as of" the health check's clock time in a `<time>` the browser localizes; `$` with two decimals from one producer of a nullable decimal; the spend count "—" and an account's row showing no spend
 
 ### Requirement: Owner screen
-The `/ui/` screen SHALL show a header, counts by state, Now (running and blocked tasks, gated first, each with its stage circles, one status phrase, route and cost), Queue (queued tasks in scheduling order, how long each waited, first wait) and Recent (closed tasks newest closed first, at most 20), each block headed and each task in one block only, from a fixed set of list reads and never a per-task read; an unknown cost SHALL read "—". Task tables SHALL lead with a `#<seq>` link.
+The `/ui/` screen SHALL show a header, state counts, Now (running and blocked tasks, gated first, circles, phrase, route, cost), Queue (queued tasks in order, wait time, first wait) and Finished (done and cancelled tasks, newest page of 100 with show-more via `/ui/finished?before_seq=`, columns `#seq`, title, repo, work type, outcome, finished, duration, cost, labels), each task in one block only, no per-task read; unknown cost SHALL read "—".
 
-#### Scenario: Blocks (step12: TestUINowShowsRunningRetryingStartingAndGated, TestUITaskShownInOneBlockOnly)
-- **WHEN** tasks run, retry, start, wait on a gate, queue, end and are cancelled; a check or delivery runs; one task is answered by two reads
-- **THEN** each shows in its block with its phrase, first wait and every wait in the title; a lane keeps the task's total cost unless an agent run is active; Recent newest closed first with the ref split at `@`; the task only in its first block of Now, Queue, Recent; counts match, agent runs counting only execute runs that are not waiting, as the scheduler does
-- **AND** residual: Recent and the failed count see only the 20 latest-submitted done and the 20 latest-submitted cancelled tasks, so a long-open task that closes after 20 later ones, or a 21st failure in a day, is missing until a closed-order read exists
+#### Scenario: Blocks (step12: TestUINowShowsRunningRetryingStartingAndGated, TestUITaskShownInOneBlockOnly, TestUIFinishedPagesWithShowMoreAndDeclaresScope)
+- **WHEN** tasks run, retry, start, wait on a gate, queue, end and are cancelled; a check or delivery runs; one task is answered by two reads; more than a page of tasks have ended
+- **THEN** each shows in its block with its phrase, first wait and every wait in the title; a lane keeps the task's total cost unless an agent run is active; Finished is newest closed first with a scope note and its further pages follow without gaps or duplicates; the task only in its first block of Now, Queue, Finished; counts match, agent runs counting only execute runs that are not waiting, as the scheduler does
+- **AND** residual: Finished pages by `seq` and the failed count sees only the newest page of cancelled tasks, so a long-open task that closes after a page of later ones, or a failure in a day beyond that page, is missing until a closed-order read exists
 
 #### Scenario: Task number and title (step12: TestUITaskTablesLeadWithTheSeq, TestUITaskTitleColumnIsAboutFortyPercentNarrower)
 - **WHEN** the screen lists tasks at a 1280 px viewport in HQ and at the 1600 px HQ iframe
-- **THEN** Now, Queue, Backlog and Recent lead with `#<seq>`, linked and sorted as a number, wide enough for five digits; the title column is about 40% narrower (45% to 75% of its former width), ends in an ellipsis and its cell carries the full title
+- **THEN** Now, Queue, Backlog and Finished lead with `#<seq>`, linked and sorted as a number, wide enough for five digits; the title column is about 40% narrower (45% to 75% of its former width), ends in an ellipsis and its cell carries the full title
 
 #### Scenario: Constant reads (step12: TestUIScreenReadCountIsConstant, TestUINullCostIsDashNotZero)
 - **WHEN** the screen renders over 0 and over 40 tasks; a task or run's cost is null
-- **THEN** the same six reads, none of `/v1/tasks/{id}`; "—" in Now, Recent and the task page, never `$0.00`
+- **THEN** the same reads, one more per further page of backlog, none of `/v1/tasks/{id}`; "—" in Now, Finished and the task page, never `$0.00`
 
 ### Requirement: Task page
 `/ui/tasks/{id}` SHALL show, from its one task read, a header with the delivery, the pipeline as the screen's circles, the open gate with a copyable `faro gate answer` line per option, the newest failed check's log tail and a sortable run history with one verdict and a real duration per run; times SHALL read as short local times with the full timestamp in a `title`.
@@ -223,16 +223,16 @@ Each timeline row SHALL carry `route` (`null` without an agent), `model_reported
 Each pipeline node SHALL be shown as one circle whose state is the first match of: the task's open decision or failure gate on its stage, a running or stopping run, a starting or waiting run, succeeded, failed, stopped or unrun on a closed task, else pending; its title SHALL name the stage and an attempt above 1, Now SHALL label each circle with its stage, and every page with circles SHALL carry a legend naming each state in words.
 
 #### Scenario: Node states (step12: TestUINodeStatePerCondition)
-- **WHEN** nodes under each condition in Now and Recent
+- **WHEN** nodes under each condition in Now and task pages
 - **THEN** `gate`, `gatefail`, `run`, `wait`, `retry`, `done`, `fail`, `skip` or `pending`, in pipeline order, each Now circle labelled by its stage; a starting run, or a waiting run with no failed attempt, is `wait` (waiting for resources); a waiting run after a failed attempt is `retry`
 
 ### Requirement: Live region
-Except the Pipelines page, each page's live content SHALL be one `<main id="live">` element whose relative `data-src` names its fragment (`/ui/live`, `/ui/tasks/{id}/live`), which SHALL answer exactly that element from the same template and reads; `static/faro.js` SHALL refetch it every 10 s while visible and on becoming visible, keep each table's sort across refreshes and show the stale or signed-out banner while a refresh fails; without script a `<noscript>` refresh reloads the page.
+Except Pipelines, each page's live content SHALL be one `<main id="live">` whose relative `data-src` names its fragment (`/ui/live`, `/ui/tasks/{id}/live`), answering exactly that element; `static/faro.js` SHALL refetch it every 10 s while visible and on becoming visible, keep sort, filter and loaded Finished pages across refreshes, and show the stale or signed-out banner on failure; without script `<noscript>` reloads the page.
 
 #### Scenario: Fragment and sort contract (step12: TestUIFragmentIsThePagesLiveRegion, TestUISortableTablesDeclareKeysAndValues)
-- **WHEN** a page and its fragment are read at one instant; Queue and Recent render
-- **THEN** equal bytes, no document around the fragment, the stale and signed-out banners hidden outside it, refresh meta only in `<noscript>`; every sortable header a key, a type and keyboard focus, every sortable cell a value to compare, Recent's pipeline by the fraction of stages done as a plain decimal, a "—" cell by an empty value
-- **AND** residual: the script's own behaviour is verified on the host, not by a test: a sort cycles ascending, descending, server order, empty values last; a header sorts by click, Enter or Space; storage that refuses never stops a refresh; a refused or redirected refresh shows "signed out"
+- **WHEN** a page and its fragment are read at one instant; Now, Queue, Backlog and Finished render
+- **THEN** equal bytes, no document around the fragment, the stale and signed-out banners hidden outside it, refresh meta only in `<noscript>`; every sortable header a key, a type and keyboard focus, every sortable cell a value to compare, Now's pipeline by the fraction of stages done as a plain decimal, a "—" cell by an empty value
+- **AND** residual: storage that refuses never stops a refresh; a refused or redirected refresh shows "signed out"
 
 ### Requirement: Work-type read
 `GET /v1/work-types` SHALL list every declaration of the latest `config.applied` sorted by name, each with its version, sha, status as declared, gaps, summary, `notify_on_end`, entry, stages in graph order, edges with their bounds, terminal outcomes and the tasks pinned to it, in a number of store statements that grows with neither declarations nor tasks, under the read permission.
@@ -302,11 +302,18 @@ Except the Pipelines page, each page's live content SHALL be one `<main id="live
 - **THEN** each prints at most 4,000 bytes
 
 ### Requirement: Backlog section
-The screen and its live fragment SHALL show backlog tasks in a collapsed `details` section below Queue, one link each, and count them in the counter strip; the section SHALL write nothing.
+The screen and its live fragment SHALL show every held backlog task (paging `/v1/tasks?state=backlog` to the end, no table pagination, exact count in `count-backlog`) in a collapsed `<details id="backlog">` below Queue, columns `#seq`, title, repo, work type, tier, priority class, labels and age since created (`Nd`, `Nh` below one day, exact-time tooltip; age only here); the section SHALL write nothing.
 
-#### Scenario: Section (backlog: TestUIShowsTheBacklogCollapsedBelowQueue)
-- **WHEN** the screen is read with backlog, queued and running tasks
-- **THEN** `id="backlog"` below `id="queue"` without `open`, links for the backlog tasks only, `count-backlog` 3, no form or button
+#### Scenario: Section (backlog: TestUIShowsTheBacklogCollapsedBelowQueue; step12: TestUIBacklogLoadsAllHeldTasksWithAgeAndFilters)
+- **WHEN** the screen is read with backlog tasks spanning multiple API pages, queued and running tasks
+- **THEN** `id="backlog"` below `id="queue"` without `open`, every held task in `#backlog-table` with age in days or hours below one day and exact created timestamp tooltip, `count-backlog` exact without `+`, no form or button
+
+### Requirement: Sortable filterable Backlog and Finished tables
+One data-driven table component in `static/faro.js` SHALL serve Backlog and Finished under the unchanged CSP, GET only: asc/desc/server-order sort by header, or by a sort control on a phone, which hides headers; filters over loaded rows (title text; repo, work type, class/outcome and label selects); Finished pages via `/ui/finished?before_seq=` and states the loaded count; a refresh keeps the choices and rereads the loaded range; less important columns collapse on a phone.
+
+#### Scenario: One read-only component (step12: TestUIOneTableComponentInFaroJSStaysReadOnly, TestUITablesStackAsCardsOnAPhone; uishots: TestUIBacklogAndFinishedSortFilterShowMoreAndSurviveRefresh, TestUIFinishedRefreshShowsATaskCancelledBelowTheFirstPage, TestUIBacklogAndFinishedFit1280AndPhoneWithCollapsedColumns)
+- **WHEN** Backlog and Finished render on desktop (1280 px) and phone (390 px), headers are clicked, filters are chosen, Finished loads another page and a live refresh runs
+- **THEN** one component without table-id branches drives both tables; sorting, filtering and the loaded Finished range survive refresh, and a task ending inside that range shows in it; Finished updates its loaded-task scope note and stops showing show-more at the last page; on a phone less important columns collapse while primary cards fit without sideways scroll; only GET requests are sent
 
 ### Requirement: Task cancel command
 `faro task cancel <id|#seq>... --reason TEXT` SHALL post one `faro.task-cancel.v1` request per named task, in order, carrying the reason; a refusal SHALL NOT stop the remaining tasks and SHALL end the command with exit 1 naming its code; a missing, empty or repeated `--reason`, or no task, SHALL end with exit 2 before any request.

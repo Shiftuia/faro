@@ -119,38 +119,41 @@ type queueView struct {
 	Rows  []queueRow
 }
 
+// listCells are the cells Backlog and Finished share.
+type listCells struct {
+	TaskID, Title, WorkType string
+	Seq                     int
+	// Repo and Labels read "—" and sort and filter as empty when the task has none. Labels' value is the labels
+	// space-separated, which a label never holds.
+	Repo, Labels queueCell
+}
+
 type backlogRow struct {
-	TaskID, Title, Tier, Class, Repo string
-	Seq                              int
-	Age                              queueCell
+	listCells
+	Tier, Class string
+	Age         queueCell
 }
 
 type backlogView struct {
 	Error string
 	Rows  []backlogRow
-	// More is set when the read holds more backlog tasks than one page shows.
-	More bool
 }
 
 type recentRow struct {
-	TaskID, Title, Tier string
-	Seq                 int
-	Circles             []circleView
-	Unavailable         string
-	PipelineDone        string
-	Outcome             string
-	RefShort, RefTitle  string
-	RefValue            string
-	DurationS           int
-	DurationText        string
-	Cost, CostValue     string
-	FinishedAt          string
-	Finished            timeCell
+	listCells
+	// Outcome adds the failed stage and class to OutcomeCode, which is what the column filters on.
+	Outcome, OutcomeCode string
+	FinishedAt           string
+	Finished             timeCell
+	Duration             queueCell
+	Cost, CostValue      string
 }
 
 type recentView struct {
 	Error string
 	Rows  []recentRow
+	// Next is the seq the next page of Finished lies below, empty on the last page.
+	Next string
 }
 
 // screenView is the whole screen, page and fragment alike: the data behind

@@ -135,6 +135,22 @@ func TestUITablesStackAsCardsOnAPhone(t *testing.T) {
 	}
 }
 
+// phoneCollapse lists, for the tables that collapse less important columns on a phone (task 83018), which columns
+// must stay visible and which must collapse (display: none) below 640 px. Any column not in either list may do
+// either; tables absent from the map keep every column visible.
+var phoneCollapse = map[string]struct {
+	keep, hide []string
+}{
+	"backlog-table": {
+		keep: []string{"seq", "task", "class", "age"},
+		hide: []string{"type", "tier", "labels"},
+	},
+	"recent-table": {
+		keep: []string{"seq", "task", "outcome", "finished"},
+		hide: []string{"repo", "type", "duration", "cost", "labels"},
+	},
+}
+
 // stacksAsCards checks one table under the phone's rules.
 func stacksAsCards(t *testing.T, rules []cssRule, body, tableID string) {
 	t.Helper()
@@ -151,6 +167,7 @@ func stacksAsCards(t *testing.T, rules []cssRule, body, tableID string) {
 	if !headerHidden(rules, around) {
 		t.Errorf("at %d px %s's header row still shows: its <thead> or <th> is neither display none nor position absolute", phonePx, tableID)
 	}
+	rule, collapses := phoneCollapse[tableID]
 	s := tableOf(t, body, tableID)
 	// One row's findings name every column; later rows would only repeat them.
 	for r, cells := range s.cells {
@@ -160,8 +177,18 @@ func stacksAsCards(t *testing.T, rules []cssRule, body, tableID string) {
 		for col, markup := range cells {
 			cell := element{tag: s.rows[r][col], nth: col + 1, siblings: len(cells), enclosing: around}
 			key := s.keys[min(col, len(s.keys)-1)]
-			if v := last(applied(rules, cell, "display")); !slices.Contains(boxes, v) {
-				t.Errorf("at %d px %s row %d's %s cell displays %q, want one of %q", phonePx, tableID, r, key, v, boxes)
+			disp := last(applied(rules, cell, "display"))
+			if collapses && slices.Contains(rule.hide, key) {
+				if disp != "none" {
+					t.Errorf("at %d px %s row %d's less-important %s cell displays %q, want none (collapsed)", phonePx, tableID, r, key, disp)
+				}
+				continue
+			}
+			if collapses && !slices.Contains(rule.keep, key) && disp == "none" {
+				continue
+			}
+			if !slices.Contains(boxes, disp) {
+				t.Errorf("at %d px %s row %d's %s cell displays %q, want one of %q", phonePx, tableID, r, key, disp, boxes)
 			}
 			if !printsLabel(rules, cell) {
 				t.Errorf("at %d px %s row %d's %s cell prints no label: no ::before rule matching it with content attr(data-label)", phonePx, tableID, r, key)
@@ -180,7 +207,7 @@ func stacksAsCards(t *testing.T, rules []cssRule, body, tableID string) {
 	}
 }
 
-// staysATable checks one table under a desktop width's rules: its header row shows and its cells stay cells.
+// staysATable checks one table under a desktop width's rules: its header row shows and its cells stay visible table cells.
 func staysATable(t *testing.T, rules []cssRule, body, tableID string, px float64) {
 	t.Helper()
 	around := tableAround[tableID]
@@ -195,8 +222,8 @@ func staysATable(t *testing.T, rules []cssRule, body, tableID string, px float64
 	for r, cells := range s.rows {
 		for col, cell := range cells {
 			e := element{tag: cell, nth: col + 1, siblings: len(cells), enclosing: around}
-			if v := last(applied(rules, e, "display")); slices.Contains(boxes, v) {
-				t.Errorf("at %.0f px %s row %d cell %d displays %s, want a table cell", px, tableID, r, col, v)
+			if v := last(applied(rules, e, "display")); v == "none" || slices.Contains(boxes, v) {
+				t.Errorf("at %.0f px %s row %d cell %d displays %s, want a visible table cell", px, tableID, r, col, v)
 			}
 		}
 	}

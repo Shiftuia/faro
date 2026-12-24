@@ -140,18 +140,28 @@ th[data-key=tier] { width: 2.25rem; }
 /* why has no width: it shares the slack with the title. */
 #queue-table td:last-child { overflow: hidden; text-overflow: ellipsis; }
 
-#backlog-table th[data-key=class] { width: 15%; }
-#backlog-table th[data-key=repo] { width: 25%; }
-#backlog-table th[data-key=age] { width: 6rem; }
+#backlog-table th[data-key=repo] { width: 9%; }
+#backlog-table th[data-key=type] { width: 10%; }
+#backlog-table th[data-key=class] { width: 4rem; }
+#backlog-table th[data-key=labels] { width: 14%; }
+#backlog-table th[data-key=age] { width: 4rem; }
 
-#recent-table th[data-key=pipeline] { width: 8rem; }
-#recent-table th[data-key=outcome] { width: 16%; }
-#recent-table th[data-key=ref] { width: 20%; }
+#recent-table th[data-key=repo] { width: 8%; }
+#recent-table th[data-key=type] { width: 10%; }
+#recent-table th[data-key=outcome] { width: 14%; }
+#recent-table th[data-key=finished] { width: 8.5rem; }
 #recent-table th[data-key=duration] { width: 4.5rem; }
 #recent-table th[data-key=cost] { width: 4.5rem; }
-#recent-table th[data-key=finished] { width: 8.5rem; }
-#recent-table td:nth-child(4), #recent-table td:nth-child(5) { white-space: normal; }
-#recent-table td:nth-child(6), #recent-table td:nth-child(9) { overflow: hidden; text-overflow: ellipsis; }
+#recent-table th[data-key=labels] { width: 12%; }
+td.wrap { white-space: normal; overflow-wrap: anywhere; }
+
+/* The controls the script adds to a filterable table; they wrap, on the phone too. */
+.filters { display: flex; flex-wrap: wrap; gap: 0.3rem 0.8rem; margin: 0.3rem 0; font-size: 12px; }
+.filters label { display: flex; gap: 0.3rem; align-items: center; min-width: 0; color: var(--wait); }
+.filters input, .filters select { font: inherit; min-width: 0; max-width: 12rem; }
+.more { margin-top: 0.4rem; font: inherit; }
+/* Sorting is a header click; this control stands in where the phone hides the header row. */
+.filters .sortby { display: none; }
 
 /* The header and the counter strip are one line each while they fit and wrap
    between items otherwise. */
@@ -321,10 +331,13 @@ th[data-key=tier] { width: 2.25rem; }
 @media (max-width: 640px) {
   #live table, #live tbody, #live tr, #live td { display: block; width: 100%; }
   #live thead { display: none; }
+  .filters .sortby { display: flex; }
   #live tr { padding: 0.35rem 0; border-bottom: 1px solid var(--line); }
   #live tr:last-child { border-bottom: 0; }
   #live td { padding: 0.1rem 0.15rem; border-bottom: 0; white-space: normal; overflow-wrap: anywhere; }
   #live td::before { content: attr(data-label) ": "; color: var(--wait); font-weight: 600; }
+  /* The less important columns collapse, and a filtered-out row stays hidden though rows are blocks here. */
+  #live td.minor, #live tr[hidden] { display: none; }
   #live td.title a { white-space: normal; }
   #live #now-table td, #live #queue-table td, #live #backlog-table td,
   #live #recent-table td, #live #history-table td { overflow: visible; text-overflow: clip; }

@@ -1,12 +1,13 @@
 // Package ui renders Faro's read-only owner screen: a header, a counter
-// strip, Now, Queue and Recent at /ui/, and one task's detail at
+// strip, Now, Queue, Backlog and Finished at /ui/, and one task's detail at
 // /ui/tasks/{id}, over the /v1 read handler the caller supplies. It writes
 // no byte the handler did not already answer: every datum comes from an
 // in-process GET of /v1, strictly decoded, carrying the page request's
 // context and Authorization. The screen and a task page each have one live
 // fragment, served at the same path with /live appended, and one
-// first-party script, static/faro.js, that refetches it. No form, no
-// button, no write.
+// first-party script, static/faro.js, that refetches it, sorts and filters
+// the tables and appends /ui/finished's pages. The served HTML holds no form
+// and no button, and nothing writes.
 package ui
 
 import (
@@ -45,6 +46,7 @@ func New(reads http.Handler) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/ui/{$}", s.get(s.screen))
 	mux.HandleFunc("/ui/live", s.get(s.screenLive))
+	mux.HandleFunc("/ui/finished", s.get(s.finished))
 	mux.HandleFunc("/ui/tasks/{id}", s.get(s.task))
 	mux.HandleFunc("/ui/tasks/{id}/live", s.get(s.taskLive))
 	mux.HandleFunc("/ui/work-types", s.get(s.workTypes))

@@ -96,8 +96,6 @@
 
 {{define "unavailable"}}<span class="unavailable" title="{{.}}">pipeline unavailable</span>{{end}}
 
-{{define "nodes"}}{{range .}}<span class="node node-{{.State}}" title="{{.Title}}"></span>{{end}}{{end}}
-
 {{define "steps"}}{{range .}}<span class="step"><span class="node node-{{.State}}" title="{{.Title}}"></span><span class="lbl">{{.Label}}</span></span>{{end}}{{end}}
 
 {{define "queue"}}<h2>Queue{{if .Rows}} ({{len .Rows}}){{end}}</h2>
@@ -126,55 +124,64 @@
 </tr>{{end}}</tbody>
 </table>{{end}}{{end}}
 
-{{define "backlog"}}<details id="backlog"><summary>Backlog{{if .Rows}} ({{len .Rows}}{{if .More}}+{{end}}){{end}}</summary>
+{{define "backlog"}}<details id="backlog"><summary>Backlog{{if .Rows}} ({{len .Rows}}){{end}}</summary>
 {{if .Error}}<p class="error">{{.Error}}</p>
 {{else if not .Rows}}<p>The backlog is empty.</p>
 {{else}}<table id="backlog-table">
 <thead><tr>
 <th data-key="seq" data-type="num" tabindex="0" aria-sort="none">#</th>
+<th data-key="task" data-type="text" data-filter="text" tabindex="0" aria-sort="none">task</th>
+<th data-key="repo" data-type="text" data-filter="select" tabindex="0" aria-sort="none">repo</th>
+<th data-key="type" data-type="text" data-filter="select" tabindex="0" aria-sort="none">type</th>
 <th data-key="tier" data-type="text" tabindex="0" aria-sort="none">tier</th>
-<th data-key="task" data-type="text" tabindex="0" aria-sort="none">task</th>
-<th data-key="class" data-type="text" tabindex="0" aria-sort="none">class</th>
-<th data-key="repo" data-type="text" tabindex="0" aria-sort="none">repo</th>
-<th data-key="age" data-type="text" tabindex="0" aria-sort="none">held</th>
+<th data-key="class" data-type="text" data-filter="select" tabindex="0" aria-sort="none">class</th>
+<th data-key="labels" data-type="text" data-filter="labels" tabindex="0" aria-sort="none">labels</th>
+<th data-key="age" data-type="num" tabindex="0" aria-sort="none">age</th>
 </tr></thead>
 <tbody>{{range .Rows}}<tr>
 <td class="seq" data-label="#" data-v="{{.Seq}}"><a href="tasks/{{.TaskID}}">#{{.Seq}}</a></td>
-<td data-label="tier">{{.Tier}}</td>
 <td class="title" data-label="task" title="{{.Title}}"><a href="tasks/{{.TaskID}}" title="{{.Title}}">{{.Title}}</a></td>
+<td class="wrap" data-label="repo" data-v="{{.Repo.Value}}">{{.Repo.Text}}</td>
+<td class="wrap minor" data-label="type">{{.WorkType}}</td>
+<td class="minor" data-label="tier">{{.Tier}}</td>
 <td data-label="class">{{.Class}}</td>
-<td data-label="repo">{{.Repo}}</td>
-<td data-label="held" data-v="{{.Age.Value}}" title="{{.Age.Title}}">{{.Age.Text}}</td>
+<td class="wrap minor" data-label="labels" data-v="{{.Labels.Value}}">{{.Labels.Text}}</td>
+<td data-label="age" data-v="{{.Age.Value}}" title="{{.Age.Title}}">{{.Age.Text}}</td>
 </tr>{{end}}</tbody>
 </table>{{end}}</details>{{end}}
 
-{{define "recent"}}<h2>Recent{{if .Rows}} ({{len .Rows}}){{end}}</h2>
+{{define "recent"}}<h2>Finished</h2>
 {{if .Error}}<p class="error">{{.Error}}</p>
 {{else if not .Rows}}<p>No finished tasks yet.</p>
-{{else}}<table id="recent-table">
+{{else}}<p class="hint">filters apply to the <span data-loaded>{{len .Rows}}</span> loaded tasks</p>
+<table id="recent-table" data-more-src="finished"{{if .Next}} data-next-before-seq="{{.Next}}"{{end}}>
 <thead><tr>
 <th data-key="seq" data-type="num" tabindex="0" aria-sort="none">#</th>
-<th data-key="tier" data-type="text" tabindex="0" aria-sort="none">tier</th>
-<th data-key="task" data-type="text" tabindex="0" aria-sort="none">task</th>
-<th data-key="pipeline" data-type="num" tabindex="0" aria-sort="none">pipeline</th>
-<th data-key="outcome" data-type="text" tabindex="0" aria-sort="none">outcome</th>
-<th data-key="ref" data-type="text" tabindex="0" aria-sort="none">ref</th>
+<th data-key="task" data-type="text" data-filter="text" tabindex="0" aria-sort="none">task</th>
+<th data-key="repo" data-type="text" data-filter="select" tabindex="0" aria-sort="none">repo</th>
+<th data-key="type" data-type="text" data-filter="select" tabindex="0" aria-sort="none">type</th>
+<th data-key="outcome" data-type="text" data-filter="select" tabindex="0" aria-sort="none">outcome</th>
+<th data-key="finished" data-type="text" tabindex="0" aria-sort="none">finished</th>
 <th data-key="duration" data-type="num" tabindex="0" aria-sort="none">duration</th>
 <th data-key="cost" data-type="num" tabindex="0" aria-sort="none">cost</th>
-<th data-key="finished" data-type="text" tabindex="0" aria-sort="none">finished</th>
+<th data-key="labels" data-type="text" data-filter="labels" tabindex="0" aria-sort="none">labels</th>
 </tr></thead>
-<tbody>{{range .Rows}}<tr>
-<td class="seq" data-label="#" data-v="{{.Seq}}"><a href="tasks/{{.TaskID}}">#{{.Seq}}</a></td>
-<td data-label="tier">{{.Tier}}</td>
-<td class="title" data-label="task" title="{{.Title}}"><a href="tasks/{{.TaskID}}" title="{{.Title}}">{{.Title}}</a></td>
-<td data-label="pipeline" data-v="{{.PipelineDone}}">{{if .Unavailable}}{{template "unavailable" .Unavailable}}{{else}}{{template "nodes" .Circles}}{{end}}</td>
-<td data-label="outcome">{{.Outcome}}</td>
-<td data-label="ref" data-v="{{.RefValue}}" title="{{.RefTitle}}">{{.RefShort}}</td>
-<td data-label="duration" data-v="{{.DurationS}}">{{.DurationText}}</td>
-<td data-label="cost" data-v="{{.CostValue}}">{{.Cost}}</td>
-<td data-label="finished" data-v="{{.FinishedAt}}" title="{{.Finished.Title}}">{{.Finished.Text}}</td>
-</tr>{{end}}</tbody>
+<tbody>{{range .Rows}}{{template "finishedrow" .}}{{end}}</tbody>
 </table>{{end}}{{end}}
+
+{{define "finishedrow"}}<tr>
+<td class="seq" data-label="#" data-v="{{.Seq}}"><a href="tasks/{{.TaskID}}">#{{.Seq}}</a></td>
+<td class="title" data-label="task" title="{{.Title}}"><a href="tasks/{{.TaskID}}" title="{{.Title}}">{{.Title}}</a></td>
+<td class="wrap minor" data-label="repo" data-v="{{.Repo.Value}}">{{.Repo.Text}}</td>
+<td class="wrap minor" data-label="type">{{.WorkType}}</td>
+<td class="wrap" data-label="outcome" data-filter-v="{{.OutcomeCode}}">{{.Outcome}}</td>
+<td data-label="finished" data-v="{{.FinishedAt}}" title="{{.Finished.Title}}"><time datetime="{{.FinishedAt}}" data-local>{{.Finished.Text}}</time></td>
+<td class="minor" data-label="duration" data-v="{{.Duration.Value}}">{{.Duration.Text}}</td>
+<td class="minor" data-label="cost" data-v="{{.CostValue}}">{{.Cost}}</td>
+<td class="wrap minor" data-label="labels" data-v="{{.Labels.Value}}">{{.Labels.Text}}</td>
+</tr>{{end}}
+
+{{define "finished"}}<table{{if .Next}} data-next-before-seq="{{.Next}}"{{end}}><tbody>{{range .Rows}}{{template "finishedrow" .}}{{end}}</tbody></table>{{end}}
 
 {{define "nodespanel"}}{{if .Present}}<section id="nodes">{{if .Error}}<p class="error">{{.Error}}</p>{{else}}{{range .Rows}}<p class="nodeline{{if not .Healthy}} nodeline-unhealthy{{end}}">
 <span class="node-name">{{.ID}}</span>

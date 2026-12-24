@@ -90,9 +90,6 @@ func buildCounts(reads screenReads, now time.Time) countsView {
 	}
 	if reads.backlogFail == nil {
 		v.Backlog = itoa(len(reads.backlog.Items))
-		if reads.backlog.NextBeforeSeq != nil {
-			v.Backlog += "+"
-		}
 	}
 	if reads.cancelledFail == nil {
 		v.Failed = itoa(failedWithin24h(reads.cancelled.Items, reads.queue, reads.queueFail, now))

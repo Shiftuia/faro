@@ -6,7 +6,7 @@
 <title>Faro</title>
 </head>
 <body>
-<p>{{if eq . 401}}Sign in with a known bearer token to see this page.{{else if eq . 403}}This bearer token may not read Faro.{{else}}This page answers GET only.{{end}}</p>
+<p>{{if eq . 401}}Sign in with a known bearer token to see this page.{{else if eq . 403}}This bearer token may not read Faro.{{else if eq . 405}}This page answers GET only.{{else if eq . 400}}This is not a request the screen makes.{{else}}Faro could not read this page's data.{{end}}</p>
 </body>
 </html>
 {{end}}

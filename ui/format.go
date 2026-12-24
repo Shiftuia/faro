@@ -163,7 +163,7 @@ func sumDecimals(raw []string) string {
 	return sum.RatString()
 }
 
-// shortDuration renders a span of seconds the way Recent shows it: the
+// shortDuration renders a span of seconds the way Finished shows it: the
 // coarsest unit that keeps the number small, never negative.
 func shortDuration(seconds int) string {
 	if seconds < 0 {

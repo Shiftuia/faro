@@ -248,29 +248,39 @@ func TestUINodeStatePerCondition(t *testing.T) {
 		stage{id: "deliver", kind: "deliver", attempt: 1, state: "succeeded"})
 	f.closeTask(t, 43, "done", "delivered", nil)
 
-	body := page(t, f.screen(at(minute)), "/ui/", http.StatusOK)
-	now, recent := byID(t, body, "now"), byID(t, body, "recent")
+	h := f.screen(at(minute))
+	body := page(t, h, "/ui/", http.StatusOK)
+	now := byID(t, body, "now")
 	for _, c := range []struct {
 		n      int
-		block  string
 		states []string
 	}{
-		{30, now, []string{"gate", "pending"}},
-		{31, now, []string{"gatefail", "pending"}},
-		{32, now, []string{"done", "run", "pending"}},
-		{33, now, []string{"retry", "pending", "pending"}},
-		{34, now, []string{"done", "run", "pending"}},
-		{35, now, []string{"fail", "pending", "pending"}},
-		{36, now, []string{"done", "wait", "pending"}},
-		{37, now, []string{"done", "wait", "pending"}},
-		{40, recent, []string{"done", "fail", "skip"}},
-		{41, recent, []string{"skip", "skip"}},
-		{42, recent, []string{"skip", "skip"}},
-		{43, recent, []string{"done", "done"}},
+		{30, []string{"gate", "pending"}},
+		{31, []string{"gatefail", "pending"}},
+		{32, []string{"done", "run", "pending"}},
+		{33, []string{"retry", "pending", "pending"}},
+		{34, []string{"done", "run", "pending"}},
+		{35, []string{"fail", "pending", "pending"}},
+		{36, []string{"done", "wait", "pending"}},
+		{37, []string{"done", "wait", "pending"}},
 	} {
-		item := laneOrRow(t, c.block, taskLink(c.n))
+		item := laneOrRow(t, now, taskLink(c.n))
 		if got := nodeStates(item); !slices.Equal(got, c.states) {
 			t.Errorf("task %d: circles %q, want %q", c.n, got, c.states)
+		}
+	}
+	for _, c := range []struct {
+		n      int
+		states []string
+	}{
+		{40, []string{"done", "fail", "skip"}},
+		{41, []string{"skip", "skip"}},
+		{42, []string{"skip", "skip"}},
+		{43, []string{"done", "done"}},
+	} {
+		pipe := byID(t, page(t, h, "/ui/tasks/"+id(c.n), http.StatusOK), "pipeline")
+		if got := nodeStates(pipe); !slices.Equal(got, c.states) {
+			t.Errorf("closed task %d page: circles %q, want %q", c.n, got, c.states)
 		}
 	}
 	devStages := []string{"implement", "check", "deliver"}
@@ -355,24 +365,23 @@ func TestUIQueueShowsPositionAndFirstWait(t *testing.T) {
 	})
 }
 
-// TestUIRecentShowsOutcomeRefDurationCost pins AC-5: Recent lists done and
-// cancelled tasks only, newest closed first and at most 20, each with its
-// outcome (a cancel after a failure naming the stage and class), its
-// delivery ref in short form with the full ref in a title, its duration and
-// its cost.
+// TestUIRecentShowsOutcomeRefDurationCost pins AC-2 for Finished: it lists
+// done and cancelled tasks only, newest closed first on its page of 100, each
+// with its repo, work type, outcome (a cancel after a failure naming the
+// stage and class), finished time, duration, cost and labels.
 func TestUIRecentShowsOutcomeRefDurationCost(t *testing.T) {
 	f := pipelineFixture(t)
 	f.seedTask(t, 30, "research", "done",
 		stage{id: "execute", kind: "execute", attempt: 1, state: "succeeded", runningS: 40, invs: costs("0.25", "0.05")},
 		stage{id: "deliver", kind: "deliver", attempt: 1, state: "succeeded"})
-	note := noteRefOf(t, f, 30, "research", "2026-11-26-hostres-leases", "a81b0e44c1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6")
-	f.closeAt(t, 30, "done", "delivered", note, plus(10*time.Minute))
+	write(t, f.db, "UPDATE tasks SET primary_repo='second-brain' WHERE id=?", id(30))
+	write(t, f.db, "INSERT INTO task_labels(task_id,label) VALUES(?,'defect'),(?,'ui')", id(30), id(30))
+	f.closeAt(t, 30, "done", "delivered", nil, plus(10*time.Minute))
 	f.seedTask(t, 31, "dev.repo-lite", "done",
 		stage{id: "implement", kind: "execute", attempt: 1, state: "succeeded"},
 		stage{id: "check", kind: "check", attempt: 1, state: "succeeded"},
 		stage{id: "deliver", kind: "deliver", attempt: 1, state: "succeeded"})
-	branch := branchRefOf(t, f, 31, strings.Repeat("b", 40))
-	f.closeAt(t, 31, "done", "checked", branch, plus(20*time.Minute))
+	f.closeAt(t, 31, "done", "checked", nil, plus(20*time.Minute))
 	f.seedTask(t, 32, "dev.repo-lite", "cancelled",
 		stage{id: "implement", kind: "execute", attempt: 1, state: "succeeded"},
 		stage{id: "check", kind: "check", attempt: 1, state: "failed", failure: "transient"})
@@ -390,21 +399,15 @@ func TestUIRecentShowsOutcomeRefDurationCost(t *testing.T) {
 	hides(t, recent, taskLink(34), taskLink(35), taskLink(36))
 
 	delivered := rowWith(t, recent, taskLink(30))
-	text := visible(delivered)
-	shows(t, text, "delivered", "note #"+strconv.Itoa(seqOf(t, f, 30)), "a81b0e44", "10m", "$0.30")
-	hides(t, text, "a81b0e44c", "research/", "hostres-leases", ".md")
-	shows(t, strings.Join(titles(delivered), "\n"), note)
+	shows(t, visible(delivered), "second-brain", "research", "delivered", "10m", "$0.30", "defect", "ui")
 	checkedRow := rowWith(t, recent, taskLink(31))
-	checked := visible(checkedRow)
-	shows(t, checked, "checked", "faro/"+strconv.Itoa(seqOf(t, f, 31)), "bbbbbbbb", "20m")
-	hides(t, checked, "refs/heads", branchOf(t, f, 31), strings.Repeat("b", 9))
-	shows(t, strings.Join(titles(checkedRow), "\n"), branch)
-	shows(t, visible(rowWith(t, recent, taskLink(32))), "cancelled", "check", "transient")
+	shows(t, visible(checkedRow), "hostres", "dev.repo-lite", "checked", "20m")
+	shows(t, visible(rowWith(t, recent, taskLink(32))), "dev.repo-lite", "cancelled", "check", "transient")
 	stopped := visible(rowWith(t, recent, taskLink(33)))
-	shows(t, stopped, "cancelled")
+	shows(t, stopped, "research", "cancelled")
 	hides(t, stopped, "failed", "transient")
 
-	t.Run("at most 20", func(t *testing.T) {
+	t.Run("page of 100 holds all 23", func(t *testing.T) {
 		f := pipelineFixture(t)
 		for i := range 23 {
 			n := 100 + i
@@ -412,9 +415,8 @@ func TestUIRecentShowsOutcomeRefDurationCost(t *testing.T) {
 			f.closeAt(t, n, "done", "delivered", nil, plus(time.Duration(i+1)*time.Minute))
 		}
 		recent := byID(t, page(t, f.screen(at(plus(time.Hour))), "/ui/", http.StatusOK), "recent")
-		want(t, len(named(recent, "tr"))-1, 20)
-		before(t, recent, taskLink(122), taskLink(121), taskLink(103))
-		hides(t, recent, taskLink(100), taskLink(101), taskLink(102))
+		want(t, len(named(recent, "tr"))-1, 23)
+		before(t, recent, taskLink(122), taskLink(121), taskLink(100))
 	})
 }
 

@@ -2,7 +2,9 @@ package ui
 
 import (
 	"math/big"
-	"sort"
+	"net/http"
+	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -10,11 +12,35 @@ import (
 	"github.com/Shiftuia/faro/contract"
 )
 
-// recentLimit is the most tasks Recent keeps, newest closed first.
-const recentLimit = 20
+// finishedPage is how many closed tasks one page of Finished holds.
+const finishedPage = 100
 
-// buildRecent merges the done and cancelled lists by closed_at, newest
-// first, dropping a task Now or Queue already claimed, and keeps 20.
+// closedPath reads one state's closed tasks below a seq, 0 for the newest.
+func closedPath(state contract.TaskState, before int) string {
+	path := "/v1/tasks?state=" + string(state) + "&limit=" + itoa(finishedPage)
+	if before > 0 {
+		path += "&before_seq=" + itoa(before)
+	}
+	return path
+}
+
+// closedPageOf is one page of Finished out of the done and cancelled pages read below one cursor: the finishedPage
+// latest-submitted of both, newest closed first, and the cursor of the next page, "" on the last.
+func closedPageOf(done, cancelled contract.TaskList) ([]contract.TaskSummary, string) {
+	items := slices.Concat(done.Items, cancelled.Items)
+	slices.SortFunc(items, func(a, b contract.TaskSummary) int { return int(b.Seq) - int(a.Seq) })
+	next := ""
+	if len(items) > finishedPage || done.NextBeforeSeq != nil || cancelled.NextBeforeSeq != nil {
+		items = items[:min(len(items), finishedPage)]
+		next = itoa(int(items[len(items)-1].Seq))
+	}
+	slices.SortStableFunc(items, func(a, b contract.TaskSummary) int {
+		return strings.Compare(absolutePtr(b.ClosedAt), absolutePtr(a.ClosedAt))
+	})
+	return items, next
+}
+
+// buildRecent renders Finished's first page, dropping a task Now or Queue already claimed.
 func buildRecent(reads screenReads, now time.Time, exclude map[string]bool) recentView {
 	if reads.doneFail != nil {
 		return recentView{Error: reads.doneFail.message}
@@ -22,57 +48,78 @@ func buildRecent(reads screenReads, now time.Time, exclude map[string]bool) rece
 	if reads.cancelledFail != nil {
 		return recentView{Error: reads.cancelledFail.message}
 	}
-	items := closedItems(reads.done.Items, reads.cancelled.Items, exclude)
-	sort.SliceStable(items, func(i, j int) bool { return *items[i].ClosedAt > *items[j].ClosedAt })
-	if len(items) > recentLimit {
-		items = items[:recentLimit]
-	}
-	v := recentView{}
-	for _, t := range items {
-		v.Rows = append(v.Rows, recentRowOf(t, now))
-	}
-	return v
+	items, next := closedPageOf(reads.done, reads.cancelled)
+	return recentView{Rows: recentRowsOf(items, now, exclude), Next: next}
 }
 
-func closedItems(done, cancelled []contract.TaskSummary, exclude map[string]bool) []contract.TaskSummary {
-	var out []contract.TaskSummary
-	for _, t := range done {
+// finished answers /ui/finished: a further page of Finished, as the rows the screen's table appends.
+func (s *server) finished(w http.ResponseWriter, r *http.Request) {
+	before, ok := beforeSeqOf(r.URL.RawQuery)
+	if !ok {
+		s.smallStatus(w, r, http.StatusBadRequest)
+		return
+	}
+	var pages [2]contract.TaskList
+	for i, state := range []contract.TaskState{contract.TaskStateDone, contract.TaskStateCancelled} {
+		page, fail := fetch[contract.TaskList](r.Context(), s.reads, authHeader(r), closedPath(state, before), schemaTaskList)
+		if fail != nil {
+			status := fail.status
+			if !isAuthFailure(status) {
+				status = max(status, http.StatusInternalServerError)
+			}
+			s.smallStatus(w, r, status)
+			return
+		}
+		pages[i] = page
+	}
+	items, next := closedPageOf(pages[0], pages[1])
+	s.renderFragment(w, r, "finished", recentView{Rows: recentRowsOf(items, readClock(pages[0].ComputedAt), nil), Next: next})
+}
+
+// beforeSeqOf reads /ui/finished's query: nothing, or one positive before_seq.
+func beforeSeqOf(raw string) (int, bool) {
+	q, err := url.ParseQuery(raw)
+	if err != nil {
+		return 0, false
+	}
+	if len(q) == 0 {
+		return 0, true
+	}
+	values := q["before_seq"]
+	if len(q) != 1 || len(values) != 1 {
+		return 0, false
+	}
+	n, err := strconv.Atoi(values[0])
+	return n, err == nil && n > 0
+}
+
+func recentRowsOf(items []contract.TaskSummary, now time.Time, exclude map[string]bool) []recentRow {
+	var rows []recentRow
+	for _, t := range items {
 		if !exclude[string(t.ID)] && t.ClosedAt != nil {
-			out = append(out, t)
+			rows = append(rows, recentRowOf(t, now))
 		}
 	}
-	for _, t := range cancelled {
-		if !exclude[string(t.ID)] && t.ClosedAt != nil {
-			out = append(out, t)
-		}
-	}
-	return out
+	return rows
 }
 
 func recentRowOf(t contract.TaskSummary, now time.Time) recentRow {
 	row := recentRow{
-		TaskID: string(t.ID), Seq: int(t.Seq), Title: t.Title, Tier: tierText(t.Tier), RefShort: dash,
-		Circles: pipelineCircles(t.Pipeline, nil, "", true), PipelineDone: pipelineDoneFraction(t.Pipeline),
-		Cost: taskCost(t.Usage), FinishedAt: absolutePtr(t.ClosedAt), Unavailable: unavailableReason(t.PipelineUnavailable),
+		listCells: listCellsOf(t), Outcome: outcomeOf(t),
+		Cost: taskCost(t.Usage), CostValue: costValue(&t.Usage),
+		FinishedAt: string(*t.ClosedAt), Finished: timeOf(*t.ClosedAt, now),
+		Duration: queueCell{Text: dash},
 	}
-	if t.Usage.CostUSD != nil {
-		row.CostValue = costValue(&t.Usage)
-	}
-	row.Outcome = outcomeOf(t)
-	// The short local time keeps the last column inside the viewport; the
-	// full stamp stays in title and data-v.
-	row.Finished = timeOf(*t.ClosedAt, now)
-	if t.DeliveryRef != nil {
-		row.RefShort, row.RefTitle = refCell(*t.DeliveryRef, t.Seq)
-		row.RefValue = row.RefShort
+	if t.OutcomeCode != nil {
+		row.OutcomeCode = string(*t.OutcomeCode)
 	}
 	if s, ok := elapsedSeconds(t.CreatedAt, *t.ClosedAt); ok {
-		row.DurationS, row.DurationText = s, shortDuration(s)
+		row.Duration = queueCell{Text: shortDuration(s), Value: itoa(s)}
 	}
 	return row
 }
 
-// pipelineDoneFraction is Recent's pipeline cell's sort value: the fraction
+// pipelineDoneFraction is Now's pipeline cell's sort value: the fraction
 // of the task's pipeline nodes whose latest attempt succeeded, 0 to 1.
 func pipelineDoneFraction(pipeline []contract.PipelineNode) string {
 	if len(pipeline) == 0 {

@@ -53,10 +53,7 @@ const logLines = 60
 
 func buildTask(detail contract.TaskDetail) taskView {
 	t := detail.Task
-	now := time.Now().UTC()
-	if at, err := time.Parse(time.RFC3339Nano, string(detail.ComputedAt)); err == nil {
-		now = at
-	}
+	now := readClock(detail.ComputedAt)
 	v := taskView{
 		ID: string(t.ID), Title: t.Spec.Title, WorkType: string(t.WorkType.Name), Tier: tierText(t.Spec.Tier), State: taskStateWords(t.State),
 		Created: timeOf(t.CreatedAt, now), Updated: timeOf(t.UpdatedAt, now), RerunOfTaskID: uuidOrEmpty(t.RerunOfTaskID),

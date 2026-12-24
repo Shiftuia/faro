@@ -303,12 +303,12 @@ func sameDecimal(t *testing.T, got, expected string) {
 	}
 }
 
-// TestUISortableTablesDeclareKeysAndValues pins AC-13: Now, Queue and
-// Recent are tables with an id whose headers name a key and a type and take
+// TestUISortableTablesDeclareKeysAndValues pins AC-13: Now, Queue, Backlog and
+// Finished are tables with an id whose headers name a key and a type and take
 // keyboard focus, and every sortable cell has something to sort on: a
 // decimal or empty data-v under a numeric header, a value or visible text
-// under a text one. Recent's pipeline sorts by the fraction of its stages
-// done.
+// under a text one. Now's pipeline sorts by the fraction of its stages done;
+// Backlog's age sorts numerically by seconds.
 func TestUISortableTablesDeclareKeysAndValues(t *testing.T) {
 	f := pipelineFixture(t)
 	f.seedTask(t, 10, "research", "queued")
@@ -322,6 +322,7 @@ func TestUISortableTablesDeclareKeysAndValues(t *testing.T) {
 	f.closeAt(t, 30, "done", "delivered", nil, plus(10*time.Minute))
 	f.seedTask(t, 31, "research", "cancelled", stage{id: "execute", kind: "execute", attempt: 1, state: "stopped", invs: costs(nil)})
 	f.closeAt(t, 31, "cancelled", "cancelled", nil, plus(5*time.Minute))
+	f.seedTask(t, 40, "research", "backlog")
 	body := page(t, f.screen(at(plus(time.Hour))), "/ui/", http.StatusOK)
 
 	for _, c := range []struct {
@@ -331,6 +332,7 @@ func TestUISortableTablesDeclareKeysAndValues(t *testing.T) {
 	}{
 		{"now", "now-table", nowKeys, 2},
 		{"queue", "queue-table", queueKeys, 2},
+		{"backlog", "backlog-table", backlogKeys, 1},
 		{"recent", "recent-table", recentKeys, 2},
 	} {
 		shows(t, byID(t, body, c.block), `id="`+c.table+`"`)
@@ -361,10 +363,13 @@ func TestUISortableTablesDeclareKeysAndValues(t *testing.T) {
 			}
 		}
 	}
-	recent := tableOf(t, body, "recent-table")
-	want(t, recent.types[recent.column(t, "pipeline")], "num")
-	sameDecimal(t, valueOf(t, body, "recent-table", taskLink(30), "pipeline"), "1")
-	sameDecimal(t, valueOf(t, body, "recent-table", taskLink(31), "pipeline"), "0")
+	nowTbl := tableOf(t, body, "now-table")
+	want(t, nowTbl.types[nowTbl.column(t, "pipeline")], "num")
+	sameDecimal(t, valueOf(t, body, "now-table", taskLink(21), "pipeline"), "0.5")
+	sameDecimal(t, valueOf(t, body, "now-table", taskLink(20), "pipeline"), "0")
+	backlogTbl := tableOf(t, body, "backlog-table")
+	want(t, backlogTbl.types[backlogTbl.column(t, "age")], "num")
+	sameDecimal(t, valueOf(t, body, "backlog-table", taskLink(40), "age"), "3600")
 	sameDecimal(t, valueOf(t, body, "queue-table", taskLink(11), "pos"), "2")
 	sameDecimal(t, valueOf(t, body, "now-table", taskLink(20), "cost"), "0.5")
 	sameDecimal(t, valueOf(t, body, "recent-table", taskLink(30), "cost"), "0.3")
@@ -387,14 +392,19 @@ func fractionOf(t *testing.T, v string) float64 {
 }
 
 // TestUIRecentSortsPipelineByFractionAndDashesLast pins AC-4 (K-210, K-211):
-// Recent's pipeline cell sorts by done over total as one plain decimal, so
+// Now's pipeline cell sorts by done over total as one plain decimal, so
 // 2/3 sorts between 1/2 and 1, not as 2; and a cell showing "—" in Now,
-// Queue or Recent sorts as empty, last whichever way the column sorts.
+// Queue, Backlog or Finished sorts as empty, last whichever way the column
+// sorts.
 func TestUIRecentSortsPipelineByFractionAndDashesLast(t *testing.T) {
 	f := pipelineFixture(t)
 	f.seedTask(t, 10, "research", "queued")
 	f.runningRoute(t, 20, costs(nil)...)
 	f.seedTask(t, 21, "research", "running", stage{id: "execute", kind: "execute", attempt: 1, state: "succeeded"})
+	f.seedTask(t, 22, "dev.repo-lite", "running", stage{id: "implement", kind: "execute", attempt: 1, state: "succeeded"})
+	f.seedTask(t, 23, "dev.repo-lite", "running",
+		stage{id: "implement", kind: "execute", attempt: 1, state: "succeeded"},
+		stage{id: "check", kind: "check", attempt: 1, state: "succeeded"})
 	f.seedTask(t, 30, "research", "done",
 		stage{id: "execute", kind: "execute", attempt: 1, state: "succeeded"},
 		stage{id: "deliver", kind: "deliver", attempt: 1, state: "succeeded"})
@@ -404,25 +414,27 @@ func TestUIRecentSortsPipelineByFractionAndDashesLast(t *testing.T) {
 		stage{id: "check", kind: "check", attempt: 1, state: "succeeded"},
 		stage{id: "deliver", kind: "deliver", attempt: 1, state: "failed", failure: "transient"})
 	f.closeAt(t, 31, "cancelled", "cancelled", nil, plus(9*time.Minute))
-	f.seedTask(t, 32, "dev.repo-lite", "cancelled", stage{id: "implement", kind: "execute", attempt: 1, state: "succeeded"})
-	f.closeAt(t, 32, "cancelled", "cancelled", nil, plus(8*time.Minute))
-	f.seedTask(t, 33, "research", "cancelled", stage{id: "execute", kind: "execute", attempt: 1, state: "succeeded"})
-	f.closeAt(t, 33, "cancelled", "cancelled", nil, plus(7*time.Minute))
+	f.seedTask(t, 40, "research", "backlog")
+	write(t, f.db, "UPDATE tasks SET primary_repo=NULL WHERE id IN (?,?)", id(31), id(40))
 	body := page(t, f.screen(at(plus(time.Hour))), "/ui/", http.StatusOK)
 
-	fractions := map[int]float64{30: 1, 31: 2.0 / 3, 32: 1.0 / 3, 33: 0.5}
-	order := []int{30, 31, 32, 33}
-	value := func(n int) float64 { return fractionOf(t, valueOf(t, body, "recent-table", taskLink(n), "pipeline")) }
+	fractions := map[int]float64{20: 0, 21: 0.5, 22: 1.0 / 3, 23: 2.0 / 3}
+	order := []int{23, 21, 22, 20}
+	value := func(n int) float64 { return fractionOf(t, valueOf(t, body, "now-table", taskLink(n), "pipeline")) }
 	for n, expected := range fractions {
 		if got := value(n); got < expected-1e-6 || got > expected+1e-6 {
 			t.Errorf("task %d's pipeline sorts as %v, want %v", n, got, expected)
 		}
 	}
 	slices.SortFunc(order, func(a, b int) int { return cmpFloat(value(a), value(b)) })
-	want(t, encoded(t, order), encoded(t, []int{32, 33, 31, 30}))
+	want(t, encoded(t, order), encoded(t, []int{20, 22, 21, 23}))
 
-	want(t, valueOf(t, body, "recent-table", taskLink(31), "ref"), "")
+	want(t, valueOf(t, body, "recent-table", taskLink(31), "repo"), "")
+	want(t, valueOf(t, body, "recent-table", taskLink(31), "labels"), "")
+	want(t, valueOf(t, body, "backlog-table", taskLink(40), "repo"), "")
+	want(t, valueOf(t, body, "backlog-table", taskLink(40), "labels"), "")
 	dashesSortEmpty(t, body, "recent-table")
+	dashesSortEmpty(t, body, "backlog-table")
 	dashesSortEmpty(t, body, "queue-table")
 	dashesSortEmpty(t, body, "now-table")
 	want(t, valueOf(t, body, "now-table", taskLink(20), "cost"), "")

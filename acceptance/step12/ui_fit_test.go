@@ -57,51 +57,6 @@ func noteFileOf(ref string) string {
 	return path[strings.LastIndexByte(path, '/')+1:]
 }
 
-// refWords are the words of a ref cell: its visible text split at spaces and
-// at the separators a short form may use between name and commit.
-func refWords(cell string) []string {
-	return strings.FieldsFunc(visible(cell), func(r rune) bool { return r == ' ' || r == '·' || r == '@' })
-}
-
-// TestUIRecentRefIsShort pins AC-1's short refs in Recent: a branch reads
-// faro/<seq> and its short commit, a vault note note #<seq> and its short
-// commit, nothing else; the full ref, so the note's file name, is in a title.
-func TestUIRecentRefIsShort(t *testing.T) {
-	f := pipelineFixture(t)
-	f.seedTask(t, 30, "research", "done",
-		stage{id: "execute", kind: "execute", attempt: 1, state: "succeeded"},
-		stage{id: "deliver", kind: "deliver", attempt: 1, state: "succeeded"})
-	note := noteRefOf(t, f, 30, "inbox", "2026-12-06-analysis-subscription-and-account-limits-today-and-their-design-",
-		"5f8e618e0123456789abcdef0123456789abcdef")
-	f.closeAt(t, 30, "done", "delivered", note, plus(10*time.Minute))
-	f.seedTask(t, 31, "dev.repo-lite", "done",
-		stage{id: "implement", kind: "execute", attempt: 1, state: "succeeded"},
-		stage{id: "check", kind: "check", attempt: 1, state: "succeeded"},
-		stage{id: "deliver", kind: "deliver", attempt: 1, state: "succeeded"})
-	branch := branchRefOf(t, f, 31, "c0ffee12"+strings.Repeat("d", 32))
-	f.closeAt(t, 31, "done", "checked", branch, plus(20*time.Minute))
-	body := page(t, f.screen(at(plus(time.Hour))), "/ui/", http.StatusOK)
-	s := tableOf(t, body, "recent-table")
-
-	for _, c := range []struct {
-		n     int
-		words []string
-		title string
-	}{
-		{30, []string{"note", "#" + strconv.Itoa(seqOf(t, f, 30)), "5f8e618e"}, noteFileOf(note)},
-		{31, []string{"faro/" + strconv.Itoa(seqOf(t, f, 31)), "c0ffee12"}, branch},
-	} {
-		cells := named(rowWith(t, byID(t, body, "recent-table"), taskLink(c.n)), "td")
-		cell := cells[s.column(t, "ref")]
-		if got := refWords(cell); !slices.Equal(got, c.words) {
-			t.Errorf("task %d's ref reads %q, want %q", c.n, got, c.words)
-		}
-		if !slices.ContainsFunc(titles(cell), func(v string) bool { return strings.Contains(v, c.title) }) {
-			t.Errorf("task %d's ref cell carries no title holding %s: %q", c.n, c.title, titles(cell))
-		}
-	}
-}
-
 // tableColumns are the columns of every table the UI renders, by page.
 var tableColumns = []struct {
 	path, table string

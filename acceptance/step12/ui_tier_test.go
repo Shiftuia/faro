@@ -28,25 +28,25 @@ func tieredFixture(t *testing.T) (*fixture, map[int]string) {
 	return f, tiers
 }
 
-// TestUIScreenTaskRowsShowTheirTier pins AC-2 on the screen: every task table (Now, Queue, Backlog, Recent) has a
-// tier column right after the task number, and each row's tier cell reads its task's tier and nothing else, labelled
-// "tier" for the phone's stacked rows. Queue's and Backlog's class column then reads the class alone: the tier has
-// one place on a row.
+// TestUIScreenTaskRowsShowTheirTier pins AC-2 on the screen: Now and Queue keep a tier column right after the task
+// number, Backlog keeps its tier column after work type (task 83018), and each row's tier cell reads its task's tier
+// and nothing else, labelled "tier" for the phone's stacked rows. Queue's and Backlog's class column then reads the
+// class alone: the tier has one place on a row.
 func TestUIScreenTaskRowsShowTheirTier(t *testing.T) {
 	f, tiers := tieredFixture(t)
 	body := page(t, f.screen(at(plus(time.Hour))), "/ui/", http.StatusOK)
 	for _, c := range []struct {
-		table string
-		tasks []int
+		table        string
+		afterSeqOnly bool
+		tasks        []int
 	}{
-		{"now-table", []int{20}},
-		{"queue-table", []int{10}},
-		{"backlog-table", []int{40}},
-		{"recent-table", []int{30, 71}},
+		{"now-table", true, []int{20}},
+		{"queue-table", true, []int{10}},
+		{"backlog-table", false, []int{40}},
 	} {
 		s := tableOf(t, body, c.table)
 		col := s.column(t, "tier")
-		if col != s.column(t, "seq")+1 {
+		if c.afterSeqOnly && col != s.column(t, "seq")+1 {
 			t.Errorf("%s's tier column is at %d in %q, want right after the task number", c.table, col, s.keys)
 		}
 		for _, n := range c.tasks {
