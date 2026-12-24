@@ -8,7 +8,7 @@ How each side effect survives `kill -9` and races: intent and probe, outbox clai
 ### Requirement: Intent, probe, one event (INV-16, NFR-11)
 Every side effect SHALL follow intent, probe, one event (durable intent first, an ambiguous outcome probed, one event recording it), so `kill -9` never duplicates a state-mutating effect and a restart retries what it cannot collect; a notification's claim is its intent and its `command.finished` follows the send, so a crash never loses one.
 
-#### Scenario: Recovery table (daemon: TestServeSIGTERMAndRestart; step8: TestRestartAfterCancelCommit, TestRestartAfterLossSIGTERM)
+#### Scenario: Recovery table (daemon: TestServeSIGTERMAndRestart; step8: TestRestartAfterCancelCommit)
 - **WHEN** Faro is killed around a capacity request, unit start, cancel in `starting`, capacity loss or vault push
 - **THEN** its intent (`broker_pending`, `start_job` with `job.json` and `exec.json`, `stop_job`, `stopping(capacity_lost)`, `intent.json`) is probed and one event follows
 
@@ -46,7 +46,7 @@ The writer SHALL decide each run report on facts read in its own transaction and
 #### Scenario: Refused reports (step8: TestRejectedCompletionDoesNotCommitStarted, TestFastExitCommitsStartedWithCompletion)
 - **WHEN** an end is refused with its owed start; a unit exits before `started` commits; an unfit result meets a stop
 - **THEN** neither commits; both commit together; the stop's outcome decides
-- **AND** a stop's `started` naming no reference while the request is unanswered is accepted today (Known defects)
+- **AND** a stop's `started` naming no reference while the request is unanswered is accepted today
 
 ### Requirement: Idempotent by ids (NFR-5)
 Transitions SHALL be idempotent by event id, command id and attempt, `(generation, version)`, SHA or boot id, never by time window or id order.

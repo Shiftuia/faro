@@ -42,7 +42,7 @@ When a run with `stop_cause = cancel` or `pending_intent = cancel` ends, its res
 ### Requirement: Contiguous attempts and route pins (INV-13)
 A stage's attempts SHALL be contiguous `1..N`, a ladder retry SHALL be created as attempt + 1 in the failure's transaction, and a `transient` retry or any run with `resumed_from` SHALL be admitted only on its predecessor's route `(cli, model, effort, account_id)`, failing closed when that predecessor or route is missing; a `limit` retry that left another route to try SHALL be pinned to none.
 
-#### Scenario: X-9 and X-11 attempts and pins (core/task: TestAnAttemptSequenceGapFailsClosed, TestBackoffRetryKeepsItsPredecessorsRoute, TestRetryOfARoutelessPredecessorFailsClosed, TestAPinnedRetryIsAdmittedOnlyOnItsPredecessorsRoute)
+#### Scenario: X-9 and X-11 attempts and pins (core/task: TestAnAttemptSequenceGapFailsClosed, TestAPinnedRetryIsAdmittedOnlyOnItsPredecessorsRoute)
 - **WHEN** a loaded aggregate has an attempt gap or duplicate; a pinned retry is admitted on another route; its predecessor row is missing or route-less
 - **THEN** `Apply` fails closed; `invalid_transition`; an aggregate error
 - **AND** fresh session-loss retries and runs after a gate resume are not pinned
@@ -82,7 +82,7 @@ A `succeeded` report SHALL fit its stage's envelope (the schema id, an edge for 
 - **WHEN** the implementer or author named by a `test_return` edge ends with `test_wrong` or `test_right` absent or present on the wrong outcome; any other stage, or a declaration without the edge, wraps a member of those names
 - **THEN** the first is `invalid_output`; the others are accepted by their envelope alone
 
-#### Scenario: X-5 terminal metadata (core/task: TestTerminalMetadataIsPersistable, TestARelativeTranscriptPathIsAProtocolError, TestTerminalMetadataDropsANegativeOrOverLongCostRow)
+#### Scenario: X-5 terminal metadata (core/task: TestTerminalMetadataIsPersistable, TestTerminalMetadataDropsANegativeOrOverLongCostRow)
 - **WHEN** invocations share an `n`, offsets are reversed, a transcript path is relative or a cost passes 32 characters
 - **THEN** each bad component is dropped, valid ones kept, the run `failed(protocol_error)` unless a cancel wins
 - **AND** X-14 residual: the step 3 oracle lets either conflicting duplicate-`n` row survive
@@ -90,7 +90,7 @@ A `succeeded` report SHALL fit its stage's envelope (the schema id, an edge for 
 ### Requirement: Backlog and release
 A spec with `release` false SHALL be recorded `backlog`, which the scheduler never reads; `task.released` SHALL queue a backlog task at the release's own seq on the work type the current config pins, a refusal leaving it in backlog on its old pin; `task.cancelled` SHALL end a backlog task at once.
 
-#### Scenario: Held and released (backlog: TestIntakeWithReleaseFalseRecordsABacklogTask, TestReleaseQueuesAtTheReleaseSeq, TestReleaseRepinsTheCurrentDeclaration)
+#### Scenario: Held and released (backlog: TestReleaseQueuesAtTheReleaseSeq, TestReleaseRepinsTheCurrentDeclaration)
 - **WHEN** a held spec is submitted beside a queued one; it is released after a task submitted later; the config applied a newer declaration meanwhile
 - **THEN** only the queued one is claimed; the released task queues behind the later one; it runs on the newer pin
 - **AND** a task not in backlog refuses a release with `invalid_transition`
@@ -109,7 +109,7 @@ The cancel of a task with no stage run, like release, labels, priority and archi
 ### Requirement: Labels and priority edits
 `task.labelled` SHALL add and remove labels of a task in any state, and `task.priority_set` SHALL change a backlog task's class only; an edit naming no label, a label in both lists or a label breaking the key rule SHALL be `schema_invalid`, a class change outside backlog `invalid_transition`.
 
-#### Scenario: Edits (backlog: TestLabelsAtIntakeAndEdited, TestLabelRefusals, TestPriorityEditableOnlyInBacklog)
+#### Scenario: Edits (backlog: TestLabelsAtIntakeAndEdited, TestPriorityEditableOnlyInBacklog)
 - **WHEN** labels are set at intake and edited, also after cancel; an edit is empty, overlapping or malformed; a queued task's class is set
 - **THEN** the labels in ascending order, a label already there or absent changing nothing; `schema_invalid`; `invalid_transition`
 
@@ -121,24 +121,10 @@ A done or cancelled task SHALL be archived once, by `task.archived` or by the wr
 - **THEN** `archived_at` is set and the default list hides them; the others stay listed
 - **AND** archiving a task twice, or one not closed, is `invalid_transition`
 
-### Requirement: Backlog migration
-The forward migration SHALL rebuild `tasks` to accept `backlog` and an `archived_at` column and add `task_labels`, keeping every row and released column, foreign keys and integrity.
-
-#### Scenario: Upgrade (backlog: TestForwardMigrationKeepsEveryRow)
-- **WHEN** a database made by the released migrations, with tasks in every state, is migrated with foreign keys on
-- **THEN** every released column of every table is unchanged, no task is archived or labelled, and the table takes `backlog` and refuses an unknown state
-
-### Requirement: no_tests is a typed payload
-The test author's `no_tests` result SHALL carry its reasons, SHALL record no output and SHALL NOT answer an outstanding return; any other outcome SHALL carry none. A result outside this rule SHALL end `failed(invalid_output)` behind a failure gate and no `implement` run follows.
-
-#### Scenario: Outside the rule (step3: TestNoTestsOutsideItsRuleIsInvalidOutput)
-- **WHEN** `no_tests` lacks its reasons, records an output or answers a return; `done` carries reasons
-- **THEN** each is `invalid_output` behind a failure gate
-
 ### Requirement: Found items become backlog tasks
 When a run ends accepted and its result body carries `found`, the writer SHALL file in the same transaction one unreleased `p3` backlog task, labelled `found-by-<parent seq>`, for each distinct item and each distinct non-blocking finding, never twice for one item; a failed, refused or stale run SHALL file nothing. A title past 200 characters and a brief past 4000 SHALL be filed clipped, never refused, the brief with a marker naming the run whose stored result keeps all of it.
 
-#### Scenario: Items, findings and retries (step6: TestAnAcceptedImplementFilesEachFoundItemAsABacklogTask, TestARetriedStageFilesNoItemTwice, TestAFailedStageFilesNothing, TestNonBlockingReviewFindingsBecomeBacklogTasks, TestTasksPinnedToDevRepoV4RouteAsBeforeAndFileNothing)
+#### Scenario: Items, findings and retries (step6: TestAnAcceptedImplementFilesEachFoundItemAsABacklogTask, TestNonBlockingReviewFindingsBecomeBacklogTasks)
 - **WHEN** an implement result reports two items; the same end is reported again; a later run reports them again; a result is unfit; a review reports non-blocking findings; a `dev.repo` v4 task ends a review
 - **THEN** two tasks are filed once each, on the parent's pinned work type, with the kind as a second label, the parent in the brief and a `task.submitted` caused by the run's end; a failed run and a v4 task file none
 - **AND** an item naming an unconfigured repo is filed in the parent's primary repo with the named repo in its brief
@@ -148,18 +134,18 @@ When a run ends accepted and its result body carries `found`, the writer SHALL f
 - **THEN** the first is filed cut at 4000 with a marker naming its run, the run's stored result whole; the second is filed whole
 
 ### Requirement: A declared failure ends the task
-A failure whose class the pinned declaration lists in `ends_on_failure` SHALL end the task `done(failed)` in the failure's transaction, with no retry and no gate, unless a recorded cancel wins; a task spec's `gate_on_failure` listing the class SHALL open the failure gate instead (`dev.repo` v9 to v15 end on `budget_exhausted`; v16 onward on none); every other class SHALL follow the retry ladder, and a limit with no route left SHALL leave the task `running` with a waiting run.
+A failure whose class the pinned declaration lists in `ends_on_failure` SHALL end the task `done(failed)` in the failure's transaction, with no retry and no gate, unless a recorded cancel wins; a task spec's `gate_on_failure` listing the class SHALL open the failure gate instead; every other class SHALL follow the retry ladder, and a limit with no route left SHALL leave the task `running` with a waiting run.
 
 #### Scenario: Client failures end, owner failures gate (agentrun: TestOutputBreakingTheClientSchemaEndsTheTaskFailed, TestAgentRunAuthFailureStillOpensTheFailureGate)
 - **WHEN** an `agent.run` run ends `invalid_output`; another ends `auth`
 - **THEN** the task is `done(failed)` with no gate and no `send_notification`; the failure gate opens and notifies as for any type
 
 #### Scenario: A spec keeps the gate (step3: TestDevRepoV9BudgetExhaustedEndsTheTaskUnlessItsSpecAsksForTheGate)
-- **WHEN** a `dev.repo` v14 `implement` run exhausts its budget, and again in a task whose spec lists `budget_exhausted` in `gate_on_failure`
+- **WHEN** a `dev.repo` v14 `implement` run (v9 to v15 list `budget_exhausted`) exhausts its budget, and again in a task whose spec lists it in `gate_on_failure`
 - **THEN** the first task is `done(failed)` with no gate and no retry; the second opens the failure gate on the run
 
 #### Scenario: A budget stop asks the owner (step3: TestABudgetStopKeepsItsPartialAndOpensTheGateNamingTimeAndBudget, TestABudgetStopWithoutAPartialGatesAndRetriesFresh)
-- **WHEN** a `dev.repo` v16-or-later `implement` run exhausts its budget with or without a partial; the gate is answered `extend_budget`, that run exhausts its budget too, and the gate is answered `retry`
+- **WHEN** an `implement` run of a declaration that does not list `budget_exhausted` exhausts its budget with or without a partial; the gate is answered `extend_budget`, that run exhausts its budget too, and the gate is answered `retry`
 - **THEN** the task is `blocked` on a failure gate offering `retry`, `extend_budget` and `cancel`, its question naming the seconds run and the budget; the resumed run continues from the partial with the extension added to its wall budget and its stop's gate names the extended budget; the retry continues from the newest partial with the tier's budget, or starts fresh when no partial was kept
 
 #### Scenario: A limit is a wait (agentrun: TestAgentRunLimitWithNoRouteLeftIsAWait, TestAgentRunWithoutCapacityIsAWait)
@@ -180,28 +166,39 @@ When one source's last `limits.client_failure_alert_after` ended tasks of client
 ### Requirement: An agent-correctable failure retries once with its detail
 `invalid_output`, `permission_violation` and `harvest_refused` are agent-correctable: one fresh retry, whose job SHALL carry `previous_failure_detail`, the run's `failure_detail`, what the end named (each validator error's path and keyword, a refused path, a reason) within 1000 characters, shown as written in the prompt; a second end of the class at the stage SHALL gate, and a retry after any other class carries none.
 
-#### Scenario: The detail reaches the retry (step3: TestInvalidOutputIsRetriedOnceWithItsValidatorErrors, TestPermissionViolationOnAContractIsRetriedOnceNamingThePath, TestHarvestRefusalIsRetriedOnceWithItsReason, TestFailureDetailIsCutTo1000Characters, TestARetryAfterAnotherClassCarriesNoDetail, TestCoreJudgedInvalidOutputIsRetriedOnceThenGates; step6: TestInvalidOutputRetryJobCarriesTheStoredDetail)
+#### Scenario: The detail reaches the retry (step3: TestInvalidOutputIsRetriedOnceWithItsValidatorErrors; step6: TestInvalidOutputRetryJobCarriesTheStoredDetail)
 - **WHEN** a run fails `invalid_output` with validator errors or by core's own judgement, `permission_violation` on `contracts/job.v1.json`, `harvest_refused` for `limit`, `gitlink` and `no_change`, or with 200 long errors; a detailed retry then fails `transient`; a new engine builds the retry's job from the store
 - **THEN** the retry's job names each path and keyword (core's judgement: a non-empty reason), the contract's path, the reason and gitlink path; within 1000 characters starting with the first error; the run keeps the same `failure_detail`; the `transient` retry carries none; the stored detail reaches the rebuilt job
 - **AND** the same signature again, or the class again, opens the `failure` gate
 
-#### Scenario: Through the worker (step9: TestPromptShowsThePreviousFailureDetailAsWritten; worker: TestAnUnchangedDoneEndsHarvestRefusedNamingNoChange; step10: TestNoTestsWithAChangedTreeIsRefused, TestRwOutRefGoesWithAFailedEnd)
+#### Scenario: Through the worker (step9: TestPromptShowsThePreviousFailureDetailAsWritten; step10: TestNoTestsWithAChangedTreeIsRefused)
 - **WHEN** a job carries a detail with quotes and a line break; a real harvest refuses a gitlink, a changed `no_tests` or an unchanged `done`, and the retry does the same
 - **THEN** the prompt shows the detail unescaped after the stage inputs; the retry's job and prompt name the path, `changed` or `no_change`, and the retry's refusal opens the one gate
 
 ### Requirement: Quota observations
 In a run's `stage_run.ended` transaction the writer SHALL store each reported window of the run's account as an observation of source `turn` at the run's `ended_at` (pool `default` unless named) and make it the window's state only when newer than the stored one; a `limit` failure whose run reported no rejected window SHALL be a rejected observation of window `limit` with the failure's reset.
 
-#### Scenario: Observations (step12: TestQuotaFoldsEndedRunWindowsByPool, TestLimitFailureIsARejectedQuotaObservation, TestQuotaKeepsTheNewestObservation)
+#### Scenario: Observations (step12: TestLimitFailureIsARejectedQuotaObservation, TestQuotaKeepsTheNewestObservation)
 - **WHEN** a run reports windows with a rejected one; limits end with and without a reset and no windows; an older end arrives after a newer one
 - **THEN** one observation each and no `limit` window; a rejected `limit` window with that reset or none; the newer state kept, both in the history, a window only the older one reported current
 
 ### Requirement: Quota probes
-An enabled account that is neither `account_off` nor signed out, on a CLI whose runner reports usage, with no probe in flight SHALL get one probe once `quota.probe_after_h` hours (default 24) pass after the newest of its newest observed window, its last probe's submission and the first `config.applied`. A probe SHALL be one attempt of a task no list shows, pinned to the account at effort `low`, read-only, at most 300 s.
+An enabled account that is neither `account_off` nor signed out, on a CLI whose runner reports usage, with no probe in flight SHALL get one probe once `quota.probe_after_h` hours pass after the newest of its newest observed window, its last probe's submission and the first `config.applied`. A probe SHALL be one attempt of a task no list shows, pinned to the account at effort `low`, read-only, at most 300 s.
 
-#### Scenario: Probed once per window (step12: TestQuotaProbeStartsOneCheapRunOnAnAccountUnknownFor24Hours, TestQuotaProbeReportedWindowsBecomeTheAccountsFreshLimits, TestQuotaProbeWaits24HoursAfterAnyRunsObservation, TestFailedQuotaProbeIsRetriedOnlyAtTheNextWindow, TestQuotaProbeSkipsAccountsThatAreOffOrReportNoUsage, TestEngineRunProbesAStaleAccountByItself)
+#### Scenario: Probed once per window (step12: TestQuotaProbeStartsOneCheapRunOnAnAccountUnknownFor24Hours, TestFailedQuotaProbeIsRetriedOnlyAtTheNextWindow)
 - **WHEN** an enabled account has no observation for 24 h; its probe reports windows, or fails; a normal run observes it; it is off, disabled or on a CLI reporting no usage
 - **THEN** one probe starts (a hidden task of the first active declaration whose entry stage is read-only with no repo lease, labelled `faro:probe:<account>`, no repo, ended cancelled with its run) and no second while it is in flight; its windows are the account's fresh limits and the next probe is 24 h after them; a failed probe is not retried before the next window; a normal run's observation moves the next probe to 24 h after it; no probe in the other cases
+
+### Requirement: Usage probes
+An enabled account that is neither `account_off`, nor on a switched-off CLI, nor signed out, on a CLI with a usage prober, SHALL be asked for its usage once per `quota.usage_probe_every_min` whether the last attempt answered or failed, in the daemon with no broker lease; an answer SHALL be one `quota.probed` event and its windows observations of source `probe`, with no run, at the event's time; a failure SHALL be logged and store nothing.
+
+#### Scenario: Probed hourly (step12: TestUsageProbeSkipsOffDisabledSignedOutAndUnprobedAccounts, TestUsageProbeFailureRecordsNothingAndWaitsFullInterval)
+- **WHEN** agy accounts are on, off, cli-off, disabled or signed out and a codex one has no prober; time passes 59 and 60 minutes; a probe fails
+- **THEN** only the on, signed-in agy accounts are asked, at first sight and every interval, and one `quota.probed` event each; a failed one is asked again after the interval and records nothing; a switched-on account is asked at the next tick
+
+#### Scenario: Migration 0014 (epoch2: TestMigration0014AddsQuotaSourceAndDropsClaudeGPTCurrentWindows)
+- **WHEN** a database at 0013 with a run's observations of two pools, one of them `claude_gpt`, is migrated
+- **THEN** every observation and current window is source `turn` with its run, the current windows of `claude_gpt` are gone, a probe row has no run, and a probe with a run or a turn without one is refused
 
 ### Requirement: Signed out on auth
 A run on an account that ends failed `auth` SHALL raise that account's one `account_signed_out` alert (subject: the account id) in its end's transaction, notified as any alert, and SHALL still open its failure gate with no other account tried; a later `auth` end on a signed-out account SHALL raise nothing more.
@@ -211,34 +208,16 @@ A run on an account that ends failed `auth` SHALL raise that account's one `acco
 - **THEN** the gate opens on that run and no other run starts for the task; one alert and one alert notification per account; `/v1/quota` shows each `signed_out` since its end
 
 ### Requirement: A resumed task continues from an ended task's output
-A task that ended without landing and recorded an output SHALL be resumable into a new task with the old spec, `rerun_of_task_id`, the note's line `Resumed from #<seq> (ended <code>): <note>` before the old brief and a `resume` record of its newest output, entering at the request's stage or the work type's entry. A task with input files SHALL NOT be resumed.
+A task that ended without landing and recorded an output SHALL be resumable into a new task with the old spec, `rerun_of_task_id`, the note's line `Resumed from #<seq> (ended <code>): <note>` before the old brief and a `resume` record of its newest output, entering at a check or `rw-main` agent stage (the request's, else the work type's entry). Until a run of its own records an output, its checkouts are that change rebased onto main's pin. A task with input files SHALL NOT be resumed.
 
 #### Scenario: Resume after a spent test return (step10: TestResumeAfterTestReturnExhaustedStartsAtWriteTestsOnTheOldOutputRebasedOnMain)
 - **WHEN** a task ended `test_return_exhausted`, main moved, and one resume with a note is made
-- **THEN** the new task has the old spec, the note line, `rerun_of_task_id` and the resume record, and its first run is `write_tests`; no branch appears on origin
+- **THEN** the new task has the old spec, the note line, `rerun_of_task_id` and the resume record, and its first run is `write_tests`, on a checkout holding main's fix, the old test and the old code over main's new head; no branch appears on origin
 - **AND** the same key and request answers the same task, the same key with another note is `idempotency_conflict`, a stage the work type lacks is `schema_invalid`
-
-### Requirement: A resumed task starts rebased on main
-The new task SHALL enter at a check stage or an agent stage with an `rw-main` workspace; until a run of its own records an output, every run of it that checks out an output SHALL check out the ended task's change rebased onto the main branch's pin, so that pin is its one parent and its output's base.
-
-#### Scenario: The rebased first run (step10: TestResumeAfterTestReturnExhaustedStartsAtWriteTestsOnTheOldOutputRebasedOnMain)
-- **WHEN** main moved after the task ended
-- **THEN** the first checkout holds main's fix, the old test and the old code over main's new head
 
 #### Scenario: Resume at the check (step10: TestResumeAfterCheckExhaustedFromCheckChecksTheOldOutputRebasedOnMain)
 - **WHEN** a task ended `check_exhausted`, main was fixed, and the resume names `check`
-- **THEN** the check runs first, on the old output rebased onto main's new head, and its output is based on that head
-
-### Requirement: Usage probes
-An enabled account that is neither `account_off`, nor on a switched-off CLI, nor signed out, on a CLI with a usage prober, SHALL be asked for its usage once per `quota.usage_probe_every_min` (default 60, 5 to 1440) whether the last attempt answered or failed, in the daemon with no broker lease; an answer SHALL be one `quota.probed` event and its windows observations of source `probe`, with no run, at the event's time; a failure SHALL be logged and store nothing.
-
-#### Scenario: Probed hourly (step12: TestUsageProbeScheduleDueAndTried, TestUsageProbeRecordsTwoPoolsWithSourceProbeAndFreshness, TestUsageProbeIntervalSkipsAt59MinAndProbesAt60Min, TestUsageProbeSkipsOffDisabledSignedOutAndUnprobedAccounts, TestUsageProbeFailureRecordsNothingAndWaitsFullInterval; deploy: TestQuotaUsageProbeEveryMinDefaultsTo60AndBoundsConfig)
-- **WHEN** agy accounts are on, off, cli-off, disabled or signed out and a codex one has no prober; time passes 59 and 60 minutes; a probe fails
-- **THEN** only the on, signed-in agy accounts are asked, at first sight and every 60 minutes, and one `quota.probed` event each; a failed one is asked again after the interval and records nothing; a switched-on account is asked at the next tick
-
-#### Scenario: Migration 0014 (epoch2: TestMigration0014AddsQuotaSourceAndDropsClaudeGPTCurrentWindows)
-- **WHEN** a database at 0013 with a run's observations of two pools, one of them `claude_gpt`, is migrated
-- **THEN** every observation and current window is source `turn` with its run, the current windows of `claude_gpt` are gone, a probe row has no run, and a probe with a run or a turn without one is refused
+- **THEN** the check runs first, on the old output rebased onto main's new head, that head its output's one parent and base
 
 ### Requirement: A task snapshots its model data-use ceiling
 A task SHALL carry `model_data_use`, the lowest of its repos' `model_data_use` read from `faro-contract.toml` at main at intake and again at release, null when a repo declares none, has no readable contract or no repo is named; the task read SHALL show it, and a contract that declares a ceiling no `data_use` value names SHALL be refused.
@@ -250,17 +229,17 @@ A task SHALL carry `model_data_use`, the lowest of its repos' `model_data_use` r
 ### Requirement: A protected partial gates at once
 A run that ends `failed(permission_violation)` holding `partial_output.protected_edit` SHALL open one `failure` gate at once, source `protected_partial` naming its paths and with its question naming them, the run's reason and as much of the diff as fits, and SHALL create no retry run. The gate offers `approve_protected`, `reject_protected` and `cancel`, `reject_protected` its default; the next attempt continues from the partial with the answer's verdict and reason.
 
-#### Scenario: The gate and its answers (step3: TestAProtectedPartialOpensTheOwnersGateAtOnce, TestApproveProtectedContinuesFromThePartialWithTheEditsApproved, TestRejectProtectedContinuesFromThePartialWithTheEditsReverted, TestCancelOnAProtectedPartialEndsTheTask, TestAPermissionViolationWithoutAPartialStillRetries)
+#### Scenario: The gate and its answers (step3: TestAProtectedPartialOpensTheOwnersGateAtOnce, TestRejectProtectedContinuesFromThePartialWithTheEditsReverted)
 - **WHEN** a protected refusal keeps its tree, a second one follows an approved continuation, and the gate is answered each way; a `permission_violation` keeps no partial
 - **THEN** one open gate with the three options in order, no deadline and the reason before the diff, at the first end and never behind the breaker; `approve_protected` and `reject_protected` queue the stage with the verdict and `gate_answer`, `cancel` cancels the task; the end without a partial takes the ladder's one retry
 
 ### Requirement: Every failed run says why
 Every failed run SHALL store a non-empty `failure_detail`: its validator errors, else the end's `detail` (the CLI's error text or the classifier's reason, with the last stderr line), else its typed facts. The worker SHALL redact and bound a `detail` before the end is reported.
 
-#### Scenario: Stored for every class (step3: TestEveryFailureKeepsItsReasonAndOnlyCorrectableRetriesReceiveIt, TestLegacyFailureWithoutDetailKeepsItsTypedFacts, TestInvalidTranscriptRecordsWhyCoreRejectedTheEnd, TestK6ReclassifiedLimitDropsSignature)
+#### Scenario: Stored for every class (step3: TestEveryFailureKeepsItsReasonAndOnlyCorrectableRetriesReceiveIt, TestInvalidTranscriptRecordsWhyCoreRejectedTheEnd)
 - **WHEN** each class ends with a detail, an end carries none, core rejects its metadata, or a `limit` has no reset ahead
 - **THEN** the run stores the reason, the typed facts, core's reason, or one starting "limit with no reset ahead"
 
-#### Scenario: Redacted at the worker (step9: TestCollectionAndRestartRedactBeforeValidatingTheFailure, TestFailureDetailIncludesOnlyTheLastNonblankStderrLine, TestJobWithoutItsRunnerStartsNoProcess)
+#### Scenario: Redacted at the worker (step9: TestCollectionAndRestartRedactBeforeValidatingTheFailure, TestFailureDetailIncludesOnlyTheLastNonblankStderrLine)
 - **WHEN** a detail holds an MCP token, a bearer word, an address, a long token run, control characters or over 1000 characters, collected or drained after a restart
 - **THEN** each secret is `[redacted]`, the text is one bounded line and the failure keeps its class

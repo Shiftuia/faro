@@ -111,6 +111,10 @@ A work type's name and aliases, its delivery targets and the repos it leases by 
 ### Requirement: One conformance rule for appended events
 The writer SHALL append an event only when `faro/event.v1`, decoded as the CLI decodes it, accepts it; otherwise its transaction SHALL fail with an error naming the kind and write nothing. A store migration SHALL rewrite a `config.applied` whose stored `config` snapshot today's `config.v1` refuses into `faro/common.v1`'s `unknown_form`, the payload kept whole; it SHALL change nothing else, nor its own output. The contract and the CLI's decoder SHALL stay strict.
 
-#### Scenario: Every kind is readable (step6: TestEveryEventKindTheWriterAppendsReadsThroughTheCLIsContract, TestTheWriterAppendsNoEventItsContractRefuses; step12: TestEventsReadsTheLogEarlierReleasesWrote, TestMigrationRewritesTheHistoryEarlierReleasesStoredSoEveryEventDecodes, TestHistoryMigrationAppliedToItsOwnOutputChangesNothing, TestEventsRefusesAConfigSnapshotTodaysContractRefuses)
-- **WHEN** inputs of every kind of the event registry are applied, including each admission variant, and the log is read with `faro events`; a cancel with an empty reason and a reload whose config breaks `config.v1` are applied; the log holds a `config.applied` an earlier release recorded, migrated
-- **THEN** every item decodes as `faro/event.v1`, the kinds seen equal the registry; the two inputs fail naming `task.cancelled` and `config.applied`, appending and changing nothing; the earlier snapshot is printed in the unknown form, its payload as stored
+#### Scenario: Every kind is readable (step6: TestEveryEventKindTheWriterAppendsReadsThroughTheCLIsContract, TestTheWriterAppendsNoEventItsContractRefuses)
+- **WHEN** inputs of every kind of the event registry are applied, including each admission variant, and the log is read with `faro events`; a cancel with an empty reason and a reload whose config breaks `config.v1` are applied
+- **THEN** every item decodes as `faro/event.v1`, the kinds seen equal the registry; the two inputs fail naming `task.cancelled` and `config.applied`, appending and changing nothing
+
+#### Scenario: Stored history (step12: TestMigrationRewritesTheHistoryEarlierReleasesStoredSoEveryEventDecodes, TestHistoryMigrationAppliedToItsOwnOutputChangesNothing)
+- **WHEN** the log holds a `config.applied` an earlier release recorded, migrated, then migrated again
+- **THEN** it is printed in the unknown form, its payload as stored; the second pass changes nothing

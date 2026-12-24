@@ -13,10 +13,10 @@ Claims and waiting agent runs SHALL compete in one order, priority class (`p1`, 
 - **THEN** the effective class decides, then the writer's enqueue seq; aging stops at `p2`
 
 ### Requirement: Agent slots (FR-23)
-No claim or agent admission SHALL make active agent runs exceed effective `agent_slots` (config `1..64`, switch `0..64`, `null` = config); a limit at or below use SHALL block new agent work while active runs drain, and a stage without an `agent` sub-object SHALL take no slot and continue even at `0`.
+No claim or agent admission SHALL make active agent runs exceed effective `agent_slots` (the switch, `null` = config); a limit at or below use SHALL block new agent work while active runs drain, and a stage without an `agent` sub-object SHALL take no slot and continue even at `0`.
 
 #### Scenario: Slots drain down (step4: TestFR23AgentSlotsDrainDown, TestFR23RandomSlotSequences)
-- **WHEN** a slot override falls below use; random override sequences run; a value outside `0..64` is set
+- **WHEN** a slot override falls below use; random override sequences run; a value outside its bounds is set
 - **THEN** an `agent_slots` wait while deliveries go on; never above the limit; refused
 
 ### Requirement: No preemption
@@ -27,18 +27,26 @@ No switch, limit or decision SHALL stop an active run except the halt (pause 2, 
 - **THEN** the runs continue and only new work waits
 
 ### Requirement: Switched-off accounts
-The router SHALL treat an account switched off by `account_off`, or by `cli_off` on its cli, as unavailable and fall through to the next account of the candidate, then the next candidate; with none left and none full the run SHALL wait `account_off` naming the off accounts in candidate then config order, and a retry pinned to an off account SHALL wait the same instead of failing evaluation.
+The router SHALL treat an account switched off (`account_off`, or `cli_off` on its cli) or signed out (its `account_signed_out` alert open) as unavailable and fall through to the next account of the candidate, then the next candidate; with none left and none full the run SHALL wait `account_off` or `account_signed_out`, naming those accounts in candidate then config order, a retry pinned to an off account waiting the same instead of failing evaluation.
 
-#### Scenario: Fall through (step4: TestAccountAndCLISwitchesFallThroughTheCandidates, TestEveryAccountOffWaitsAccountOff, TestPinnedRetryOnAnOffAccountWaits; step12: TestAccountOffLeavesItsRunningRunAlone)
+#### Scenario: Fall through (step4: TestAccountAndCLISwitchesFallThroughTheCandidates, TestPinnedRetryOnAnOffAccountWaits; step12: TestAccountOffLeavesItsRunningRunAlone)
 - **WHEN** accounts or a cli are switched off, then on; every usable account is off; the one usable account is only full; a pinned retry's account is off
 - **THEN** the next available route; `account_off` naming them; `account_busy`; `account_off` naming the account; the running run untouched
+
+#### Scenario: Around a signed-out account (step12: TestAuthFailureSignsTheAccountOut, TestSignedOutAccountWaitsUntilSignedIn)
+- **WHEN** the first codex account is signed out, then the second; the only account is signed out; it is signed in
+- **THEN** new work routes to the second codex account, then the subscription account, and to the first again once signed in; it waits `account_signed_out` naming the account, never `account_off`; it is admitted
 
 ### Requirement: Check placement
 Every pass SHALL place each waiting check run from its snapshot alone: on the first placeable node, in config order, whose unused `cpu_tokens` and `mem_mib` fit its whole need (a need of 0 `cpu_tokens` uses none), else it SHALL be admitted at once with no placement, its request queued for the host in the broker; a check never waits in faro for capacity.
 
-#### Scenario: Node or the host's queue (step4: TestCheckPlacementPrefersAFittingNodeElseQueuesOnTheHost, TestChecksBeyondAFullNodeAreAllQueuedOnTheHost, TestASixTokenCheckLeavesTwoTokensOnTheNode, TestAnUnplaceableNodeIsSkippedUntilItIsPlaceableAgain, TestZeroNodesLeaveCheckAdmissionUnchanged, TestAHaltStillHoldsACheckBackFirst, TestZeroCPUTokenCheckUsesNoNodeTokensAndDoesNotBlockTokens, TestZeroCPUTokenCheckAddsZeroNodeTokensUsed)
+#### Scenario: Node or the host's queue (step4: TestCheckPlacementPrefersAFittingNodeElseQueuesOnTheHost, TestAnUnplaceableNodeIsSkippedUntilItIsPlaceableAgain)
 - **WHEN** nodes fit, fill, go unhealthy and return, or are too small; no node is configured; a halt is on
 - **THEN** the first fitting node, else no placement and no wait; nothing placed without nodes; the halt holds the check first
+
+#### Scenario: A zero-token check (step4: TestZeroCPUTokenCheckUsesNoNodeTokensAndDoesNotBlockTokens, TestZeroCPUTokenCheckAddsZeroNodeTokensUsed)
+- **WHEN** a check needing 0 `cpu_tokens` is placed
+- **THEN** it takes no node tokens and blocks none
 
 ### Requirement: Repo lease (FR-25)
 At most one run per repo SHALL hold its repo lease, taken by a run of any kind whose stage declares a `repo_lease` (the task's primary repo, or a configured one) and fenced by the admitting envelope `seq`; an admit SHALL carry that lease exactly when declared and a route exactly when the stage has an agent, and a result for a non-holder or older attempt SHALL be rejected.
@@ -52,7 +60,7 @@ At most one run per repo SHALL hold its repo lease, taken by a run of any kind w
 - **THEN** it shows `repo_lease` naming the holder until that run ends; `invalid_transition`; the run and its job carry the admitting `seq` as fencing token, and its end frees the repo
 
 ### Requirement: Typed waits (FR-26)
-Every queued task and active run SHALL expose typed waits (`paused`, `halted`, `priority`, `agent_slots`, `account_busy`, `account_off`, `account_signed_out`, `retry_backoff`, `repo_lease`, `broker_unavailable`, `broker_waiting`, `model_unroutable`) from one snapshot by the same `queue.Evaluate` that schedules.
+Every queued task and active run SHALL expose typed waits (the contracts' wait kinds) from one snapshot by the same `queue.Evaluate` that schedules.
 
 #### Scenario: One evaluator (step12: TestQueueAgreesWithTaskDetail, TestQueueContentionWaits)
 - **WHEN** queue and task detail are read for contended work
@@ -102,13 +110,6 @@ Deadlines SHALL live on `gates.deadline`, `switches.expires_at`, `stage_runs.ret
 - **WHEN** a retry's `retry_after` passed behind a busy account and a gate deadline lies later; an input commits while idle
 - **THEN** no decision at the retry deadline, the engine sleeps until the gate and closes it while the retry keeps `retry_after`; it wakes at the same virtual instant
 
-### Requirement: Signed-out accounts
-The router SHALL treat a signed-out account (its `account_signed_out` alert open) as unavailable, like a switched-off one, and fall through to the next account of the candidate, then the next candidate; with none left and none full the run SHALL wait `account_signed_out` naming the signed-out accounts in candidate then config order, and SHALL be admitted once the owner signs one in.
-
-#### Scenario: Around a signed-out account (step12: TestAuthFailureSignsTheAccountOut, TestSignedOutAccountWaitsUntilSignedIn)
-- **WHEN** the first codex account is signed out, then the second; the only account is signed out; it is signed in
-- **THEN** new work routes to the second codex account, then the subscription account, and to the first again once signed in; it waits `account_signed_out` naming the account, never `account_off`; it is admitted
-
 ### Requirement: A candidate above the task's data-use ceiling is skipped
 Routing SHALL skip a candidate whose `data_use` is above the task's `model_data_use` ceiling (`none` < `retains` < `trains`; no ceiling allows only candidates without `data_use`), at admission and at the limit failover alike, and SHALL record the skipped candidates in order on `stage_run.admitted`; a pinned retry SHALL not be filtered again.
 
@@ -119,14 +120,14 @@ Routing SHALL skip a candidate whose `data_use` is above the task's `model_data_
 ### Requirement: A limit without a stated reset takes the account's window
 A limit failure that states no `resets_at` SHALL take `limit_reset_after_min` of its account from the run's end, when the account declares one, as the retry's wait and as the rejected `limit` window's reset; the event SHALL keep what the CLI said.
 
-#### Scenario: A default window (opencode: TestLimitResetsAtAppliesAccountDefaultWindow, TestOpencodeLimitWithoutResetSetsDefaultWindowAndFailsOverWithPartial, TestOpencodeLimitWithoutResetRetriesAtDefaultWindowWhenNoFallbackRemains)
+#### Scenario: A default window (opencode: TestOpencodeLimitWithoutResetSetsDefaultWindowAndFailsOverWithPartial, TestOpencodeLimitWithoutResetRetriesAtDefaultWindowWhenNoFallbackRemains)
 - **WHEN** an opencode limit states no reset, with a paid candidate left, then with none left
 - **THEN** the account is blocked in the quota read until the end plus the window, the stage moves to the paid candidate from its partial commit, or waits until that time
 
 ### Requirement: A model request narrows routing and is never swapped
-For a stage that takes it, a task's model request SHALL replace the role default and narrow the candidates to those of the routing table that resolve to the model through the catalog and whose cli has an enabled account, the matched row's first, a requested effort replacing the candidate's; nothing else is tried at admission or at a limit failover.
+For a stage that takes it, a task's model request SHALL replace the role default and narrow the routing table's candidates to those resolving to the model through the catalog with an enabled account, the matched row's first, a requested effort replacing the candidate's, nothing else tried at admission or failover; such a run SHALL name the model in its account waits and wait `model_unroutable`, never fail, when no enabled account serves it.
 
-#### Scenario: Admission picks the model's candidates (modelrequest: TestARequestedModelRunsOnTheCandidateServingIt, TestARequestReachesOtherRowsAndSetsTheEffort, TestARequestReplacesTheRoleDefault, TestATaskWithoutAModelRoutesAsBefore)
+#### Scenario: Admission picks the model's candidates (modelrequest: TestARequestedModelRunsOnTheCandidateServingIt, TestARequestReachesOtherRowsAndSetsTheEffort)
 - **WHEN** tasks request Gemini, Sonnet at `max` effort and Gemini under a role with a Haiku default, and one requests nothing
 - **THEN** each runs on the CLI's spelling of its model, the effort of the request when given, and reports `requested_model`; the unrequested task routes as before with no `requested_model`
 
@@ -134,9 +135,6 @@ For a stage that takes it, a task's model request SHALL replace the role default
 - **WHEN** the run's account hits a limit, with a second account of the model configured, and with none
 - **THEN** the retry runs on the second at once; with none it waits for the reset on its pinned route, though another model's account is free
 
-### Requirement: A wait for a requested model names it
-A run that routes by a request SHALL carry the model in its `account_busy`, `account_off` and `account_signed_out` waits, and wait `model_unroutable`, never fail, when no enabled account serves the model any more.
-
-#### Scenario: Waits (modelrequest: TestABusyAccountIsAWaitForTheModelNeverASwap, TestASwitchedOffAccountIsAWaitForTheModel, TestAModelLostOnReloadWaitsUntilItIsRoutable)
+#### Scenario: Waits (modelrequest: TestABusyAccountIsAWaitForTheModelNeverASwap, TestAModelLostOnReloadWaitsUntilItIsRoutable)
 - **WHEN** the model's only account is busy, switched off, or disabled by a reload after intake
 - **THEN** the task waits `account_busy`, `account_off` or `model_unroutable` naming the model, other work goes on and the task runs once the account is free, on or enabled again

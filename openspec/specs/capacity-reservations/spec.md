@@ -36,10 +36,10 @@ A request SHALL be identified by the run and its `start_job` id, marked `broker_
 - **AND** a repeat under which nothing was held answers `ended`, settled, with no reference
 
 ### Requirement: Launcher exits (FR-109)
-Launcher exits SHALL map to `capacity_lost` for a refused reservation (77) and `spawn_error` for an unavailable broker (69) or a bad invocation (2), never `lost`, releasing the reservation, when lease and unit evidence attribute the exit to the launcher.
+By the launcher's exit codes, a refused reservation SHALL map to `capacity_lost` and an unavailable broker or a bad invocation to `spawn_error`, never `lost`, releasing the reservation, when lease and unit evidence attribute the exit to the launcher.
 
 #### Scenario: L-5 and R-3 (step8: TestLauncherRefusalWithoutPayload, TestPayloadExitCodesDoNotImpersonateLauncher)
-- **WHEN** the launcher refuses a stale grant; reports an unavailable broker; the payload itself exits 77 or 69
+- **WHEN** the launcher refuses a stale grant; reports an unavailable broker; the payload itself exits with one of those codes
 - **THEN** no `exec.json`, `failed(capacity_lost)`, no CLI; `failed(spawn_error)`, released; the payload's own failure
 
 ### Requirement: Release after quiescence
@@ -66,14 +66,14 @@ In `starting` or `running`, an observation `lost` for any reason but `released` 
 ### Requirement: A repo sizes its check
 A stage on the `check` capacity row (a check, a merged check) SHALL take its need from the task's primary repo's `check_cpu_tokens` and `check_mem_mib` where set, else from the row; placement and the broker request SHALL use it, and a reload SHALL change only the next admission.
 
-#### Scenario: Repo check size (step3: TestCheckJobCapacityUsesRepoCheckSizeOrFallsBackToCheckRow, TestMergedCheckCapacityUsesRepoCheckSizeOrFallsBackToCheckRow; step6: TestTwoFourTokenRepoChecksFitOneEightTokenNodeTogether, TestAbsentRepoCheckSizeFallsBackToCheckRowInPlacementAndBroker, TestMergedCheckUsesRepoCheckSizeOrFallsBack, TestReloadChangesNextCheckAdmissionWhileRunningCheckKeepsItsNeed)
+#### Scenario: Repo check size (step3: TestCheckJobCapacityUsesRepoCheckSizeOrFallsBackToCheckRow; step6: TestTwoFourTokenRepoChecksFitOneEightTokenNodeTogether, TestReloadChangesNextCheckAdmissionWhileRunningCheckKeepsItsNeed)
 - **WHEN** repos set a check size, one sets none, two 4-token checks meet an 8-token node, then a reload changes the size
 - **THEN** each takes its repo's value or the `check` row; both fit the node and the broker is asked for the repo's need; the next admission uses the new size and a running check keeps its own
 
 ### Requirement: A check asks for what its placement takes
 A check placed on a node SHALL ask its broker for the `remote-check` row alone and any other check for its whole need, every check request waiting without bound (no `wait_timeout_s`): the broker orders it FIFO with every other waiter, and the check stays one starting run whose one request waits until it is granted. A starting check's reservation lost on a wait timeout is a loss like any other.
 
-#### Scenario: Request by placement (step7: TestLeaseRequestFollowsTheJobsPlacement; step3: TestACheckPlacedOnANodeCarriesItsNodeAndTheHostShare, TestAStartingChecksTimedOutReservationIsACapacityLoss)
+#### Scenario: Request by placement (step7: TestLeaseRequestFollowsTheJobsPlacement; step3: TestAStartingChecksTimedOutReservationIsACapacityLoss)
 - **WHEN** a check is placed on a node, on the host or nowhere; a starting check's reservation times out
 - **THEN** the host share, waiting; the whole need, waiting without bound; `stopping(capacity_lost)`
 
@@ -129,7 +129,7 @@ A broker history regression the adapter detects SHALL raise one `broker_contract
 ### Requirement: An unanswered request is resolved before its run ends
 The writer SHALL refuse the end of a run that never started while its request is unanswered, and the capacity pass SHALL give back an ended run's unanswered request by lookup, never by replay, and settle it once the broker holds nothing.
 
-#### Scenario: Failed Prepare (step8: TestPrepareFailureReleasesTheHostresLease; engine: TestEndOfAStartingRunIsRefusedWhileItsRequestIsUnanswered, TestOnlyAnEndedRunThatNeverCarriedAReservationSettlesItsRequest)
+#### Scenario: Failed Prepare (step8: TestPrepareFailureReleasesTheHostresLease; engine: TestEndOfAStartingRunIsRefusedWhileItsRequestIsUnanswered)
 - **WHEN** Prepare fails with `spawn_error` after the grant, or while the request's reply is lost; a request is sent after the worker read the run and before its end commits
 - **THEN** the run ends once the request resolves, its lease is released once, and no submit follows; the early end is refused and the worker looks again
 

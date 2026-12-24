@@ -55,23 +55,23 @@ The schema SHALL be relational with no key-value table, every closed enum column
 ### Requirement: Forward migrations (INV-23)
 Startup SHALL apply the build's pending migrations (`db/migrations/NNNN_<name>.sql`, forward only) in order, each in one transaction that stamps `user_version` with the applied prefix's fingerprint, after one restore-checked copy into `maintenance.backup_dir`; before any write it SHALL refuse a file without the epoch-2 mark (`application_id` "FARO"), naming the runbook, and one whose fingerprint is no prefix of the build's.
 
-#### Scenario: Fresh and migrated (epoch2: TestFreshDatabaseIsEpochTwo, TestAdditiveMigrationRunsOnceAfterABackup, TestInterruptedMigrationLeavesThePreviousSchema, TestPendingMigrationNeedsABackupDirectory)
+#### Scenario: Fresh and migrated (epoch2: TestFreshDatabaseIsEpochTwo, TestAdditiveMigrationRunsOnceAfterABackup, TestInterruptedMigrationLeavesThePreviousSchema)
 - **WHEN** an empty file starts; a test-only migration is pending; the next start; a migration fails after its first statement; no backup directory is given
 - **THEN** every migration and the mark, no copy; one copy of the old database, then the migration; nothing; the previous schema and fingerprint, and the next start resumes there; refused, untouched
 
-#### Scenario: Refusals (epoch2: TestUnknownFingerprintIsRefusedUntouched, TestPreEpochDatabaseIsRefusedNamingTheRunbook; daemon: TestServePreservesIncompatibleSQLiteFile, TestServeChecksStoreBeforeRequeue; store: TestAnEmptyFileWithAnyMigrationStateIsRefusedUntouched)
+#### Scenario: Refusals (epoch2: TestUnknownFingerprintIsRefusedUntouched, TestPreEpochDatabaseIsRefusedNamingTheRunbook)
 - **WHEN** an applied migration was edited; a newer build migrated the file; an epoch-1, foreign or unstamped file opens
 - **THEN** refused, the file and its sidecars byte-identical; the epoch refusal carries the runbook itself (stop, move the database and run roots aside, start)
 - **AND** residual: a foreign file left mid-write (a hot journal or an uncheckpointed WAL) may be recovered by the check's read, now that no private copy is taken (single-user threat model)
 
 #### Scenario: A rebuilt table (backlog: TestForwardMigrationKeepsEveryRow)
-- **WHEN** a migration rebuilds a table other tables reference, on a connection that enforces foreign keys
-- **THEN** it runs with them lifted, checks them before it commits and gives the connection back with them on; every row is kept
+- **WHEN** a migration rebuilds a table other tables reference, on a connection that enforces foreign keys, as the backlog one does `tasks` over released data
+- **THEN** it runs with them lifted, checks them before it commits and gives the connection back with them on; every row and released column is kept, no task is archived or labelled, and `tasks` takes `backlog` and refuses an unknown state
 
 ### Requirement: Reference data
 Open vocabularies (event, alert and stage kinds, failure classes, CLIs, efforts, outcome codes, result schema ids with their routing keys) SHALL be reference rows, inserted and never updated or deleted, registered in the `config.applied` transaction, before any startup recovery, from the build, the configured accounts and the loaded declarations; a value new to the database SHALL record one `config.applied` listing it, and a known result schema id with other bytes SHALL refuse startup.
 
-#### Scenario: Registration (epoch2: TestFirstStartRegistersTheVocabulary, TestOnlyANewValueRecordsAConfigApplied, TestNewBuildVocabularyRecordsAConfigApplied)
+#### Scenario: Registration (epoch2: TestFirstStartRegistersTheVocabulary, TestOnlyANewValueRecordsAConfigApplied)
 - **WHEN** a database starts for the first time; restarts unchanged; then a config names a new CLI, or the build knows a value the database lacks
 - **THEN** each value is a row stamped with that `config.applied` and listed in it; nothing is written; one `config.applied` lists only the new value
 
@@ -120,35 +120,33 @@ Startup SHALL refuse, naming every conflict: another schema; a non-terminal task
 ### Requirement: Maintenance from the operator's timer (FR-82)
 Backup, GC and the transcript kinds SHALL run only from `faro maintenance <kind>` on an operator's timer, waiting for its kind's one open command, exiting 1 on error; a backup SHALL pass a restore check (integrity, event count) and keep `backup_keep` copies; Faro SHALL queue no `run_maintenance`.
 
-GC SHALL also remove every `<run_root>/inputs/.staging-*` directory last changed over an hour ago, left by an intake that died before its deferred removal, and keep a younger one.
-
-#### Scenario: Stale input staging (daemon: TestGCSweepsStagingDirsOlderThanTheSafetyWindow)
-- **WHEN** GC runs with staging directories 2 h, 25 h, 10 min and 50 min old
-- **THEN** the first two are removed and the others stay
-
-#### Scenario: Trigger (step4: TestNoMaintenanceWithoutAnOperator; step12: TestHealthMaintenanceTimes, TestTriggerReusesTheOpenCommand, TestTriggerNeedsControl; daemon: TestBackupFromTheCLI, TestFailedBackupFailsTheCLI)
+#### Scenario: Trigger (step4: TestNoMaintenanceWithoutAnOperator; step12: TestTriggerReusesTheOpenCommand)
 - **WHEN** a kind is triggered while open, then after; by a read-only client; with a bad backup dir; any maintenance ends
 - **THEN** the open one, then a new one; `forbidden`; exit 1, `unavailable`; no successor; health shows it
 - **AND** residual: a trigger has no event
 
-### Requirement: A repo sizes its check in config
-A `[[repos]]` row MAY set `check_cpu_tokens` (1..64) and `check_mem_mib` (1..1048576); config SHALL refuse one above the `[capacity.check]` row, or one with no such row.
+#### Scenario: Stale input staging (daemon: TestGCSweepsStagingDirsOlderThanTheSafetyWindow)
+- **WHEN** GC runs with `<run_root>/inputs/.staging-*` directories, left by intakes that died before their removal, last changed 2 h, 25 h, 10 min and 50 min ago
+- **THEN** those over an hour old are removed and the younger stay
 
-#### Scenario: Repo check size loads or refuses (step5: TestConfigLoadsRepoCheckSizeBoundedByCheckRow, TestConfigRefusesRepoCheckSizeAboveCheckRowOrInvalid, TestReloadAppliesRepoCheckSizeWithoutRestart, TestReloadRefusesRepoCheckSizeAboveRunningCheckCeiling; daemon: TestReloadAppliesRepoCheckSizeAndRefusesAboveCeiling)
+### Requirement: A repo sizes its check in config
+A `[[repos]]` row MAY set `check_cpu_tokens` and `check_mem_mib` within `config.v1`'s bounds; config SHALL refuse one above the `[capacity.check]` row, or one with no such row.
+
+#### Scenario: Repo check size loads or refuses (step5: TestConfigRefusesRepoCheckSizeAboveCheckRowOrInvalid; daemon: TestReloadAppliesRepoCheckSizeAndRefusesAboveCeiling)
 - **WHEN** repos set both, one, none or a value above the row; a SIGHUP changes, clears or over-raises it
 - **THEN** the values or absence; a refusal naming the field; reloaded with no restart field, then a failed reload with the live config unchanged
 
 ### Requirement: Nodes in config
-Config SHALL take up to 16 `[[nodes]]` rows (`id`, `ssh` alias, `cpu_tokens`, `mem_mib`) and `limits.node_min_free_disk_mib` (default 20480), and refuse a duplicate id, the id `host`, an ssh alias breaking the key rule, and any node without a `[capacity.remote-check]` row; without nodes, config and behaviour are those of a host alone.
+Config SHALL take `[[nodes]]` rows (`id`, `ssh` alias, `cpu_tokens`, `mem_mib`) and `limits.node_min_free_disk_mib`, bounds and default in `config.v1`, and refuse a duplicate id, the id `host`, an ssh alias breaking the key rule, and any node without a `[capacity.remote-check]` row; without nodes, config and behaviour are those of a host alone.
 
-#### Scenario: Nodes load or refuse (step5: TestConfigLoadsNodesWithTheRemoteCheckRow, TestConfigWithoutNodesIsUnchanged, TestConfigRefusesUnusableNodes)
+#### Scenario: Nodes load or refuse (step5: TestConfigLoadsNodesWithTheRemoteCheckRow, TestConfigRefusesUnusableNodes)
 - **WHEN** valid nodes load; none are configured; a row breaks one rule
 - **THEN** the rows and the default minimum; no node row or `remote-check` row; a refusal naming the rule
 
 ### Requirement: Host facts in config, defaults in Faro
 Config SHALL require only host facts: the state dir, the broker's endpoint and token, repos, agent skills, the work types dir, capacity, images, roles, accounts, clients and gate actors, with the optional git, harvest, owner, notify and dev settings. Every other field SHALL take the default `config.v1` documents, an omitted server path, sessions file or backup dir lying under `server.state_dir`; an explicit value SHALL win, and `config.applied` SHALL record it as loaded, zero included.
 
-#### Scenario: Host facts only (deploy: TestMinimalConfigLoadsTheDocumentedDefaults, TestExplicitValuesOverrideDefaults, TestServeRunsOnAMinimalConfig)
+#### Scenario: Host facts only (deploy: TestMinimalConfigLoadsTheDocumentedDefaults, TestServeRunsOnAMinimalConfig)
 - **WHEN** a config holding only host facts loads; it also sets a few tunables, one inside a table it otherwise omits; serve starts on it
 - **THEN** it equals the former full rendering of the same host; each explicit value wins and its neighbours keep their defaults; lock, socket, database and run roots lie under `server.state_dir` and the CLI reaches the daemon there
 
@@ -164,7 +162,7 @@ Config SHALL require only host facts: the state dir, the broker's endpoint and t
 - **THEN** `ok` and exit 0; each refusal exits 1 with serve's own message and an empty state dir, and serve then refuses logging that message
 
 ### Requirement: Dev container facts checked at load
-A set `[dev] git_read_token_file` SHALL be an absolute clean path to a non-empty regular file with no group or other permission, its content never kept or shown; `git_read_url` plain `https://` with no user, query or fragment; a private prefix free of commas and whitespace; `private_env` and each `caches` env variable names, a row with `caches` keyed by one path component; `server.cache_root` absolute and clean. Anything else SHALL fail load, refused naming the key and never echoing the URL.
+A set `[dev] git_read_token_file` SHALL be an absolute clean path to a non-empty private regular file, its content never kept or shown; `git_read_url` plain `https://` with no user, query or fragment; a private prefix free of commas and whitespace; `private_env` and `caches` envs variable names, a row with `caches` keyed by one path component; `server.cache_root` absolute and clean. Anything else SHALL fail load naming the key and never echoing the URL.
 
 #### Scenario: An unusable token file (deploy: TestValidateRefusesAnUnusableGitReadTokenFile)
 - **WHEN** the configured token file is missing, a directory, readable by the group or empty
@@ -178,28 +176,25 @@ A set `[dev] git_read_token_file` SHALL be an absolute clean path to a non-empty
 - **WHEN** the scope is `http://`, names a user or carries a password; a prefix holds a comma; a cache env starts with a digit; a private variable holds a dash; a row with `caches` is keyed `go/1.27`, `..` or `.`; the cache root or the token file is relative or unclean, the relative token file existing where faro runs
 - **THEN** validate exits 1 naming the key; neither validate nor serve shows the password; a `go/1.27` row with no `caches` still loads
 
-### Requirement: Stored history reads tolerate old documents
-A document Faro stored in an earlier release (a declaration, task spec, start job) SHALL be read through `decode.DecodeHistory`, as strict as the write paths except that it drops members today's schema no longer declares. A list, queue or summary read SHALL read a declaration only through a projection of its name, entry, stages and edges; one unreadable even so SHALL mark only its own tasks `pipeline_unavailable` and log once per sha256. Config load, intake and new commands SHALL stay strict.
-
-#### Scenario: Old declarations (step12: TestReadsServeTasksPinnedToOldDeclarations; engine: TestReadsOfATaskPinnedToAnOldDeclarationIgnoreRemovedFields, TestReadsOfATaskPinnedToAnOldDeclarationIgnoreMissingMembers, TestBrokerRunReadsAStartJobWithARemovedField; decode: TestHistoryDropsMembersALaterReleaseRemoved)
-- **WHEN** a task is pinned to a declaration stored without `intake`, with an intake lacking `repos`, with members since removed such as a stage's `network`, or before work-type v2; its run's stored start job carries a removed member
-- **THEN** the task list, the queue, the screen and task show succeed with the whole pipeline and a null marker; the run's capacity state, which manifest repair reads, loads; the same bytes through the strict decoder are refused
-
-#### Scenario: Broken history (engine: TestReadsOfATaskPinnedToABrokenDeclarationMarkItsPipelineUnavailable; step12: TestUnreadableDeclarationMarksOnlyItsOwnRow, TestUnreadableDeclarationIsLoggedOncePerSha, TestWritePathsStayStrictForOldDeclarations; decode: TestHistoryStillRefusesBrokenDocuments)
-- **WHEN** a stored declaration lacks a stage's `kind`, has an unknown stage kind or `stages` that is not a list; a stored start job lacks `paths`
-- **THEN** the declaration's tasks read with `pipeline_unavailable` naming the member and an empty pipeline, in the list, the queue (which may leave a queued one out) and the task's own read, and the screen says `pipeline unavailable` with the reason in a title; every other task reads whole and one WARN names the sha256 however often it is read; the start job read fails naming the violation
-- **AND** residual: a member one `anyOf` branch declares is kept even where another branch applies, so that document still fails
-
-### Requirement: Image caches checked at load
-Each entry of an `[images.<key>]` row's `caches` SHALL name a variable once per row that is no generic thread variable, the row's `private_env`, a `thread_env` name or a mount's `env`, and a `dir` once per row that is one path component holding no `:` or `,`. The retired `cache_env` SHALL fail load naming `cache_env` and `caches`, never read as a cache.
-
 #### Scenario: Caches as written (deploy: TestImageCachesLoadAsWritten)
 - **WHEN** the video row declares `UV_CACHE_DIR` in `uv` and `npm_config_cache` in `npm`
 - **THEN** validate prints `ok` and both load in order; the go row, declaring none, has none
 
 #### Scenario: Malformed caches (deploy: TestValidateRefusesAMalformedImageCache, TestValidateRefusesTheRetiredCacheEnv)
-- **WHEN** an env is no name, given twice, `OMP_NUM_THREADS` or the row's `private_env`; a dir is given twice, nested, `..`, `.` or holds `:` or `,`; a row writes `cache_env`, alone or beside `caches`
-- **THEN** validate exits 1 naming the value with an empty state dir; the `cache_env` refusal names `cache_env` and `caches`, and serve refuses with it
+- **WHEN** an env is no name, given twice, a generic thread variable or the row's `private_env`, a `thread_env` name or a mount's `env`; a dir is given twice, nested, `..`, `.` or holds `:` or `,`; a row writes the retired `cache_env`, alone or beside `caches`
+- **THEN** validate exits 1 naming the value with an empty state dir, and `cache_env` is never read as a cache: its refusal names `cache_env` and `caches`, and serve refuses with it
+
+### Requirement: Stored history reads tolerate old documents
+A document an earlier release stored (a declaration, task spec, start job) SHALL be read through `decode.DecodeHistory`, strict as the write paths but dropping members today's schema no longer declares. A list, queue or summary read SHALL project only a declaration's name, entry, stages and edges; one unreadable even so SHALL mark only its own tasks `pipeline_unavailable` and log once per sha256. Config load, intake and new commands SHALL stay strict.
+
+#### Scenario: Old declarations (step12: TestReadsServeTasksPinnedToOldDeclarations, TestWritePathsStayStrictForOldDeclarations; engine: TestBrokerRunReadsAStartJobWithARemovedField)
+- **WHEN** a task is pinned to a declaration stored without `intake`, with an intake lacking `repos`, with members since removed such as a stage's `network`, or before work-type v2; its run's stored start job carries a removed member
+- **THEN** the task list, queue, screen and task show succeed with the whole pipeline and a null marker; the run's capacity state, which manifest repair reads, loads; the same bytes through the strict decoder are refused
+
+#### Scenario: Broken history (step12: TestUnreadableDeclarationMarksOnlyItsOwnRow, TestUnreadableDeclarationIsLoggedOncePerSha)
+- **WHEN** a stored declaration lacks a stage's `kind`, has an unknown stage kind or `stages` that is not a list; a stored start job lacks `paths`
+- **THEN** the declaration's tasks read with `pipeline_unavailable` naming the member and an empty pipeline, in the list, the queue (which may leave a queued one out) and the task's own read, and the screen says `pipeline unavailable` with the reason in a title; every other task reads whole and one WARN names the sha256 however often it is read; the start job read fails naming the violation
+- **AND** residual: a member one `anyOf` branch declares is kept even where another branch applies, so that document still fails
 
 ### Requirement: Config reload on SIGHUP
 On SIGHUP `faro serve` SHALL apply only routing, `roles.rw_allowed`, the agent-skills ref, each repo's `check_cpu_tokens` and `check_mem_mib` and `workdir_roots` to later inputs, after serve's validation of them beside the running restart-only sections, recording one `config.applied`; an invalid result SHALL change nothing, and any other changed section SHALL stay as it was and be named.
@@ -208,12 +203,12 @@ On SIGHUP `faro serve` SHALL apply only routing, `roles.rw_allowed`, the agent-s
 - **WHEN** an account is added to the file and faro receives SIGHUP while a run holds the only account; then an account is removed that a run holds
 - **THEN** the added account is listed and a waiting run is no longer held `account_busy`; the removed account takes no new work; each run keeps its account and state; the log names `config_reloaded` with the recorded sha256
 
-#### Scenario: Rejected and restart-only (daemon: TestReloadRejectsAnInvalidFileWholeAndKeepsServing, TestReloadAppliesOnlyRoutingAndRolesAndReportsTheRestForRestart, TestReloadValidatesTheMergedConfigSoARestartOnlyEditCannotFailIt)
+#### Scenario: Rejected and restart-only (daemon: TestReloadRejectsAnInvalidFileWholeAndKeepsServing, TestReloadValidatesTheMergedConfigSoARestartOnlyEditCannotFailIt)
 - **WHEN** a file with an unknown key or a retired `[roles.<id>]` bridge table is reloaded; then a file adds an account and changes images, notify, limits, timeouts, retry, gates, clients, the broker or the agent-skills path
 - **THEN** `config_reload_failed` carries the error and nothing is recorded or applied; one `config_reload_needs_restart` names each other changed field, which no validation reads from the file; the account is applied and `config.applied` holds the running values
 - **AND** a reload the work in flight cannot run under (a waiting run pinned to a removed account) is refused whole with the old configuration kept
 
-#### Scenario: Reload outcome in health (daemon: TestHealthConfigAtStartNamesTheFileFaroStartedWith, TestHealthConfigAfterACleanReloadIsReloaded, TestHealthConfigNeedsRestartNamesTheFieldsAndAppliesTheRest, TestHealthConfigRejectedFileIsFailedAndKeepsTheLiveConfig)
+#### Scenario: Reload outcome in health (daemon: TestHealthConfigNeedsRestartNamesTheFieldsAndAppliesTheRest, TestHealthConfigRejectedFileIsFailedAndKeepsTheLiveConfig)
 - **WHEN** faro starts, then reloads a clean file, a file with restart-only edits, a file it rejects and a file it cannot read
 - **THEN** the health `config.last_read` is started, reloaded, needs_restart with the sorted dotted fields, failed with the error and a null sha256 for the unreadable file; its sha256 is of the file's raw bytes and `live_sha256` is the `config_sha256` of the configuration in force
 
@@ -229,22 +224,15 @@ Each `workdir_roots` row SHALL name a configured client and a root that is an ex
 - **THEN** the first loads; each of the others fails naming `workdir_roots`
 
 ### Requirement: The model catalog is a faro-owned file loaded with the config
-`model_catalog_file` SHALL name a TOML file of `faro/model-catalog.v1`, read strictly at start, on every reload and by config validate: a bad row refuses start and validate and keeps the old config and prices on reload, naming the row; none named is the empty catalog.
+`model_catalog_file` SHALL name a TOML file of `faro/model-catalog.v1`, every model with a `family` and a `label`, read strictly at start, on every reload and by config validate: a bad row refuses start and validate and keeps the old config and prices on reload, naming the row; none named is the empty catalog.
 
-#### Scenario: Bad rows and reloads (daemon: TestServeRefusesABadCatalogRowNamingIt, TestReloadRefusesABadCatalogAndKeepsTheOldPrices, TestReloadWithAFixedPriceRepricesAnOldInvocation, TestServeWithoutACatalogLeavesEveryModelUnresolved)
+#### Scenario: Bad rows and reloads (daemon: TestServeRefusesABadCatalogRowNamingIt, TestReloadRefusesABadCatalogAndKeepsTheOldPrices)
 - **WHEN** a row has a negative or float rate, an unknown model or a duplicate date; a fixed row is reloaded; no catalog is named
 - **THEN** the refusals name the row; the old prices stay on a refused reload and health reports `failed`; the stored run re-prices exactly; every estimate is null with its model unresolved
 
-#### Scenario: The loader and the shipped file (usage: TestLoadModelCatalogReadsTOMLStrictly, TestCatalogRefusesABadRowNamingIt, TestTheShippedCatalogLoadsAndPricesEveryShippedRoute)
-- **WHEN** the file has a float rate, an unknown key, a missing member, an impossible date, an alias another model owns or a source that is no https URL; `config/models.toml` is loaded
+#### Scenario: The loader and the shipped file (usage: TestLoadModelCatalogReadsTOMLStrictly, TestTheShippedCatalogLoadsAndPricesEveryShippedRoute)
+- **WHEN** the file has a float rate, an unknown key, a missing member (a model's family or label), an impossible date, an alias another model owns or a source that is no https URL; `config/models.toml` is loaded
 - **THEN** each refusal names its row or key; the shipped file loads and every model in it has a price in force from an https source with a note
-
-### Requirement: The catalog names each model's family and label
-Every model of the catalog SHALL carry a `family` (a key) and a `label` (1 to 80 characters), which a catalog without refuses at start, on reload and in config validate.
-
-#### Scenario: Family and label are required (usage: TestLoadModelCatalogReadsTOMLStrictly, TestTheShippedCatalogLoadsAndPricesEveryShippedRoute)
-- **WHEN** the TOML catalog omits a model's family or label, and the shipped `config/models.toml` is loaded
-- **THEN** the first is refused naming the row; the shipped one loads
 
 ### Requirement: A route records the model requested
 `stage_runs.requested_model` SHALL hold the canonical id a task asked its run's model to be, NULL for a run that routed without a request and for every run recorded before migration 0020.

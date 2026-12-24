@@ -13,7 +13,7 @@ How a deliver stage puts the latest succeeded result at its target through the D
 - **THEN** the deliver job carries the stored result and the task's id, the task ends `done(delivered)` with `ref@commit` as its outcome, and the in-memory adapter passes the same suite
 
 ### Requirement: Preflight mutates nothing remote
-Before any push the vault adapter SHALL read and validate `origin/main:faro-contract.toml` (invalid → `failed(protocol_error)`), validate the candidate `ref` (at most 471 characters so `path@sha` fits 512) and the agent text (invalid → `failed(invalid_output)`), and validate the front matter (invalid → `rejected(front_matter_invalid)`).
+Before any push the vault adapter SHALL read and validate `origin/main:faro-contract.toml` (invalid → `failed(protocol_error)`), validate the candidate `ref` against `faro/delivery.v2`'s bound and the agent text (invalid → `failed(invalid_output)`), and validate the front matter (invalid → `rejected(front_matter_invalid)`).
 
 #### Scenario: X-4 front matter and bounds (vault: TestNoteNameAndFrontMatter; core/task: TestDeliveryOutcomeReferenceIsBoundInCharacters)
 - **WHEN** the vault contract adds a required key or drops an allowed status; a path nears the bound in multibyte characters
@@ -25,8 +25,7 @@ The note path SHALL be `<notes_dir>/<created date>-<slug(title)>-<task_seq>.md`,
 #### Scenario: Note names (vault: TestNoteNameAndFrontMatter, TestPilotResultRendersTheGoldenNote)
 - **WHEN** titles are Russian, punctuation only, over 64 characters or carry quotes and newlines; the pilot's real result is rendered
 - **THEN** the expected slugs and escaped front matter; the golden note byte for byte
-- **AND** G-3c not yet pinned: a retry across UTC midnight keeps path and bytes, as the date is the task's creation
-- **AND** G-3g not yet pinned: a `notes_dir` change before a retry reuses the path read from `intent.json`
+- **AND** G-3c, G-3g not yet pinned: a retry across UTC midnight keeps path and bytes (the date is the task's creation); after a `notes_dir` change it reuses the path in `intent.json`
 
 ### Requirement: Intent before push
 The adapter SHALL commit blob `B` onto tip `T0` as commit `C`, write and fsync `intent.json {ref, expected_old, commit, path, blob}` in `deliveries/<32 hex of task id>`, then `git push --porcelain`, so a delivery with no intent pushes once.
@@ -69,7 +68,7 @@ Before it opens its database, `faro serve` SHALL refuse to start when a deliver 
 - **THEN** startup refuses the first naming the work type and stage, and admits the second
 
 ### Requirement: The Deliverer answers with a typed result
-A Deliverer SHALL answer a delivery with exactly one of `delivered {ref, commit, recovered, detail}`, `rejected {reason, detail}` naming a reason it declares under the key rule (nothing written), or `failed {class}`; the worker SHALL store the first two as `faro/delivery.v2` with routing key `status`, and end any other answer (an undeclared reason, none or two set, a ref outside 1..471 characters, no 40-hex commit) `failed(protocol_error)`, storing nothing.
+A Deliverer SHALL answer a delivery with exactly one of `delivered {ref, commit, recovered, detail}`, `rejected {reason, detail}` naming a reason it declares under the key rule (nothing written), or `failed {class}`; the worker SHALL store the first two as `faro/delivery.v2` with routing key `status`, and end any other answer (an undeclared reason, none or two set, a ref outside `delivery.v2`'s bound, no 40-hex commit) `failed(protocol_error)`, storing nothing.
 
 #### Scenario: X-56 undeclared rejection (step8: TestUndeclaredRejectionEndsTheDeliveryProtocolError, TestResearchTaskEndsDeliveredThroughItsDeliverer)
 - **WHEN** a Deliverer rejects for a reason it does not declare; a delivery lands
@@ -83,25 +82,25 @@ Of a `delivery.v2` result core SHALL read only the target (its stage's), `status
 - **THEN** one `failure` gate whose context and question name the key, the task `blocked`; each of the others ends `invalid_output`
 
 #### Scenario: Outcome reference (core/task: TestDeliveryOutcomeReferenceIsBoundInCharacters, TestAnUnfitResultTakesTheInvalidOutputPath)
-- **WHEN** a delivered `ref` has 471 characters; 472; a `ref` or `commit` is null
-- **THEN** the outcome is the 512-character `ref@commit`; each of the others ends `invalid_output` with no outcome
+- **WHEN** a delivered `ref` is at its bound; one character over; a `ref` or `commit` is null
+- **THEN** the outcome is `ref@commit`, filling `outcome.delivery_ref`; each of the others ends `invalid_output` with no outcome
 
 ### Requirement: Deliverers are adapters behind one suite
 Every Deliverer SHALL pass the `worker/delivertest` suite: its declared rejections are distinct keys and it accepts its own source; a first delivery lands once; a replay of one delivery dir writes nothing and is `recovered`; an occupied place is a declared rejection writing nothing; an unreachable target fails `spawn_error` or `git_fetch_timeout` unwritten; a reply lost at the write is `failed(unreconciled)` and the retry recovers; races apply where others write the place.
 
-#### Scenario: One suite, any shape (vault: TestVaultPassesTheDelivererSuite; delivertest: TestMemoryPassesTheDelivererSuite, TestBranchShapedDelivererPassesTheDelivererSuite)
+#### Scenario: One suite, any shape (delivertest: TestMemoryPassesTheDelivererSuite, TestBranchShapedDelivererPassesTheDelivererSuite)
 - **WHEN** the vault, the in-memory notes branch and a branch-shaped fake (one create-only `refs/heads/faro/<seq>-<task id tail>` per task, rejection `branch_exists`, no races) run the suite
 - **THEN** each passes, so a local-branch or forge Deliverer is one more adapter behind the port, not a change to it
 
 ### Requirement: The vault declares its rejections
-The vault adapter SHALL declare exactly `front_matter_invalid`, `path_exists`, `push_refused` and `push_raced`, put the note's blob in a delivered `detail` and the front matter problems in a `front_matter_invalid` one, and keep its notes, commits, outcomes and gate questions as under `delivery.v1`.
+The vault adapter SHALL declare exactly `front_matter_invalid`, `path_exists`, `push_refused` and `push_raced`, and put the note's blob in a delivered `detail` and the front matter problems in a `front_matter_invalid` one.
 
-#### Scenario: Same vault behaviour (vault: TestVaultDeclaresItsFormerRejections, TestNoteNameAndFrontMatter, TestPilotResultRendersTheGoldenNote)
-- **WHEN** the vault's rejections are listed; a front matter key is missing or a status unknown; the pilot's result is delivered
-- **THEN** the four keys; `rejected(front_matter_invalid)` naming each field in `detail`, nothing written; the golden note, its blob in `detail`
+#### Scenario: Declared rejections (vault: TestVaultDeclaresItsFormerRejections)
+- **WHEN** the vault's rejections are listed
+- **THEN** the four keys
 
 ### Requirement: delivery.v1 history stays readable
-A stored `faro/delivery.v1` result and a gate whose `delivery_rejection` holds one of its values SHALL stay valid history that core loads and answers like any other, a retry creating the next deliver attempt; no build SHALL write `delivery.v1`, and `delivery.v2` SHALL be registered as reference rows with no DDL change.
+A stored `faro/delivery.v1` result and a gate whose `delivery_rejection` holds one of its values SHALL stay valid history that core loads and answers like any other, a retry creating the next deliver attempt; no build SHALL write `delivery.v1`.
 
 #### Scenario: X-57 a pre-v2 database (step3: TestStoredDeliveryV1HistoryStaysValid)
 - **WHEN** a deliver run's stored result is `delivery.v1` `rejected(push_refused)` and its failure gate is answered `retry`
@@ -139,6 +138,6 @@ A delivered local branch SHALL carry ref `faro/<seq>-<tail>` and commit C, so th
 ### Requirement: Repo needs at startup
 A Deliverer MAY refuse a repo through the port's `CheckRepo`. Before it opens its database, `faro serve` SHALL ask it about every configured repo an active deliver stage can lease: a `config` lease's repo, or every configured repo for a `task_primary` lease. Serve SHALL refuse to start naming the work type, the stage and the repo. `local-branch` SHALL refuse a `live_path` that is not an existing git checkout; a null one is no dev target.
 
-#### Scenario: A local clone per repo (localbranch: TestCheckStageAndRepoNeeds; faro: TestServeAdmitsTheShippedDevRepoLiteOnlyWithALocalClone; daemon: TestServeAppliesTheShippedDevRepoLiteOverItsReleasedVersion)
+#### Scenario: A local clone per repo (localbranch: TestCheckStageAndRepoNeeds; faro: TestServeAdmitsTheShippedDevRepoLiteOnlyWithALocalClone)
 - **WHEN** the shipped `dev.repo-lite` meets config whose repos have a git checkout or no `live_path`; one repo names a missing path or a plain directory
 - **THEN** startup admits the first; the other refuses naming `dev.repo-lite`, `deliver` and the repo
