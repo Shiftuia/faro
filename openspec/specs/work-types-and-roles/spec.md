@@ -17,7 +17,7 @@ A new work type SHALL need only a declaration, its result schema file, a role, c
 - **THEN** it loads, and the first start registers its schema with its routing keys, origin `declaration`
 
 ### Requirement: A new stage kind is code (FR-14)
-A new execution primitive SHALL need an enum value and a `StageAdapter` in `worker` (prompt, output contract, invocation kind), an external tool behind it a port adapter, and an unhandled kind SHALL fail the `exhaustive` lint.
+A new execution primitive SHALL need an enum value and — when it creates runs — a `StageAdapter` in `worker` (prompt, output contract, invocation kind), an external tool behind it a port adapter, and an unhandled kind SHALL fail the `exhaustive` lint.
 
 #### Scenario: Exhaustive switches (step1: TestLintConfig)
 - **WHEN** a switch over a kind misses a value but has `default`
@@ -61,7 +61,7 @@ An agent stage SHALL declare its workspace kind per repo count, `dir` or `workdi
 - **THEN** `faro serve` starts and health lists the type active
 
 ### Requirement: Declared capacity
-Each stage SHALL name a capacity key, resolved through its `[capacity.<key>]` config row into the start job as `{key, cpu_tokens, mem_mib}`, the whole need with the wall budget as longest hold, mapped to resources only by the broker adapter; an agent or check stage SHALL name an image key resolved the same way through `[images.<key>]`, but for the reserved `repo-toolchain`, which the repo contract resolves; an unknown key on an active declaration SHALL fail config load.
+Every stage kind except `human` SHALL name a capacity key, resolved through `[capacity.<key>]` into the start job as `{key, cpu_tokens, mem_mib}`, the whole need with the wall budget as longest hold, mapped to resources only by the broker adapter; a `human` stage SHALL omit capacity; an agent or check stage SHALL name an image key through `[images.<key>]`, except reserved `repo-toolchain`; an unknown key on an active declaration SHALL fail config load.
 
 #### Scenario: Needs in the job (h2: TestH2_AC_3_ResourceProfilesAndCompleteJob; step3: TestStartJobsCarryTheDeclaredNeeds)
 - **WHEN** a start job is built for each stage kind, research's execute and deliver runs among them
@@ -629,3 +629,10 @@ A stage agent SHALL take a task's model request only when its declaration sets `
 #### Scenario: The flag is data (declaration: TestOnlyAgentRunLetsATaskRequestItsModel)
 - **WHEN** the shipped declarations are loaded
 - **THEN** only `agent.run`'s `execute` sets `model_override`
+
+### Requirement: The human stage and owner.action work type
+A `human` stage SHALL set `human: {gate}` alone with no capacity, lease, `input_from` or `context_from`, name a listed gate kind with an `advance` option, be entered only as `entry` or `entry_by_tier` with no edge targeting it, and route its `advance` options to `end` only; `owner.action` (`config/work-types/owner.action.json`) SHALL declare one active `human` stage `act` opening gate `action` with `done` ending `done` and `notify_on_end: false`.
+
+#### Scenario: Human stage rules and owner.action declaration (declaration: TestOwnerActionDeclaresOneHumanStage, TestHumanStageLoaderRules; core/graph: TestHumanStageGraphRules)
+- **WHEN** `owner.action` loads; a `human` stage breaks a loader rule or a plain edge targets gate `action`
+- **THEN** `owner.action` loads active with no schema or capacity; every rule violation is refused

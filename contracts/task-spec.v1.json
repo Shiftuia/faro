@@ -10,7 +10,7 @@
     "schema": {"const": "faro.task-spec.v1"},
     "idempotency_key": {"$ref": "common.v1.json#/$defs/idempotency_key"},
     "title": {"type": "string", "minLength": 1, "maxLength": 200},
-    "brief_md": {"type": "string", "minLength": 1, "maxLength": 65536, "description": "Prose for the agent only. No faro decision reads it."},
+    "brief_md": {"type": "string", "minLength": 1, "maxLength": 65536, "description": "Prose for the agent, or the gate question shown to the owner when a task enters a human stage. No faro decision reads it."},
     "work_type": {"$ref": "common.v1.json#/$defs/work_type_name", "description": "A declaration name or an intake alias; intake pins name, version and sha256."},
     "acceptance": {
       "type": "array",

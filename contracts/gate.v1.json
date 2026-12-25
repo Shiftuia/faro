@@ -20,12 +20,17 @@
     "opened_at": {"$ref": "common.v1.json#/$defs/timestamp"},
     "answer": {"anyOf": [{"$ref": "#/$defs/answer"}, {"type": "null"}]},
     "closed_at": {"anyOf": [{"$ref": "common.v1.json#/$defs/timestamp"}, {"type": "null"}]},
-    "context": {"$ref": "#/$defs/context"}
+    "context": {"$ref": "#/$defs/context"},
+    "notes": {"type": "array", "items": {"$ref": "#/$defs/note"}, "default": [], "description": "Notes appended by note-effect answers while the gate stays open, in answer order."}
   },
   "allOf": [
     {
       "if": {"properties": {"kind": {"const": "failure"}}},
       "then": {"properties": {"options": {"items": {"properties": {"id": {"$ref": "#/$defs/options_failure"}}}}, "default_option": {"enum": ["cancel", "reject_protected"]}}}
+    },
+    {
+      "if": {"properties": {"kind": {"const": "action"}}},
+      "then": {"properties": {"options": {"items": {"properties": {"id": {"$ref": "#/$defs/options_action"}}}}, "default_option": {"const": "cancel"}}}
     },
     {
       "if": {"properties": {"deadline": {"type": "string"}}, "required": ["deadline"]},
@@ -71,12 +76,24 @@
       },
       "description": "The actor is the authenticated client's; it must be allowed by the gate."
     },
+    "note": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["actor", "reason", "at", "event_id"],
+      "properties": {
+        "actor": {"$ref": "common.v1.json#/$defs/actor"},
+        "reason": {"$ref": "common.v1.json#/$defs/reason_text"},
+        "at": {"$ref": "common.v1.json#/$defs/timestamp"},
+        "event_id": {"$ref": "common.v1.json#/$defs/uuid"}
+      },
+      "description": "One note appended to an open gate by a note-effect answer."
+    },
     "context": {
       "type": "object",
       "additionalProperties": false,
       "required": ["source"],
       "properties": {
-        "source": {"enum": ["agent_blocked", "retry_ladder", "deliver", "check", "edge_bound", "protected_edit", "protected_partial"], "description": "edge_bound: a bounded edge's outcome passed its max_traversals and its exhausted target is this failure gate, on the run that produced the outcome. protected_edit: a protected_return edge's outcome (protected_edit or conflict_protected) whose target is this decision gate, on the run that produced it; the question is faro's, built from protected_paths and, for protected_edit, as much of the result's diff as fits. protected_partial: a failed(permission_violation) end of an rw-main run whose harvest refused nothing but protected-path edits and kept its whole tree as partial_output with protected_edit, on that run; this failure gate opens at once instead of the retry ladder, and its question is faro's, the paths and the run's reason first, then as much of the diff as fits."},
+        "source": {"enum": ["agent_blocked", "retry_ladder", "deliver", "check", "edge_bound", "protected_edit", "protected_partial", "human_stage"], "description": "edge_bound: a bounded edge's outcome passed its max_traversals and its exhausted target is this failure gate, on the run that produced the outcome. protected_edit: a protected_return edge's outcome (protected_edit or conflict_protected) whose target is this decision gate, on the run that produced it; the question is faro's, built from protected_paths and, for protected_edit, as much of the result's diff as fits. protected_partial: a failed(permission_violation) end of an rw-main run whose harvest refused nothing but protected-path edits and kept its whole tree as partial_output with protected_edit, on that run; this failure gate opens at once instead of the retry ladder, and its question is faro's, the paths and the run's reason first, then as much of the diff as fits. human_stage: a task entered a human stage directly with no stage run."},
         "failure_class": {"$ref": "common.v1.json#/$defs/failure_class"},
         "failure_signature": {"$ref": "common.v1.json#/$defs/sha256"},
         "stage_run_id": {"$ref": "common.v1.json#/$defs/uuid"},
@@ -87,9 +104,20 @@
       },
       "description": "Typed facts that opened the gate; the question is display only."
     },
-    "options_failure": {"enum": ["cancel", "retry", "extend_budget", "rebase_retry", "one_more_traversal", "approve_protected", "reject_protected"]}
+    "options_failure": {"enum": ["cancel", "retry", "extend_budget", "rebase_retry", "one_more_traversal", "approve_protected", "reject_protected"]},
+    "options_action": {"enum": ["done", "discuss", "cancel"]}
   },
   "x-faro-gate-kinds": {
+    "action": {
+      "agent_default": false,
+      "default": "cancel",
+      "deadline": "none: waits for an allowed actor",
+      "options": {
+        "done": {"effect": "advance", "label": "Done"},
+        "discuss": {"effect": "note", "label": "Discuss", "requires": ["reason"]},
+        "cancel": {"effect": "cancel", "label": "Cancel"}
+      }
+    },
     "decision": {
       "agent_default": true,
       "deadline": "only if the declaration sets decision_auto_default and the default is cancel",

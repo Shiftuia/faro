@@ -309,6 +309,7 @@ func cloneGate(g contract.GateRecord) contract.GateRecord {
 	out.Options = slices.Clone(g.Options)
 	out.StageRunID = copyPtr(g.StageRunID)
 	out.Context = cloneContext(g.Context)
+	out.Notes = slices.Clone(g.Notes)
 	if g.Answer != nil {
 		a := *g.Answer
 		a.Reason = copyPtr(a.Reason)

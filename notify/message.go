@@ -71,13 +71,19 @@ func RenderGateOpened(g Gate) (title, body string) {
 
 // AnswerCommand is the copy-paste command that answers a gate with option. The
 // gate kind table owns which option takes seconds (the CLI refuses it without
-// the flag), so the hint carries a placeholder for exactly those.
+// the flag) or a note, so the hint carries a placeholder for exactly those.
 func AnswerCommand(kind contract.GateKind, gateID string, option contract.Key) string {
 	cmd := "faro gate answer " + gateID + " " + string(option)
 	if spec, ok := contract.GateKindTable(kind); ok {
 		for _, fo := range spec.FixedOptions {
-			if fo.ID == option && fo.NeedsExtendBudgetS {
-				return cmd + " --extend-budget-s <seconds>"
+			if fo.ID != option {
+				continue
+			}
+			if fo.NeedsExtendBudgetS {
+				cmd += " --extend-budget-s <seconds>"
+			}
+			if fo.NeedsReason {
+				cmd += " --reason <note>"
 			}
 		}
 	}

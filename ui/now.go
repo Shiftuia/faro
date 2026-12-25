@@ -61,7 +61,12 @@ func gateKindOf(g *contract.TaskSummaryOpenGate) contract.GateKind {
 func gatePhraseInto(item *nowItem, t contract.TaskSummary) {
 	g := t.OpenGate
 	item.PhraseTitle = g.Question
-	if g.Kind == contract.GateKindFailure {
+	switch g.Kind {
+	case contract.GateKindDecision:
+		item.Phrase = "waiting on you · decision"
+	case contract.GateKindAction:
+		item.Phrase = "action needed · waiting on you"
+	case contract.GateKindFailure:
 		class := ""
 		if g.Stage != nil {
 			if n, ok := pipelineNode(t.Pipeline, *g.Stage); ok && n.LastFailureClass != nil {
@@ -73,9 +78,7 @@ func gatePhraseInto(item *nowItem, t contract.TaskSummary) {
 			item.Phrase += " · " + class
 		}
 		item.Phrase += " · waiting on you"
-		return
 	}
-	item.Phrase = "waiting on you · decision"
 }
 
 // runPhraseInto renders the phrase of a task's one active run: running,

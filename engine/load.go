@@ -551,6 +551,14 @@ func (w *writer) loadGates(ctx context.Context, taskID string) ([]contract.GateR
 		if err := json.Unmarshal([]byte(g.AllowedActorsJson), &gate.AllowedActors); err != nil {
 			return nil, fmt.Errorf("engine: gate %s actors: %w", g.ID, err)
 		}
+		var notes []contract.Note
+		if err := json.Unmarshal([]byte(g.NotesJson), &notes); err != nil {
+			return nil, fmt.Errorf("engine: gate %s notes: %w", g.ID, err)
+		}
+		// An empty list loads as none, so a save never rewrites a gate nothing noted.
+		if len(notes) > 0 {
+			gate.Notes = notes
+		}
 		if g.AnswerOption.Valid {
 			answer, err := w.loadAnswer(ctx, g.AnswerEventID.String)
 			if err != nil {
@@ -771,6 +779,8 @@ func queueRun(cfg contract.Config, agg aggregate, row store.ActiveStageRunsRow) 
 			run.Refused = task.RefusedCandidates(agg.state, rec.ID)
 		}
 	case contract.StageKindDeliver, contract.StageKindCheck, contract.StageKindIntegrate:
+	case contract.StageKindHuman:
+		return queue.Run{}, errors.New("a human stage has no run")
 	default:
 		return queue.Run{}, errors.New("unknown stage kind " + string(rec.Kind))
 	}

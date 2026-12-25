@@ -44,7 +44,7 @@ func Apply(s State, in Input, env Env, ids IDSource) (Output, error) {
 		if !ok {
 			return Output{}, errors.New("task: payload type mismatch for task.submitted")
 		}
-		return applySubmitted(next, in, p, ids)
+		return applySubmitted(next, in, p, env, ids)
 	case contract.EventKindTaskCancelled:
 		p, ok := in.Payload.(contract.EventPayloadTaskCancelled)
 		if !ok {
@@ -53,7 +53,7 @@ func Apply(s State, in Input, env Env, ids IDSource) (Output, error) {
 		return applyCancelled(next, in, p, env, ids)
 	case contract.EventKindTaskReleased, contract.EventKindTaskLabelled, contract.EventKindTaskPrioritySet,
 		contract.EventKindTaskArchived:
-		return applyBacklogInput(next, in, ids)
+		return applyBacklogInput(next, in, env, ids)
 	case contract.EventKindTaskClaimed:
 		p, ok := in.Payload.(contract.EventPayloadTaskClaimed)
 		if !ok {
@@ -135,7 +135,7 @@ func validateApplyArgs(s State, in Input, env Env, ids IDSource) (time.Time, err
 	return inTS, nil
 }
 
-func applySubmitted(s State, in Input, p contract.EventPayloadTaskSubmitted, ids IDSource) (Output, error) {
+func applySubmitted(s State, in Input, p contract.EventPayloadTaskSubmitted, env Env, ids IDSource) (Output, error) {
 	if err := validateTaskSpecEnums(p.Spec); err != nil {
 		return Output{}, err
 	}
@@ -144,7 +144,7 @@ func applySubmitted(s State, in Input, p contract.EventPayloadTaskSubmitted, ids
 	}
 	taskID := *in.Event.TaskID
 	// A held task is recorded, not admitted: the scheduler reads only queued tasks, and task.released queues it later.
-	state, labels := InitialState(p.Spec), append([]contract.TaskLabel{}, p.Spec.Labels...)
+	state, labels := initialState(p.Spec), append([]contract.TaskLabel{}, p.Spec.Labels...)
 	slices.Sort(labels)
 	var resume *contract.TaskResume
 	var current *contract.Key
@@ -176,7 +176,10 @@ func applySubmitted(s State, in Input, p contract.EventPayloadTaskSubmitted, ids
 		To:    state,
 		Cause: contract.StateCauseSubmitted,
 	})
-	return Output{State: s, Derived: []Derived{ev}}, nil
+	if state != contract.TaskStateQueued {
+		return Output{State: s, Derived: []Derived{ev}}, nil
+	}
+	return enterEntry(s, in, env, ids, ev)
 }
 
 func applyClaimed(s State, in Input, p contract.EventPayloadTaskClaimed, env Env, ids IDSource) (Output, error) {
@@ -196,6 +199,9 @@ func applyClaimed(s State, in Input, p contract.EventPayloadTaskClaimed, env Env
 	stageDef, ok := env.Graph.Stage(p.Stage)
 	if !ok {
 		return Output{}, errors.New("task: stage " + string(p.Stage) + " not in graph")
+	}
+	if stageDef.Kind == contract.StageKindHuman {
+		return Output{}, errors.New("task: human stage " + string(p.Stage) + " takes no run")
 	}
 
 	inputs := gateResumeInputs(s, p.Stage)
@@ -348,16 +354,21 @@ func applyGateAnswered(s State, in Input, inTS time.Time, p contract.EventPayloa
 	if !found {
 		return reject(s, in, ids, contract.RejectReasonUnknownOption, "option not offered by gate"), nil
 	}
-	needsExt, err := gateOptionNeedsExtendBudget(g.Kind, p.Option)
+	fixed, err := fixedGateOption(g.Kind, p.Option)
 	if err != nil {
 		return Output{}, err
 	}
 	hasExt := p.ExtendBudgetS != nil
-	if needsExt != hasExt {
+	if fixed.NeedsExtendBudgetS != hasExt {
 		return reject(s, in, ids, contract.RejectReasonSchemaInvalid, "extend_budget_s pairing mismatch for gate option"), nil
 	}
 	if hasExt && (*p.ExtendBudgetS < extendBudgetMinS || *p.ExtendBudgetS > extendBudgetMaxS) {
 		return reject(s, in, ids, contract.RejectReasonSchemaInvalid, "extend_budget_s out of range"), nil
+	}
+	// A note records its reason, so it needs one whatever the table's row requires.
+	if (fixed.NeedsReason || opt.Effect == contract.GateEffectNote) &&
+		(p.Reason == nil || strings.TrimSpace(string(*p.Reason)) == "") {
+		return reject(s, in, ids, contract.RejectReasonSchemaInvalid, "gate option needs a reason"), nil
 	}
 	allowed, err := actorAllowedForGate(in.Event.Actor, g, p.Option, inTS)
 	if err != nil {
@@ -368,6 +379,13 @@ func applyGateAnswered(s State, in Input, inTS time.Time, p contract.EventPayloa
 	}
 	if s.Task.Record.State != contract.TaskStateBlocked {
 		return Output{}, errors.New("task: open gate exists on non-blocked task")
+	}
+
+	if opt.Effect == contract.GateEffectNote {
+		// The gate stays open under the same id and nothing is derived: gate.answered itself is the log record.
+		g.Notes = append(g.Notes, contract.Note{Actor: in.Event.Actor, Reason: *p.Reason, At: in.Event.Ts, EventID: in.Event.ID})
+		s.Task.Record.UpdatedAt = in.Event.Ts
+		return Output{State: s}, nil
 	}
 
 	g.State = contract.GateStateResolved
@@ -409,22 +427,33 @@ func applyGateAnswered(s State, in Input, inTS time.Time, p contract.EventPayloa
 	case contract.GateEffectCancel:
 		taskEv := cancelTask(&s, in, contract.StateCauseGateResolved, ptr(g.ID), ids)
 		return Output{State: s, Derived: []Derived{gateEv, taskEv}}, nil
+	case contract.GateEffectAdvance:
+		stage := gateResumeStage(s, *g, env)
+		to, ok := env.Graph.Next(stage, contract.StageOutcome(p.Option))
+		if !ok || to.End == nil {
+			return Output{}, errors.New("task: no end edge for " + string(stage) + "/" + string(p.Option))
+		}
+		taskEv := endTask(&s, in, *to.End, nil, ids)
+		return Output{State: s, Derived: []Derived{gateEv, taskEv}}, nil
+	case contract.GateEffectNote:
+		return Output{}, errors.New("task: a note leaves its gate open")
 	default:
 		return Output{}, errors.New("task: unknown gate effect " + string(opt.Effect))
 	}
 }
 
-func gateOptionNeedsExtendBudget(kind contract.GateKind, optionID contract.Key) (bool, error) {
+// fixedGateOption is the table row of kind's fixed option id, zero for an option the table does not fix.
+func fixedGateOption(kind contract.GateKind, optionID contract.Key) (contract.GateKindOptionSpec, error) {
 	spec, ok := gateKindTable(kind)
 	if !ok {
-		return false, errors.New("task: unknown gate kind " + string(kind))
+		return contract.GateKindOptionSpec{}, errors.New("task: unknown gate kind " + string(kind))
 	}
 	for _, fo := range spec.FixedOptions {
 		if fo.ID == optionID {
-			return fo.NeedsExtendBudgetS, nil
+			return fo, nil
 		}
 	}
-	return false, nil
+	return contract.GateKindOptionSpec{}, nil
 }
 
 func applyAdmitted(s State, in Input, inTS time.Time, p contract.EventPayloadStageRunAdmitted, env Env, ids IDSource) (Output, error) {
@@ -468,6 +497,8 @@ func applyAdmitted(s State, in Input, inTS time.Time, p contract.EventPayloadSta
 	}
 	switch r.Record.Kind {
 	case contract.StageKindExecute, contract.StageKindDeliver, contract.StageKindCheck, contract.StageKindIntegrate:
+	case contract.StageKindHuman:
+		return Output{}, errors.New("task: a human stage has no run")
 	default:
 		return Output{}, errors.New("task: unknown stage kind " + string(r.Record.Kind))
 	}
@@ -787,6 +818,8 @@ func makeStartJobCommand(
 		repos, wsKind, spec, dev, err = buildCheckJob(s, rIdx, stageDef, env)
 	case contract.StageKindIntegrate:
 		repos, wsKind, spec, dev, err = buildIntegrateJob(s, rIdx, stageDef, env)
+	case contract.StageKindHuman:
+		err = errors.New("task: a human stage has no job")
 	default:
 		err = errors.New("task: unknown stage kind " + string(run.Kind))
 	}

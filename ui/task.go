@@ -123,7 +123,8 @@ func taskPipeline(detail contract.TaskDetail, gate *contract.GateRecord) []circl
 	var open *contract.TaskSummaryOpenGate
 	var kind contract.GateKind
 	if gate != nil {
-		open, kind = &contract.TaskSummaryOpenGate{}, gate.Kind
+		// A gate that names no run sits at the task's current stage, as the list reads have it.
+		open, kind = &contract.TaskSummaryOpenGate{Stage: detail.Task.CurrentStage}, gate.Kind
 		for _, r := range detail.StageRuns {
 			if gate.StageRunID != nil && r.ID == *gate.StageRunID {
 				stage := r.Stage

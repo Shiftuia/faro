@@ -47,15 +47,19 @@ func WorkTypes(
 			return err
 		}
 		pinned := make(map[string]contract.WorkTypeEntryTasks, len(counts))
+		openByName := map[contract.Key]int{}
 		for _, c := range counts {
 			pinned[c.Sha256] = contract.WorkTypeEntryTasks{Open: int(c.Open), Total: int(c.Total)}
+			openByName[contract.Key(c.Name)] += int(c.Open)
 		}
 		for _, ref := range refs {
 			decl, ok := decls[string(ref.SHA256)]
 			if !ok {
 				return fmt.Errorf("work type %s is applied but not stored", ref.SHA256)
 			}
-			out.Items = append(out.Items, workTypeEntry(cfg, skills.roles, models, ref, decl, pinned[string(ref.SHA256)]))
+			tasks := pinned[string(ref.SHA256)]
+			tasks.OpenAllRevisions = openByName[decl.Name]
+			out.Items = append(out.Items, workTypeEntry(cfg, skills.roles, models, ref, decl, tasks))
 		}
 		return nil
 	})
@@ -97,10 +101,15 @@ func workTypeEntry(
 func workTypeEntryStage(
 	cfg contract.Config, roles map[string]contract.RoleBridge, models pricing.Catalog, decl contract.WorkType, s contract.WorkTypeStage,
 ) contract.WorkTypeEntryStage {
-	row := cfg.Capacity[string(s.Capacity)]
 	out := contract.WorkTypeEntryStage{
 		ID: s.ID, Kind: s.Kind, Permissions: []contract.Permission{}, GateKinds: []contract.GateKind{}, Routes: []contract.Route{},
-		Capacity: contract.WorkTypeEntryStageCapacity{Key: s.Capacity, CPUTokens: row.CPUTokens, MemMiB: row.MemMiB},
+	}
+	// A human stage declares no capacity and opens its own gate; no edge names it.
+	if s.Human != nil {
+		out.GateKinds = append(out.GateKinds, s.Human.Gate)
+	} else {
+		row := cfg.Capacity[string(s.Capacity)]
+		out.Capacity = &contract.WorkTypeEntryStageCapacity{Key: s.Capacity, CPUTokens: row.CPUTokens, MemMiB: row.MemMiB}
 	}
 	if s.Deliver != nil {
 		out.DeliverTarget = &s.Deliver.Target

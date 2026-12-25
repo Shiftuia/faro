@@ -625,6 +625,9 @@ func validateCapacityAndImageRows(cfg contract.Config) error {
 // validateStageCapacityAndImage requires one stage's declared capacity and (for an agent stage) image
 // key to each name a config row.
 func validateStageCapacityAndImage(cfg contract.Config, d worktype.Declaration, s contract.WorkTypeStage) error {
+	if s.Kind == contract.StageKindHuman {
+		return nil // it runs nothing, so it names neither
+	}
 	if _, ok := cfg.Capacity[string(s.Capacity)]; !ok {
 		return fmt.Errorf("config: work type %q stage %q names unconfigured capacity key %q", d.Ref.Name, s.ID, s.Capacity)
 	}

@@ -154,6 +154,8 @@ func (h *batchHarness) onStart(ctx context.Context, spec worker.UnitSpec) {
 			}
 			h.batchIntegs++
 		}
+	case contract.StageKindHuman:
+		h.t.Fatalf("unexpected human stage job %s for task %s", job.StageRunID, job.TaskID)
 	}
 	must(h.t, h.payload.Exec(ctx, string(job.Paths.RunDir)))
 	if !isLead && h.flow.afterBatchRun != nil {
@@ -762,8 +764,8 @@ func TestMergeQueueWorkerRefusesLegacyIntegrateJobWithoutMembers(t *testing.T) {
 		}
 		var exit struct {
 			Failure *struct {
-				Class           contract.FailureClass                                        `json:"class"`
-				Detail          string                                                       `json:"detail"`
+				Class           contract.FailureClass                                          `json:"class"`
+				Detail          string                                                         `json:"detail"`
 				ValidatorErrors []contract.EventPayloadStageRunEndedFailureValidatorErrorsElem `json:"validator_errors"`
 			} `json:"failure"`
 		}

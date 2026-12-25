@@ -184,11 +184,12 @@ func stageContract(s map[string]any) string {
 }
 
 // producible maps each stage to the outcomes an edge from it may and must name: its contract's routing keys, an
-// integrate stage's conflict_protected only when an edge declaring protected_return routes it, and protected_edit
-// besides on an execute stage one of whose outcome rules declares protected_edit return (task 20166). A stage whose
-// contract names no outcomes maps to nil.
+// integrate stage's conflict_protected only when an edge declaring protected_return routes it, protected_edit
+// besides on an execute stage one of whose outcome rules declares protected_edit return (task 20166), and a human
+// stage's advance option ids from gate.v1 x-faro-gate-kinds. A stage whose contract names no outcomes maps to nil.
 func producible(stages map[string]map[string]any, edges []any) map[string][]string {
 	byContract := stageOutcomes(stages)
+	gateAdvance := gateAdvanceOptions()
 	routed := map[string]bool{}
 	for _, e := range edges {
 		em := object(e)
@@ -199,6 +200,14 @@ func producible(stages map[string]map[string]any, edges []any) map[string][]stri
 	}
 	out := map[string][]string{}
 	for sid, s := range stages {
+		if s["kind"] == "human" {
+			if gate, ok := object(s["human"])["gate"].(string); ok {
+				if adv := gateAdvance[gate]; len(adv) > 0 {
+					out[sid] = adv
+				}
+			}
+			continue
+		}
 		keys := byContract[stageContract(s)]
 		if keys == nil {
 			continue
@@ -217,6 +226,30 @@ func producible(stages map[string]map[string]any, edges []any) map[string][]stri
 			}
 		}
 		out[sid] = own
+	}
+	return out
+}
+
+// gateAdvanceOptions maps each gate kind of contracts/gate.v1.json x-faro-gate-kinds to its sorted advance option ids.
+func gateAdvanceOptions() map[string][]string {
+	raw, err := os.ReadFile(filepath.Join(contractsDir, "gate.v1.json"))
+	if err != nil {
+		return nil
+	}
+	var doc map[string]any
+	if json.Unmarshal(raw, &doc) != nil {
+		return nil
+	}
+	out := map[string][]string{}
+	for kind, rawEntry := range object(doc["x-faro-gate-kinds"]) {
+		var adv []string
+		for optID, rawOpt := range object(object(rawEntry)["options"]) {
+			if object(rawOpt)["effect"] == "advance" {
+				adv = append(adv, optID)
+			}
+		}
+		slices.Sort(adv)
+		out[kind] = adv
 	}
 	return out
 }
@@ -341,6 +374,33 @@ func TestWorkTypeGraphRulesBiteIntegrate(t *testing.T) {
 	} {
 		if len(workTypeErrors(wt, d, "x.json")) == 0 {
 			t.Errorf("the rules accept an integrate stage with %s", what)
+		}
+	}
+}
+
+// TestWorkTypeGraphRulesBiteHuman: a human stage's outcomes are its gate kind's advance options (done for action),
+// so leaving done unrouted or routing an option without effect advance is refused.
+func TestWorkTypeGraphRulesBiteHuman(t *testing.T) {
+	wt := object(loadSchemas(t)["work-type.v2.json"])
+	decl := func(gate string, ons ...string) map[string]any {
+		stage := map[string]any{"id": "act", "kind": "human", "human": map[string]any{"gate": gate}}
+		var edges []any
+		for _, on := range ons {
+			edges = append(edges, map[string]any{"from": "act", "on": on, "to": map[string]any{"stage": nil, "gate": nil, "end": "done"}})
+		}
+		return map[string]any{"name": "x", "entry": "act", "gate_kinds": []any{gate}, "stages": []any{stage}, "edges": edges,
+			"terminal_outcomes": []any{"done"}}
+	}
+	if errs := workTypeErrors(wt, decl("action", "done"), "x.json"); len(errs) > 0 {
+		t.Fatalf("a human stage routing its advance option fails the rules: %v", errs)
+	}
+	for what, d := range map[string]map[string]any{
+		"advance option unrouted":   decl("action"),
+		"non-advance option routed": decl("action", "done", "discuss"),
+		"gate kind without advance": decl("failure", "done"),
+	} {
+		if len(workTypeErrors(wt, d, "x.json")) == 0 {
+			t.Errorf("the rules accept a human stage with %s", what)
 		}
 	}
 }

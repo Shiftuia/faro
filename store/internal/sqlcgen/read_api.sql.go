@@ -1333,7 +1333,8 @@ SELECT t.id, t.seq, t.title, w.name AS work_type, t.work_type_sha256, t.state, t
        t.primary_repo, t.current_stage, t.outcome_code, t.created_at, t.updated_at, t.closed_at, t.archived_at,
        coalesce(json_extract(t.outcome_json, '$.delivery_ref'), '') AS delivery_ref,
        g.id AS open_gate_id, g.kind AS open_gate_kind, g.question AS open_gate_question,
-       g.opened_at AS open_gate_opened_at, g.deadline AS open_gate_deadline, gr.stage AS open_gate_stage
+       g.opened_at AS open_gate_opened_at, g.deadline AS open_gate_deadline,
+       CAST(coalesce(gr.stage, t.current_stage, '') AS TEXT) AS open_gate_stage
 FROM tasks t JOIN work_types w ON w.sha256 = t.work_type_sha256
 LEFT JOIN gates g ON g.task_id = t.id AND g.state = 'open'
 LEFT JOIN stage_runs gr ON gr.id = g.stage_run_id
@@ -1382,7 +1383,7 @@ type ListTasksRow struct {
 	OpenGateQuestion sql.NullString
 	OpenGateOpenedAt sql.NullString
 	OpenGateDeadline sql.NullString
-	OpenGateStage    sql.NullString
+	OpenGateStage    string
 }
 
 // /v1 read API (contracts/api-read.v1.json). Read connections only. Keyset paging on writer seq; no OFFSET.
@@ -1514,7 +1515,7 @@ func (q *Queries) NotificationEvent(ctx context.Context, id string) (Notificatio
 
 const notificationGate = `-- name: NotificationGate :one
 SELECT g.id, g.task_id, t.title AS task_title, t.seq AS task_seq, g.kind, g.question, g.options_json, g.default_option,
-       g.context_json, coalesce(s.stage, '') AS stage
+       g.context_json, CAST(coalesce(s.stage, t.current_stage, '') AS TEXT) AS stage
 FROM gates g
 JOIN tasks t ON t.id = g.task_id
 LEFT JOIN stage_runs s ON s.id = g.stage_run_id
@@ -1709,7 +1710,8 @@ SELECT t.id, t.seq, t.title, w.name AS work_type, t.work_type_sha256, t.state, t
        t.primary_repo, t.current_stage, t.outcome_code, t.created_at, t.updated_at, t.closed_at, t.archived_at,
        coalesce(json_extract(t.outcome_json, '$.delivery_ref'), '') AS delivery_ref,
        t.enqueue_seq, t.enqueued_at, g.id AS open_gate_id, g.kind AS open_gate_kind, g.question AS open_gate_question,
-       g.opened_at AS open_gate_opened_at, g.deadline AS open_gate_deadline, gr.stage AS open_gate_stage
+       g.opened_at AS open_gate_opened_at, g.deadline AS open_gate_deadline,
+       CAST(coalesce(gr.stage, t.current_stage, '') AS TEXT) AS open_gate_stage
 FROM tasks t JOIN work_types w ON w.sha256 = t.work_type_sha256
 LEFT JOIN gates g ON g.task_id = t.id AND g.state = 'open'
 LEFT JOIN stage_runs gr ON gr.id = g.stage_run_id
@@ -1742,7 +1744,7 @@ type QueuedSummariesRow struct {
 	OpenGateQuestion sql.NullString
 	OpenGateOpenedAt sql.NullString
 	OpenGateDeadline sql.NullString
-	OpenGateStage    sql.NullString
+	OpenGateStage    string
 }
 
 // Every queued task in base order; the queue read applies aging in Go and numbers the positions.
@@ -1942,7 +1944,7 @@ func (q *Queries) StageRunInvocations(ctx context.Context, stageRunID string) ([
 }
 
 const taskGates = `-- name: TaskGates :many
-SELECT g.id, g.task_id, g.stage_run_id, g.kind, g.state, g.question, g.options_json, g.default_option, g.deadline, g.allowed_actors_json, g.context_json, g.opened_event_id, g.opened_at, g.answer_option, g.answer_actor_kind, g.answer_actor_id, g.answer_reason, g.answer_event_id, g.closed_at FROM gates g JOIN events e ON e.id = g.opened_event_id WHERE g.task_id = ?1 ORDER BY e.seq
+SELECT g.id, g.task_id, g.stage_run_id, g.kind, g.state, g.question, g.options_json, g.default_option, g.deadline, g.allowed_actors_json, g.context_json, g.opened_event_id, g.opened_at, g.answer_option, g.answer_actor_kind, g.answer_actor_id, g.answer_reason, g.answer_event_id, g.closed_at, g.notes_json FROM gates g JOIN events e ON e.id = g.opened_event_id WHERE g.task_id = ?1 ORDER BY e.seq
 `
 
 func (q *Queries) TaskGates(ctx context.Context, taskID string) ([]Gate, error) {
@@ -1974,6 +1976,7 @@ func (q *Queries) TaskGates(ctx context.Context, taskID string) ([]Gate, error) 
 			&i.AnswerReason,
 			&i.AnswerEventID,
 			&i.ClosedAt,
+			&i.NotesJson,
 		); err != nil {
 			return nil, err
 		}
@@ -2329,20 +2332,21 @@ func (q *Queries) TaskTotals(ctx context.Context, taskID string) ([]TaskTotalsRo
 }
 
 const workTypePinCounts = `-- name: WorkTypePinCounts :many
-SELECT work_type_sha256 AS sha256, count(*) AS total,
-       CAST(coalesce(sum(CASE WHEN state IN ('queued', 'running', 'blocked') THEN 1 ELSE 0 END), 0) AS INTEGER) AS open
-FROM tasks
-WHERE NOT EXISTS (SELECT 1 FROM task_labels p WHERE p.task_id = tasks.id AND p.label GLOB 'faro:probe:*')
-GROUP BY work_type_sha256
+SELECT t.work_type_sha256 AS sha256, w.name AS name, count(*) AS total,
+       CAST(coalesce(sum(CASE WHEN t.state IN ('queued', 'running', 'blocked') THEN 1 ELSE 0 END), 0) AS INTEGER) AS open
+FROM tasks t JOIN work_types w ON w.sha256 = t.work_type_sha256
+WHERE NOT EXISTS (SELECT 1 FROM task_labels p WHERE p.task_id = t.id AND p.label GLOB 'faro:probe:*')
+GROUP BY t.work_type_sha256, w.name
 `
 
 type WorkTypePinCountsRow struct {
 	Sha256 string
+	Name   string
 	Total  int64
 	Open   int64
 }
 
-// Pinned tasks per declaration, in one statement however many there are: open
+// Pinned tasks per declaration, with its work type name, in one statement however many there are: open
 // means queued, running or blocked. A quota probe is no task anyone counts.
 func (q *Queries) WorkTypePinCounts(ctx context.Context) ([]WorkTypePinCountsRow, error) {
 	rows, err := q.db.QueryContext(ctx, workTypePinCounts)
@@ -2353,7 +2357,12 @@ func (q *Queries) WorkTypePinCounts(ctx context.Context) ([]WorkTypePinCountsRow
 	items := []WorkTypePinCountsRow{}
 	for rows.Next() {
 		var i WorkTypePinCountsRow
-		if err := rows.Scan(&i.Sha256, &i.Total, &i.Open); err != nil {
+		if err := rows.Scan(
+			&i.Sha256,
+			&i.Name,
+			&i.Total,
+			&i.Open,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

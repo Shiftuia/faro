@@ -371,14 +371,22 @@ func (s *Notifications) sendClaimed(
 }
 
 // retired reports a chat row that must not go out: one the chat sink does not
-// take now (queued before it took only the digest and the alert of
-// no_runnable_account, as a pending or a recovered row after an upgrade), or a
+// take now (queued before the chat's filter narrowed, as a pending or a
+// recovered row after an upgrade), or a
 // digest of a day a newer digest has since replaced or the local day has left
 // behind. The agent sink's rows are never retired here: it still gets every
 // event it is configured for.
 func (s *Notifications) retired(ctx context.Context, q *store.Queries, payload contract.CommandPayloadSendNotification) (bool, error) {
 	if sinkOf(payload) != contract.NotificationSinkChat {
 		return false, nil
+	}
+	var gate contract.GateKind
+	if payload.Template == contract.NotificationTemplateGateOpened {
+		opened, err := renderGate(ctx, q, payload.AboutEventID)
+		if err != nil {
+			return false, err
+		}
+		gate = opened.g.Kind
 	}
 	var kind contract.AlertKind
 	if payload.Template == contract.NotificationTemplateAlert {
@@ -389,7 +397,7 @@ func (s *Notifications) retired(ctx context.Context, q *store.Queries, payload c
 		kind = alert.Kind
 	}
 	for _, sink := range notify.Sinks(s.cfg.Notify) {
-		if sink.Kind == contract.NotificationSinkChat && !sink.Takes(payload.Template, kind) {
+		if sink.Kind == contract.NotificationSinkChat && !sink.Takes(payload.Template, gate, kind) {
 			return true, nil
 		}
 	}

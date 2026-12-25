@@ -8,7 +8,8 @@ SELECT t.id, t.seq, t.title, w.name AS work_type, t.work_type_sha256, t.state, t
        t.primary_repo, t.current_stage, t.outcome_code, t.created_at, t.updated_at, t.closed_at, t.archived_at,
        coalesce(json_extract(t.outcome_json, '$.delivery_ref'), '') AS delivery_ref,
        g.id AS open_gate_id, g.kind AS open_gate_kind, g.question AS open_gate_question,
-       g.opened_at AS open_gate_opened_at, g.deadline AS open_gate_deadline, gr.stage AS open_gate_stage
+       g.opened_at AS open_gate_opened_at, g.deadline AS open_gate_deadline,
+       CAST(coalesce(gr.stage, t.current_stage, '') AS TEXT) AS open_gate_stage
 FROM tasks t JOIN work_types w ON w.sha256 = t.work_type_sha256
 LEFT JOIN gates g ON g.task_id = t.id AND g.state = 'open'
 LEFT JOIN stage_runs gr ON gr.id = g.stage_run_id
@@ -104,7 +105,8 @@ SELECT t.id, t.seq, t.title, w.name AS work_type, t.work_type_sha256, t.state, t
        t.primary_repo, t.current_stage, t.outcome_code, t.created_at, t.updated_at, t.closed_at, t.archived_at,
        coalesce(json_extract(t.outcome_json, '$.delivery_ref'), '') AS delivery_ref,
        t.enqueue_seq, t.enqueued_at, g.id AS open_gate_id, g.kind AS open_gate_kind, g.question AS open_gate_question,
-       g.opened_at AS open_gate_opened_at, g.deadline AS open_gate_deadline, gr.stage AS open_gate_stage
+       g.opened_at AS open_gate_opened_at, g.deadline AS open_gate_deadline,
+       CAST(coalesce(gr.stage, t.current_stage, '') AS TEXT) AS open_gate_stage
 FROM tasks t JOIN work_types w ON w.sha256 = t.work_type_sha256
 LEFT JOIN gates g ON g.task_id = t.id AND g.state = 'open'
 LEFT JOIN stage_runs gr ON gr.id = g.stage_run_id
@@ -139,13 +141,13 @@ FROM work_types
 WHERE sha256 IN (SELECT value FROM json_each(CAST(sqlc.arg(shas) AS TEXT)));
 
 -- name: WorkTypePinCounts :many
--- Pinned tasks per declaration, in one statement however many there are: open
+-- Pinned tasks per declaration, with its work type name, in one statement however many there are: open
 -- means queued, running or blocked. A quota probe is no task anyone counts.
-SELECT work_type_sha256 AS sha256, count(*) AS total,
-       CAST(coalesce(sum(CASE WHEN state IN ('queued', 'running', 'blocked') THEN 1 ELSE 0 END), 0) AS INTEGER) AS open
-FROM tasks
-WHERE NOT EXISTS (SELECT 1 FROM task_labels p WHERE p.task_id = tasks.id AND p.label GLOB 'faro:probe:*')
-GROUP BY work_type_sha256;
+SELECT t.work_type_sha256 AS sha256, w.name AS name, count(*) AS total,
+       CAST(coalesce(sum(CASE WHEN t.state IN ('queued', 'running', 'blocked') THEN 1 ELSE 0 END), 0) AS INTEGER) AS open
+FROM tasks t JOIN work_types w ON w.sha256 = t.work_type_sha256
+WHERE NOT EXISTS (SELECT 1 FROM task_labels p WHERE p.task_id = t.id AND p.label GLOB 'faro:probe:*')
+GROUP BY t.work_type_sha256, w.name;
 
 -- name: QueueRuns :many
 -- Every active run, waiting ones included, so a task in retry backoff is visible.
@@ -216,7 +218,7 @@ GROUP BY json_extract(e.payload_json, '$.result.kind');
 -- The gate and task facts a gate_opened notification renders, read fresh: the
 -- gate itself does not change once open, and a retry renders it again.
 SELECT g.id, g.task_id, t.title AS task_title, t.seq AS task_seq, g.kind, g.question, g.options_json, g.default_option,
-       g.context_json, coalesce(s.stage, '') AS stage
+       g.context_json, CAST(coalesce(s.stage, t.current_stage, '') AS TEXT) AS stage
 FROM gates g
 JOIN tasks t ON t.id = g.task_id
 LEFT JOIN stage_runs s ON s.id = g.stage_run_id

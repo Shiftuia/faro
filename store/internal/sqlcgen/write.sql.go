@@ -537,11 +537,11 @@ func (q *Queries) InsertEvent(ctx context.Context, arg InsertEventParams) (int64
 
 const insertGate = `-- name: InsertGate :exec
 INSERT INTO gates (id, task_id, stage_run_id, kind, state, question, options_json, default_option, deadline,
-                   allowed_actors_json, context_json, opened_event_id, opened_at)
+                   allowed_actors_json, context_json, opened_event_id, opened_at, notes_json)
 VALUES (?1, ?2, ?3, ?4, ?5,
         ?6, ?7, ?8, ?9,
         ?10, ?11, ?12,
-        CAST(?13 AS TEXT))
+        CAST(?13 AS TEXT), ?14)
 `
 
 type InsertGateParams struct {
@@ -558,6 +558,7 @@ type InsertGateParams struct {
 	ContextJson       string
 	OpenedEventID     string
 	OpenedAt          string
+	NotesJson         string
 }
 
 func (q *Queries) InsertGate(ctx context.Context, arg InsertGateParams) error {
@@ -575,6 +576,7 @@ func (q *Queries) InsertGate(ctx context.Context, arg InsertGateParams) error {
 		arg.ContextJson,
 		arg.OpenedEventID,
 		arg.OpenedAt,
+		arg.NotesJson,
 	)
 	return err
 }
@@ -1524,8 +1526,9 @@ SET state = ?1,
     answer_actor_id = ?4,
     answer_reason = ?5,
     answer_event_id = ?6,
-    closed_at = ?7
-WHERE id = ?8
+    closed_at = ?7,
+    notes_json = ?8
+WHERE id = ?9
 `
 
 type UpdateGateParams struct {
@@ -1536,6 +1539,7 @@ type UpdateGateParams struct {
 	AnswerReason    sql.NullString
 	AnswerEventID   sql.NullString
 	ClosedAt        sql.NullString
+	NotesJson       string
 	ID              string
 }
 
@@ -1548,6 +1552,7 @@ func (q *Queries) UpdateGate(ctx context.Context, arg UpdateGateParams) (int64, 
 		arg.AnswerReason,
 		arg.AnswerEventID,
 		arg.ClosedAt,
+		arg.NotesJson,
 		arg.ID,
 	)
 	if err != nil {

@@ -27,8 +27,10 @@ type summaryRow struct {
 	created, updated                        string
 	// deliveryRef is the raw driver value of a coalesce(json_extract(...), ''): nil or a string,
 	// empty meaning none, since a real delivery ref is never empty.
-	deliveryRef                                                           any
-	gateID, gateKind, gateQuestion, gateOpenedAt, gateDeadline, gateStage sql.NullString
+	deliveryRef                                                any
+	gateID, gateKind, gateQuestion, gateOpenedAt, gateDeadline sql.NullString
+	// gateStage is the stage of the gate's run, else the task's current one; empty for neither.
+	gateStage string
 }
 
 func (r summaryRow) summary() contract.TaskSummary {
@@ -46,10 +48,18 @@ func (r summaryRow) summary() contract.TaskSummary {
 		out.OpenGate = &contract.TaskSummaryOpenGate{
 			ID: contract.UUID(r.gateID.String), Kind: contract.GateKind(r.gateKind.String), Question: r.gateQuestion.String,
 			OpenedAt: contract.Timestamp(r.gateOpenedAt.String), Deadline: optional[contract.Timestamp](r.gateDeadline),
-			Stage: optional[contract.Key](r.gateStage),
+			Stage: nonEmptyKey(r.gateStage),
 		}
 	}
 	return out
+}
+
+// nonEmptyKey is key, nil when empty.
+func nonEmptyKey(key string) *contract.Key {
+	if key == "" {
+		return nil
+	}
+	return (*contract.Key)(&key)
 }
 
 // nonEmptyString reads a driver value of unknown nullable type back as *string, nil for anything

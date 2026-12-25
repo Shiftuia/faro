@@ -436,6 +436,8 @@ func validateRunFields(r Run) error {
 		if r.RepoID == "" {
 			return errors.New("queue: " + string(r.Kind) + " run missing repo_id")
 		}
+	case contract.StageKindHuman:
+		return errors.New("queue: a human stage has no run")
 	case contract.StageKindCheck:
 		if r.Route != nil {
 			return errors.New("queue: check run must not carry route")
@@ -693,6 +695,8 @@ func buildWaitingRunItem(
 		item.kind = workAdmitDeliver
 	case contract.StageKindCheck:
 		item.kind = workAdmitCheck
+	case contract.StageKindHuman:
+		return workItem{}, errors.New("queue: a human stage has no run")
 	}
 	if ir.retryAfter != nil && now.Before(*ir.retryAfter) {
 		ts := formatUTC(*ir.retryAfter)
@@ -966,7 +970,7 @@ func isAutoApplicableGateDefault(kind contract.GateKind, defOpt contract.Key) bo
 
 func validGateKind(k contract.GateKind) bool {
 	switch k {
-	case contract.GateKindDecision, contract.GateKindFailure:
+	case contract.GateKindDecision, contract.GateKindFailure, contract.GateKindAction:
 		return true
 	default:
 		return false
@@ -977,6 +981,8 @@ func validStageKind(k contract.StageKind) bool {
 	switch k {
 	case contract.StageKindExecute, contract.StageKindDeliver, contract.StageKindCheck, contract.StageKindIntegrate:
 		return true
+	case contract.StageKindHuman:
+		return false // a human stage has no run
 	default:
 		return false
 	}

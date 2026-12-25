@@ -441,9 +441,10 @@
         "execute",
         "deliver",
         "check",
-        "integrate"
+        "integrate",
+        "human"
       ],
-      "description": "check: a non-agent stage that runs the repo contract's [dev.check] argv in one container on the commit its input stage recorded, and routes on its exit: passed or failed. integrate: a non-agent stage that lands the commit its input check passed on the main branch of the repo's declared remote, as one squash commit on the main branch's current head, checked there by the same argv, moving main fast-forward only there and then in its live_path; it routes landed, skipped (the repo contract opts out), conflict or failed (faro/result.integrate.v2)."
+      "description": "check: a non-agent stage that runs the repo contract's [dev.check] argv in one container on the commit its input stage recorded, and routes on its exit: passed or failed. integrate: a non-agent stage that lands the commit its input check passed on the main branch of the repo's declared remote, as one squash commit on the main branch's current head, checked there by the same argv, moving main fast-forward only there and then in its live_path; it routes landed, skipped (the repo contract opts out), conflict or failed (faro/result.integrate.v2). human: a stage that creates no stage run and opens its declared gate at once on entry."
     },
     "stage_run_state": {
       "enum": [
@@ -583,7 +584,8 @@
     "gate_kind": {
       "enum": [
         "decision",
-        "failure"
+        "failure",
+        "action"
       ]
     },
     "gate_state": {
@@ -598,9 +600,11 @@
         "resume",
         "cancel",
         "rebase_resume",
-        "edge_resume"
+        "edge_resume",
+        "advance",
+        "note"
       ],
-      "description": "rebase_resume: resume, the stage's next run checking the task's change put on top of the main branch's current head (job.v1 repos[].checkout.rebase). edge_resume: an edge_bound gate's one more traversal of the bounded edge that opened it, the task queued at that edge's target stage instead of the gate run's."
+      "description": "rebase_resume: resume, the stage's next run checking the task's change put on top of the main branch's current head (job.v1 repos[].checkout.rebase). edge_resume: an edge_bound gate's one more traversal of the bounded edge that opened it, the task queued at that edge's target stage instead of the gate run's. advance: resolve the gate and take the gate stage's edge on the chosen option id. note: append the answer's reason to the gate's notes and keep the gate open."
     },
     "auto_default_option": {
       "enum": [

@@ -1,0 +1,31 @@
+{
+  "schema": "faro.work-type.v2",
+  "name": "owner.action",
+  "version": 1,
+  "status": "active",
+  "summary": "Something only the owner can do or decide: the brief is put to the owner, and no agent runs.",
+  "notify_on_end": false,
+  "intake": {
+    "acceptance_min": 0,
+    "repos": ["zero"],
+    "aliases": []
+  },
+  "gate_kinds": ["action"],
+  "decision_auto_default": false,
+  "stages": [
+    {
+      "id": "act",
+      "kind": "human",
+      "repo_lease": null,
+      "input_from": [],
+      "agent": null,
+      "deliver": null,
+      "human": {"gate": "action"}
+    }
+  ],
+  "entry": "act",
+  "edges": [
+    {"from": "act", "on": "done", "to": {"stage": null, "gate": null, "end": "done"}}
+  ],
+  "terminal_outcomes": ["done"]
+}

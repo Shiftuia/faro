@@ -50,6 +50,8 @@ func adapterFor(job contract.Job) (StageAdapter, error) {
 			return nil, errors.New("worker: an integrate job needs an integrate spec alone")
 		}
 		return integrateStage{}, nil
+	case contract.StageKindHuman:
+		return nil, errors.New("worker: a human stage has no job")
 	default:
 		return nil, errors.New("worker: unknown stage kind " + string(job.Kind))
 	}

@@ -323,6 +323,8 @@ func runLandingFlow(t *testing.T, f runFixture, flow landingFlow) landingOutcome
 				flow.beforeIntegrate(t, f.fake, integrations, job)
 			}
 			integrations++
+		case contract.StageKindHuman:
+			t.Fatalf("unexpected human stage job %s for task %s", job.StageRunID, job.TaskID)
 		}
 		if flow.beforeRun != nil {
 			flow.beforeRun(t, job)

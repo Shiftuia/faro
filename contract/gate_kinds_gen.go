@@ -8,6 +8,7 @@ type GateKindOptionSpec struct {
 	Label              Label
 	Effect             GateEffect
 	NeedsExtendBudgetS bool
+	NeedsReason        bool
 }
 
 // GateKindSpec defines the contract metadata for one gate kind generated from gate.v1 x-faro-gate-kinds.
@@ -22,14 +23,24 @@ type GateKindSpec struct {
 // GateKindTable returns a fresh GateKindSpec derived from gate.v1 x-faro-gate-kinds for kind.
 func GateKindTable(kind GateKind) (GateKindSpec, bool) {
 	switch kind {
+	case GateKindAction:
+		return GateKindSpec{
+			Kind:          GateKindAction,
+			DefaultOption: Key("cancel"),
+			FixedOptions: []GateKindOptionSpec{
+				{ID: Key("done"), Label: Label("Done"), Effect: GateEffectAdvance, NeedsExtendBudgetS: false, NeedsReason: false},
+				{ID: Key("discuss"), Label: Label("Discuss"), Effect: GateEffectNote, NeedsExtendBudgetS: false, NeedsReason: true},
+				{ID: Key("cancel"), Label: Label("Cancel"), Effect: GateEffectCancel, NeedsExtendBudgetS: false, NeedsReason: false},
+			},
+		}, true
 	case GateKindDecision:
 		return GateKindSpec{
 			Kind:              GateKindDecision,
 			AgentDefault:      true,
 			AgentOptionEffect: GateEffectResume,
 			FixedOptions: []GateKindOptionSpec{
-				{ID: Key("cancel"), Label: Label("Cancel"), Effect: GateEffectCancel, NeedsExtendBudgetS: false},
-				{ID: Key("owner_resolved"), Label: Label("Resolved by the owner: continue"), Effect: GateEffectResume, NeedsExtendBudgetS: false},
+				{ID: Key("cancel"), Label: Label("Cancel"), Effect: GateEffectCancel, NeedsExtendBudgetS: false, NeedsReason: false},
+				{ID: Key("owner_resolved"), Label: Label("Resolved by the owner: continue"), Effect: GateEffectResume, NeedsExtendBudgetS: false, NeedsReason: false},
 			},
 		}, true
 	case GateKindFailure:
@@ -37,13 +48,13 @@ func GateKindTable(kind GateKind) (GateKindSpec, bool) {
 			Kind:          GateKindFailure,
 			DefaultOption: Key("cancel"),
 			FixedOptions: []GateKindOptionSpec{
-				{ID: Key("cancel"), Label: Label("Cancel"), Effect: GateEffectCancel, NeedsExtendBudgetS: false},
-				{ID: Key("retry"), Label: Label("Retry"), Effect: GateEffectResume, NeedsExtendBudgetS: false},
-				{ID: Key("extend_budget"), Label: Label("Extend budget"), Effect: GateEffectResume, NeedsExtendBudgetS: true},
-				{ID: Key("rebase_retry"), Label: Label("Rebase on main and retry"), Effect: GateEffectRebaseResume, NeedsExtendBudgetS: false},
-				{ID: Key("one_more_traversal"), Label: Label("Allow one more traversal"), Effect: GateEffectEdgeResume, NeedsExtendBudgetS: false},
-				{ID: Key("approve_protected"), Label: Label("Accept the protected edits"), Effect: GateEffectResume, NeedsExtendBudgetS: false},
-				{ID: Key("reject_protected"), Label: Label("Revert the protected edits and continue"), Effect: GateEffectResume, NeedsExtendBudgetS: false},
+				{ID: Key("cancel"), Label: Label("Cancel"), Effect: GateEffectCancel, NeedsExtendBudgetS: false, NeedsReason: false},
+				{ID: Key("retry"), Label: Label("Retry"), Effect: GateEffectResume, NeedsExtendBudgetS: false, NeedsReason: false},
+				{ID: Key("extend_budget"), Label: Label("Extend budget"), Effect: GateEffectResume, NeedsExtendBudgetS: true, NeedsReason: false},
+				{ID: Key("rebase_retry"), Label: Label("Rebase on main and retry"), Effect: GateEffectRebaseResume, NeedsExtendBudgetS: false, NeedsReason: false},
+				{ID: Key("one_more_traversal"), Label: Label("Allow one more traversal"), Effect: GateEffectEdgeResume, NeedsExtendBudgetS: false, NeedsReason: false},
+				{ID: Key("approve_protected"), Label: Label("Accept the protected edits"), Effect: GateEffectResume, NeedsExtendBudgetS: false, NeedsReason: false},
+				{ID: Key("reject_protected"), Label: Label("Revert the protected edits and continue"), Effect: GateEffectResume, NeedsExtendBudgetS: false, NeedsReason: false},
 			},
 		}, true
 	default:

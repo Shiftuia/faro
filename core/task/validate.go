@@ -14,12 +14,15 @@ const (
 	deliveryRefPathMaxRunes    = outcomeDeliveryRefMaxRunes - 1 - 40 // path + "@" + 40-char git_sha <= 512
 )
 
-// needsGraph is false for the backlog's inputs and for the cancel of a task with no stage run, which never read
-// the stage graph, so a task whose old pin no longer builds one can still be released, labelled, prioritised,
-// cancelled before it starts and archived.
+// needsGraph is false for the inputs that never read the stage graph, so a task whose old pin no longer builds one
+// can still be labelled, prioritised, cancelled before it starts and archived. A release of a backlog task enters its
+// entry stage on the graph of the pin it takes; any other release only reports why it is refused.
 func needsGraph(s State, kind contract.EventKind) bool {
 	if kind == contract.EventKindTaskCancelled {
 		return len(s.Runs) > 0
+	}
+	if kind == contract.EventKindTaskReleased {
+		return s.Task != nil && s.Task.Record.State == contract.TaskStateBacklog
 	}
 	return !slices.Contains(backlogInputs, kind)
 }
@@ -430,6 +433,8 @@ func validStageKind(k contract.StageKind) bool {
 	switch k {
 	case contract.StageKindExecute, contract.StageKindDeliver, contract.StageKindCheck, contract.StageKindIntegrate:
 		return true
+	case contract.StageKindHuman:
+		return false // a human stage has no run
 	default:
 		return false
 	}
@@ -500,7 +505,7 @@ func validGateState(s contract.GateState) bool {
 
 func validGateKind(k contract.GateKind) bool {
 	switch k {
-	case contract.GateKindDecision, contract.GateKindFailure:
+	case contract.GateKindDecision, contract.GateKindFailure, contract.GateKindAction:
 		return true
 	default:
 		return false
@@ -509,7 +514,8 @@ func validGateKind(k contract.GateKind) bool {
 
 func validGateEffect(e contract.GateEffect) bool {
 	switch e {
-	case contract.GateEffectResume, contract.GateEffectCancel, contract.GateEffectRebaseResume, contract.GateEffectEdgeResume:
+	case contract.GateEffectResume, contract.GateEffectCancel, contract.GateEffectRebaseResume, contract.GateEffectEdgeResume,
+		contract.GateEffectAdvance, contract.GateEffectNote:
 		return true
 	default:
 		return false
@@ -524,7 +530,7 @@ func validContextSource(s contract.ContextSource) bool {
 	switch s {
 	case contract.ContextSourceAgentBlocked, contract.ContextSourceRetryLadder, contract.ContextSourceDeliver,
 		contract.ContextSourceCheck, contract.ContextSourceEdgeBound, contract.ContextSourceProtectedEdit,
-		contract.ContextSourceProtectedPartial:
+		contract.ContextSourceProtectedPartial, contract.ContextSourceHumanStage:
 		return true
 	default:
 		return false

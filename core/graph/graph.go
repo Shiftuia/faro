@@ -69,7 +69,7 @@ func Interruptible(kind contract.StageKind) bool {
 		return true
 	case contract.StageKindCheck:
 		return true
-	case contract.StageKindDeliver, contract.StageKindIntegrate:
+	case contract.StageKindDeliver, contract.StageKindIntegrate, contract.StageKindHuman:
 		return false
 	default:
 		return false
@@ -128,6 +128,9 @@ func New(decl contract.WorkType, results []Result) (*Graph, error) {
 	}
 	producible, err := producibleByStage(decl.Stages, stageResults, decl.Edges)
 	if err != nil {
+		return nil, err
+	}
+	if err := checkHumanGates(decl.Stages, gateKinds, producible); err != nil {
 		return nil, err
 	}
 	edges, nexts, ends, bounds, err := buildEdges(decl.Edges, stages, producible, stageResults, gateKinds)
@@ -456,8 +459,13 @@ func validateStage(
 	stageResults map[contract.Key]Result,
 	repos map[contract.RepoCount]bool,
 ) error {
-	if !validKey(s.Capacity) {
+	// A human stage runs nothing, so it alone reserves no capacity and carries the human sub-object.
+	human := s.Kind == contract.StageKindHuman
+	if !human && !validKey(s.Capacity) {
 		return errors.New("graph: stage " + string(s.ID) + " has invalid capacity key")
+	}
+	if !human && s.Human != nil {
+		return errors.New("graph: stage " + string(s.ID) + " sets human on a stage of another kind")
 	}
 	switch s.Kind {
 	case contract.StageKindExecute:
@@ -503,6 +511,13 @@ func validateStage(
 		}
 		if len(repos) != 1 || !repos[contract.RepoCountOne] {
 			return errors.New("graph: integrate stage " + string(s.ID) + " needs intake.repos to be exactly one")
+		}
+	case contract.StageKindHuman:
+		if s.Human == nil || s.Agent != nil || s.Deliver != nil || s.Check != nil || s.Integrate != nil {
+			return errors.New("graph: human stage " + string(s.ID) + " must set human alone")
+		}
+		if s.Capacity != "" || s.RepoLease != nil || len(s.InputFrom) > 0 || len(s.ContextFrom) > 0 {
+			return errors.New("graph: human stage " + string(s.ID) + " takes no capacity, repo_lease, input_from or context_from")
 		}
 	default:
 		return errors.New("graph: unknown stage kind " + string(s.Kind))
@@ -658,6 +673,23 @@ func buildGateKinds(list []contract.GateKind) (map[contract.GateKind]bool, error
 	return out, nil
 }
 
+// checkHumanGates requires each human stage's gate to be listed in gate_kinds and to have an option that leaves the
+// stage, else entering it could never end.
+func checkHumanGates(list []contract.WorkTypeStage, gateKinds map[contract.GateKind]bool, producible map[contract.Key][]contract.StageOutcome) error {
+	for _, s := range list {
+		if s.Kind != contract.StageKindHuman {
+			continue
+		}
+		if !gateKinds[s.Human.Gate] {
+			return errors.New("graph: human stage " + string(s.ID) + " opens unlisted gate kind " + string(s.Human.Gate))
+		}
+		if len(producible[s.ID]) == 0 {
+			return errors.New("graph: human stage " + string(s.ID) + " opens gate kind " + string(s.Human.Gate) + ", which has no advance option")
+		}
+	}
+	return nil
+}
+
 func buildEdges(
 	list []contract.Edge,
 	stages map[contract.Key]contract.WorkTypeStage,
@@ -690,9 +722,17 @@ func buildEdges(
 		if !slices.Contains(producible[e.From], e.On) {
 			return nil, nil, nil, nil, errors.New("graph: outcome " + string(e.On) + " not producible by " + string(e.From))
 		}
+		// A human stage is entered at submit or release alone and answered to an end.
+		if src.Kind == contract.StageKindHuman && e.To.End == nil {
+			return nil, nil, nil, nil, errors.New("graph: edge " + string(e.From) + "/" + string(e.On) + " of a human stage must lead to an end")
+		}
 		if e.To.Stage != nil {
-			if _, ok := stages[*e.To.Stage]; !ok {
+			target, ok := stages[*e.To.Stage]
+			if !ok {
 				return nil, nil, nil, nil, errors.New("graph: edge to unknown stage " + string(*e.To.Stage))
+			}
+			if target.Kind == contract.StageKindHuman {
+				return nil, nil, nil, nil, errors.New("graph: edge " + string(e.From) + "/" + string(e.On) + " leads to human stage " + string(*e.To.Stage) + ", which only an entry may name")
 			}
 			nexts[e.From] = append(nexts[e.From], *e.To.Stage)
 		}
@@ -1151,6 +1191,16 @@ func producibleByStage(
 			}) {
 				keys = append(keys, contract.StageOutcomeConflictProtected)
 			}
+		case contract.StageKindHuman:
+			spec, ok := contract.GateKindTable(s.Human.Gate)
+			if !ok {
+				return nil, errors.New("graph: human stage " + string(s.ID) + " names unknown gate kind " + string(s.Human.Gate))
+			}
+			for _, o := range spec.FixedOptions {
+				if o.Effect == contract.GateEffectAdvance {
+					keys = append(keys, contract.StageOutcome(o.ID))
+				}
+			}
 		default:
 			return nil, errors.New("graph: unknown stage kind " + string(s.Kind))
 		}
@@ -1193,7 +1243,7 @@ func validWorkspaceKind(k contract.WorkspaceKind) bool {
 
 func validGateKind(k contract.GateKind) bool {
 	switch k {
-	case contract.GateKindDecision, contract.GateKindFailure:
+	case contract.GateKindDecision, contract.GateKindFailure, contract.GateKindAction:
 		return true
 	default:
 		return false
@@ -1221,11 +1271,14 @@ func gateEdgeHasContext(kind contract.GateKind, s contract.WorkTypeStage, stageR
 			return on == contract.StageOutcomeRejected
 		case contract.StageKindCheck:
 			return on == contract.StageOutcomeFailed
-		case contract.StageKindExecute, contract.StageKindIntegrate:
+		case contract.StageKindExecute, contract.StageKindIntegrate, contract.StageKindHuman:
 			return false
 		default:
 			return false
 		}
+	case contract.GateKindAction:
+		// Only entering a human stage opens one: it asks the task's brief, which no edge carries.
+		return false
 	default:
 		return false
 	}
@@ -1277,6 +1330,7 @@ func cloneStage(s contract.WorkTypeStage) contract.WorkTypeStage {
 		a.Outcomes = cloneOutcomes(s.Agent.Outcomes)
 		out.Agent = &a
 	}
+	out.Human = copyPtr(s.Human)
 	if s.Deliver != nil {
 		d := *s.Deliver
 		d.Params = cloneDeliverParams(s.Deliver.Params)

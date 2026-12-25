@@ -1422,7 +1422,8 @@ type Context struct {
 	// nothing but protected-path edits and kept its whole tree as partial_output with
 	// protected_edit, on that run; this failure gate opens at once instead of the
 	// retry ladder, and its question is faro's, the paths and the run's reason first,
-	// then as much of the diff as fits.
+	// then as much of the diff as fits. human_stage: a task entered a human stage
+	// directly with no stage run.
 	Source ContextSource `json:"source"`
 
 	// StageRunID corresponds to the JSON schema field "stage_run_id".
@@ -1435,6 +1436,7 @@ const ContextSourceAgentBlocked ContextSource = "agent_blocked"
 const ContextSourceCheck ContextSource = "check"
 const ContextSourceDeliver ContextSource = "deliver"
 const ContextSourceEdgeBound ContextSource = "edge_bound"
+const ContextSourceHumanStage ContextSource = "human_stage"
 const ContextSourceProtectedEdit ContextSource = "protected_edit"
 const ContextSourceProtectedPartial ContextSource = "protected_partial"
 const ContextSourceRetryLadder ContextSource = "retry_ladder"
@@ -2741,13 +2743,16 @@ type FileRef struct {
 
 type GateEffect string
 
+const GateEffectAdvance GateEffect = "advance"
 const GateEffectCancel GateEffect = "cancel"
 const GateEffectEdgeResume GateEffect = "edge_resume"
+const GateEffectNote GateEffect = "note"
 const GateEffectRebaseResume GateEffect = "rebase_resume"
 const GateEffectResume GateEffect = "resume"
 
 type GateKind string
 
+const GateKindAction GateKind = "action"
 const GateKindDecision GateKind = "decision"
 const GateKindFailure GateKind = "failure"
 
@@ -2776,6 +2781,10 @@ type GateRecord struct {
 
 	// Kind corresponds to the JSON schema field "kind".
 	Kind GateKind `json:"kind"`
+
+	// Notes appended by note-effect answers while the gate stays open, in answer
+	// order.
+	Notes []Note `json:"notes,omitzero"`
 
 	// OpenedAt corresponds to the JSON schema field "opened_at".
 	OpenedAt Timestamp `json:"opened_at"`
@@ -4383,6 +4392,21 @@ type NormalizedTranscriptRef struct {
 	SHA256 SHA256 `json:"sha256"`
 }
 
+// One note appended to an open gate by a note-effect answer.
+type Note struct {
+	// Actor corresponds to the JSON schema field "actor".
+	Actor Actor `json:"actor"`
+
+	// At corresponds to the JSON schema field "at".
+	At Timestamp `json:"at"`
+
+	// EventID corresponds to the JSON schema field "event_id".
+	EventID UUID `json:"event_id"`
+
+	// Reason corresponds to the JSON schema field "reason".
+	Reason ReasonText `json:"reason"`
+}
+
 // The JSON body the agent sink posts: one notification with its rendered text.
 type Notification struct {
 	GateID *UUID `json:"gate_id"`
@@ -4452,6 +4476,12 @@ type Option struct {
 	// Label corresponds to the JSON schema field "label".
 	Label Label `json:"label"`
 }
+
+type OptionsAction string
+
+const OptionsActionCancel OptionsAction = "cancel"
+const OptionsActionDiscuss OptionsAction = "discuss"
+const OptionsActionDone OptionsAction = "done"
 
 type OptionsFailure string
 
@@ -5399,6 +5429,14 @@ type StageDeliver struct {
 // Opaque to core; checked at startup by the Deliverer target names.
 type StageDeliverParams map[string]interface{}
 
+// A human stage creates no stage run and reserves no capacity; entering it opens
+// its declared gate at once.
+type StageHuman struct {
+	// The gate kind entering this stage opens; listed in gate_kinds and declares at
+	// least one advance option.
+	Gate GateKind `json:"gate"`
+}
+
 // An integrate stage lands its input check's commit on the main branch of the
 // task's primary repo's declared remote and then fast-forwards the live_path's
 // main to it, unless the repo contract's [dev] integrate is none. It runs no check
@@ -5420,6 +5458,7 @@ type StageKind string
 const StageKindCheck StageKind = "check"
 const StageKindDeliver StageKind = "deliver"
 const StageKindExecute StageKind = "execute"
+const StageKindHuman StageKind = "human"
 const StageKindIntegrate StageKind = "integrate"
 
 type StageOutcome string
@@ -6041,7 +6080,8 @@ type TaskSpec struct {
 	// n unique and 1..k in order (semantic rule); the declaration sets the minimum.
 	Acceptance []AcceptanceItem `json:"acceptance"`
 
-	// Prose for the agent only. No faro decision reads it.
+	// Prose for the agent, or the gate question shown to the owner when a task enters
+	// a human stage. No faro decision reads it.
 	BriefMD string `json:"brief_md"`
 
 	// Failure classes on which this task opens the failure gate even though its work
@@ -6275,7 +6315,8 @@ type TaskSummaryOpenGate struct {
 	// Question corresponds to the JSON schema field "question".
 	Question string `json:"question"`
 
-	// The stage of the run the gate names; null for a gate that names no run.
+	// The stage of the run the gate names, else the task's current stage; null when
+	// neither is set.
 	Stage *Key `json:"stage"`
 }
 
@@ -6929,8 +6970,9 @@ type WorkTypeEntry struct {
 	// Summary corresponds to the JSON schema field "summary".
 	Summary string `json:"summary"`
 
-	// The tasks pinned to this declaration, by its sha256; a task pinning another
-	// revision of the same name is not counted.
+	// Task counts for this declaration: open and total count tasks pinned to this
+	// sha256; open_all_revisions counts open tasks of this work type name across
+	// every revision.
 	Tasks WorkTypeEntryTasks `json:"tasks"`
 
 	// The declaration's terminal_outcomes unchanged, in its order.
@@ -6949,8 +6991,9 @@ type WorkTypeEntryByTier map[string]Key
 // One stage of a loaded declaration as a run of it would be routed.
 type WorkTypeEntryStage struct {
 	// The stage's declared capacity key with its [capacity.<key>] row in the read's
-	// config: the whole need the broker reserves for one run of the stage.
-	Capacity WorkTypeEntryStageCapacity `json:"capacity"`
+	// config: the whole need the broker reserves for one run of the stage; null for
+	// a human stage.
+	Capacity *WorkTypeEntryStageCapacity `json:"capacity"`
 
 	// A deliver stage's declared target, the Deliverer that runs it; null for every
 	// other kind.
@@ -6987,7 +7030,8 @@ type WorkTypeEntryStage struct {
 }
 
 // The stage's declared capacity key with its [capacity.<key>] row in the read's
-// config: the whole need the broker reserves for one run of the stage.
+// config: the whole need the broker reserves for one run of the stage; null for
+// a human stage.
 type WorkTypeEntryStageCapacity struct {
 	// CPUTokens corresponds to the JSON schema field "cpu_tokens".
 	CPUTokens int `json:"cpu_tokens"`
@@ -7004,11 +7048,16 @@ type WorkTypeEntryStatus string
 const WorkTypeEntryStatusActive WorkTypeEntryStatus = "active"
 const WorkTypeEntryStatusPreview WorkTypeEntryStatus = "preview"
 
-// The tasks pinned to this declaration, by its sha256; a task pinning another
-// revision of the same name is not counted.
+// Task counts for this declaration: open and total count tasks pinned to this
+// sha256; open_all_revisions counts open tasks of this work type name across every
+// revision.
 type WorkTypeEntryTasks struct {
 	// Pinned tasks that are queued, running or blocked.
 	Open int `json:"open"`
+
+	// Open tasks (queued, running or blocked) of this work type across every pinned
+	// revision.
+	OpenAllRevisions int `json:"open_all_revisions"`
 
 	// Every pinned task, ended ones included.
 	Total int `json:"total"`
@@ -7072,8 +7121,8 @@ type WorkTypeStage struct {
 	Agent *StageAgent `json:"agent"`
 
 	// A config [capacity.<key>] row: the whole need the broker reserves for one run
-	// of the stage.
-	Capacity Key `json:"capacity"`
+	// of the stage; omitted for a human stage, required for every other kind.
+	Capacity Key `json:"capacity,omitzero"`
 
 	// The sub-object of kind check; omitted means null.
 	Check *StageCheck `json:"check,omitzero"`
@@ -7087,6 +7136,9 @@ type WorkTypeStage struct {
 
 	// The sub-object of kind deliver.
 	Deliver *StageDeliver `json:"deliver"`
+
+	// The sub-object of kind human; omitted means null.
+	Human *StageHuman `json:"human,omitzero"`
 
 	// ID corresponds to the JSON schema field "id".
 	ID Key `json:"id"`

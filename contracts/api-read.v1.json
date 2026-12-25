@@ -120,7 +120,7 @@
                       "type": "null"
                     }
                   ],
-                  "description": "The stage of the run the gate names; null for a gate that names no run."
+                  "description": "The stage of the run the gate names, else the task's current stage; null when neither is set."
                 },
                 "question": {
                   "type": "string",
@@ -2705,13 +2705,19 @@
         "tasks": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["open", "total"],
+          "required": ["open", "open_all_revisions", "total"],
           "properties": {
             "open": {
               "type": "integer",
               "minimum": 0,
               "maximum": 9223372036854775807,
               "description": "Pinned tasks that are queued, running or blocked."
+            },
+            "open_all_revisions": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9223372036854775807,
+              "description": "Open tasks (queued, running or blocked) of this work type across every pinned revision."
             },
             "total": {
               "type": "integer",
@@ -2720,7 +2726,7 @@
               "description": "Every pinned task, ended ones included."
             }
           },
-          "description": "The tasks pinned to this declaration, by its sha256; a task pinning another revision of the same name is not counted."
+          "description": "Task counts for this declaration: open and total count tasks pinned to this sha256; open_all_revisions counts open tasks of this work type name across every revision."
         }
       },
       "description": "One loaded work-type declaration."
@@ -2751,15 +2757,20 @@
           "description": "The routes the router tries for a run of this execute stage at tier *, by the read's config and in the router's order: each candidate (the role's default_model when its [roles] row has one, else the most specific routing table row whose tier is * matching the work type and stage, in the row's order) once per enabled account of the candidate's cli, in config order, with the source the router sets. A candidate with no enabled account of its cli is not listed. Switches, sign-ins and limits are not applied: the queue and quota reads own them. Empty for a check, deliver or integrate stage and when routing does not resolve: the role has no [roles] row, or no row or two equally specific rows match."
         },
         "capacity": {
-          "type": "object",
-          "additionalProperties": false,
-          "required": ["key", "cpu_tokens", "mem_mib"],
-          "properties": {
-            "key": {"$ref": "common.v1.json#/$defs/key"},
-            "cpu_tokens": {"type": "integer", "minimum": 0, "maximum": 64},
-            "mem_mib": {"type": "integer", "minimum": 1, "maximum": 1048576}
-          },
-          "description": "The stage's declared capacity key with its [capacity.<key>] row in the read's config: the whole need the broker reserves for one run of the stage."
+          "anyOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["key", "cpu_tokens", "mem_mib"],
+              "properties": {
+                "key": {"$ref": "common.v1.json#/$defs/key"},
+                "cpu_tokens": {"type": "integer", "minimum": 0, "maximum": 64},
+                "mem_mib": {"type": "integer", "minimum": 1, "maximum": 1048576}
+              }
+            },
+            {"type": "null"}
+          ],
+          "description": "The stage's declared capacity key with its [capacity.<key>] row in the read's config: the whole need the broker reserves for one run of the stage; null for a human stage."
         },
         "deliver_target": {
           "anyOf": [

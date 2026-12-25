@@ -393,6 +393,10 @@ func (w *writer) insertGate(ctx context.Context, gate contract.GateRecord, deriv
 	if err != nil {
 		return err
 	}
+	notes, err := encodeNotes(gate.Notes)
+	if err != nil {
+		return err
+	}
 	return w.q.InsertGate(ctx, store.InsertGateParams{
 		ID:                string(gate.ID),
 		TaskID:            string(gate.TaskID),
@@ -407,11 +411,28 @@ func (w *writer) insertGate(ctx context.Context, gate contract.GateRecord, deriv
 		ContextJson:       string(gateContext),
 		OpenedEventID:     string(derived[i].ID),
 		OpenedAt:          string(gate.OpenedAt),
+		NotesJson:         notes,
 	})
 }
 
+// encodeNotes is a gate's notes as its notes_json column holds them, an empty list for none.
+func encodeNotes(notes []contract.Note) (string, error) {
+	if len(notes) == 0 {
+		return "[]", nil
+	}
+	raw, err := json.Marshal(notes)
+	if err != nil {
+		return "", fmt.Errorf("engine: encode gate notes: %w", err)
+	}
+	return string(raw), nil
+}
+
 func (w *writer) updateGate(ctx context.Context, gate contract.GateRecord) error {
-	arg := store.UpdateGateParams{ID: string(gate.ID), State: string(gate.State), ClosedAt: nullable(gate.ClosedAt)}
+	notes, err := encodeNotes(gate.Notes)
+	if err != nil {
+		return err
+	}
+	arg := store.UpdateGateParams{ID: string(gate.ID), State: string(gate.State), ClosedAt: nullable(gate.ClosedAt), NotesJson: notes}
 	if a := gate.Answer; a != nil {
 		arg.AnswerOption = nullable(&a.Option)
 		arg.AnswerActorKind = nullable(&a.Actor.Kind)

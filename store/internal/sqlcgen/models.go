@@ -60,6 +60,7 @@ type Gate struct {
 	AnswerReason      sql.NullString
 	AnswerEventID     sql.NullString
 	ClosedAt          sql.NullString
+	NotesJson         string
 }
 
 type Invocation struct {

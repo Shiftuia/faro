@@ -67,7 +67,7 @@ func openProtectedEditGate(
 		deadline = &dl
 	}
 	ctx := contract.Context{Source: contract.ContextSourceProtectedEdit, StageRunID: ptr(runID), ProtectedPaths: paths}
-	return appendGate(s, in, runID, contract.GateKindDecision, question, opts, def, deadline, ctx, env, ids, closeRun)
+	return appendGate(s, in, &runID, contract.GateKindDecision, question, opts, def, deadline, ctx, env, ids, closeRun)
 }
 
 // protectedQuestion is a protected-edit gate's question: head (the paths and the answers), the run's own reason when it

@@ -185,7 +185,6 @@
       "required": [
         "id",
         "kind",
-        "capacity",
         "repo_lease",
         "input_from",
         "agent",
@@ -200,7 +199,7 @@
         },
         "capacity": {
           "$ref": "common.v1.json#/$defs/key",
-          "description": "A config [capacity.<key>] row: the whole need the broker reserves for one run of the stage."
+          "description": "A config [capacity.<key>] row: the whole need the broker reserves for one run of the stage; omitted for a human stage, required for every other kind."
         },
         "repo_lease": {
           "anyOf": [
@@ -274,6 +273,17 @@
             }
           ],
           "description": "The sub-object of kind integrate; omitted means null."
+        },
+        "human": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/stage_human"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The sub-object of kind human; omitted means null."
         }
       }
     },
@@ -566,6 +576,20 @@
       },
       "description": "An integrate stage lands its input check's commit on the main branch of the task's primary repo's declared remote and then fast-forwards the live_path's main to it, unless the repo contract's [dev] integrate is none. It runs no check and no container: it lands only when the squashed tree is exactly the tree its input check passed, else it ends unchecked with the merged commit for a check stage to check."
     },
+    "stage_human": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "gate"
+      ],
+      "properties": {
+        "gate": {
+          "$ref": "common.v1.json#/$defs/gate_kind",
+          "description": "The gate kind entering this stage opens; listed in gate_kinds and declares at least one advance option."
+        }
+      },
+      "description": "A human stage creates no stage run and reserves no capacity; entering it opens its declared gate at once."
+    },
     "edge": {
       "type": "object",
       "additionalProperties": false,
@@ -682,22 +706,25 @@
     "execute": true,
     "deliver": false,
     "check": true,
-    "integrate": false
+    "integrate": false,
+    "human": false
   },
   "x-faro-stage-objects": {
     "description": "The one sub-object each stage kind owns; a stage sets its kind's and leaves every other null.",
     "execute": "agent",
     "deliver": "deliver",
     "check": "check",
-    "integrate": "integrate"
+    "integrate": "integrate",
+    "human": "human"
   },
   "x-faro-loader-rules": [
     "stage ids are unique; entry, every entry_by_tier stage and every edge target stage exist; every stage is reachable from entry or an entry_by_tier stage",
     "exactly one of to.stage, to.gate, to.end is non-null",
     "a stage sets the sub-object its kind owns (x-faro-stage-objects) and leaves every other null",
-    "edge `on` is producible by the from-stage (an execute stage's result schema status enum; a deliver stage's delivered or rejected; a check stage's passed or failed; an integrate stage's landed, skipped, conflict or unchecked; besides, an execute stage's protected_edit when one of its outcome rules declares protected_edit return, and an integrate stage's conflict_protected when an edge declaring protected_return leaves it on conflict_protected); (from, on) is unique; every producible outcome has an edge",
+    "a human stage omits capacity, repo_lease, input_from and context_from; every other kind declares capacity; a human stage's gate is listed in gate_kinds and has at least one advance option; a human stage is entered only as entry or entry_by_tier with no edge targeting it, and its edges target end only",
+    "edge `on` is producible by the from-stage (an execute stage's result schema status enum; a deliver stage's delivered or rejected; a check stage's passed or failed; an integrate stage's landed, skipped, conflict or unchecked; a human stage's advance option ids from gate.v1 x-faro-gate-kinds; besides, an execute stage's protected_edit when one of its outcome rules declares protected_edit return, and an integrate stage's conflict_protected when an edge declaring protected_return leaves it on conflict_protected); (from, on) is unique; every producible outcome has an edge",
     "an execute stage's result_schema is a schema loaded from work_types_dir/schemas",
-    "a decision gate edge leaves an outcome of a result schema carrying the envelope question, or declares protected_return; a failure gate edge leaves a deliver stage's rejected or a check stage's failed",
+    "a decision gate edge leaves an outcome of a result schema carrying the envelope question, or declares protected_return; a failure gate edge leaves a deliver stage's rejected or a check stage's failed; no plain edge targets gate action",
     "gate targets use kinds listed in gate_kinds",
     "an edge declares max_traversals exactly when it declares exhausted, and only with a non-null to.stage; exactly one of exhausted.gate, exhausted.end is non-null, and exhausted.gate is failure",
     "removing every edge that declares max_traversals and every integrate stage's unchecked edge leaves the stages and their to.stage edges acyclic",

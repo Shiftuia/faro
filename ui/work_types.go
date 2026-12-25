@@ -29,7 +29,7 @@ type pipelineView struct {
 }
 
 // stageBox is one stage of the strip. An agent stage has a role, permissions and Routes; an
-// agent-less one has Runs, what it runs. A field with nothing to say is empty and not drawn.
+// agent-less one has Runs, what it runs ("you" for a human stage). A field with nothing to say is empty and not drawn.
 type stageBox struct {
 	ID, Role, Permissions, Runs, CPU string
 	Routes                           []routeView
@@ -123,6 +123,8 @@ func buildStageBox(st contract.WorkTypeEntryStage, unusable map[string]string) s
 		b.Role = string(*st.Role)
 	}
 	switch {
+	case st.Kind == contract.StageKindHuman:
+		b.Runs = "you"
 	case st.Kind == contract.StageKindExecute:
 	case st.Kind == contract.StageKindCheck:
 		b.Runs = "repo check"
@@ -131,7 +133,7 @@ func buildStageBox(st contract.WorkTypeEntryStage, unusable map[string]string) s
 	case st.DeliverTarget != nil:
 		b.Runs = string(*st.DeliverTarget)
 	}
-	if b.Runs != "" {
+	if b.Runs != "" && st.Capacity != nil {
 		b.CPU = itoa(st.Capacity.CPUTokens) + " cpu"
 	}
 	for i, r := range st.Routes {

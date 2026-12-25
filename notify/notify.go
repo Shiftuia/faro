@@ -11,18 +11,23 @@ import (
 // Templates takes every template. Kind alone picks the Notifier that sends
 // a built command and every retry of it.
 //
-// AlertKinds, when not nil, narrows the alert template to those alert kinds.
+// AlertKinds, when not nil, narrows the alert template to those alert kinds;
+// GateKinds likewise narrows gate_opened to those gate kinds.
 type Sink struct {
 	Kind       contract.NotificationSink
 	Target     string
 	Templates  []contract.NotificationTemplate
 	AlertKinds []contract.AlertKind
+	GateKinds  []contract.GateKind
 }
 
 // Takes reports whether the sink takes a notification of template; for an
-// alert, of the alert's kind.
-func (s Sink) Takes(template contract.NotificationTemplate, alert contract.AlertKind) bool {
+// opened gate, of the gate's kind, and for an alert, of the alert's kind.
+func (s Sink) Takes(template contract.NotificationTemplate, gate contract.GateKind, alert contract.AlertKind) bool {
 	if s.Templates != nil && !slices.Contains(s.Templates, template) {
+		return false
+	}
+	if template == contract.NotificationTemplateGateOpened && s.GateKinds != nil && !slices.Contains(s.GateKinds, gate) {
 		return false
 	}
 	return template != contract.NotificationTemplateAlert || s.AlertKinds == nil || slices.Contains(s.AlertKinds, alert)
@@ -43,16 +48,19 @@ type Routes struct {
 }
 
 // Sinks lists the chat sink, when notify.target is set, then the agent sink
-// with its own template filter; with neither set, no sink. The chat takes no
-// per-event notification: only the daily digest and the start and clear of
-// no_runnable_account; the agent sink alone gets every event.
+// with its own template filter; with neither set, no sink. The chat takes only
+// an opened action gate (the owner's own task), the daily digest and the start
+// and clear of no_runnable_account; the agent sink alone gets every event.
 func Sinks(n contract.ConfigNotify) []Sink {
 	var sinks []Sink
 	if n.Target != nil {
 		sinks = append(sinks, Sink{
 			Kind: contract.NotificationSinkChat, Target: *n.Target,
-			Templates:  []contract.NotificationTemplate{contract.NotificationTemplateAlert, contract.NotificationTemplateDigest},
+			Templates: []contract.NotificationTemplate{
+				contract.NotificationTemplateGateOpened, contract.NotificationTemplateAlert, contract.NotificationTemplateDigest,
+			},
 			AlertKinds: []contract.AlertKind{contract.AlertKindNoRunnableAccount},
+			GateKinds:  []contract.GateKind{contract.GateKindAction},
 		})
 	}
 	if n.Agent != nil {
@@ -83,7 +91,7 @@ func For(
 	switch in.Kind {
 	case contract.EventKindAlertRaised, contract.EventKindAlertCleared:
 		sinks := slices.DeleteFunc(slices.Clone(r.Sinks), func(s Sink) bool {
-			return !s.Takes(contract.NotificationTemplateAlert, r.AlertKind)
+			return !s.Takes(contract.NotificationTemplateAlert, "", r.AlertKind)
 		})
 		cmds = append(cmds, buildCommands(in, in.ID, copyPtr(in.TaskID), contract.NotificationTemplateAlert, sinks, nextID)...)
 	case contract.EventKindDigestComposed:
@@ -111,7 +119,11 @@ func For(
 	for _, ev := range derived {
 		switch ev.Kind {
 		case contract.EventKindGateOpened:
-			cmds = append(cmds, buildCommands(in, ev.ID, copyPtr(ev.TaskID), contract.NotificationTemplateGateOpened, r.Sinks, nextID)...)
+			kind, _ := ev.Payload["kind"].(string)
+			sinks := slices.DeleteFunc(slices.Clone(r.Sinks), func(s Sink) bool {
+				return !s.Takes(contract.NotificationTemplateGateOpened, contract.GateKind(kind), "")
+			})
+			cmds = append(cmds, buildCommands(in, ev.ID, copyPtr(ev.TaskID), contract.NotificationTemplateGateOpened, sinks, nextID)...)
 		case contract.EventKindTaskStateChanged:
 			if r.NotifyOnEnd && isTaskEnd(ev.Payload) {
 				cmds = append(cmds, buildCommands(in, ev.ID, copyPtr(ev.TaskID), contract.NotificationTemplateTaskEnded, r.Sinks, nextID)...)

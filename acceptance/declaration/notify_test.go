@@ -7,10 +7,10 @@ import (
 	"github.com/Shiftuia/faro/worktype"
 )
 
-// Every shipped work type but agent.run, whose tasks are a client's machine
-// traffic, declares that its tasks notify on their end; a declaration that
-// leaves notify_on_end out does not notify, and one that gives it a
-// non-boolean value fails the load.
+// Every shipped work type except quiet types (agent.run, whose tasks are a client's machine
+// traffic, and owner.action, whose owner closes the gate directly) declares that its tasks notify
+// on their end; a declaration that leaves notify_on_end out does not notify, and one that gives
+// it a non-boolean value fails the load.
 func TestShippedTypesNotifyOnEnd(t *testing.T) {
 	decls, err := worktype.Load(shipped.AllWorkTypes(t))
 	must(t, err)
@@ -18,7 +18,8 @@ func TestShippedTypesNotifyOnEnd(t *testing.T) {
 		t.Fatal("no shipped declaration loaded")
 	}
 	for _, d := range decls {
-		equal(t, string(d.Ref.Name)+" notify_on_end", d.Decl.NotifyOnEnd, d.Ref.Name != "agent.run")
+		quiet := d.Ref.Name == "agent.run" || d.Ref.Name == "owner.action"
+		equal(t, string(d.Ref.Name)+" notify_on_end", d.Decl.NotifyOnEnd, !quiet)
 	}
 
 	d := research(t)

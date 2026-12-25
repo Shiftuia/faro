@@ -271,9 +271,9 @@ func TestWorkTypeReadStatusAsDeclared(t *testing.T) {
 
 // TestWorkTypeReadCountsPinnedTasks pins AC-1's counts: open is the tasks
 // pinned to that declaration that are queued, running or blocked, total
-// every one of them; a task pinning another revision of the same name counts
-// for neither, and that revision, loaded by no config.applied, is not
-// listed.
+// every one of them, and open_all_revisions counts open tasks of that work
+// type name across every pinned revision; a revision loaded by no
+// config.applied is not listed.
 func TestWorkTypeReadCountsPinnedTasks(t *testing.T) {
 	f := workTypesFixture(t, 0, nil)
 	f.seedTask(t, 10, "research", "queued")
@@ -298,12 +298,12 @@ func TestWorkTypeReadCountsPinnedTasks(t *testing.T) {
 	items, order := workTypeItems(t, doc)
 	want(t, encoded(t, order), encoded(t, f.loadedNames()))
 	want(t, items["research"]["sha256"], any(string(f.types["research"].Ref.SHA256)))
-	pinned := map[string][2]int{"research": {3, 5}, "dev.repo-lite": {1, 2}}
+	pinned := map[string][3]int{"research": {3, 4, 5}, "dev.repo-lite": {1, 1, 2}}
 	for _, name := range order {
 		counts := pinned[name] // a declaration no seeded task pins counts none
 		tasks := items[name]["tasks"].(object)
-		if got := [2]int{integer(t, tasks["open"]), integer(t, tasks["total"])}; got != counts {
-			t.Errorf("%s pinned tasks open/total %v, want %v", name, got, counts)
+		if got := [3]int{integer(t, tasks["open"]), integer(t, tasks["open_all_revisions"]), integer(t, tasks["total"])}; got != counts {
+			t.Errorf("%s pinned tasks open/open_all_revisions/total %v, want %v", name, got, counts)
 		}
 	}
 }

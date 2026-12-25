@@ -211,7 +211,7 @@ func (e *Engine) createTask(
 				return fmt.Errorf("engine: place MCP tokens of task %s: %w", taskID, err)
 			}
 		}
-		reply = intakeResponse(taskID, result.seq, task.InitialState(payload.Spec), payload, true)
+		reply = intakeResponse(taskID, result.seq, result.state, payload, true)
 		return nil
 	})
 	if err != nil {

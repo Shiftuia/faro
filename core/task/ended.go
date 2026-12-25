@@ -256,6 +256,8 @@ func validateSucceededResult(stageDef contract.WorkTypeStage, res contract.Event
 		if stageDef.Integrate == nil || res.Schema != contract.OutputContractFaroResultIntegrateV5 {
 			return false
 		}
+	case contract.StageKindHuman:
+		return false // no run, so no result
 	default:
 		return false
 	}
@@ -287,7 +289,7 @@ func validateSucceededResult(stageDef contract.WorkTypeStage, res contract.Event
 			case contract.GateKindFailure:
 				rejStr, ok := res.Body["rejection"].(string)
 				return ok && validKey(rejStr)
-			case contract.GateKindDecision:
+			case contract.GateKindDecision, contract.GateKindAction:
 				return false
 			default:
 				return false
@@ -317,6 +319,8 @@ func validateSucceededResult(stageDef contract.WorkTypeStage, res contract.Event
 		default:
 			return false
 		}
+	case contract.StageKindHuman:
+		return false
 	default:
 		return false
 	}
@@ -623,6 +627,8 @@ func openGateFromResult(
 	closeRun *CloseRun,
 ) (Output, error) {
 	switch kind {
+	case contract.GateKindAction:
+		return Output{}, errors.New("task: an action gate comes from entering a human stage, never from a result")
 	case contract.GateKindDecision:
 		if graph.IsProtectedHandoff(res.RoutingKey) {
 			return openProtectedEditGate(s, in, inTS, runID, stage, res, env, ids, closeRun)
@@ -670,8 +676,8 @@ func isAutoApplicableDefault(kind contract.GateKind, opts []contract.Option, def
 	if !ok || opt.Effect != contract.GateEffectCancel {
 		return false
 	}
-	needsExt, err := gateOptionNeedsExtendBudget(kind, defOpt)
-	return err == nil && !needsExt
+	fixed, err := fixedGateOption(kind, defOpt)
+	return err == nil && !fixed.NeedsExtendBudgetS
 }
 
 // parseEnvelopeQuestion decodes and validates the envelope question of an agent body (the
@@ -779,7 +785,7 @@ func openDecisionGate(
 		Source:     contract.ContextSourceAgentBlocked,
 		StageRunID: ptr(runID),
 	}
-	return appendGate(s, in, runID, contract.GateKindDecision, qText, opts, defOpt, deadline, ctx, env, ids, closeRun)
+	return appendGate(s, in, &runID, contract.GateKindDecision, qText, opts, defOpt, deadline, ctx, env, ids, closeRun)
 }
 
 func openFailureGate(
@@ -829,7 +835,7 @@ func openFailureGate(
 	} else if !isAutoApplicableDefault(contract.GateKindFailure, opts, def) {
 		return Output{}, errors.New("task: failure gate default is not a stopping auto-default")
 	}
-	return appendGate(s, in, runID, contract.GateKindFailure, question, opts, def, nil, ctx, env, ids, closeRun)
+	return appendGate(s, in, &runID, contract.GateKindFailure, question, opts, def, nil, ctx, env, ids, closeRun)
 }
 
 // optionOfSource is whether a failure gate of source offers option id: the two protected answers exist only on a
@@ -867,7 +873,8 @@ func rankCancelLast(o contract.GateKindOptionSpec) int {
 func gateAllowedActors(kind contract.GateKind, cfg contract.Config) ([]contract.ActorName, error) {
 	var configured []contract.ActorName
 	switch kind {
-	case contract.GateKindDecision:
+	case contract.GateKindDecision, contract.GateKindAction:
+		// Both are the owner's say, so action gates take the decision actors.
 		configured = cfg.Gates.AllowedActors.Decision
 	case contract.GateKindFailure:
 		configured = cfg.Gates.AllowedActors.Failure
@@ -885,10 +892,11 @@ func gateAllowedActors(kind contract.GateKind, cfg contract.Config) ([]contract.
 	return slices.Clone(configured), nil
 }
 
+// appendGate opens a gate and blocks the task on it; runID is nil for a gate no stage run opened.
 func appendGate(
 	s State,
 	in Input,
-	runID contract.UUID,
+	runID *contract.UUID,
 	kind contract.GateKind,
 	question string,
 	opts []contract.Option,
@@ -907,7 +915,7 @@ func appendGate(
 	gate := contract.GateRecord{
 		ID:            gateID,
 		TaskID:        s.Task.Record.ID,
-		StageRunID:    ptr(runID),
+		StageRunID:    copyPtr(runID),
 		Kind:          kind,
 		State:         contract.GateStateOpen,
 		Question:      question,
@@ -1219,6 +1227,8 @@ func sessionLossAction(kind contract.StageKind, n, resumeAttempts int) (doRetry,
 		return false, false, nil
 	case contract.StageKindDeliver, contract.StageKindCheck, contract.StageKindIntegrate:
 		return n == 1, false, nil
+	case contract.StageKindHuman:
+		return false, false, errors.New("task: a human stage has no session")
 	default:
 		return false, false, errors.New("task: unknown stage kind " + string(kind))
 	}

@@ -81,7 +81,7 @@ func (e *Engine) ReleaseTask(
 		return contract.Accepted{}, err
 	}
 	return e.taskInput(ctx, actor, taskID, contract.EventKindTaskReleased, req.IdempotencyKey, same, unknownRelease,
-		func(w *writer, agg aggregate) (any, *Refusal, error) {
+		func(w *writer, agg *aggregate) (any, *Refusal, error) {
 			current := agg.state.Task.Record.WorkType
 			if agg.state.Task.Record.State == contract.TaskStateBacklog {
 				spec := agg.state.Task.Record.Spec
@@ -99,6 +99,8 @@ func (e *Engine) ReleaseTask(
 					return nil, refusal, nil
 				}
 				current = ref
+				// The release enters the entry stage of the pin it takes: the old one may no longer build a graph.
+				agg.graph, agg.decl = decl.graph, decl.decl
 			}
 			return contract.EventPayloadTaskReleased{WorkType: current, ModelDataUse: guarded.ceiling}, nil, nil
 		})
@@ -145,7 +147,7 @@ func (e *Engine) LabelTask(
 		return prior.TaskID.String == string(taskID) && slices.Equal(p.Add, req.Add) && slices.Equal(p.Remove, req.Remove), err
 	}
 	return e.taskInput(ctx, actor, taskID, contract.EventKindTaskLabelled, req.IdempotencyKey, same, payload,
-		func(*writer, aggregate) (any, *Refusal, error) { return payload, nil, nil })
+		func(*writer, *aggregate) (any, *Refusal, error) { return payload, nil, nil })
 }
 
 // PrioritizeTask sets the class of a backlog task.
@@ -162,7 +164,7 @@ func (e *Engine) PrioritizeTask(
 	}
 	payload := contract.EventPayloadTaskPrioritySet{PriorityClass: req.PriorityClass}
 	return e.taskInput(ctx, actor, taskID, contract.EventKindTaskPrioritySet, req.IdempotencyKey, same, payload,
-		func(*writer, aggregate) (any, *Refusal, error) { return payload, nil, nil })
+		func(*writer, *aggregate) (any, *Refusal, error) { return payload, nil, nil })
 }
 
 // ArchiveTask archives a done or cancelled task.
@@ -177,11 +179,11 @@ func (e *Engine) ArchiveTask(
 	}
 	payload := contract.EventPayloadTaskArchived{}
 	return e.taskInput(ctx, actor, taskID, contract.EventKindTaskArchived, req.IdempotencyKey, same, payload,
-		func(*writer, aggregate) (any, *Refusal, error) { return payload, nil, nil })
+		func(*writer, *aggregate) (any, *Refusal, error) { return payload, nil, nil })
 }
 
 // taskInput is the one shape of the backlog's caller writes: a keyed input to one existing task, whose payload
-// the build step may refuse before anything is recorded. The task loads as a read does, so a pin that no longer
+// the build step may refuse before anything is recorded, and which may give the aggregate the graph it is applied on. The task loads as a read does, so a pin that no longer
 // builds a graph never blocks the housekeeping of its task. unknown is the payload recorded with the rejection of
 // an input aimed at no task: the caller's own wherever it carries fields, so an identical retry matches it.
 func (e *Engine) taskInput(
@@ -192,7 +194,7 @@ func (e *Engine) taskInput(
 	key contract.IdempotencyKey,
 	same func(store.EventByIdempotencyKeyRow) (bool, error),
 	unknown any,
-	build func(*writer, aggregate) (any, *Refusal, error),
+	build func(*writer, *aggregate) (any, *Refusal, error),
 ) (contract.Accepted, error) {
 	if err := checkID(taskID); err != nil {
 		return contract.Accepted{}, err
@@ -208,7 +210,7 @@ func (e *Engine) taskInput(
 				return w.rejectInput(ctx, ev, unknown, contract.RejectReasonUnknownEntity)
 			}, nil
 		}
-		payload, refusal, err := build(w, agg)
+		payload, refusal, err := build(w, &agg)
 		if err != nil {
 			return nil, err
 		}

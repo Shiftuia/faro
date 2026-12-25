@@ -89,6 +89,7 @@ var KnownStageKindValues = []StageKind{
 	StageKind("check"),
 	StageKind("deliver"),
 	StageKind("execute"),
+	StageKind("human"),
 	StageKind("integrate"),
 }
 

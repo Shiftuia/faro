@@ -7,8 +7,8 @@ import (
 	"github.com/Shiftuia/faro/contract"
 )
 
-// InitialState is the state a submitted spec starts in: backlog when it asks not to be released, else queued.
-func InitialState(spec contract.TaskSpec) contract.TaskState {
+// initialState is the state a submitted spec is recorded in: backlog when it asks not to be released, else queued.
+func initialState(spec contract.TaskSpec) contract.TaskState {
 	if spec.Release != nil && !*spec.Release {
 		return contract.TaskStateBacklog
 	}
@@ -17,12 +17,12 @@ func InitialState(spec contract.TaskSpec) contract.TaskState {
 
 // applyBacklogInput routes the inputs of the backlog and its housekeeping by their kind: release, labels, priority
 // and archive. A payload of another kind's type is refused, never applied as the input its type names.
-func applyBacklogInput(s State, in Input, ids IDSource) (Output, error) {
+func applyBacklogInput(s State, in Input, env Env, ids IDSource) (Output, error) {
 	kind := in.Event.Kind
 	switch kind {
 	case contract.EventKindTaskReleased:
 		if p, ok := in.Payload.(contract.EventPayloadTaskReleased); ok {
-			return applyReleased(s, in, p, ids)
+			return applyReleased(s, in, p, env, ids)
 		}
 	case contract.EventKindTaskLabelled:
 		if p, ok := in.Payload.(contract.EventPayloadTaskLabelled); ok {
@@ -52,7 +52,7 @@ func applyBacklogInput(s State, in Input, ids IDSource) (Output, error) {
 
 // applyReleased moves a backlog task to queued on the declaration the release re-pinned; the release's own seq
 // becomes its queue position, so it queues behind every task submitted before the release.
-func applyReleased(s State, in Input, p contract.EventPayloadTaskReleased, ids IDSource) (Output, error) {
+func applyReleased(s State, in Input, p contract.EventPayloadTaskReleased, env Env, ids IDSource) (Output, error) {
 	if s.Task == nil {
 		return reject(s, in, ids, contract.RejectReasonUnknownEntity, "task does not exist"), nil
 	}
@@ -70,7 +70,7 @@ func applyReleased(s State, in Input, p contract.EventPayloadTaskReleased, ids I
 		To:    contract.TaskStateQueued,
 		Cause: contract.StateCauseReleased,
 	})
-	return Output{State: s, Derived: []Derived{ev}}, nil
+	return enterEntry(s, in, env, ids, ev)
 }
 
 // applyLabelled adds and removes labels in any state. Adding a label the task has or removing one it lacks is

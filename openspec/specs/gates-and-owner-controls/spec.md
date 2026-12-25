@@ -6,7 +6,11 @@ Typed human stops and the owner's controls: gates, answers, deadlines, switches 
 ## Requirements
 
 ### Requirement: One open gate, opened by a typed input (INV-15)
-A task SHALL have at most one open gate, `decision` (an agent's `blocked` result) or `failure` (an exhausted ladder, the breaker, a delivery rejection, a failed check or an exhausted bounded edge), opened only from a typed input, never inferred from prose; a failed check's gate SHALL carry context source `check` with the result's `log_tail`, and its question the tail's last line; an exhausted edge's gate context source `edge_bound`.
+A task SHALL have at most one open gate — `decision` (an agent's `blocked` result), `failure` (an exhausted ladder, the breaker, a delivery rejection, a failed check or an exhausted bounded edge) or `action` (entering a `human` stage, context source `human_stage`, no stage run) — opened only from a typed input, never inferred from prose; a failed check's gate SHALL carry source `check` with `log_tail`, an exhausted edge's source `edge_bound`.
+
+#### Scenario: Action gate on a human stage (core/task: TestHumanStageSubmitAndReleaseOpenActionGate; step6: TestOwnerActionEndToEndOverV1)
+- **WHEN** a task whose entry stage is `human` is submitted or released, even while paused
+- **THEN** one `action` gate opens in the same transaction with no stage run, no deadline, source `human_stage`, `brief_md` clipped on a rune boundary as question, and the task enters `blocked`
 
 #### Scenario: Gate kinds (step3: TestGatesFollowGateKinds)
 - **WHEN** an agent reports `blocked`; a stage fails past its ladder
@@ -29,7 +33,7 @@ A task SHALL have at most one open gate, `decision` (an agent's `blocked` result
 - **THEN** the seconds are sent; else a usage error naming the flag, nothing sent
 
 ### Requirement: Gate content (FR-66)
-A gate SHALL carry a question, options, a default, actors, context and an optional deadline, bounded by their contracts, with option semantics only from the generated `x-faro-gate-kinds` table: `failure` lists the contract's options in order (`rebase_retry` only on a check run's gate; a `protected_partial` gate's are `approve_protected`, `reject_protected`, `cancel`), `decision` the agent's (key-rule ids, never a fixed id) then the fixed ones.
+A gate SHALL carry a question, options, a default, actors, context, optional `notes` and an optional deadline, bounded by their contracts, with option semantics only from the generated `x-faro-gate-kinds` table: `action` and `failure` list the contract's options in order (`rebase_retry` only on a check run's gate; a `protected_partial` gate's are `approve_protected`, `reject_protected`, `cancel`), `decision` the agent's (key-rule ids, never a fixed id) then the fixed ones.
 
 #### Scenario: Options from the table (core/task: TestEnvelopeQuestionValueRules, TestResearchReservedIDsFollowRegeneratedPolicy)
 - **WHEN** gates are built; an agent option id has whitespace or equals a fixed id; a core file holds an option literal
@@ -40,7 +44,7 @@ A gate SHALL carry a question, options, a default, actors, context and an option
 - **THEN** the resumed run gets the extension, its job's wall budget the tier's plus it; `schema_invalid`, the gate stays open
 
 ### Requirement: Allowed actors from config
-A gate's actors SHALL come from config `gates.allowed_actors.{decision,failure}` (names under the `actor-name` rule), stored on the gate at opening, and a human answer from anyone else SHALL be `not_allowed_actor`; no actor name SHALL appear in code, schema or DDL.
+A gate's actors SHALL come from config `gates.allowed_actors.{decision,failure}` (`action` reusing `decision`; names under the `actor-name` rule), stored on the gate at opening, and a human answer from anyone else SHALL be `not_allowed_actor`; no actor name SHALL appear in code, schema or DDL.
 
 #### Scenario: Actors (step6: TestGateActorsFromConfig; step5: TestConfiguredGateActorNameBounds)
 - **WHEN** a configured and an unconfigured actor answer real gates; a configured name breaks the rule
@@ -66,7 +70,11 @@ Only a `decision` gate SHALL have a deadline, and only for an applicable stoppin
 - **THEN** it has no deadline; it has none either
 
 ### Requirement: Gate answers
-An answer SHALL name an open gate of the task and an offered option from an allowed actor; `resume` SHALL queue the task at the gate's run stage with the answer's `seq` as `enqueue_seq`, and `cancel` SHALL cancel it, closing the gate `resolved`.
+An answer SHALL name an open gate of the task and an offered option from an allowed actor; `resume` SHALL queue the task at the gate's run stage with the answer's `seq` as `enqueue_seq`, `advance` SHALL resolve the gate and end the task with the stage edge's outcome, `note` SHALL require a non-blank `reason`, append to `notes` and keep the gate open with no derived event or notification, and `cancel` SHALL cancel the task, closing the gate `resolved`.
+
+#### Scenario: Action gate answers (core/task: TestActionGateAnswers; step6: TestOwnerActionEndToEndOverV1)
+- **WHEN** an `action` gate receives `discuss` (missing, blank or valid `reason`), `done`, `cancel`, a wrong actor or `task.cancelled`
+- **THEN** missing or blank `reason` is `schema_invalid` and a failure-only actor is `not_allowed_actor` keeping the gate open; valid `discuss` appends a persistent note on the same open gate with no notification; `done` ends `done(done)`; `cancel` or `task.cancelled` ends `cancelled`
 
 #### Scenario: Answers (step3: TestGateAnswers; core/task: TestGateResumeReentersTheQueueAtTheAnswersSeq)
 - **WHEN** an answer names a closed gate, an unknown option or comes from another actor; a valid `resume` arrives
@@ -142,7 +150,11 @@ Gate openings, accepted alert changes, imported broker warnings, switch expiry, 
 - **THEN** one `task_ended` per sink about the state change, with its own notification id, or none; no row, the chat taking none; no further row and one send per sink
 
 ### Requirement: Chat digest and breakage alert
-The chat sink SHALL take no per-event notification, only the `digest` and the `no_runnable_account` alert's raise and clear. With `[notify.discord]` set, the writer SHALL record one `digest.composed` per local day once `digest_at` has passed in `timezone`, and SHALL raise `no_runnable_account` after `no_account_after_min` with every waiting run's accounts unusable.
+The chat sink SHALL take only the `digest`, the `no_runnable_account` alert's raise and clear, and `gate_opened` for gate kind `action` (no other gate or per-event notification). With `[notify.discord]` set, the writer SHALL record one `digest.composed` per local day once `digest_at` has passed in `timezone`, and SHALL raise `no_runnable_account` after `no_account_after_min` with every waiting run's accounts unusable.
+
+#### Scenario: Action gate reaches chat while other gates stay off it (notify: TestActionGateReachesChatAndAgentWhileOtherGatesReachAgentOnly; step6: TestOwnerActionEndToEndOverV1)
+- **WHEN** an `action`, `decision` or `failure` gate opens with chat and agent sinks configured
+- **THEN** `action` notifies both chat and agent (with `--reason <note>` on `NeedsReason` options); `decision` and `failure` notify the agent sink alone
 
 #### Scenario: Digest (step6: TestDigestReportsTheLast24Hours, TestDigestGoesOutOncePerDayAcrossRestarts)
 - **WHEN** the slot passes, before and after restarts, on a missed day and in another zone; a bad slot or zone is configured

@@ -563,6 +563,14 @@ func stageSchema(name string, orig map[string]any) map[string]any {
 		if s, ok := defs["stage"]; ok {
 			defs["work_type_stage"] = s
 			delete(defs, "stage")
+			// A human stage omits capacity while every other kind requires it; staging a zero
+			// default for codegen only keeps the Go field a plain Key with ,omitzero so human
+			// stages omit "capacity" when marshaled and still round-trip against work-type.v2.
+			if props, ok := s.(map[string]any)["properties"].(map[string]any); ok {
+				if capProp, ok := props["capacity"].(map[string]any); ok {
+					capProp["default"] = ""
+				}
+			}
 		}
 		rewriteLocalRefs(doc, map[string]string{
 			"#/$defs/stage": "#/$defs/work_type_stage",
@@ -1048,6 +1056,7 @@ type gateKindOptionSpec struct {
 	Label              string
 	Effect             string
 	NeedsExtendBudgetS bool
+	NeedsReason        bool
 	Requires           []string
 }
 
@@ -1241,6 +1250,7 @@ func collectGateKindSpecsWithAutoDefaults(schemas map[string]map[string]any, gat
 				return nil, nil, fmt.Errorf("gate.v1.json: x-faro-gate-kinds.%s.options.%s.label must be 1..200 characters", kind, optID)
 			}
 			needsExtendBudget := false
+			needsReason := false
 			var requires []string
 			if reqRaw, hasReq := optObj["requires"]; hasReq {
 				reqList, ok := reqRaw.([]any)
@@ -1261,6 +1271,8 @@ func collectGateKindSpecsWithAutoDefaults(schemas map[string]map[string]any, gat
 					switch field {
 					case "extend_budget_s":
 						needsExtendBudget = true
+					case "reason":
+						needsReason = true
 					default:
 						return nil, nil, fmt.Errorf("gate.v1.json: x-faro-gate-kinds.%s.options.%s.requires field %q has no generated flag", kind, optID, field)
 					}
@@ -1281,6 +1293,7 @@ func collectGateKindSpecsWithAutoDefaults(schemas map[string]map[string]any, gat
 				Label:              label,
 				Effect:             eff,
 				NeedsExtendBudgetS: needsExtendBudget,
+				NeedsReason:        needsReason,
 				Requires:           requires,
 			})
 		}
@@ -1334,7 +1347,7 @@ func gateAnswerValueFields(eventDoc map[string]any) (map[string]bool, error) {
 	}
 	out := make(map[string]bool)
 	for name := range props {
-		if name == "gate_id" || name == "option" || name == "reason" {
+		if name == "gate_id" || name == "option" {
 			continue
 		}
 		out[name] = true
@@ -1523,6 +1536,7 @@ func writeGateKindsTable(specs []gateKindSpec, dstPath string) error {
 	buf.WriteString("\tLabel              Label\n")
 	buf.WriteString("\tEffect             GateEffect\n")
 	buf.WriteString("\tNeedsExtendBudgetS bool\n")
+	buf.WriteString("\tNeedsReason        bool\n")
 	buf.WriteString("}\n\n")
 	buf.WriteString("// GateKindSpec defines the contract metadata for one gate kind generated from gate.v1 x-faro-gate-kinds.\n")
 	buf.WriteString("type GateKindSpec struct {\n")
@@ -1551,8 +1565,8 @@ func writeGateKindsTable(specs []gateKindSpec, dstPath string) error {
 		}
 		buf.WriteString("\t\t\tFixedOptions: []GateKindOptionSpec{\n")
 		for _, fo := range sp.FixedOptions {
-			fmt.Fprintf(&buf, "\t\t\t\t{ID: Key(%q), Label: Label(%q), Effect: %s, NeedsExtendBudgetS: %t},\n",
-				fo.ID, fo.Label, enumConstName("GateEffect", fo.Effect), fo.NeedsExtendBudgetS)
+			fmt.Fprintf(&buf, "\t\t\t\t{ID: Key(%q), Label: Label(%q), Effect: %s, NeedsExtendBudgetS: %t, NeedsReason: %t},\n",
+				fo.ID, fo.Label, enumConstName("GateEffect", fo.Effect), fo.NeedsExtendBudgetS, fo.NeedsReason)
 		}
 		buf.WriteString("\t\t\t},\n")
 		buf.WriteString("\t\t}, true\n")

@@ -13,7 +13,7 @@ A task SHALL be `backlog`, `queued`, `running`, `blocked`, `done` or `cancelled`
 - **THEN** after every transition a rejection changes nothing; terminal tasks and runs absorb all but a capacity observation; `blocked` iff one open gate; `stop_job` iff a run entered `stopping` from `starting` or `running`; an error comes with exactly `task.Output{}`
 
 ### Requirement: Transition table
-Each input SHALL apply only from its table state and guard: a claim creates a `waiting` run at `current_stage`; a successful end follows its `(stage, routing_key)` edge to a run, `done(delivered)` or a gate; a terminal task SHALL refuse every input with `event.rejected(invalid_transition)`.
+Each input SHALL apply only from its table state and guard: entering a `human` stage at submit or release opens its gate in the same transaction with no stage run; a claim creates a `waiting` run at `current_stage`; a successful end follows its `(stage, routing_key)` edge to a run, `done(delivered)` or a gate; a terminal task SHALL refuse every input with `event.rejected(invalid_transition)`.
 
 #### Scenario: Rows and refusals (step3: TestTransitionTable, TestEveryPairIsClassified)
 - **WHEN** each row's input meets its guard; an input breaks it; a foreign kind, payload type or `task_id` arrives
@@ -92,7 +92,11 @@ A `succeeded` report SHALL fit its stage's envelope (the schema id, an edge for 
 - **AND** X-14 residual: the step 3 oracle lets either conflicting duplicate-`n` row survive
 
 ### Requirement: Backlog and release
-A spec with `release` false SHALL be recorded `backlog`, which the scheduler never reads; `task.released` SHALL queue a backlog task at the release's own seq on the work type the current config pins, a refusal leaving it in backlog on its old pin; `task.cancelled` SHALL end a backlog task at once.
+A spec with `release` false SHALL be recorded `backlog`, which the scheduler never reads; `task.released` SHALL re-pin a backlog task to the work type the current config pins (even if its old pin builds no graph) and queue it at the release's own seq — or open its `human` entry gate at once — a refusal leaving it in backlog on its old pin; `task.cancelled` SHALL end a backlog task at once.
+
+#### Scenario: Release from an unbuildable old pin (step6: TestReleaseFromUnbuildableOldPinRepinsToCurrentDeclaration)
+- **WHEN** a backlog task pinned to an old unbuildable declaration is released while the current config holds a valid one
+- **THEN** it re-pins to the current declaration and enters its entry stage cleanly
 
 #### Scenario: Held and released (backlog: TestReleaseQueuesAtTheReleaseSeq, TestReleaseRepinsTheCurrentDeclaration)
 - **WHEN** a held spec is submitted beside a queued one; it is released after a task submitted later; the config applied a newer declaration meanwhile

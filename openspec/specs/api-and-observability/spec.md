@@ -245,9 +245,9 @@ Except Pipelines, each page's live content SHALL be one `<main id="live">` whose
 - **WHEN** the shipped work types are applied, one a preview with gaps, one without a status; a caller lacks the read permission
 - **THEN** one item per declaration valid against `api-read.v1`, each stage with its kind, role, permissions, capacity row, a deliver stage's target, the routes the router tries for tier `*` in its order, each candidate once per enabled account of its cli (none when routing resolves none or the stage has no agent; switches and limits not applied), and the gate kinds its edges open; a missing status reads active; 401 or 403
 
-#### Scenario: Pinned counts and constant reads (step12: TestWorkTypeReadCountsPinnedTasks, TestWorkTypeReadQueryCountIsConstant)
+#### Scenario: Pinned counts and constant reads (step12: TestWorkTypeReadCountsPinnedTasks, TestWorkTypeReadQueryCountIsConstant; step6: TestOwnerActionOpenCountSurvivesVersionBump)
 - **WHEN** tasks in each state pin a declaration or another revision of its name; 12 more declarations are applied
-- **THEN** open counts queued, running and blocked tasks and total every task pinned to that sha, another revision counting for neither and listed by no read; the same number of store statements
+- **THEN** `open` and `total` count tasks pinned to that sha, `open_all_revisions` counts open tasks of that work-type name across every revision, a `human` stage reports `capacity: null`, and older revisions are not listed; the same number of store statements
 
 ### Requirement: Pipelines page
 `/ui/work-types` SHALL show, at desktop width from the work-type, queue and quota reads, one block per work type, active ones first, each group by name: a head line with name, version, preview and the open and total pinned counts, a one-line summary, a closed `<details>` with the whole summary, gate kinds and terminal outcomes, a strip of stage boxes in graph order and one line of loops `from → to ≤max`; the screen's header and the task page's work type SHALL link to it.
@@ -256,9 +256,9 @@ Except Pipelines, each page's live content SHALL be one `<main id="live">` whose
 - **WHEN** active types, a preview and an older revision only tasks pin are shown
 - **THEN** active blocks by name then the preview, no older revision; the summary one line ending in an ellipsis; the rest in a closed `<details>`; the loops one line under the strip; the strip one row; no script but `static/faro.js`
 
-#### Scenario: Stage boxes (step12: TestUIWorkTypesStripShowsEveryStageWithWhatRunsIt, TestUIWorkTypesGreysAnAccountTheRouterCannotUse)
-- **WHEN** agent stages over several clis and accounts, one unresolved, and agent-less stages are shown; accounts are switched off, signed out and at a limit
-- **THEN** each box its stage in bold; an agent stage its role, permission and the read's routes in order, each with its account, later ones marked fallback, an unusable account's greyed with the reason in its title; an agent-less stage `repo check`, `merge` or its deliver target and `<n> cpu`; no "—"
+#### Scenario: Stage boxes (step12: TestUIWorkTypesStripShowsEveryStageWithWhatRunsIt, TestUIWorkTypesGreysAnAccountTheRouterCannotUse, TestUINowWorkTypesAndCLIForOwnerAction)
+- **WHEN** agent stages over several clis and accounts, one unresolved, agent-less stages and a `human` stage are shown; accounts are switched off, signed out and at a limit
+- **THEN** each box its stage in bold; an agent stage its role, permission and routes, later ones fallback, unusable accounts greyed; an agent-less stage `repo check`, `merge` or its deliver target and `<n> cpu`; a `human` stage `you` with no cpu, and Now phrases an open `action` gate `action needed · waiting on you`; no "—"
 
 #### Scenario: Links, reads and errors (step12: TestUIWorkTypesIsLinkedFromTheScreenAndTheTaskPage, TestUIWorkTypesReadErrors)
 - **WHEN** the screen and a task page are read; the page renders over 4 and 16 types; its read fails or the caller may not read

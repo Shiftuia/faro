@@ -24,6 +24,8 @@ type outcome struct {
 	seq contract.Seq
 	// rejected is the reason of the event.rejected that left state unchanged, or nil.
 	rejected *contract.RejectReason
+	// state is the task's state after an accepted task input, empty for any other input.
+	state contract.TaskState
 }
 
 // appendInput appends the input event, assigning its writer seq and payload map,
@@ -276,7 +278,7 @@ func (w *writer) applyTask(ctx context.Context, ev contract.EventRecord, payload
 	if err := w.appendCommands(ctx, ev, records, out.Commands, ids, haltNotice{}); err != nil {
 		return outcome{}, err
 	}
-	return outcome{seq: ev.Seq}, nil
+	return outcome{seq: ev.Seq, state: out.State.Task.Record.State}, nil
 }
 
 // applyOps appends an ops-aggregate input and persists everything core/ops decides.

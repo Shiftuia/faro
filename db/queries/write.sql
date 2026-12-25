@@ -245,11 +245,11 @@ VALUES (sqlc.arg(stage_run_id), sqlc.arg(n), sqlc.arg(kind), sqlc.narg(session_i
 
 -- name: InsertGate :exec
 INSERT INTO gates (id, task_id, stage_run_id, kind, state, question, options_json, default_option, deadline,
-                   allowed_actors_json, context_json, opened_event_id, opened_at)
+                   allowed_actors_json, context_json, opened_event_id, opened_at, notes_json)
 VALUES (sqlc.arg(id), sqlc.arg(task_id), sqlc.narg(stage_run_id), sqlc.arg(kind), sqlc.arg(state),
         sqlc.arg(question), sqlc.arg(options_json), sqlc.arg(default_option), sqlc.narg(deadline),
         sqlc.arg(allowed_actors_json), sqlc.arg(context_json), sqlc.arg(opened_event_id),
-        CAST(sqlc.arg(opened_at) AS TEXT));
+        CAST(sqlc.arg(opened_at) AS TEXT), sqlc.arg(notes_json));
 
 -- name: UpdateGate :execrows
 UPDATE gates
@@ -259,7 +259,8 @@ SET state = sqlc.arg(state),
     answer_actor_id = sqlc.narg(answer_actor_id),
     answer_reason = sqlc.narg(answer_reason),
     answer_event_id = sqlc.narg(answer_event_id),
-    closed_at = sqlc.narg(closed_at)
+    closed_at = sqlc.narg(closed_at),
+    notes_json = sqlc.arg(notes_json)
 WHERE id = sqlc.arg(id);
 
 -- name: GateTaskID :one

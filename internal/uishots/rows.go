@@ -256,7 +256,7 @@ func (r *rows) insertGate(gate, task, run contract.UUID, options []contract.Opti
 	return r.q.InsertGate(r.ctx, store.InsertGateParams{
 		ID: string(gate), TaskID: string(task), StageRunID: text(string(run)), Kind: "failure", State: "open", Question: question,
 		OptionsJson: string(o), DefaultOption: "cancel", AllowedActorsJson: string(a), ContextJson: string(c),
-		OpenedEventID: string(opened), OpenedAt: stamp(36),
+		OpenedEventID: string(opened), OpenedAt: stamp(36), NotesJson: "[]",
 	})
 }
 
