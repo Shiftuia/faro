@@ -292,7 +292,7 @@ func (r reader) workTypes(w http.ResponseWriter, req *http.Request) {
 		fail(w, req, invalid(err))
 		return
 	}
-	doc, err := engine.WorkTypes(req.Context(), r.db, r.cfg(), r.deps.Roles)
+	doc, err := engine.WorkTypes(req.Context(), r.db, r.cfg(), r.deps.Roles, r.catalog())
 	if err != nil {
 		fail(w, req, err)
 		return

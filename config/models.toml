@@ -1,6 +1,8 @@
 # Faro's model catalog (faro/model-catalog.v1): canonical models, the aliases routes and CLIs use for them, and
 # dated list prices in USD per million tokens. A price is a new row, never an edit; a wrong value is fixed in its
 # row. `config.model_catalog_file` names this file; a SIGHUP re-reads it and re-prices history with no migration.
+# `efforts` lists, per CLI, the efforts a model takes: [] is a CLI that takes no effort flag for it (on agy only
+# Gemini models take one), and a CLI left out is unrestricted.
 
 [[models]]
 id = "claude-fable-5-2"
@@ -8,6 +10,7 @@ provider = "anthropic"
 family = "claude"
 label = "Claude Fable 5.2"
 aliases = []
+efforts = { agy = [] }
 
 [[models]]
 id = "claude-opus-5-6"
@@ -15,6 +18,7 @@ provider = "anthropic"
 family = "claude"
 label = "Claude Opus 5.6"
 aliases = ["opus"]
+efforts = { agy = [] }
 
 [[models]]
 id = "claude-opus-5-5"
@@ -22,6 +26,7 @@ provider = "anthropic"
 family = "claude"
 label = "Claude Opus 5.5"
 aliases = []
+efforts = { agy = [] }
 
 [[models]]
 id = "claude-opus-5"
@@ -29,6 +34,7 @@ provider = "anthropic"
 family = "claude"
 label = "Claude Opus 5"
 aliases = []
+efforts = { agy = [] }
 
 [[models]]
 id = "claude-sonnet-5-6"
@@ -36,6 +42,7 @@ provider = "anthropic"
 family = "claude"
 label = "Claude Sonnet 5.6"
 aliases = ["sonnet"]
+efforts = { agy = [] }
 
 [[models]]
 id = "claude-sonnet-5-5"
@@ -43,6 +50,7 @@ provider = "anthropic"
 family = "claude"
 label = "Claude Sonnet 5.5"
 aliases = []
+efforts = { subscription = ["low", "medium", "high", "xhigh", "max"], agy = [] }
 
 [[models]]
 id = "claude-sonnet-4-6"
@@ -50,6 +58,7 @@ provider = "anthropic"
 family = "claude"
 label = "Claude Sonnet 4.6"
 aliases = []
+efforts = { agy = [] }
 
 [[models]]
 id = "claude-sonnet-4-5"
@@ -57,6 +66,7 @@ provider = "anthropic"
 family = "claude"
 label = "Claude Sonnet 4.5"
 aliases = ["claude-sonnet-4-5-20250929"]
+efforts = { agy = [] }
 
 [[models]]
 id = "claude-haiku-5-5"
@@ -64,6 +74,7 @@ provider = "anthropic"
 family = "claude"
 label = "Claude Haiku 5.5"
 aliases = ["haiku"]
+efforts = { agy = [] }
 
 [[models]]
 id = "claude-haiku-4-5"
@@ -71,6 +82,7 @@ provider = "anthropic"
 family = "claude"
 label = "Claude Haiku 4.5"
 aliases = ["claude-haiku-4-5-20251001"]
+efforts = { agy = [] }
 
 [[models]]
 id = "gpt-5"
@@ -78,6 +90,7 @@ provider = "openai"
 family = "gpt"
 label = "GPT-5"
 aliases = ["gpt-5-codex"]
+efforts = { agy = [] }
 
 [[models]]
 id = "gpt-5.2-codex"
@@ -85,6 +98,7 @@ provider = "openai"
 family = "gpt"
 label = "GPT-5.2 Codex"
 aliases = []
+efforts = { agy = [] }
 
 [[models]]
 id = "gpt-6.3-astra"
@@ -92,6 +106,7 @@ provider = "openai"
 family = "gpt"
 label = "GPT-6.3 Astra"
 aliases = []
+efforts = { agy = [] }
 
 [[models]]
 id = "gpt-6.2-astra"
@@ -99,6 +114,7 @@ provider = "openai"
 family = "gpt"
 label = "GPT-6.2 Astra"
 aliases = []
+efforts = { agy = [] }
 
 [[models]]
 id = "gemini-3.1-pro-preview"
@@ -106,6 +122,7 @@ provider = "google"
 family = "gemini"
 label = "Gemini 3.1 Pro"
 aliases = ["gemini-3.1-pro-high", "gemini-3.1-pro-low", "gemini-3-pro"]
+efforts = { agy = ["low", "medium", "high", "xhigh"] }
 
 [[models]]
 id = "gemini-4-neon-high"
@@ -113,6 +130,7 @@ provider = "google"
 family = "gemini"
 label = "Gemini 4 Neon"
 aliases = []
+efforts = { agy = ["low", "medium", "high", "xhigh"] }
 
 [[models]]
 id = "opencode/deepseek-v4.1-flash-free"

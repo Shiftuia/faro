@@ -107,8 +107,12 @@ func TestOpencodeTurnFlagsAreInThePinnedCLIRunHelp(t *testing.T) {
 				plan, err := runner.Turn(worker.Invocation{Job: job, Runner: runner, Stdin: []byte(prompt)})
 				must(t, err)
 				checkArgvAgainstHelp(t, plan.Command(), known)
-				if model, _ := option(plan.Command(), "--model", "-m"); model != freeModel+"#"+string(effort) {
-					t.Errorf("--model %q, want provider/model#variant %s#%s", model, freeModel, effort)
+				wantModel := freeModel + "#" + string(effort)
+				if effort == contract.EffortNone {
+					wantModel = freeModel
+				}
+				if model, _ := option(plan.Command(), "--model", "-m"); model != wantModel {
+					t.Errorf("--model %q, want %s", model, wantModel)
 				}
 			})
 		}

@@ -1,14 +1,17 @@
-// Package pricing is faro's one model catalog and the rule that derives an invocation's list-price estimate from
-// its stored tokens and the price in force when it started. Nothing here is stored: a corrected or added price
-// re-prices history on the next read. Pure: no clock, no I/O.
+// Package pricing is faro's one model catalog: the names of each model, the efforts each CLI takes for it, and
+// the rule that derives an invocation's list-price estimate from its stored tokens and the price in force when it
+// started. No estimate is stored: a corrected or added price re-prices history on the next read. Pure: no clock,
+// no I/O.
 package pricing
 
 import (
 	"errors"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/core/money"
@@ -41,12 +44,21 @@ type Catalog struct {
 	prices map[contract.Key][]price
 	// models are the catalog's models in file order.
 	models []contract.ModelEntry
+	// efforts holds, by canonical id, the efforts of each CLI the model states any for.
+	efforts map[contract.Key]contract.CatalogModelEfforts
 }
 
 // New validates a catalog document and names the row of every refusal.
 func New(c contract.ModelCatalog) (Catalog, error) {
-	out := Catalog{names: map[contract.Key]contract.Key{}, prices: map[contract.Key][]price{}}
+	out := Catalog{
+		names: map[contract.Key]contract.Key{}, prices: map[contract.Key][]price{},
+		efforts: map[contract.Key]contract.CatalogModelEfforts{},
+	}
 	for i, m := range c.Models {
+		if err := checkEfforts(m.Efforts); err != nil {
+			return Catalog{}, errors.New("pricing: models[" + strconv.Itoa(i) + "] " + string(m.ID) + ": " + err.Error())
+		}
+		out.efforts[m.ID] = m.Efforts
 		out.models = append(out.models, contract.ModelEntry{ID: m.ID, Family: m.Family, Label: m.Label})
 		for _, name := range append([]contract.Key{m.ID}, m.Aliases...) {
 			if owner, taken := out.names[name]; taken {
@@ -73,6 +85,52 @@ func New(c contract.ModelCatalog) (Catalog, error) {
 		slices.SortFunc(rows, func(a, b price) int { return a.from.Compare(b.from) })
 	}
 	return out, nil
+}
+
+// checkEfforts holds a model's effort lists to the rules the schema leaves open.
+func checkEfforts(efforts contract.CatalogModelEfforts) error {
+	for _, cli := range slices.Sorted(maps.Keys(efforts)) {
+		if !isKey(cli) {
+			return errors.New("efforts: " + strconv.Quote(cli) + " is no cli key")
+		}
+		for i, e := range efforts[cli] {
+			switch {
+			case e == contract.EffortNone || !slices.Contains(contract.KnownEffortValues, e):
+				return errors.New("efforts." + cli + ": " + strconv.Quote(string(e)) + " is no effort a list can hold")
+			case slices.Contains(efforts[cli][:i], e):
+				return errors.New("efforts." + cli + ": " + string(e) + " is listed twice")
+			}
+		}
+	}
+	return nil
+}
+
+// isKey is common.v1's key rule: 1..64 runes, no ASCII whitespace or control byte.
+func isKey(s string) bool {
+	if n := utf8.RuneCountInString(s); !utf8.ValidString(s) || n < 1 || n > 64 {
+		return false
+	}
+	return !strings.ContainsFunc(s, func(r rune) bool { return r <= ' ' || r == 0x7f })
+}
+
+// Accepts reports whether cli takes effort for the model a route names. none passes no effort and so is always
+// taken; a model the catalog does not hold, and a CLI its row does not name, state no restriction.
+func (c Catalog) Accepts(cli contract.CLI, name contract.Key, effort contract.Effort) bool {
+	id, ok := c.names[name]
+	if !ok || effort == contract.EffortNone {
+		return true
+	}
+	list, stated := c.efforts[id][string(cli)]
+	return !stated || slices.Contains(list, effort)
+}
+
+// EffortFor is the effort a turn of cli on the model runs at when a route asks for effort: effort itself, or none
+// where the pair does not take it.
+func (c Catalog) EffortFor(cli contract.CLI, name contract.Key, effort contract.Effort) contract.Effort {
+	if c.Accepts(cli, name, effort) {
+		return effort
+	}
+	return contract.EffortNone
 }
 
 // priceRow names a price row in an error: its position, model and date.

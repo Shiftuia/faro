@@ -11,6 +11,7 @@ import (
 	"github.com/Shiftuia/faro/core/graph"
 	"github.com/Shiftuia/faro/core/mcp"
 	"github.com/Shiftuia/faro/core/node"
+	"github.com/Shiftuia/faro/core/pricing"
 )
 
 const (
@@ -487,7 +488,7 @@ func applyAdmitted(s State, in Input, inTS time.Time, p contract.EventPayloadSta
 	case !leaseNeeded && p.RepoLease != nil:
 		return reject(s, in, ids, contract.RejectReasonInvalidTransition, "stage forbids repo_lease"), nil
 	}
-	if pinned && !sameRouteIdentity(p.Route, reqRoute) {
+	if pinned && !sameRouteIdentity(p.Route, atCatalogEffort(env.Models, reqRoute)) {
 		return reject(s, in, ids, contract.RejectReasonInvalidTransition, "retry admission must keep predecessor route"), nil
 	}
 	if !validPlacement(p.Placement, r.Record.Kind, env.Config.Nodes) {
@@ -615,6 +616,16 @@ func requiredRetryRoute(s State, rIdx int) (pinned bool, route *contract.Route, 
 		return true, prev.Route, nil
 	}
 	return false, nil, nil
+}
+
+// atCatalogEffort is the pinned route as it is admitted: at the effort the catalog in force lets its pair run.
+func atCatalogEffort(models pricing.Catalog, route *contract.Route) *contract.Route {
+	if route == nil {
+		return nil
+	}
+	out := *route
+	out.Effort = models.EffortFor(out.CLI, out.Model, out.Effort)
+	return &out
 }
 
 func sameRouteIdentity(got, want *contract.Route) bool {

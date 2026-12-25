@@ -17,9 +17,6 @@ import (
 	"github.com/Shiftuia/faro/worker"
 )
 
-// defaultEffort is the effort of a route that names none; the CLI's max effort is never run.
-const defaultEffort = contract.EffortHigh
-
 // turn is one CLI process the runner has planned for an invocation.
 type turn struct {
 	args            []string
@@ -75,12 +72,8 @@ func (r *Runner) Turn(in worker.Invocation) (worker.Turn, error) {
 	if agent.OutputMode != contract.OutputModeNative {
 		return nil, fmt.Errorf("adapters/agycli: %w: unsupported output mode %q", worker.ErrRefused, agent.OutputMode)
 	}
-	effort := agent.Route.Effort
-	if effort == "" {
-		effort = defaultEffort
-	}
-	if agent.Route.Model == "" || effort == contract.EffortMax {
-		return nil, fmt.Errorf("adapters/agycli: %w: the route names no model, or effort max", worker.ErrRefused)
+	if agent.Route.Model == "" || agent.Route.Effort == "" {
+		return nil, fmt.Errorf("adapters/agycli: %w: the route names no model or effort", worker.ErrRefused)
 	}
 	message, err := streamMessage(in.Stdin)
 	if err != nil {
@@ -97,7 +90,10 @@ func (r *Runner) Turn(in worker.Invocation) (worker.Turn, error) {
 	}
 	t.args = []string{
 		"--print=", "--input-format", "stream-json", "--output-format", "stream-json", "--json-schema", agent.Result.Wire,
-		"--model", t.model, "--effort", string(effort), "--dangerously-skip-permissions",
+		"--model", t.model, "--dangerously-skip-permissions",
+	}
+	if agent.Route.Effort != contract.EffortNone {
+		t.args = append(t.args, "--effort", string(agent.Route.Effort))
 	}
 	switch agent.Session.Mode {
 	case contract.AgentSpecSessionModeNew:

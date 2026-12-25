@@ -26,6 +26,7 @@ var KnownEffortValues = []Effort{
 	Effort("low"),
 	Effort("max"),
 	Effort("medium"),
+	Effort("none"),
 	Effort("xhigh"),
 }
 
@@ -74,6 +75,7 @@ var KnownFailureClassValues = []FailureClass{
 	FailureClass("permission_violation"),
 	FailureClass("protocol_error"),
 	FailureClass("rebase_conflict"),
+	FailureClass("route_incompatible"),
 	FailureClass("secret_in_output"),
 	FailureClass("spawn_error"),
 	FailureClass("stalled"),

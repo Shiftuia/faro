@@ -547,6 +547,13 @@ type CatalogModel struct {
 	// match.
 	Aliases []Key `json:"aliases,omitzero"`
 
+	// Efforts the model accepts on each CLI, keyed by cli. An empty list means the
+	// CLI takes no effort for this model (run at effort none, without an effort
+	// flag); an omitted CLI means the catalog states no effort restriction for that
+	// CLI. Semantic rules: every key follows the key rule, every listed effort is a
+	// known effort other than none, and a CLI lists no effort twice.
+	Efforts CatalogModelEfforts `json:"efforts,omitzero"`
+
 	// Open: the model family a client groups the model under; served by GET
 	// /v1/models.
 	Family Key `json:"family"`
@@ -561,6 +568,13 @@ type CatalogModel struct {
 	// Open: the provider that prices the model (data only).
 	Provider Key `json:"provider"`
 }
+
+// Efforts the model accepts on each CLI, keyed by cli. An empty list means the CLI
+// takes no effort for this model (run at effort none, without an effort flag); an
+// omitted CLI means the catalog states no effort restriction for that CLI.
+// Semantic rules: every key follows the key rule, every listed effort is a known
+// effort other than none, and a CLI lists no effort twice.
+type CatalogModelEfforts map[string][]Effort
 
 type CatalogPrice struct {
 	// UTC date YYYY-MM-DD; the price is in force from 00:00Z that day until the
@@ -1850,6 +1864,7 @@ const EffortHigh Effort = "high"
 const EffortLow Effort = "low"
 const EffortMax Effort = "max"
 const EffortMedium Effort = "medium"
+const EffortNone Effort = "none"
 const EffortXhigh Effort = "xhigh"
 
 // `unix:///abs/path` or `http://host:port`.
@@ -2693,6 +2708,7 @@ const FailureClassMcpSignedOut FailureClass = "mcp_signed_out"
 const FailureClassPermissionViolation FailureClass = "permission_violation"
 const FailureClassProtocolError FailureClass = "protocol_error"
 const FailureClassRebaseConflict FailureClass = "rebase_conflict"
+const FailureClassRouteIncompatible FailureClass = "route_incompatible"
 const FailureClassSecretInOutput FailureClass = "secret_in_output"
 const FailureClassSpawnError FailureClass = "spawn_error"
 const FailureClassStalled FailureClass = "stalled"

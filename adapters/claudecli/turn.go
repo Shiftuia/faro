@@ -115,7 +115,10 @@ func (r *Runner) Turn(in worker.Invocation) (worker.Turn, error) {
 	t.costBefore = StartingCost(agent.Session, fresh)
 	t.args = []string{
 		"-p", "--output-format", "stream-json", "--verbose", "--json-schema", agent.Result.Wire,
-		"--model", string(agent.Route.Model), "--effort", string(agent.Route.Effort),
+		"--model", string(agent.Route.Model),
+	}
+	if agent.Route.Effort != contract.EffortNone {
+		t.args = append(t.args, "--effort", string(agent.Route.Effort))
 	}
 	// A writable (rw) turn pre-approves edits and shell inside the container, the run's own
 	// isolation boundary (ADR 0026): the CLI never bypasses permissions on its own. A stage

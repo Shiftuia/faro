@@ -89,7 +89,7 @@ Routing `(work_type × stage × tier) → ordered candidates` SHALL resolve by m
 - **THEN** load and evaluation fail; the most specific row and the role's model decide
 
 ### Requirement: Stored route and busy accounts (FR-34)
-The resolved `(cli, model, effort, account_id)` SHALL be stored on the run, and a full account SHALL block only its own waiters (`account_busy`).
+The resolved `(cli, model, effort, account_id)` SHALL be stored on the run with `effort` resolved against the model catalog (`none` when unsupported), and a full account SHALL block only its own waiters (`account_busy`).
 
 #### Scenario: Account concurrency (step4: TestFR34PinnedAccountConcurrency, TestX16DisabledAndMissingRetryPin)
 - **WHEN** a pinned account is full; a retry pin names a missing or disabled account
@@ -125,7 +125,7 @@ A limit failure that states no `resets_at` SHALL take `limit_reset_after_min` of
 - **THEN** the account is blocked in the quota read until the end plus the window, the stage moves to the paid candidate from its partial commit, or waits until that time
 
 ### Requirement: A model request narrows routing and is never swapped
-For a stage that takes it, a task's model request SHALL replace the role default and narrow the routing table's candidates to those resolving to the model through the catalog with an enabled account, the matched row's first, a requested effort replacing the candidate's, nothing else tried at admission or failover; such a run SHALL name the model in its account waits and wait `model_unroutable`, never fail, when no enabled account serves it.
+For a stage that takes it, a task's model request SHALL replace the role default and narrow the routing table's candidates to those resolving to the model through the catalog with an enabled account, the matched row's first, a requested effort replacing the candidate's and dropping a `(cli, model)` that does not take it, nothing else tried at admission or failover; such a run SHALL name the model in its account waits and wait `model_unroutable`, never fail, when no enabled account serves it.
 
 #### Scenario: Admission picks the model's candidates (modelrequest: TestARequestedModelRunsOnTheCandidateServingIt, TestARequestReachesOtherRowsAndSetsTheEffort)
 - **WHEN** tasks request Gemini, Sonnet at `max` effort and Gemini under a role with a Haiku default, and one requests nothing
@@ -138,6 +138,10 @@ For a stage that takes it, a task's model request SHALL replace the role default
 #### Scenario: Waits (modelrequest: TestABusyAccountIsAWaitForTheModelNeverASwap, TestAModelLostOnReloadWaitsUntilItIsRoutable)
 - **WHEN** the model's only account is busy, switched off, or disabled by a reload after intake
 - **THEN** the task waits `account_busy`, `account_off` or `model_unroutable` naming the model, other work goes on and the task runs once the account is free, on or enabled again
+
+#### Scenario: Effort support narrows candidates and records the effort used (modelrequest: TestModelRequestRefusesUnsupportedEffortAndRoutesSupportedCandidate, TestRouteResolutionOmitsUnsupportedEffortAndRecordsEffortUsed)
+- **WHEN** a model request pins an effort only one CLI supports or none supports, or a role default names an unsupported effort for its `(cli, model)`
+- **THEN** intake refuses when no enabled candidate supports the requested effort, picks the supporting CLI when one does, and admission resolves an unsupported effort to `none` on the stored route and start job
 
 ### Requirement: Per-repo landing queue
 Each repo SHALL run at most one landing batch at a time, ordered by `created_seq` (split halves before unbatched runs, never priority). When idle with the repo lease, the scheduler SHALL admit the carrier with up to `[[repos]].landing_batch_max` (default 5, reloadable) runs in `stage_run.admitted.batch`; batch riders SHALL wait `landing` naming the carrier in `holders`, queued runs SHALL carry 1-based `position`, and if the carrier leaves the next active member SHALL carry.

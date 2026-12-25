@@ -49,8 +49,10 @@ type Run struct {
 	RetryAfter *contract.Timestamp
 	// Avoid names the accounts a limit just stopped this stage on: a fresh route skips them while
 	// another remains, so a limited account is not asked again.
-	Avoid  []contract.Key
-	RepoID contract.Key // requested or held repo lease the stage declares, any kind; empty when it declares none
+	Avoid []contract.Key
+	// Refused names the candidates whose CLI refused their model or effort on this stage: a fresh route skips them.
+	Refused []contract.Candidate
+	RepoID  contract.Key // requested or held repo lease the stage declares, any kind; empty when it declares none
 	// Capacity is the latest observed status of the run's reservation, nil before
 	// the first one, and RequestPending marks a request not answered yet.
 	Capacity       *contract.BrokerStatus

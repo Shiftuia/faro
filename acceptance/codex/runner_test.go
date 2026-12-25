@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -403,5 +404,30 @@ func TestCodexAccountLoginIsCheckedNeverHandedOver(t *testing.T) {
 				t.Errorf("error names a token: %v", err)
 			}
 		})
+	}
+}
+
+// AC-1: a codex route at effort none omits -c model_reasoning_effort=..., and an empty effort is refused before any
+// process starts.
+func TestCodexEffortNoneOmitsReasoningEffort(t *testing.T) {
+	f := newFakeCodex(t)
+	a := newAccount(t, f.root)
+	job := codexJob(t, f.root, a)
+	job.Spec.Agent.Route.Model = "gpt-5.2-codex"
+	job.Spec.Agent.Route.Effort = contract.EffortNone
+	f.plan(t, succeed(t, researchBody(t)))
+	if got := runTurn(t, job); got.Failure != nil || got.Result == nil {
+		t.Fatalf("effort none: failure %+v, result %v", got.Failure, got.Result)
+	}
+	for _, kv := range configs(f.argv(t, 1)) {
+		if strings.HasPrefix(kv, "model_reasoning_effort=") {
+			t.Errorf("argv passed %q for effort none", kv)
+		}
+	}
+
+	empty := codexJob(t, f.root, a)
+	empty.Spec.Agent.Route.Effort = ""
+	if _, err := codexcli.New().Turn(worker.Invocation{Job: empty, Runner: codexcli.New(), Stdin: []byte(prompt)}); !errors.Is(err, worker.ErrRefused) {
+		t.Errorf("Turn with empty effort = %v, want ErrRefused", err)
 	}
 }

@@ -101,8 +101,10 @@ func (r *Runner) Turn(in worker.Invocation) (worker.Turn, error) {
 	t.args = []string{
 		"exec", "--json", "--skip-git-repo-check", "--dangerously-bypass-approvals-and-sandbox",
 		"--model", string(agent.Route.Model),
-		"-c", "model_reasoning_effort=" + string(agent.Route.Effort),
 		"--output-schema", schema,
+	}
+	if agent.Route.Effort != contract.EffortNone {
+		t.args = append(t.args, "-c", "model_reasoning_effort="+string(agent.Route.Effort))
 	}
 	if t.thread != "" {
 		t.args = append(t.args, "resume", t.thread)

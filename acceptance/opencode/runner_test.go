@@ -401,8 +401,8 @@ func TestOpencodeLimitAndAuthFailuresAreTyped(t *testing.T) {
 		if got.Failure == nil || got.Result != nil {
 			t.Fatalf("failure %+v, result %v; want failure and no candidate", got.Failure, got.Result)
 		}
-		if got.Failure.Class == contract.FailureClassLimit || got.Failure.Class == contract.FailureClassAuth {
-			t.Errorf("unknown model classified as %s", got.Failure.Class)
+		if got.Failure.Class != contract.FailureClassRouteIncompatible {
+			t.Errorf("unknown model classified as %s, want %s", got.Failure.Class, contract.FailureClassRouteIncompatible)
 		}
 		if got.SessionID != nil {
 			t.Errorf("run without session confirmed %q", *got.SessionID)

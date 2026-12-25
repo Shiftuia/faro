@@ -49,7 +49,7 @@ A stage's attempts SHALL be contiguous `1..N`, a ladder retry SHALL be created a
 - **AND** X-12 residual: a stale `resumed_from` to an older attempt of an intact sequence is followed
 
 ### Requirement: Retry ladder
-A failure SHALL follow its class: `limit` moves at once, new session, to the next account or candidate not yet limited, else resumes on its route at `resets_at`; the n-th `transient` retry waits `retry.transient_backoff_s[n-1]`, then a gate; `stalled`, `lost`, `spawn_error`, `git_fetch_timeout` and `capacity_lost` resume the session `retry.resume_attempts` times, then run one fresh (one deliver attempt), then a `failure` gate; an agent-correctable class retries once; others SHALL gate at once.
+A failure SHALL follow its class: `limit` moves fresh to the next un-limited account or candidate, else resumes at `resets_at`; `route_incompatible` moves fresh to the next candidate not yet refused, else gates; `transient` waits `retry.transient_backoff_s[n-1]`, then gates; session-loss classes resume `retry.resume_attempts` times, then run one fresh (one deliver attempt), then gate; agent-correctable classes retry once; others SHALL gate at once.
 
 #### Scenario: Ladder by class (step3: TestRetryLadder; core/task: TestALimitRetriesOnlyOnAResetAfterItsEnd)
 - **WHEN** each class fails repeatedly; a `limit` with no route left lacks `resets_at > ts`; a computed time leaves years 0001..9999
@@ -63,8 +63,12 @@ A failure SHALL follow its class: `limit` moves at once, new session, to the nex
 - **WHEN** the first account of a route is limited with no reset, the next with a reset hours away, the candidate after them has an account; a login expires
 - **THEN** each retry starts at once on the next route, fresh with a new session, a disabled account never used and no gate opened; the expired login opens the failure gate on its run, no other account is tried and none is disabled
 
+#### Scenario: A per-candidate mismatch moves to the next candidate (step12: TestRouteIncompatibleMovesToNextCandidateInsteadOfGating, TestRouteIncompatibleSkipsAllAccountsOfBrokenCandidateAndGatesWhenExhausted)
+- **WHEN** a candidate fails `route_incompatible` with another candidate configured, then when every configured candidate has failed `route_incompatible`
+- **THEN** the retry skips every remaining account of the broken candidate and moves fresh to the next candidate without opening a gate or signing out any account; once no candidate remains it opens a failure gate
+
 ### Requirement: Same-failure breaker (FR-39)
-The same `(stage, failure_class, signature)` twice in a row SHALL open a `failure` gate at once, except `limit` and `auth`; a streak SHALL count consecutive failed runs of one stage, and a run that opened a gate SHALL end it.
+The same `(stage, failure_class, signature)` twice in a row SHALL open a `failure` gate at once, except `limit`, `auth` and `route_incompatible`; a streak SHALL count consecutive failed runs of one stage, and a run that opened a gate SHALL end it.
 
 #### Scenario: Breaker and streak (step3: TestFailureStreakResetsAcrossAResolvedGate, TestK6OtherClassesKeepSignature)
 - **WHEN** two runs fail in a row with one signature; a resolved failure gate is followed by the same failure
@@ -183,7 +187,7 @@ In a run's `stage_run.ended` transaction the writer SHALL store each reported wi
 - **THEN** one observation each and no `limit` window; a rejected `limit` window with that reset or none; the newer state kept, both in the history, a window only the older one reported current
 
 ### Requirement: Quota probes
-An enabled account that is neither `account_off` nor signed out, on a CLI whose runner reports usage, with no probe in flight SHALL get one probe once `quota.probe_after_h` hours pass after the newest of its newest observed window, its last probe's submission and the first `config.applied`. A probe SHALL be one attempt of a task no list shows, pinned to the account at effort `low`, read-only, at most 300 s.
+An enabled account that is neither `account_off` nor signed out, on a CLI whose runner reports usage, with no probe in flight SHALL get one probe once `quota.probe_after_h` hours pass after the newest of its newest observed window, its last probe's submission and the first `config.applied`. A probe SHALL be one attempt of a task no list shows, pinned to the account at effort `low` (`none` where unsupported), read-only, at most 300 s.
 
 #### Scenario: Probed once per window (step12: TestQuotaProbeStartsOneCheapRunOnAnAccountUnknownFor24Hours, TestFailedQuotaProbeIsRetriedOnlyAtTheNextWindow)
 - **WHEN** an enabled account has no observation for 24 h; its probe reports windows, or fails; a normal run observes it; it is off, disabled or on a CLI reporting no usage

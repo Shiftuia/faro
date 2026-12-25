@@ -39,6 +39,11 @@ func resolveExecuteCandidates(
 			return nil, "", errors.Join(errRoleUnusable, err) // agent-skills' own default model, not config's
 		}
 	}
+	// The route records the effort the turn runs at, so it is settled here, before any route is made.
+	candidates = slices.Clone(candidates)
+	for i, c := range candidates {
+		candidates[i].Effort = models.EffortFor(c.CLI, c.Model, c.Effort)
+	}
 	return candidates, source, nil
 }
 
@@ -100,9 +105,12 @@ func resolveExecuteRoute(
 		if acct.CLI != r.Route.CLI {
 			return routeResolution{}, errors.New("queue: pinned route cli does not match account cli")
 		}
+		// A reload may have changed what the pinned pair takes since the route was stored.
+		pin := *r.Route
+		pin.Effort = models.EffortFor(pin.CLI, pin.Model, pin.Effort)
 		opt := routeOption{
-			candidate: contract.Candidate{CLI: r.Route.CLI, Model: r.Route.Model, Effort: r.Route.Effort},
-			source:    r.Route.Source,
+			candidate: contract.Candidate{CLI: pin.CLI, Model: pin.Model, Effort: pin.Effort},
+			source:    pin.Source,
 			accounts:  []contract.Account{acct},
 		}
 		if st.off(acct) {
@@ -115,8 +123,7 @@ func resolveExecuteRoute(
 		if len(holders) >= acct.MaxConcurrent {
 			return routeResolution{busy: slices.Clone(holders), options: []routeOption{opt}}, nil
 		}
-		routeCopy := *r.Route
-		return routeResolution{chosen: &routeCopy, options: []routeOption{opt}}, nil
+		return routeResolution{chosen: &pin, options: []routeOption{opt}}, nil
 	}
 	if r.RetryAfter != nil {
 		return routeResolution{}, errors.New("queue: waiting execute backoff retry missing pinned route")
@@ -135,6 +142,9 @@ func resolveExecuteRoute(
 	busySet := make(map[contract.UUID]bool)
 
 	for _, cand := range candidates {
+		if task.Refused(r.Refused, cand) {
+			continue
+		}
 		var accts []contract.Account
 		for _, acct := range cfg.Routing.Accounts {
 			if !acct.Enabled || acct.CLI != cand.CLI {
@@ -177,6 +187,11 @@ func resolveExecuteRoute(
 		// Nothing but avoided accounts is configured any more (config changed since the limit):
 		// asking one again is better than leaving the run waiting for a route that cannot come.
 		r.Avoid = nil
+		return resolveExecuteRoute(cfg, roles, models, accountsByID, st, accountHolders, runOrder, r)
+	}
+	if !foundEnabled && len(r.Refused) > 0 {
+		// Likewise for refused candidates: one asked again fails as it did, and the ladder then opens a gate.
+		r.Refused = nil
 		return resolveExecuteRoute(cfg, roles, models, accountsByID, st, accountHolders, runOrder, r)
 	}
 	if !foundEnabled && r.Task.Model != nil {

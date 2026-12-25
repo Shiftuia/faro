@@ -24,6 +24,7 @@ var (
 	limitCodes   = []string{"429"}
 	authMarkers  = []string{"unauthorized", "invalid api key"}
 	authCodes    = []string{"401"}
+	routeMarkers = []string{"model not found"}
 )
 
 // outcome is what the process came to: the structured candidate of a successful turn, a typed failure, or
@@ -91,14 +92,17 @@ func (r *reading) candidate(output contract.OutputContract) *contract.EventPaylo
 	return &contract.EventPayloadStageRunEndedResult{Schema: output, Body: body, RoutingKey: contract.StageOutcome(route)}
 }
 
-// classify types a failed turn's message: a usage or rate limit is the limit failure routing moves on from
-// (HTTP 429), a refused key the auth failure (HTTP 401). Nil for any other message. A limit's reset is read
+// classify types a failed turn's message: a model the CLI does not have is route_incompatible, a usage or rate
+// limit is the limit failure routing moves on from (HTTP 429), a refused key the auth failure (HTTP 401). Nil for
+// any other message. A limit's reset is read
 // from the prose where the message states one; the protocol carries it nowhere else.
 func classify(message string, at time.Time) *contract.EventPayloadStageRunEndedFailure {
 	lower := strings.ToLower(message)
 	var got int
 	var class contract.FailureClass
 	switch {
+	case containsAny(lower, routeMarkers):
+		return &contract.EventPayloadStageRunEndedFailure{Class: contract.FailureClassRouteIncompatible}
 	case containsAny(lower, limitMarkers) || containsCode(lower, limitCodes):
 		class, got = contract.FailureClassLimit, 429
 	case containsAny(lower, authMarkers) || containsCode(lower, authCodes):

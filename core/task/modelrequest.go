@@ -45,7 +45,8 @@ func resolvesTo(models pricing.Catalog, c contract.Candidate, id contract.Key) b
 // ModelCandidates are the candidates serving the requested model, in the order routing tries them: those of
 // the routing row matching the stage first, in row order, then those of the other rows in table order. A candidate
 // counts when its model resolves to the request through the catalog and its cli has an enabled account; the first
-// of a (cli, model) pair wins, and a requested effort replaces the candidate's. The role's default model is not
+// of a (cli, model) pair wins, and a requested effort replaces the candidate's: a pair the catalog says does not
+// take that effort is no candidate. The role's default model is not
 // one: the request replaces it. Nothing outside the model is ever offered, so a request is never swapped.
 func ModelCandidates(
 	cfg contract.Config,
@@ -71,6 +72,9 @@ func ModelCandidates(
 				continue
 			}
 			if req.Effort != nil {
+				if !models.Accepts(c.CLI, c.Model, *req.Effort) {
+					continue
+				}
 				c.Effort = *req.Effort
 			}
 			out = append(out, c)

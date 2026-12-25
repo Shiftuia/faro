@@ -15,6 +15,7 @@ import (
 
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/core/node"
+	"github.com/Shiftuia/faro/core/pricing"
 	"github.com/Shiftuia/faro/worktype"
 )
 
@@ -833,4 +834,18 @@ func matchSelector(pattern, value string) (exact int, matched bool) {
 		return 1, true
 	}
 	return 0, false
+}
+
+// CheckRouteEfforts refuses a routing candidate pinning an effort its (cli, model) does not take. It runs after
+// Load, which does not read the model catalog.
+func CheckRouteEfforts(cfg contract.Config, models pricing.Catalog) error {
+	for i, row := range cfg.Routing.Table {
+		for _, c := range row.Candidates {
+			if !models.Accepts(c.CLI, c.Model, c.Effort) {
+				return fmt.Errorf("config: routing.table[%d] candidate cli %q model %q does not take effort %q (model catalog); pin effort \"none\" or one it takes",
+					i, c.CLI, c.Model, c.Effort)
+			}
+		}
+	}
+	return nil
 }

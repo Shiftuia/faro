@@ -52,6 +52,9 @@ func validateServeAs(ctx context.Context, path string, data []byte, merge func(c
 	if err != nil {
 		return validated{}, &codedError{codeSchemaInvalid, err}
 	}
+	if err := config.CheckRouteEfforts(cfg, catalog); err != nil {
+		return validated{}, &codedError{codeSchemaInvalid, err}
+	}
 	runners := buildRunners()
 	if err := checkRunners(cfg, runners); err != nil {
 		return validated{}, &codedError{codeSchemaInvalid, err}

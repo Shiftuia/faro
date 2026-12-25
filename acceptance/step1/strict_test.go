@@ -41,8 +41,9 @@ var mapObjects = map[string][]string{
 	"examples/config.landing-batch-max.json": {"/roles", "/capacity", "/images"},
 	"examples/config.pilot.json":             {"/roles", "/capacity", "/images"},
 	"examples/config.opencode.json":      {"/roles", "/capacity", "/images"},
-	"examples/config.billing.json":       {"/roles", "/capacity", "/images"},
-	"examples/event.config-applied.json": {"/payload/config/roles", "/payload/config/capacity", "/payload/config/images"},
+	"examples/config.billing.json":        {"/roles", "/capacity", "/images"},
+	"examples/event.config-applied.json":  {"/payload/config/roles", "/payload/config/capacity", "/payload/config/images"},
+	"examples/model-catalog.efforts.json": {"/models/0/efforts", "/models/1/efforts"},
 }
 
 // keyedByData reports whether the object at ptr is keyed by data rather than member names: the mapObjects rows,

@@ -27,6 +27,8 @@ var (
 		"failed to retrieve token", "keyring",
 	}
 	authCodes = []string{"401"}
+	// routeMarkers open the CLI's refusal of the turn's --model and --effort, before any conversation.
+	routeMarkers = []string{"invalid model selection"}
 )
 
 // Limit pools of an account: the Gemini models, and the Claude and GPT models, each metered on
@@ -200,12 +202,17 @@ func (r *reading) candidate(output contract.OutputContract, event resultEvent) *
 	return &contract.EventPayloadStageRunEndedResult{Schema: output, Body: body, RoutingKey: contract.StageOutcome(route)}
 }
 
-// classify types a failed turn's error text: a quota or rate limit is the limit failure routing
+// classify types a failed turn's error text: a refused model or effort selection is route_incompatible, a
+// quota or rate limit is the limit failure routing
 // moves on from (HTTP 429), a missing or locked sign-in the auth failure (HTTP 401). Nil for any
 // other text. A limit's reset is read from the prose where the text states how long until it, counted from at, the
 // turn's end; the protocol carries it nowhere else.
 func classify(message string, at time.Time) *contract.EventPayloadStageRunEndedFailure {
 	lower := strings.ToLower(message)
+	// Read first: the refusal lists model names, which the markers below must not match.
+	if containsAny(lower, routeMarkers) {
+		return &contract.EventPayloadStageRunEndedFailure{Class: contract.FailureClassRouteIncompatible}
+	}
 	var got int
 	var class contract.FailureClass
 	switch {

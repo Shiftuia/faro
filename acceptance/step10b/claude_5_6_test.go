@@ -91,7 +91,13 @@ func TestClaudeTurnPassesRouteEffortAndNeverSetsExtraBody(t *testing.T) {
 				planned, err := claudecli.New().Turn(worker.Invocation{Job: job})
 				kfix7Must(t, err)
 				assertFlagValue(t, planned.Command(), "--model", string(model))
-				assertFlagValue(t, planned.Command(), "--effort", string(effort))
+				if effort == contract.EffortNone {
+					if slices.Contains(planned.Command(), "--effort") {
+						t.Errorf("argv %q passed --effort for effort none", planned.Command())
+					}
+				} else {
+					assertFlagValue(t, planned.Command(), "--effort", string(effort))
+				}
 				for _, kv := range planned.Env() {
 					if strings.HasPrefix(kv, "CLAUDE_CODE_EXTRA_BODY=") || kv == "CLAUDE_CODE_EXTRA_BODY" {
 						t.Errorf("turn env for %s/%s sets %q", model, effort, kv)

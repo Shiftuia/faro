@@ -202,11 +202,11 @@ A Runner whose CLI keeps its account in a home directory SHALL check the account
 - **THEN** it is refused without naming what a home holds, and a valid home is mounted read-write and never copied
 
 ### Requirement: A turn of a second CLI
-A turn of the Codex CLI SHALL be one non-interactive invocation with the stage's wire schema as its output schema, the route's model and effort and no sandbox or approval of the CLI's own; its final agent message SHALL be the candidate, its tokens the invocation's usage and its cost null.
+A turn of the Codex CLI SHALL be one non-interactive invocation with the stage's wire schema as its output schema, the route's model and effort (omitting `model_reasoning_effort` when `none`, refusing empty) and no sandbox or approval of the CLI's own; its final agent message SHALL be the candidate, its tokens the invocation's usage and its cost null.
 
-#### Scenario: A codex turn (codex: TestCodexCLIPassesTheRunnerSuite, TestCodexTurnCommandPinsRouteAndPermission)
-- **WHEN** a route names the Codex CLI for a stage of each permission, a later attempt resumes, and the final message is a result, then a plain sentence
-- **THEN** the turn is the same command apart from the model and effort, resumes the thread the first confirmed, yields the result, then neither a result nor a failure; usage has cached input apart and a null cost
+#### Scenario: A codex turn (codex: TestCodexCLIPassesTheRunnerSuite, TestCodexTurnCommandPinsRouteAndPermission, TestCodexEffortNoneOmitsReasoningEffort)
+- **WHEN** a route names the Codex CLI for a stage of each permission, at effort `none`, a later attempt resumes, and the final message is a result, then a plain sentence
+- **THEN** the turn is the same command apart from the model and effort (no reasoning-effort override when `none`), resumes the thread the first confirmed, yields the result, then neither a result nor a failure; usage has cached input apart and a null cost
 
 ### Requirement: A CLI that names its own session
 A CLI naming its own session SHALL have its confirmed one resumed, and collection SHALL trust a transcript of it by the runner's own read of that session's record, never by the session the job assigned.
@@ -225,11 +225,15 @@ A CLI naming its own session SHALL have its confirmed one resumed, and collectio
 - **THEN** the failure is `protocol_error` with error code `input_too_large`, so the ladder gates it at once instead of running the same input again
 
 ### Requirement: A turn of a third CLI
-A turn of the agy CLI SHALL be one print-mode invocation (`--print=`, stream-json in and out) whose prompt is one stream-json user message on stdin, a result with status ERROR a failure carrying its error, with the stage's wire schema as `--json-schema`, the route's model and its effort (`high` by default, never `max`) and a resumed `--conversation`; its structured result SHALL be the candidate and its tokens the usage, with a null cost.
+A turn of the agy CLI SHALL be one print-mode invocation (`--print=`, stream-json in and out) with the prompt as one stream-json user message on stdin, `--json-schema`, the route's model, `--effort` unless `none` (refusing empty) and a resumed `--conversation`; a result with status ERROR is a failure carrying its error, an invalid model or effort selection `route_incompatible`, its structured result the candidate and its tokens the usage with null cost.
 
-#### Scenario: An agy turn (agy: TestAgyCLIPassesTheRunnerSuite, TestAgyTurnCommandPinsRouteAndPermission)
-- **WHEN** a route names agy for a stage of each permission, a later attempt resumes, and the result is structured, then plain
-- **THEN** the turn is the same command apart from the model and effort, resumes the confirmed conversation, yields the result, then none; usage has a null cost
+#### Scenario: An agy turn (agy: TestAgyCLIPassesTheRunnerSuite, TestAgyTurnCommandPinsRouteAndPermission, TestAgyEffortNoneOmitsFlagAndEmptyEffortIsRefused)
+- **WHEN** a route names agy for a stage of each permission, with `claude-sonnet-5-5` at effort `none`, with empty effort, a later attempt resumes, and the result is structured, then plain
+- **THEN** the turn omits `--effort` for `none`, refuses empty effort before any process, resumes the confirmed conversation, yields the result, then none; usage has a null cost
+
+#### Scenario: Invalid model or effort selection (agy: TestAgyInvalidModelSelectionIsRouteIncompatible)
+- **WHEN** agy returns an error result stating an invalid model selection or unsupported `--effort`
+- **THEN** the failure is `route_incompatible` with no limit windows, no session and no usage probe
 
 #### Scenario: Typed failures and pools (agy: TestAgyRecordedFailuresAreTyped, TestAgyLimitNamesItsPool)
 - **WHEN** recorded streams end in a rate limit, an exhausted quota, a sign-in failure, a locked keyring or a broken stream
@@ -260,19 +264,19 @@ A failed agy turn that its result's error text does not type SHALL be typed from
 - **THEN** the class stands, with a detail saying why the run failed
 
 ### Requirement: A turn of a fourth CLI
-An OpenCode turn SHALL be one `opencode run` in the account's HOME, asking no permission and sharing nothing, with the prompt and wire schema on stdin and only flags the pinned CLI's `run --help` lists; its last text message as a JSON object SHALL be the candidate, the summed `step_finish` tokens and `cost` the usage. A stated quota or rate limit SHALL end `limit`, a refused key `auth`, any other failure `protocol_error`.
+An OpenCode turn SHALL be one `opencode run` in the account's HOME, asking no permission and sharing nothing, with the prompt and wire schema on stdin, `--model <model>` (`#<effort>` unless `none`) and only flags the pinned CLI's `run --help` lists; its last text message as a JSON object SHALL be the candidate, the summed `step_finish` tokens and `cost` the usage. A limit SHALL end `limit`, a refused key `auth`, an unknown model `route_incompatible`, else `protocol_error`.
 
 #### Scenario: An opencode turn (opencode: TestOpencodeCLIPassesTheRunnerSuite, TestOpencodeTurnCommandPinsRouteAndPermission)
 - **WHEN** a route names opencode for stages of each permission, a later attempt resumes, a turn takes several steps, and the final message is an object, then plain text
-- **THEN** the command (`--format json --standalone --model <model>#<effort>`, plus `--session` on a resume) differs only by model and effort, a resume names the confirmed session and a stream of another session is a `protocol_error`, the usage and cost are the exact sums, and the plain message is no candidate; an invocation with no agent, MCP servers, a non-native output mode, no model or effort or a bad session id starts no process
+- **THEN** the command (`--format json --standalone --model <model>` with `#<effort>` unless `none`, plus `--session` on a resume) differs only by model and effort, a resume names the confirmed session and a stream of another session is a `protocol_error`, the usage and cost are the exact sums, and the plain message is no candidate; an invocation with no agent, MCP servers, a non-native output mode, no model or effort or a bad session id starts no process
 
 #### Scenario: The pinned CLI's flags (opencode: TestOpencodeTurnFlagsAreInThePinnedCLIRunHelp, TestPinnedOpencodeRunHelpMatchesItsCapture)
 - **WHEN** a fresh and a resumed turn are planned at every known effort, and the release the image pins runs `run --help`
-- **THEN** every flag of every turn is in the recorded help of the pinned version, `--model` ends in `#<effort>` and no `--variant` is passed; the recording lists the flags the real release lists, and a pin with no recording fails
+- **THEN** every flag of every turn is in the recorded help of the pinned version, `--model` ends in `#<effort>` except at `none` and no `--variant` is passed; the recording lists the flags the real release lists, and a pin with no recording fails
 
 #### Scenario: Recorded answers (opencode: TestOpencodeLimitAndAuthFailuresAreTyped)
 - **WHEN** recorded streams end in "Free usage limit reached", "You've used today's free messages. They reset at <instant>.", "Free usage exceeded", a 401, an unknown model or no terminal event
-- **THEN** the first three are `limit` (429; the second with its reset as `resets_at`, a span or instant; no quota is probed), the 401 `auth`, the unknown model no limit or auth and no session, the last a partial usage
+- **THEN** the first three are `limit` (429; the second with its reset as `resets_at`, a span or instant; no quota is probed), the 401 `auth`, the unknown model `route_incompatible` with no session, the last a partial usage
 - **AND** the stream states an error as text alone, so one list of fixed phrases is the only text read (ADR 0036)
 
 ### Requirement: Window share and pool

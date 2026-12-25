@@ -131,7 +131,7 @@ func TestRetryLadder(t *testing.T) {
 		contract.FailureClassPermissionViolation: "once", contract.FailureClassUnreconciled: "gate",
 		contract.FailureClassToolchainMissing: "gate", contract.FailureClassHarvestRefused: "once",
 		contract.FailureClassSecretInOutput: "gate", contract.FailureClassRebaseConflict: "gate",
-		contract.FailureClassMcpSignedOut: "gate",
+		contract.FailureClassMcpSignedOut: "gate", contract.FailureClassRouteIncompatible: "route_incompatible",
 	}
 	for _, c := range schemaEnum(t, "common.v1.json", "$defs", "failure_class") {
 		if group[contract.FailureClass(c)] == "" {
@@ -243,6 +243,22 @@ func TestRetryLadder(t *testing.T) {
 				sig := w.sig()
 				res = w.accept(w.endedFail(next, class, sig, nil))
 				mustFailureGate(t, w, res, next, class, sig)
+			})
+		case "route_incompatible":
+			t.Run(string(class)+" moves to next candidate when one remains, else gates", func(t *testing.T) {
+				w := newWorld(t)
+				r := w.toRunning()
+				sig := w.sig()
+				res := w.accept(w.endedFail(r, class, sig, nil))
+				mustFailureGate(t, w, res, r, class, sig)
+
+				env := newEnv(t)
+				env.Config.Routing.Table[0].Candidates = append(env.Config.Routing.Table[0].Candidates,
+					contract.Candidate{CLI: contract.CLISubscription, Model: "backup-model", Effort: contract.EffortHigh})
+				w2 := newWorldEnv(t, env)
+				r2 := w2.toRunning()
+				res2 := w2.accept(w2.endedFail(r2, class, w2.sig(), nil))
+				mustRetry(t, w2, res2, r2, class, retryWant{attempt: 2, resumedFrom: false})
 			})
 		}
 	}

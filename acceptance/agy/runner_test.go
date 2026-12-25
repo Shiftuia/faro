@@ -193,30 +193,47 @@ func TestAgyTurnCommandPinsRouteAndPermission(t *testing.T) {
 	}
 }
 
-// Effort is high when a route names none, and never max: a route asking for max is refused
-// before any process starts, so no agy turn spends the account at max effort.
-func TestAgyEffortIsHighByDefaultAndNeverMax(t *testing.T) {
+// AC-1: a route at effort none (such as claude-sonnet-5-5 on agy) runs without --effort, a route at a supported
+// effort (such as gemini-4-neon-high at high) passes --effort, and an empty effort is refused before any process starts.
+func TestAgyEffortNoneOmitsFlagAndEmptyEffortIsRefused(t *testing.T) {
 	f := newFakeAgy(t)
 	a := newAccount(t, f.root)
-	job := agyJob(t, f.root, a, geminiModel)
-	job.Spec.Agent.Route.Effort = ""
+
+	sonnet := agyJob(t, f.root, a, "claude-sonnet-5-5")
+	sonnet.Spec.Agent.Route.Effort = contract.EffortNone
 	f.plan(t, succeed(t, researchBody(t)))
-	if got := runTurn(t, job); got.Failure != nil || got.Result == nil {
-		t.Fatalf("a route without effort: failure %+v, result %v", got.Failure, got.Result)
+	if got := runTurn(t, sonnet); got.Failure != nil || got.Result == nil {
+		t.Fatalf("claude-sonnet-5-5 at effort none: failure %+v, result %v", got.Failure, got.Result)
 	}
-	if effort, ok := option(f.argv(t, 1), "--effort", ""); !ok || effort != "high" {
-		t.Errorf("effort %q (%v) for a route naming none, want high", effort, ok)
+	argv1 := f.argv(t, 1)
+	if model, ok := option(argv1, "--model", ""); !ok || model != "claude-sonnet-5-5" {
+		t.Errorf("model %q (%v), want claude-sonnet-5-5", model, ok)
 	}
-	job.Spec.Agent.Route.Effort = contract.EffortMax
-	in := worker.Invocation{Job: job, Runner: agycli.New(), Stdin: []byte(prompt)}
+	if eff, ok := option(argv1, "--effort", ""); ok || slices.Contains(argv1, "--effort") {
+		t.Errorf("argv %q passed --effort %q for effort none", argv1, eff)
+	}
+
+	gemini := agyJob(t, f.root, a, "gemini-4-neon-high")
+	gemini.Spec.Agent.Route.Effort = contract.EffortHigh
+	f.plan(t, succeed(t, researchBody(t)))
+	if got := runTurn(t, gemini); got.Failure != nil || got.Result == nil {
+		t.Fatalf("gemini-4-neon-high at effort high: failure %+v, result %v", got.Failure, got.Result)
+	}
+	if eff, ok := option(f.argv(t, 2), "--effort", ""); !ok || eff != "high" {
+		t.Errorf("gemini-4-neon-high effort %q (%v), want high", eff, ok)
+	}
+
+	empty := agyJob(t, f.root, a, geminiModel)
+	empty.Spec.Agent.Route.Effort = ""
+	in := worker.Invocation{Job: empty, Runner: agycli.New(), Stdin: []byte(prompt)}
 	if _, err := agycli.New().Turn(in); !errors.Is(err, worker.ErrRefused) {
-		t.Errorf("Turn at effort max = %v, want ErrRefused", err)
+		t.Errorf("Turn with empty effort = %v, want ErrRefused", err)
 	}
 	if _, err := (worker.HostProcess{}).Run(livewait.Context(t), in); !errors.Is(err, worker.ErrRefused) {
-		t.Errorf("Run at effort max = %v, want ErrRefused", err)
+		t.Errorf("Run with empty effort = %v, want ErrRefused", err)
 	}
-	if f.calls(t) != 1 {
-		t.Errorf("%d agy processes, want only the default-effort one", f.calls(t))
+	if f.calls(t) != 2 {
+		t.Errorf("%d agy processes, want only the two valid turns", f.calls(t))
 	}
 }
 

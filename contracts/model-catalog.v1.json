@@ -58,6 +58,16 @@
             "$ref": "common.v1.json#/$defs/model_id"
           },
           "description": "Other names routes and CLIs use for the model; each resolves to id by exact match."
+        },
+        "efforts": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "$ref": "common.v1.json#/$defs/effort"
+            }
+          },
+          "description": "Efforts the model accepts on each CLI, keyed by cli. An empty list means the CLI takes no effort for this model (run at effort none, without an effort flag); an omitted CLI means the catalog states no effort restriction for that CLI. Semantic rules: every key follows the key rule, every listed effort is a known effort other than none, and a CLI lists no effort twice."
         }
       }
     },

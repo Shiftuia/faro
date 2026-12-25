@@ -1,0 +1,29 @@
+{
+  "schema": "faro/model-catalog.v1",
+  "valid": true,
+  "why": "models declaring per-cli supported efforts: empty list means the cli takes no effort flag for that model",
+  "instance": {
+    "models": [
+      {
+        "id": "claude-sonnet-5-5",
+        "provider": "anthropic",
+        "family": "claude",
+        "label": "Claude Sonnet 5.5",
+        "efforts": {
+          "subscription": ["low", "medium", "high", "max"],
+          "agy": []
+        }
+      },
+      {
+        "id": "gemini-4-neon-high",
+        "provider": "google",
+        "family": "gemini",
+        "label": "Gemini 4 Neon",
+        "efforts": {
+          "agy": ["low", "medium", "high", "xhigh"]
+        }
+      }
+    ],
+    "prices": []
+  }
+}

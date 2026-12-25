@@ -1072,6 +1072,13 @@ func applyRetryLadder(
 			return gateOut()
 		}
 		return retry(copyPtr(resetsAt), ptr(cur.ID)), nil
+	case contract.FailureClassRouteIncompatible:
+		// Another candidate on a switched-off or signed-out account is a wait, so any enabled account counts.
+		if !candidateRemains(env, s, cur, refusedCandidates(s.Runs[:rIdx+1], s.Gates, cur.Stage),
+			func(contract.Account) bool { return true }) {
+			return gateOut()
+		}
+		return retry(nil, nil), nil
 	case contract.FailureClassTransient:
 		if pinGone {
 			return gateOut()
@@ -1190,7 +1197,9 @@ func unfitReason(stage contract.Key, res contract.EventPayloadStageRunEndedResul
 }
 
 func breakerTripped(streak []contract.StageRunRecord, class contract.FailureClass, sig *contract.SHA256) bool {
-	if class == contract.FailureClassLimit || class == contract.FailureClassAuth || sig == nil || len(streak) < 2 {
+	// Refusals need no breaker: each retry drops a candidate, and the ladder gates when none is left.
+	if class == contract.FailureClassLimit || class == contract.FailureClassAuth ||
+		class == contract.FailureClassRouteIncompatible || sig == nil || len(streak) < 2 {
 		return false
 	}
 	prev := streak[1]
@@ -1276,7 +1285,7 @@ func isSessionLoss(c contract.FailureClass) bool {
 		contract.FailureClassBudgetExhausted, contract.FailureClassInvalidOutput, contract.FailureClassProtocolError,
 		contract.FailureClassPermissionViolation, contract.FailureClassUnreconciled, contract.FailureClassToolchainMissing,
 		contract.FailureClassHarvestRefused, contract.FailureClassSecretInOutput, contract.FailureClassRebaseConflict,
-		contract.FailureClassMcpSignedOut:
+		contract.FailureClassMcpSignedOut, contract.FailureClassRouteIncompatible:
 		return false
 	default:
 		return false

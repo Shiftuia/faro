@@ -768,6 +768,7 @@ func queueRun(cfg contract.Config, agg aggregate, row store.ActiveStageRunsRow) 
 		}
 		if rec.State == contract.StageRunStateWaiting && run.Route == nil {
 			run.Avoid = task.LimitedAccounts(agg.state, rec.ID)
+			run.Refused = task.RefusedCandidates(agg.state, rec.ID)
 		}
 	case contract.StageKindDeliver, contract.StageKindCheck, contract.StageKindIntegrate:
 	default:

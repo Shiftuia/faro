@@ -420,13 +420,14 @@
       "maxLength": 64,
       "x-faro-ref": "ref_efforts",
       "x-faro-known": [
+        "none",
         "low",
         "medium",
         "high",
         "xhigh",
         "max"
       ],
-      "description": "Open: a key the reference data registers; config load refuses one it does not know. The key rule applies."
+      "description": "Open: a key the reference data registers; config load refuses one it does not know. none means no effort flag is passed to the CLI (the model runs at its own default). The key rule applies."
     },
     "repo_kind": {
       "enum": [
@@ -493,9 +494,10 @@
         "harvest_refused",
         "secret_in_output",
         "rebase_conflict",
-        "mcp_signed_out"
+        "mcp_signed_out",
+        "route_incompatible"
       ],
-      "description": "Open: a key the reference data registers. unreconciled: a side effect may have happened and its probe cannot decide; always a failure gate. toolchain_missing: the repo contract's [dev] toolchain names no config [images.<key>] row (an rw-main or check run), or a mount source of the resolved row is no directory on the host when the run prepares. harvest_refused: an rw-main run's tree breaks a harvest rule (limit, no_change, gitlink, git_dir, link, mode). secret_in_output: the secret scanner found a secret in a changed file, link target, path or the commit message. rebase_conflict: a rebasing check's change from its checkout's diff_base to its commit does not apply on the main branch's pin; before any container, always a failure gate. mcp_signed_out: the run's account is not signed in to an MCP server its task names; always a failure gate, its detail naming the server, the account and the sign-in command, and the account itself stays routable. The key rule applies."
+      "description": "Open: a key the reference data registers. unreconciled: a side effect may have happened and its probe cannot decide; always a failure gate. toolchain_missing: the repo contract's [dev] toolchain names no config [images.<key>] row (an rw-main or check run), or a mount source of the resolved row is no directory on the host when the run prepares. harvest_refused: an rw-main run's tree breaks a harvest rule (limit, no_change, gitlink, git_dir, link, mode). secret_in_output: the secret scanner found a secret in a changed file, link target, path or the commit message. rebase_conflict: a rebasing check's change from its checkout's diff_base to its commit does not apply on the main branch's pin; before any container, always a failure gate. mcp_signed_out: the run's account is not signed in to an MCP server its task names; always a failure gate, its detail naming the server, the account and the sign-in command, and the account itself stays routable. route_incompatible: the CLI refused this candidate's model or effort selection as a per-candidate configuration mismatch; the retry ladder moves to the next candidate instead of gating, and gates only when no candidate remains. The key rule applies."
     },
     "stop_cause": {
       "enum": [
