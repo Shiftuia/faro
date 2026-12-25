@@ -14,55 +14,48 @@ import (
 const integrateMessageMaxRunes = 8192
 
 // buildIntegrateJob builds the repos, workspace kind, integrate spec and dev block of an integrate stage run: the
-// commit its input check passed on (the newest passed run of the stages it reads, a check or a merged check), diffed
-// from the root of the newest output's chain of bases, and the squash message and task branch the landing needs. The
-// run holds the task's repo lease, so a repo has at most one integrate run at a time. It runs no check and no
-// container, so the job carries no image: the check run it names is what its landing reuses.
+// batch members it folds, in order (env.Members, or the run's own task alone), and as its checkout the commit its own
+// task's newest passed check passed. The run holds the task's repo lease, so a repo has at most one integrate run at a
+// time. It runs no check and no container, so the job carries no image: each member names the check its landing reuses.
 func buildIntegrateJob(
-	s State, stageDef contract.WorkTypeStage, env Env,
+	s State, rIdx int, stageDef contract.WorkTypeStage, env Env,
 ) ([]contract.JobReposElem, contract.WorkspaceKind, contract.JobSpec, *contract.DevSpec, error) {
-	fail := func(msg string) ([]contract.JobReposElem, contract.WorkspaceKind, contract.JobSpec, *contract.DevSpec, error) {
-		return nil, "", contract.JobSpec{}, nil, errors.New("task: integrate stage " + string(stageDef.ID) + " " + msg)
-	}
-	if stageDef.Integrate == nil {
-		return fail("has no integrate sub-object")
-	}
-	taskRec := s.Task.Record
-	repos, err := buildJobRepos(taskRec.Spec.Repos, env.Config.Repos)
-	if err != nil {
+	fail := func(err error) ([]contract.JobReposElem, contract.WorkspaceKind, contract.JobSpec, *contract.DevSpec, error) {
 		return nil, "", contract.JobSpec{}, nil, err
 	}
-	checkRun := latestSucceededAmong(s.Runs, stageDef.InputFrom)
-	if checkRun == nil || *checkRun.RoutingKey != contract.StageOutcomePassed || len(repos) != 1 {
-		return fail("has no passed check to land")
+	if stageDef.Integrate == nil {
+		return fail(errors.New("task: integrate stage " + string(stageDef.ID) + " has no integrate sub-object"))
 	}
-	commit, _ := (*checkRun.Result)["commit"].(string)
-	if commit == "" {
-		return fail("input check recorded no commit")
+	repos, err := buildJobRepos(s.Task.Record.Spec.Repos, env.Config.Repos)
+	if err != nil {
+		return fail(err)
+	}
+	own, err := MemberSpec(s, s.Runs[rIdx].Record.ID, env)
+	if err != nil {
+		return fail(err)
+	}
+	if len(repos) != 1 {
+		return fail(errors.New("task: integrate stage " + string(stageDef.ID) + " lands one repo"))
 	}
 	repos[0].Checkout = &contract.JobReposElemCheckout{
-		Commit: contract.GitSHA(commit), FromRun: checkRun.ID, DiffBase: diffBaseOf(s.Runs, contract.GitSHA(commit)),
+		Commit: own.CheckedCommit, FromRun: own.CheckedBy, DiffBase: diffBaseOf(s.Runs, own.CheckedCommit),
 	}
 	dev, err := buildDevSpec(env)
 	if err != nil {
-		return nil, "", contract.JobSpec{}, nil, err
+		return fail(err)
 	}
 	// The unit payload reads no config (ADR 0031): the remote it lands on travels in the job.
 	remote, err := repoRemote(env.Config.Repos, repos[0].RepoID)
 	if err != nil {
-		return nil, "", contract.JobSpec{}, nil, err
+		return fail(err)
 	}
-	branch, branchCommit := deliveredRef(s.Runs)
+	members := env.Members
+	if len(members) == 0 {
+		members = []contract.IntegrateMemberSpec{own}
+	}
 	spec := contract.JobSpec{Type: contract.JobSpecTypeIntegrate, Integrate: &contract.IntegrateSpec{
-		Remote:  remote,
-		Message: integrateMessage(s, changeStages(env.Graph, stageDef)),
+		Remote: remote, Members: members,
 	}}
-	if branch != "" {
-		spec.Integrate.TaskBranch, spec.Integrate.TaskBranchCommit = &branch, ptr(contract.GitSHA(branchCommit))
-	}
-	if _, routed := env.Graph.Next(stageDef.ID, contract.StageOutcomeConflictProtected); routed {
-		spec.Integrate.ConflictProtected = ptr(true)
-	}
 	return repos, contract.WorkspaceKindRwMain, spec, dev, nil
 }
 

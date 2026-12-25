@@ -21,7 +21,7 @@ var (
 		contract.EventKindTaskClaimed, contract.EventKindGateAnswered, contract.EventKindStageRunAdmitted,
 		contract.EventKindStageRunStarted, contract.EventKindStageRunEnded, contract.EventKindStageRunCapacityObserved,
 		contract.EventKindTaskReleased, contract.EventKindTaskLabelled, contract.EventKindTaskPrioritySet,
-		contract.EventKindTaskArchived}
+		contract.EventKindTaskArchived, contract.EventKindStageRunBatched}
 	opsKinds = []contract.EventKind{contract.EventKindSwitchSet, contract.EventKindCommandFinished,
 		contract.EventKindConfigApplied, contract.EventKindAlertRaised, contract.EventKindAlertCleared,
 		contract.EventKindBrokerEventImported, contract.EventKindStageRunUnitQuiesced, contract.EventKindDigestComposed,
@@ -172,6 +172,10 @@ func variants() []variant {
 			return w.prioritySet(contract.PriorityClassP1)
 		}},
 		{"archived", contract.EventKindTaskArchived, func(w *world, _ contract.UUID) task.Input { return w.archived() }},
+		{"batch-joined", contract.EventKindStageRunBatched, func(w *world, r contract.UUID) task.Input {
+			return w.in(contract.EventKindStageRunBatched, &r, system, contract.EventPayloadStageRunBatched{
+				Change: contract.LandingBatchChangeJoined, BatchID: uuid7(nsTask, 99)})
+		}},
 	}
 	return v
 }
@@ -217,6 +221,7 @@ const (
 	done      = contract.TaskStateDone
 	cancelled = contract.TaskStateCancelled
 
+	waiting   = contract.StageRunStateWaiting
 	starting  = contract.StageRunStateStarting
 	rRunning  = contract.StageRunStateRunning
 	stopping  = contract.StageRunStateStopping
@@ -248,77 +253,77 @@ func withUnfenced(t map[string]map[string]exp) map[string]map[string]exp {
 var table = withUnfenced(map[string]map[string]exp{
 	"absent": {"submitted": ok(queued, "", ev(tsc)), "cancelled": U, "claimed": U, "answered": U, "admitted": U,
 		"started": U, "ended-ok": U, "ended-failed": U, "ended-stopped": U, "lease-draining": U,
-		"released": U, "labelled": U, "priority-set": U, "archived": U},
+		"released": U, "labelled": U, "priority-set": U, "archived": U, "batch-joined": U},
 	"backlog": {"submitted": X, "cancelled": ok(cancelled, "", ev(tsc)), "claimed": X, "answered": U, "admitted": U,
 		"started": U, "ended-ok": U, "ended-failed": U, "ended-stopped": U, "lease-draining": U,
 		"released": ok(queued, "", ev(tsc)), "labelled": ok(backlog, "", nil), "priority-set": ok(backlog, "", nil),
-		"archived": X},
+		"archived": X, "batch-joined": U},
 	"queued": {"submitted": X, "cancelled": ok(cancelled, "", ev(tsc)), "claimed": ok(running, "", ev(tsc, src)),
 		"answered": U, "admitted": U, "started": U, "ended-ok": U, "ended-failed": U, "ended-stopped": U, "lease-draining": U,
-		"released": X, "labelled": ok(queued, "", nil), "priority-set": X, "archived": X},
+		"released": X, "labelled": ok(queued, "", nil), "priority-set": X, "archived": X, "batch-joined": U},
 	"exec-waiting": {"submitted": X, "cancelled": ok(cancelled, stopped, ev(tsc)), "claimed": X, "answered": U,
 		"admitted": ok(running, starting, nil, strt), "started": S, "ended-ok": S, "ended-failed": S, "ended-stopped": S,
-		"lease-draining": S, "released": X, "labelled": ok(running, "", nil), "priority-set": X, "archived": X},
+		"lease-draining": S, "released": X, "labelled": ok(running, "", nil), "priority-set": X, "archived": X, "batch-joined": ok(running, waiting, nil)},
 	"exec-starting": {"submitted": X, "cancelled": ok(running, stopping, nil, stop), "claimed": X, "answered": U,
 		"admitted": X, "started": ok(running, rRunning, nil), "ended-ok": ok(running, succeeded, ev(src)),
 		"ended-failed": ok(running, failed, ev(src)), "ended-stopped": X, "lease-draining": ok(running, stopping, nil, stop),
-		"released": X, "labelled": ok(running, "", nil), "priority-set": X, "archived": X},
+		"released": X, "labelled": ok(running, "", nil), "priority-set": X, "archived": X, "batch-joined": X},
 	"exec-running": {"submitted": X, "cancelled": ok(running, stopping, nil, stop), "claimed": X, "answered": U,
 		"admitted": X, "started": S, "ended-ok": ok(running, succeeded, ev(src)), "ended-failed": ok(running, failed, ev(src)),
 		"ended-stopped": X, "lease-draining": ok(running, stopping, nil, stop),
-		"released": X, "labelled": ok(running, "", nil), "priority-set": X, "archived": X},
+		"released": X, "labelled": ok(running, "", nil), "priority-set": X, "archived": X, "batch-joined": X},
 	"exec-stopping-cancel": {"submitted": X, "cancelled": X, "claimed": X, "answered": U, "admitted": X, "started": S,
 		"ended-ok": ok(cancelled, succeeded, ev(tsc)), "ended-failed": ok(cancelled, failed, ev(tsc)),
 		"ended-stopped": ok(cancelled, stopped, ev(tsc)), "lease-draining": ok(running, stopping, nil),
-		"released": X, "labelled": ok(running, "", nil), "priority-set": X, "archived": X},
+		"released": X, "labelled": ok(running, "", nil), "priority-set": X, "archived": X, "batch-joined": X},
 	"exec-stopping-unstarted": {"submitted": X, "cancelled": X, "claimed": X, "answered": U, "admitted": X,
 		"started": ok(running, stopping, nil), "ended-ok": ok(cancelled, succeeded, ev(tsc)),
 		"ended-failed": ok(cancelled, failed, ev(tsc)), "ended-stopped": ok(cancelled, stopped, ev(tsc)),
 		"lease-draining": ok(running, stopping, nil), "released": X, "labelled": ok(running, "", nil), "priority-set": X,
-		"archived": X},
+		"archived": X, "batch-joined": X},
 	"exec-stopping-lost": {"submitted": X, "cancelled": ok(running, stopping, nil), "claimed": X, "answered": U,
 		"admitted": X, "started": S, "ended-ok": ok(running, succeeded, ev(src)), "ended-failed": ok(running, failed, ev(src)),
 		"ended-stopped": X, "lease-draining": ok(running, stopping, nil),
-		"released": X, "labelled": ok(running, "", nil), "priority-set": X, "archived": X},
+		"released": X, "labelled": ok(running, "", nil), "priority-set": X, "archived": X, "batch-joined": X},
 	"exec-retry-waiting": {"submitted": X, "cancelled": ok(cancelled, stopped, ev(tsc)), "claimed": X, "answered": U,
 		"admitted": X, "started": S, "ended-ok": S, "ended-failed": S, "ended-stopped": S, "lease-draining": S,
-		"released": X, "labelled": ok(running, "", nil), "priority-set": X, "archived": X},
+		"released": X, "labelled": ok(running, "", nil), "priority-set": X, "archived": X, "batch-joined": ok(running, waiting, nil)},
 	"deliver-waiting": {"submitted": X, "cancelled": ok(cancelled, stopped, ev(tsc)), "claimed": X, "answered": U,
 		"admitted": ok(running, starting, nil, strt), "started": S, "ended-ok": S, "ended-failed": S, "ended-stopped": S,
-		"lease-draining": S, "released": X, "labelled": ok(running, "", nil), "priority-set": X, "archived": X},
+		"lease-draining": S, "released": X, "labelled": ok(running, "", nil), "priority-set": X, "archived": X, "batch-joined": ok(running, waiting, nil)},
 	"deliver-starting": {"submitted": X, "cancelled": ok(running, stopping, nil, stop), "claimed": X, "answered": U,
 		"admitted": X, "started": ok(running, rRunning, nil), "ended-ok": ok(done, succeeded, ev(tsc)),
 		"ended-failed": ok(running, failed, ev(src)), "ended-stopped": X, "lease-draining": ok(running, stopping, nil, stop),
-		"released": X, "labelled": ok(running, "", nil), "priority-set": X, "archived": X},
+		"released": X, "labelled": ok(running, "", nil), "priority-set": X, "archived": X, "batch-joined": X},
 	"deliver-running": {"submitted": X, "cancelled": ok(running, rRunning, nil), "claimed": X, "answered": U,
 		"admitted": X, "started": S, "ended-ok": ok(done, succeeded, ev(tsc)), "ended-failed": ok(running, failed, ev(src)),
 		"ended-stopped": X, "lease-draining": ok(running, stopping, nil, stop),
-		"released": X, "labelled": ok(running, "", nil), "priority-set": X, "archived": X},
+		"released": X, "labelled": ok(running, "", nil), "priority-set": X, "archived": X, "batch-joined": X},
 	"deliver-pending-cancel": {"submitted": X, "cancelled": X, "claimed": X, "answered": U, "admitted": X, "started": S,
 		"ended-ok": ok(cancelled, succeeded, ev(tsc)), "ended-failed": ok(cancelled, failed, ev(tsc)), "ended-stopped": X,
 		"lease-draining": ok(running, stopping, nil, stop), "released": X, "labelled": ok(running, "", nil),
-		"priority-set": X, "archived": X},
+		"priority-set": X, "archived": X, "batch-joined": X},
 	"deliver-stopping-lost": {"submitted": X, "cancelled": ok(running, stopping, nil), "claimed": X, "answered": U,
 		"admitted": X, "started": S, "ended-ok": ok(done, succeeded, ev(tsc)), "ended-failed": ok(running, failed, ev(src)),
 		"ended-stopped": X, "lease-draining": ok(running, stopping, nil),
-		"released": X, "labelled": ok(running, "", nil), "priority-set": X, "archived": X},
+		"released": X, "labelled": ok(running, "", nil), "priority-set": X, "archived": X, "batch-joined": X},
 	"blocked-decision": {"submitted": X, "cancelled": ok(cancelled, succeeded, ev(gcl, tsc)), "claimed": X,
 		"answered": ok(queued, succeeded, ev(gcl, tsc)), "admitted": X, "started": S, "ended-ok": S, "ended-failed": S,
 		"ended-stopped": S, "lease-draining": ok(blocked, succeeded, nil),
-		"released": X, "labelled": ok(blocked, "", nil), "priority-set": X, "archived": X},
+		"released": X, "labelled": ok(blocked, "", nil), "priority-set": X, "archived": X, "batch-joined": X},
 	"blocked-failure": {"submitted": X, "cancelled": ok(cancelled, failed, ev(gcl, tsc)), "claimed": X,
 		"answered": ok(queued, failed, ev(gcl, tsc)), "admitted": X, "started": S, "ended-ok": S, "ended-failed": S,
 		"ended-stopped": S, "lease-draining": ok(blocked, failed, nil),
-		"released": X, "labelled": ok(blocked, "", nil), "priority-set": X, "archived": X},
+		"released": X, "labelled": ok(blocked, "", nil), "priority-set": X, "archived": X, "batch-joined": X},
 	"done": {"submitted": X, "cancelled": X, "claimed": X, "answered": X, "admitted": X, "started": X, "ended-ok": X,
 		"ended-failed": X, "ended-stopped": X, "lease-draining": ok(done, succeeded, nil),
-		"released": X, "labelled": ok(done, "", nil), "priority-set": X, "archived": ok(done, "", nil)},
+		"released": X, "labelled": ok(done, "", nil), "priority-set": X, "archived": ok(done, "", nil), "batch-joined": X},
 	"cancelled-queued": {"submitted": X, "cancelled": X, "claimed": X, "answered": X, "admitted": U, "started": U,
 		"ended-ok": U, "ended-failed": U, "ended-stopped": U, "lease-draining": U,
-		"released": X, "labelled": ok(cancelled, "", nil), "priority-set": X, "archived": ok(cancelled, "", nil)},
+		"released": X, "labelled": ok(cancelled, "", nil), "priority-set": X, "archived": ok(cancelled, "", nil), "batch-joined": U},
 	"cancelled-stopped": {"submitted": X, "cancelled": X, "claimed": X, "answered": X, "admitted": X, "started": X,
 		"ended-ok": X, "ended-failed": X, "ended-stopped": X, "lease-draining": S,
-		"released": X, "labelled": ok(cancelled, "", nil), "priority-set": X, "archived": ok(cancelled, "", nil)},
+		"released": X, "labelled": ok(cancelled, "", nil), "priority-set": X, "archived": ok(cancelled, "", nil), "batch-joined": X},
 })
 
 // TestEveryPairIsClassified: every input kind of event.v1 is routed (task, ops or derived), every task-kind has a
@@ -477,7 +482,8 @@ func zeroPayload(kind contract.EventKind) any {
 	case contract.EventKindTaskSubmitted, contract.EventKindTaskCancelled, contract.EventKindTaskClaimed,
 		contract.EventKindGateAnswered, contract.EventKindStageRunAdmitted, contract.EventKindStageRunStarted,
 		contract.EventKindStageRunEnded, contract.EventKindStageRunCapacityObserved,
-		contract.EventKindTaskReleased, contract.EventKindTaskLabelled, contract.EventKindTaskPrioritySet, contract.EventKindTaskArchived:
+		contract.EventKindTaskReleased, contract.EventKindTaskLabelled, contract.EventKindTaskPrioritySet, contract.EventKindTaskArchived,
+		contract.EventKindStageRunBatched:
 	}
 	return nil
 }

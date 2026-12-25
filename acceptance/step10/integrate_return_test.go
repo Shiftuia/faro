@@ -51,10 +51,10 @@ func TestARetryAfterALandedPushFinishesOnTheLandedCommit(t *testing.T) {
 				if pushed == m0 {
 					t.Fatalf("the first integrate run left the remote's main at %s: it pushed nothing to crash after", m0)
 				}
-				branch := job.Spec.Integrate.TaskBranch
-				if branch == nil {
+				if len(job.Spec.Integrate.Members) == 0 || job.Spec.Integrate.Members[0].TaskBranch == nil {
 					t.Fatal("the integrate job names no task branch")
 				}
+				branch := job.Spec.Integrate.Members[0].TaskBranch
 				// The crash: the payload vanished after the push, so neither its result nor its exit record exists and
 				// the delivered branch is still there.
 				for _, name := range []string{"result.json", "exit.json"} {
@@ -175,10 +175,10 @@ func TestARetryAfterTheRemotePushMovesTheLiveCheckoutToTheLanding(t *testing.T) 
 				if pushed == m0 {
 					t.Fatalf("the first integrate run left the remote's main at %s: it pushed nothing to crash after", m0)
 				}
-				branch := job.Spec.Integrate.TaskBranch
-				if branch == nil {
+				if len(job.Spec.Integrate.Members) == 0 || job.Spec.Integrate.Members[0].TaskBranch == nil {
 					t.Fatal("the integrate job names no task branch")
 				}
+				branch := job.Spec.Integrate.Members[0].TaskBranch
 				// The crash: the payload vanished after its push to the remote, before the live_path's main moved, so
 				// neither its result nor its exit record exists and the delivered branch is still there.
 				for _, name := range []string{"result.json", "exit.json"} {

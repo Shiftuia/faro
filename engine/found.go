@@ -12,14 +12,13 @@ import (
 	"github.com/Shiftuia/faro/core/task"
 )
 
-// applyEndFiling applies a run's end, folds what it reports about its account's quota and, when that end is an accepted success, files the backlog tasks its result
-// asks for (found items, non-blocking review findings and, on a landing, the flaky tests a recheck named) in the same transaction, so a run that was refused, failed
-// or rejected files nothing and a retried report files nothing twice.
+// applyEndFiling applies a run's end, folds what it reports about its account's quota, files the backlog tasks its
+// result asks for and settles the runs that rode its batch, all in the same transaction, so a run that was refused,
+// failed or rejected files and settles nothing and a retried report does neither twice.
 func (w *writer) applyEndFiling(ctx context.Context, r runReport, ended contract.EventPayloadStageRunEnded) (outcome, error) {
 	var specs []task.FoundSpec
-	if ended.State == contract.TerminalStageRunStateSucceeded && ended.Result != nil {
-		specs = task.FoundSpecs(r.agg.state.Task.Record, r.record.ID, *ended.Result, w.repoConfigured)
-		specs = append(specs, task.FlakySpecs(r.agg.state.Task.Record, r.agg.state.Runs, *ended.Result)...)
+	if ended.State == contract.TerminalStageRunStateSucceeded {
+		specs = w.filingSpecs(r.agg, r.record.ID, ended.Result)
 	}
 	out, err := w.applyTask(ctx, r.ev, ended, r.agg)
 	if err != nil || out.rejected != nil {
@@ -28,24 +27,45 @@ func (w *writer) applyEndFiling(ctx context.Context, r runReport, ended contract
 	if err := w.observeQuota(ctx, r, ended); err != nil {
 		return outcome{}, err
 	}
-	if len(specs) == 0 {
-		return out, nil
-	}
-	// A success whose result does not fit its stage, or whose metadata is refused, ends the run failed.
-	after, err := w.loadTask(ctx, string(r.agg.state.Task.Record.ID))
-	if err != nil {
+	if err := w.fileSpecs(ctx, r, r.record.ID, specs); err != nil {
 		return outcome{}, err
 	}
-	i := slices.IndexFunc(after.state.Runs, func(x task.Run) bool { return x.Record.ID == r.record.ID })
+	if err := w.settleRiders(ctx, r); err != nil {
+		return outcome{}, err
+	}
+	return out, nil
+}
+
+// filingSpecs are the backlog tasks an accepted success of run would file (found items, non-blocking review findings
+// and, on a landing, the flaky tests a recheck named), none for no result.
+func (w *writer) filingSpecs(agg aggregate, run contract.UUID, result *contract.EventPayloadStageRunEndedResult) []task.FoundSpec {
+	if result == nil {
+		return nil
+	}
+	specs := task.FoundSpecs(agg.state.Task.Record, run, *result, w.repoConfigured)
+	return append(specs, task.FlakySpecs(agg.state.Task.Record, agg.state.Runs, *result)...)
+}
+
+// fileSpecs files specs once run has ended succeeded: a success whose result does not fit its stage, or whose metadata
+// is refused, ends the run failed.
+func (w *writer) fileSpecs(ctx context.Context, r runReport, run contract.UUID, specs []task.FoundSpec) error {
+	if len(specs) == 0 {
+		return nil
+	}
+	after, err := w.loadTask(ctx, string(r.agg.state.Task.Record.ID))
+	if err != nil {
+		return err
+	}
+	i := slices.IndexFunc(after.state.Runs, func(x task.Run) bool { return x.Record.ID == run })
 	if i < 0 || after.state.Runs[i].Record.State != contract.StageRunStateSucceeded {
-		return out, nil
+		return nil
 	}
 	for _, found := range specs {
 		if err := w.fileFound(ctx, r, found); err != nil {
-			return outcome{}, err
+			return err
 		}
 	}
-	return out, nil
+	return nil
 }
 
 func (w *writer) repoConfigured(id contract.Key) bool {

@@ -1,0 +1,16 @@
+{
+  "schema": "faro/event.v1",
+  "valid": true,
+  "base": "event.stage-run-admitted-deliver.json",
+  "patch": {
+    "payload": {
+      "batch": {
+        "id": "0193a1b2-c3d4-7e5f-8a9b-000000000001",
+        "runs": [
+          "0193a1b2-c3d4-7e5f-8a9b-000000000003",
+          "0193a1b2-c3d4-7e5f-8a9b-000000000004"
+        ]
+      }
+    }
+  }
+}

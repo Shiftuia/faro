@@ -585,7 +585,7 @@ func (q *Queries) EventsSince(ctx context.Context, arg EventsSinceParams) ([]Eve
 }
 
 const getStageRun = `-- name: GetStageRun :one
-SELECT id, task_id, stage, kind, attempt, state, created_seq, retry_after, failure_class, failure_signature, stop_cause, resolved_cli, resolved_model, resolved_effort, account_id, route_source, role, prompt_sha256, agent_skills_commit, session_id, cli_version, cli_version_untested, unit, run_dir, workspace_path, temp_dir, pid, pid_start_time, boot_id, broker_ref, broker_pending, broker_status, broker_reason, broker_version, broker_settled, broker_waited_ms, broker_usage, repo_lease_repo_id, repo_lease_fencing_token, resumed_from, created_at, started_at, ended_at, running_s, transcript_path, transcript_sha256, transcript_bytes, transcript_offset_start, transcript_offset_end, result_schema, result_json, routing_key, tree_sha, limit_windows_json, output_json, failure_detail, release_failed, partial_output_json, normalized_sha256, normalized_bytes, transcript_normalizer, faro_version, faro_commit, requested_model FROM stage_runs WHERE id = ?1
+SELECT id, task_id, stage, kind, attempt, state, created_seq, retry_after, failure_class, failure_signature, stop_cause, resolved_cli, resolved_model, resolved_effort, account_id, route_source, role, prompt_sha256, agent_skills_commit, session_id, cli_version, cli_version_untested, unit, run_dir, workspace_path, temp_dir, pid, pid_start_time, boot_id, broker_ref, broker_pending, broker_status, broker_reason, broker_version, broker_settled, broker_waited_ms, broker_usage, repo_lease_repo_id, repo_lease_fencing_token, resumed_from, created_at, started_at, ended_at, running_s, transcript_path, transcript_sha256, transcript_bytes, transcript_offset_start, transcript_offset_end, result_schema, result_json, routing_key, tree_sha, limit_windows_json, output_json, failure_detail, release_failed, partial_output_json, normalized_sha256, normalized_bytes, transcript_normalizer, faro_version, faro_commit, requested_model, landing_batch FROM stage_runs WHERE id = ?1
 `
 
 func (q *Queries) GetStageRun(ctx context.Context, id string) (StageRun, error) {
@@ -656,6 +656,7 @@ func (q *Queries) GetStageRun(ctx context.Context, id string) (StageRun, error) 
 		&i.FaroVersion,
 		&i.FaroCommit,
 		&i.RequestedModel,
+		&i.LandingBatch,
 	)
 	return i, err
 }
@@ -2132,7 +2133,7 @@ func (q *Queries) TaskRejectedWindows(ctx context.Context, taskID string) ([]Tas
 }
 
 const taskStageRuns = `-- name: TaskStageRuns :many
-SELECT id, task_id, stage, kind, attempt, state, created_seq, retry_after, failure_class, failure_signature, stop_cause, resolved_cli, resolved_model, resolved_effort, account_id, route_source, role, prompt_sha256, agent_skills_commit, session_id, cli_version, cli_version_untested, unit, run_dir, workspace_path, temp_dir, pid, pid_start_time, boot_id, broker_ref, broker_pending, broker_status, broker_reason, broker_version, broker_settled, broker_waited_ms, broker_usage, repo_lease_repo_id, repo_lease_fencing_token, resumed_from, created_at, started_at, ended_at, running_s, transcript_path, transcript_sha256, transcript_bytes, transcript_offset_start, transcript_offset_end, result_schema, result_json, routing_key, tree_sha, limit_windows_json, output_json, failure_detail, release_failed, partial_output_json, normalized_sha256, normalized_bytes, transcript_normalizer, faro_version, faro_commit, requested_model FROM stage_runs WHERE task_id = ?1 ORDER BY created_seq
+SELECT id, task_id, stage, kind, attempt, state, created_seq, retry_after, failure_class, failure_signature, stop_cause, resolved_cli, resolved_model, resolved_effort, account_id, route_source, role, prompt_sha256, agent_skills_commit, session_id, cli_version, cli_version_untested, unit, run_dir, workspace_path, temp_dir, pid, pid_start_time, boot_id, broker_ref, broker_pending, broker_status, broker_reason, broker_version, broker_settled, broker_waited_ms, broker_usage, repo_lease_repo_id, repo_lease_fencing_token, resumed_from, created_at, started_at, ended_at, running_s, transcript_path, transcript_sha256, transcript_bytes, transcript_offset_start, transcript_offset_end, result_schema, result_json, routing_key, tree_sha, limit_windows_json, output_json, failure_detail, release_failed, partial_output_json, normalized_sha256, normalized_bytes, transcript_normalizer, faro_version, faro_commit, requested_model, landing_batch FROM stage_runs WHERE task_id = ?1 ORDER BY created_seq
 `
 
 func (q *Queries) TaskStageRuns(ctx context.Context, taskID string) ([]StageRun, error) {
@@ -2209,6 +2210,7 @@ func (q *Queries) TaskStageRuns(ctx context.Context, taskID string) ([]StageRun,
 			&i.FaroVersion,
 			&i.FaroCommit,
 			&i.RequestedModel,
+			&i.LandingBatch,
 		); err != nil {
 			return nil, err
 		}

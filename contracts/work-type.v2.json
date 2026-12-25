@@ -627,7 +627,7 @@
           "type": "integer",
           "minimum": 1,
           "maximum": 9,
-          "description": "Bounds an edge to a stage: the task takes it while its succeeded runs of `from` that ended `on`, the run just ended included, number at most this; past it the task takes `exhausted`. Omitted: unbounded, which no cycle may rely on."
+          "description": "Bounds an edge to a stage: the task takes it while its succeeded runs of `from` that ended `on`, the run just ended included, number at most this; past it the task takes `exhausted`. Omitted: unbounded, which only an integrate stage's unchecked edge may rely on in a cycle."
         },
         "exhausted": {
           "$ref": "#/$defs/edge_exhausted"
@@ -700,7 +700,7 @@
     "a decision gate edge leaves an outcome of a result schema carrying the envelope question, or declares protected_return; a failure gate edge leaves a deliver stage's rejected or a check stage's failed",
     "gate targets use kinds listed in gate_kinds",
     "an edge declares max_traversals exactly when it declares exhausted, and only with a non-null to.stage; exactly one of exhausted.gate, exhausted.end is non-null, and exhausted.gate is failure",
-    "removing every edge that declares max_traversals leaves the stages and their to.stage edges acyclic",
+    "removing every edge that declares max_traversals and every integrate stage's unchecked edge leaves the stages and their to.stage edges acyclic",
     "terminal_outcomes equals the set of end outcomes in the graph, exhausted ends included, plus failed exactly when ends_on_failure is non-empty",
     "ends_on_failure never lists limit",
     "at most one edge declares test_return: true; it leaves on test_wrong an agent stage whose protect_outputs_of names its to.stage, declares max_traversals, and its to.stage declares writes_protected_paths and an edge on test_right whose to.stage is the return's from",

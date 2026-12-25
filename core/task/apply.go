@@ -83,6 +83,12 @@ func Apply(s State, in Input, env Env, ids IDSource) (Output, error) {
 			return Output{}, errors.New("task: payload type mismatch for stage_run.ended")
 		}
 		return applyEnded(next, in, inTS, p, env, ids)
+	case contract.EventKindStageRunBatched:
+		p, ok := in.Payload.(contract.EventPayloadStageRunBatched)
+		if !ok {
+			return Output{}, errors.New("task: payload type mismatch for stage_run.batched")
+		}
+		return applyBatched(next, in, in.Event.Ts, p, env, ids)
 	case contract.EventKindStageRunCapacityObserved:
 		p, ok := in.Payload.(contract.EventPayloadStageRunCapacityObserved)
 		if !ok {
@@ -488,6 +494,13 @@ func applyAdmitted(s State, in Input, inTS time.Time, p contract.EventPayloadSta
 		return reject(s, in, ids, contract.RejectReasonInvalidTransition, "placement names no configured node, or the run is no check"), nil
 	}
 
+	if p.Batch != nil {
+		if r.Record.Kind != contract.StageKindIntegrate || !slices.Contains(p.Batch.Runs, r.Record.ID) {
+			return reject(s, in, ids, contract.RejectReasonInvalidTransition, "batch does not hold the admitted integrate run"), nil
+		}
+		r.Batch = p.Batch.ID
+	}
+
 	var fencingToken *contract.Seq
 	if p.RepoLease != nil {
 		fencingToken = ptr(in.Event.Seq)
@@ -762,7 +775,7 @@ func makeStartJobCommand(
 	case contract.StageKindCheck:
 		repos, wsKind, spec, dev, err = buildCheckJob(s, rIdx, stageDef, env)
 	case contract.StageKindIntegrate:
-		repos, wsKind, spec, dev, err = buildIntegrateJob(s, stageDef, env)
+		repos, wsKind, spec, dev, err = buildIntegrateJob(s, rIdx, stageDef, env)
 	default:
 		err = errors.New("task: unknown stage kind " + string(run.Kind))
 	}
@@ -1101,7 +1114,8 @@ func buildCheckJob(
 		return nil, "", contract.JobSpec{}, nil, err
 	}
 	if len(repos) == 1 {
-		if src := latestOutputAmong(s.Runs, stageDef.InputFrom); src != nil {
+		// A merged check reads its batch's tip, which latestOutputAmong skips when other tasks' changes are in it.
+		if src := latestTreeAmong(s.Runs, stageDef.InputFrom); src != nil {
 			repos[0].Checkout = &contract.JobReposElemCheckout{Commit: src.Output.Commit, FromRun: src.ID}
 			if rebasingCheck(s, rIdx) {
 				repos[0].Checkout.Rebase = ptr(true)
@@ -1365,9 +1379,14 @@ func rwMainCheckout(s State, rIdx int, stageDef contract.WorkTypeStage) *contrac
 }
 
 // latestOutputAmong is latestSucceededAmong's counterpart for an rw-main checkout: the newest
-// succeeded run of a stage inputFrom lists that recorded an output, skipping any newer succeeded
-// run of that stage which recorded none.
+// succeeded run of a stage inputFrom lists that recorded the task's own change, skipping any newer
+// succeeded run of that stage which recorded none, and an integrate tip other tasks' changes are in.
 func latestOutputAmong(runs []Run, inputFrom []contract.Key) *contract.StageRunRecord {
+	return latestTreeAmong(slices.DeleteFunc(slices.Clone(runs), func(r Run) bool { return sharedTip(r.Record) }), inputFrom)
+}
+
+// latestTreeAmong is the newest succeeded run of a stage inputFrom lists that recorded any output.
+func latestTreeAmong(runs []Run, inputFrom []contract.Key) *contract.StageRunRecord {
 	if len(inputFrom) == 0 {
 		return nil
 	}
@@ -1571,6 +1590,7 @@ func newStageRun(
 	attempt := nextAttempt(s.Runs, stageDef.ID)
 	role := resolveStageRole(stageDef, s.Task.Record.Spec.Role)
 	run := Run{
+		Batch: repeatedBatch(s.Runs, stageDef.ID),
 		Record: contract.StageRunRecord{
 			ID:          runID,
 			TaskID:      s.Task.Record.ID,
@@ -1594,6 +1614,19 @@ func newStageRun(
 		ResumedFrom: copyPtr(resumedFrom),
 	})
 	return run, ev
+}
+
+// repeatedBatch is the batch a new run of stage stays in: that of the run it repeats after it failed or stopped.
+func repeatedBatch(runs []Run, stage contract.Key) contract.UUID {
+	if len(runs) == 0 {
+		return ""
+	}
+	prev := runs[len(runs)-1]
+	if prev.Record.Stage != stage ||
+		(prev.Record.State != contract.StageRunStateFailed && prev.Record.State != contract.StageRunStateStopped) {
+		return ""
+	}
+	return prev.Batch
 }
 
 func resolveStageRole(stageDef contract.WorkTypeStage, taskRole *contract.Key) *contract.Key {

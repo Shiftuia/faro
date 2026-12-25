@@ -552,7 +552,7 @@
       "x-faro-known": [
         "faro/delivery.v2",
         "faro/result.check.v1",
-        "faro/result.integrate.v4",
+        "faro/result.integrate.v5",
         "faro/result.protected-edit.v1"
       ],
       "description": "Open: a result schema id the reference data registers with its bytes; the key rule applies. Faro's own schemas are known to the build; an agent stage's comes from work_types_dir/schemas."

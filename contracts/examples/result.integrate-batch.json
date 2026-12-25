@@ -1,0 +1,35 @@
+{
+  "schema": "faro/result.integrate.v5",
+  "valid": true,
+  "instance": {
+    "status": "landed",
+    "main": "1111111111111111111111111111111111111111",
+    "commit": "2222222222222222222222222222222222222222",
+    "tip": "3333333333333333333333333333333333333333",
+    "attempts": 1,
+    "paths": [],
+    "checked_by": "0193a1b2-c3d4-7e5f-8a9b-000000000010",
+    "members": [
+      {
+        "stage_run_id": "0193a1b2-c3d4-7e5f-8a9b-000000000011",
+        "task_id": "0193a1b2-c3d4-7e5f-8a9b-000000000001",
+        "task_seq": 1,
+        "status": "landed",
+        "commit": "2222222222222222222222222222222222222222",
+        "paths": [],
+        "out_ref": null,
+        "checked_by": "0193a1b2-c3d4-7e5f-8a9b-000000000010"
+      },
+      {
+        "stage_run_id": "0193a1b2-c3d4-7e5f-8a9b-000000000012",
+        "task_id": "0193a1b2-c3d4-7e5f-8a9b-000000000002",
+        "task_seq": 2,
+        "status": "landed",
+        "commit": "3333333333333333333333333333333333333333",
+        "paths": [],
+        "out_ref": null,
+        "checked_by": "0193a1b2-c3d4-7e5f-8a9b-000000000013"
+      }
+    ]
+  }
+}

@@ -125,8 +125,12 @@ func integrateRunDir(t *testing.T, root string, r landingRepos, commit, base str
 		Capacity:      contract.JobCapacity{Key: "light", CPUTokens: 1, MemMiB: 1024},
 		Timeouts:      contract.JobTimeouts{WallS: 3600, StallS: 900, ExitGraceS: 30, StopGraceS: 60, ResumeMinS: 60},
 		Spec: contract.JobSpec{Type: contract.JobSpecTypeIntegrate, Integrate: &contract.IntegrateSpec{
-			Remote:  r.origin,
-			Message: "Add a change\n\nfaro task #3157",
+			Remote: r.origin,
+			Members: []contract.IntegrateMemberSpec{{
+				StageRunID: "01a22ee6-b000-7000-8000-000000003157", TaskID: "01a22ee6-b000-7000-8000-000000000001", TaskSeq: 3157,
+				Commit: task, CheckedCommit: task, CheckedBy: "01a22ee6-b000-7000-8000-000000000002", DiffBase: diffBase,
+				Message: "Add a change\n\nfaro task #3157",
+			}},
 		}},
 		Dev: &contract.DevSpec{Images: map[string]string{}, Protected: []contract.RelPath{}, ReadOnly: []contract.RelPath{},
 			CheckArgv: []string{}, Base: &mainPin, Harvest: contract.HarvestSpec{

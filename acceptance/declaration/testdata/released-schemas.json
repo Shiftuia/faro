@@ -24,5 +24,6 @@
   {"id": "faro/result.protected-edit.v1", "sha256": "d847815a638e17a5d5a86b82941fd27366f1078ce0bc91977a5d5081f2d5ea3d"},
   {"id": "faro/result.design.v1", "sha256": "a373a77bba9449d3a3f04076b275bddb763238c859c4404d8d6ac2637bade646"},
   {"id": "faro/result.review.v3", "sha256": "bed12702e08147f4af541ae3737f3f78d0c442fe992d0f525a6597c2b17b230e"},
-  {"id": "faro/result.integrate.v4", "sha256": "99d931582de4ff3ced1eb00f43dc3aae0ef0a5102ac1505ac787d19eb486aaa6"}
+  {"id": "faro/result.integrate.v4", "sha256": "99d931582de4ff3ced1eb00f43dc3aae0ef0a5102ac1505ac787d19eb486aaa6"},
+  {"id": "faro/result.integrate.v5", "sha256": "87f7fdb64e11d9c99ebd6e80470d14ecce759f7f552e4b587c3c9eb92f3b2037"}
 ]

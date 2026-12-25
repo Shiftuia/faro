@@ -1235,6 +1235,10 @@ type ConfigReposElem struct {
 	// ID corresponds to the JSON schema field "id".
 	ID Key `json:"id"`
 
+	// Most ready-to-land tasks admitted together in one landing batch for this repo;
+	// default 5. Reloadable.
+	LandingBatchMax int `json:"landing_batch_max,omitzero"`
+
 	// The owner's own checkout of the repo: agents get it read-only at most, and a
 	// local-branch delivery creates its faro/* branch there.
 	LivePath *AbsPath `json:"live_path"`
@@ -1788,7 +1792,8 @@ type Edge struct {
 
 	// Bounds an edge to a stage: the task takes it while its succeeded runs of `from`
 	// that ended `on`, the run just ended included, number at most this; past it the
-	// task takes `exhausted`. Omitted: unbounded, which no cycle may rely on.
+	// task takes `exhausted`. Omitted: unbounded, which only an integrate stage's
+	// unchecked edge may rely on in a cycle.
 	MaxTraversals *int `json:"max_traversals,omitzero"`
 
 	// On corresponds to the JSON schema field "on".
@@ -1973,6 +1978,7 @@ const EventKindGateClosed EventKind = "gate.closed"
 const EventKindGateOpened EventKind = "gate.opened"
 const EventKindQuotaProbed EventKind = "quota.probed"
 const EventKindStageRunAdmitted EventKind = "stage_run.admitted"
+const EventKindStageRunBatched EventKind = "stage_run.batched"
 const EventKindStageRunCapacityObserved EventKind = "stage_run.capacity_observed"
 const EventKindStageRunCreated EventKind = "stage_run.created"
 const EventKindStageRunEnded EventKind = "stage_run.ended"
@@ -2181,6 +2187,10 @@ type EventPayloadQuotaProbed struct {
 // Schedule decision `admit`: waiting → starting + start_job (naming the
 // resource profile).
 type EventPayloadStageRunAdmitted struct {
+	// A carrier integrate admission's batch: the batch id and ordered member run ids,
+	// carrier first. Absent on every other admission.
+	Batch *LandingBatch `json:"batch,omitzero"`
+
 	// A check run's placement, present only when a configured node could take the
 	// check (the node is placeable and its totals fit the whole need), so host asks
 	// the broker to grant now or decline; absent, the check waits for the host in the
@@ -2210,6 +2220,39 @@ type EventPayloadStageRunAdmittedRepoLease struct {
 	// RepoID corresponds to the JSON schema field "repo_id".
 	RepoID Key `json:"repo_id"`
 }
+
+// Landing-batch membership or rider settlement, system actor, caused by the
+// carrier's event; applies only to a waiting run.
+type EventPayloadStageRunBatched struct {
+	// The landing batch id joined, left or settled.
+	BatchID UUID `json:"batch_id"`
+
+	// Change corresponds to the JSON schema field "change".
+	Change LandingBatchChange `json:"change"`
+
+	// Non-null exactly when change is settled (semantic rule).
+	Result *EventPayloadStageRunBatchedResult `json:"result"`
+}
+
+// Non-null exactly when change is settled (semantic rule).
+type EventPayloadStageRunBatchedResult struct {
+	// Body corresponds to the JSON schema field "body".
+	Body EventPayloadStageRunBatchedResultBody `json:"body"`
+
+	// The batch tip output recorded for an unchecked integrate settlement; absent or
+	// null otherwise.
+	Output *StageOutput `json:"output,omitzero"`
+
+	// RoutingKey corresponds to the JSON schema field "routing_key".
+	RoutingKey StageOutcome `json:"routing_key"`
+
+	// Schema corresponds to the JSON schema field "schema".
+	Schema OutputContract `json:"schema"`
+
+	TreeSHA *GitSHA `json:"tree_sha"`
+}
+
+type EventPayloadStageRunBatchedResultBody map[string]interface{}
 
 // One confirmed view of the run's reservation, reported through the broker port
 // for the run's current reference. Accepted in every run state: it is stored if
@@ -3283,93 +3326,173 @@ type IntakeResponse struct {
 	WorkType WorkTypeRef `json:"work_type"`
 }
 
-// An integrate run's verdict, stored by the worker as the run's result; produced
-// by faro, never by an agent. The run runs no check and no container: it lands
-// only a tree a check passed. Routing key: status. landed: main now names commit,
-// one squash commit whose only parent is main, whose tree is exactly the tree of
-// the commit the passed check checked_by names checked; skipped: the repo
-// contract's [dev] integrate is none, nothing fetched, merged or pushed; conflict:
-// the change from the checkout's diff_base to its commit does not apply on main,
-// nothing pushed; conflict_protected: a conflict at least one of whose paths the
-// job's dev.protected or dev.protected_exact protects (the rule Prepare's rebase
-// refuses a conflicted path by), ended only when the job's
-// integrate.conflict_protected is true, else such a conflict is conflict;
-// unchecked: the change applies on main but the squashed tree differs from the
-// tree the input check passed (main moved), nothing pushed: commit is the merged
-// commit, recorded as the run's output for a check stage to check. A run that
-// could not decide (a fetch or a push that failed) is no result: it ends with a
-// failure class. Core reads status; a stage listing integrate in input_from takes
-// the whole result as its input.
+type IntegrateMember struct {
+	// landed: the passed check run of this member's task that checked tip's tree;
+	// null otherwise.
+	CheckedBy *UUID `json:"checked_by"`
+
+	// This member's own squash commit when landed or unchecked; null otherwise.
+	Commit *GitSHA `json:"commit"`
+
+	// The out ref in Faro's clone keeping the tip commit for this member on
+	// unchecked (or main on conflict); null otherwise.
+	OutRef *string `json:"out_ref"`
+
+	// conflict and conflict_protected: every conflicted path in byte order; empty
+	// otherwise.
+	Paths []RelPath `json:"paths"`
+
+	// StageRunID corresponds to the JSON schema field "stage_run_id".
+	StageRunID UUID `json:"stage_run_id"`
+
+	// Status corresponds to the JSON schema field "status".
+	Status IntegrateMemberStatus `json:"status"`
+
+	// TaskID corresponds to the JSON schema field "task_id".
+	TaskID UUID `json:"task_id"`
+
+	// TaskSeq corresponds to the JSON schema field "task_seq".
+	TaskSeq Seq `json:"task_seq"`
+}
+
+// One member of a landing batch in fold order.
+type IntegrateMemberSpec struct {
+	// The stage_run_id of that newest passed check.
+	CheckedBy UUID `json:"checked_by"`
+
+	// The commit of the newest passed check among input_from (own check or batch
+	// merged_check) whose tree is compared to the batch tip.
+	CheckedCommit GitSHA `json:"checked_commit"`
+
+	// The commit of this task's own passed check run: the change folded onto main or
+	// the preceding member, never a merged tip.
+	Commit GitSHA `json:"commit"`
+
+	// True when this member's declaration routes conflict_protected; absent means
+	// false.
+	ConflictProtected *bool `json:"conflict_protected,omitzero"`
+
+	// The root diff base of commit.
+	DiffBase GitSHA `json:"diff_base"`
+
+	// The squash commit's whole message for this member, composed by core.
+	Message string `json:"message"`
+
+	// StageRunID corresponds to the JSON schema field "stage_run_id".
+	StageRunID UUID `json:"stage_run_id"`
+
+	// The ref of this member's newest delivered delivery.v2 result in live_path;
+	// null when none.
+	TaskBranch *string `json:"task_branch"`
+
+	// The commit delivered as task_branch; null exactly when task_branch is null.
+	TaskBranchCommit *GitSHA `json:"task_branch_commit"`
+
+	// TaskID corresponds to the JSON schema field "task_id".
+	TaskID UUID `json:"task_id"`
+
+	// TaskSeq corresponds to the JSON schema field "task_seq".
+	TaskSeq Seq `json:"task_seq"`
+}
+
+type IntegrateMemberStatus string
+
+const IntegrateMemberStatusConflict IntegrateMemberStatus = "conflict"
+const IntegrateMemberStatusConflictProtected IntegrateMemberStatus = "conflict_protected"
+const IntegrateMemberStatusDeferred IntegrateMemberStatus = "deferred"
+const IntegrateMemberStatusLanded IntegrateMemberStatus = "landed"
+const IntegrateMemberStatusSkipped IntegrateMemberStatus = "skipped"
+const IntegrateMemberStatusUnchecked IntegrateMemberStatus = "unchecked"
+
+// An integrate run's verdict, stored by the worker as the run's result and fanned
+// out to every batch rider; produced by faro, never by an agent. The run runs no
+// check and no container: it lands only a tree a check passed. Routing key:
+// status. landed: main now names tip (a chain of one squash commit per landed
+// member on main, commit being this member's own squash commit) whose tree is
+// exactly the tree of the commit the passed check checked_by names checked;
+// skipped: the repo contract's [dev] integrate is none, nothing fetched, merged or
+// pushed; conflict: the change does not apply on main, nothing pushed for this
+// member; conflict_protected: a conflict with main at least one of whose paths the
+// job's dev.protected or dev.protected_exact protects, ended only when the
+// member's conflict_protected is true; unchecked: the batch applies on main but
+// the tip tree differs from the tree the input check passed (main moved or
+// multiple members combined), nothing pushed: commit is this member's own squash
+// commit and tip is the batch tip recorded as output.commit for a check stage to
+// check. A member that conflicts only with a batch-mate is reported deferred in
+// members[] and cleared from the batch without a result. Core reads status; a
+// stage listing integrate in input_from takes the whole result as its input.
 type IntegrateResult struct {
 	// Fetches of main the run made: one, plus one each time main moved between the
 	// fetch and the push, which starts the run over from a new fetch. A third move
 	// ends the run failed(transient) with main untouched.
 	Attempts int `json:"attempts"`
 
-	// landed: the check run the landing reuses, the job's checkout.from_run, whose
-	// passed result's commit has exactly the landed commit's tree; null on skipped,
-	// conflict, conflict_protected and unchecked.
+	// landed: the passed check run of this task the landing reuses, whose checked
+	// commit has exactly tip's tree; null on skipped, conflict, conflict_protected
+	// and unchecked.
 	CheckedBy *UUID `json:"checked_by"`
 
-	// landed: the commit main now names; unchecked: the merged commit no check has
-	// passed, one commit on main with the task's message, kept by the run's out ref
-	// in Faro's clone and recorded as the run's output (base main); null on
+	// This member's own squash commit: landed, the commit main holds for this
+	// member; unchecked, this member's squash commit in the merged chain; null on
 	// skipped, conflict and conflict_protected.
 	Commit *GitSHA `json:"commit"`
 
 	// The main branch head of the repo's declared remote the run last fetched:
-	// landed, the commit's only parent; conflict and conflict_protected, the head the
-	// change does not apply on; unchecked, the head the merged commit is built on,
-	// its only parent; skipped, the main branch's pin.
+	// landed, the batch chain's base parent; conflict and conflict_protected, the
+	// head the change does not apply on; unchecked, the head the merged chain is
+	// built on; skipped, the main branch's pin.
 	Main GitSHA `json:"main"`
 
-	// conflict and conflict_protected: every path the merge left conflicted, in byte
-	// order, at least one (semantic rule); empty otherwise.
+	// Every member of the batch in fold order, carrier first, with its own verdict.
+	Members []IntegrateMember `json:"members"`
+
+	// conflict and conflict_protected: every path the merge left conflicted for this
+	// member, in byte order, at least one (semantic rule); empty otherwise.
 	Paths []RelPath `json:"paths"`
 
 	// Status corresponds to the JSON schema field "status".
 	Status IntegrateStatus `json:"status"`
+
+	// The batch chain's tip commit: landed, the commit main now names; unchecked,
+	// the merged tip commit recorded as output.commit (base main) for merged_check;
+	// null when no member formed a tip (skipped, or every member conflicted).
+	Tip *GitSHA `json:"tip"`
 }
 
-// An integrate job's own part. The commit to land and its diff base are
-// repos[0].checkout, the commit the passed check checkout.from_run names; main is
-// the main_branch of the repo's declared remote, fetched by the run itself, which
-// squashes the change from diff_base to commit onto it and, when that tree is
-// exactly the commit's tree, pushes the landing there and then fast-forwards the
-// live_path's main to it, else ends unchecked with the merged commit; the author
-// is dev.harvest.author. It runs no check and no container.
+// An integrate job's own part. The payload folds members[] in order onto
+// main_branch of remote (one squash commit each, author dev.harvest.author),
+// pushing fast-forward once and moving live_path when the tip tree equals the
+// newest passed check's tree, else ending unchecked with the merged tip. It runs
+// no check and no container.
 type IntegrateSpec struct {
-	// Filled by core: true when the declaration routes the stage's conflict_protected
-	// (an edge declaring protected_return leaves it on conflict_protected); absent
-	// means false. True: a conflict one of whose paths dev.protected or
-	// dev.protected_exact protects ends conflict_protected, every other conflict
-	// conflict; false: every conflict ends conflict.
+	// Retired per-task flag, kept optional so stored jobs still read; new jobs carry
+	// members[].
 	ConflictProtected *bool `json:"conflict_protected,omitzero"`
 
-	// The squash commit's whole message, composed by core: the task title, a blank
-	// line, the summary member of the newest succeeded rw-main execute run's result
-	// (the change as delivered), a blank line and `faro task #<seq>`, joined by
-	// newlines with no trailing newline.
-	Message string `json:"message"`
+	// Ordered batch members to fold onto main, carrier first. Optional in the schema
+	// so stored jobs still read; the worker refuses an integrate job without it.
+	Members []IntegrateMemberSpec `json:"members,omitzero"`
+
+	// Retired per-task commit message, kept optional so stored jobs still read; new
+	// jobs carry members[].
+	Message *string `json:"message,omitzero"`
 
 	// Filled by Prepare from the main branch's repo contract: true when its [dev]
-	// integrate is none, so the run fetches, merges and pushes nothing and ends
-	// skipped; absent means false.
+	// integrate is none, so the run fetches, merges and pushes nothing and ends every
+	// member skipped; absent means false.
 	OptedOut *bool `json:"opted_out,omitzero"`
 
 	// The registry's declared remote of repos[0] (ADR 0031): the run fetches its main
 	// there and pushes the landing there; the unit payload reads no config.
 	Remote string `json:"remote"`
 
-	// The ref of the task's newest delivered delivery.v2 result, the task's branch
-	// in the live_path (local-branch: faro/<seq>-<tail>); a landing deletes it once
-	// main holds the change. null when the task delivered none.
-	TaskBranch *string `json:"task_branch"`
+	// Retired per-task branch ref, kept optional so stored jobs still read; new jobs
+	// carry members[].
+	TaskBranch *string `json:"task_branch,omitzero"`
 
-	// The commit that delivery.v2 result delivered as task_branch: a landing
-	// deletes the branch only while it still names this commit, so a branch someone
-	// moved on stays theirs. null exactly when task_branch is null.
-	TaskBranchCommit *GitSHA `json:"task_branch_commit"`
+	// Retired per-task branch commit, kept optional so stored jobs still read; new
+	// jobs carry members[].
+	TaskBranchCommit *GitSHA `json:"task_branch_commit,omitzero"`
 }
 
 type IntegrateStatus string
@@ -3762,6 +3885,20 @@ type LabelsRequest struct {
 	// Schema corresponds to the JSON schema field "schema".
 	Schema string `json:"schema"`
 }
+
+type LandingBatch struct {
+	// The batch id: the task id of the batch's first member.
+	ID UUID `json:"id"`
+
+	// The member stage_run_ids in fold order, the carrier first.
+	Runs []UUID `json:"runs"`
+}
+
+type LandingBatchChange string
+
+const LandingBatchChangeJoined LandingBatchChange = "joined"
+const LandingBatchChangeLeft LandingBatchChange = "left"
+const LandingBatchChangeSettled LandingBatchChange = "settled"
 
 // The last state of one usage window a run's CLI stream reported. The writer folds
 // it into the account's quota in the run's stage_run.ended transaction; no routing
@@ -4390,7 +4527,7 @@ type OutputContract string
 
 const OutputContractFaroDeliveryV2 OutputContract = "faro/delivery.v2"
 const OutputContractFaroResultCheckV1 OutputContract = "faro/result.check.v1"
-const OutputContractFaroResultIntegrateV4 OutputContract = "faro/result.integrate.v4"
+const OutputContractFaroResultIntegrateV5 OutputContract = "faro/result.integrate.v5"
 const OutputContractFaroResultProtectedEditV1 OutputContract = "faro/result.protected-edit.v1"
 
 type OutputMode string
@@ -4632,6 +4769,10 @@ type Queue struct {
 	// The active pause switch while it is 2 (the emergency stop), else null.
 	Halt *SwitchEntry `json:"halt"`
 
+	// Per-repo landing queue: each repo with a current batch or queued landing tasks,
+	// in repo_id order.
+	Landings []QueueLanding `json:"landings"`
+
 	// Schema corresponds to the JSON schema field "schema".
 	Schema string `json:"schema"`
 
@@ -4683,6 +4824,49 @@ type QueueAccount struct {
 
 	// That run; null when windows is empty.
 	WindowsStageRunID *UUID `json:"windows_stage_run_id"`
+}
+
+// One repo's landing queue: its current batch and the ordered tasks waiting behind
+// it.
+type QueueLanding struct {
+	// The batch currently being integrated or merged-checked on this repo; null
+	// when idle.
+	Current *QueueLandingBatch `json:"current"`
+
+	// Tasks waiting to land on this repo outside the current batch, in queue order
+	// (split halves before unbatched ready tasks).
+	Queued []QueueLandingMember `json:"queued"`
+
+	// RepoID corresponds to the JSON schema field "repo_id".
+	RepoID Key `json:"repo_id"`
+}
+
+type QueueLandingBatch struct {
+	// BatchID corresponds to the JSON schema field "batch_id".
+	BatchID UUID `json:"batch_id"`
+
+	// CarrierRunID corresponds to the JSON schema field "carrier_run_id".
+	CarrierRunID UUID `json:"carrier_run_id"`
+
+	// The carrier run's current stage (integrate or merged_check).
+	Stage Key `json:"stage"`
+
+	// Task seqs of the batch's members in fold order.
+	Tasks []Seq `json:"tasks"`
+}
+
+type QueueLandingMember struct {
+	// Position corresponds to the JSON schema field "position".
+	Position int `json:"position"`
+
+	// StageRunID corresponds to the JSON schema field "stage_run_id".
+	StageRunID UUID `json:"stage_run_id"`
+
+	// TaskID corresponds to the JSON schema field "task_id".
+	TaskID UUID `json:"task_id"`
+
+	// TaskSeq corresponds to the JSON schema field "task_seq".
+	TaskSeq Seq `json:"task_seq"`
 }
 
 type QueueStageRunsElem struct {
@@ -6573,7 +6757,7 @@ type Wait struct {
 	Broker *WaitBroker `json:"broker"`
 
 	// agent_slots, account_busy, repo_lease, check_capacity: the runs holding the
-	// capacity.
+	// capacity; landing (when in the current batch): the carrier run.
 	Holders []UUID `json:"holders"`
 
 	// Kind corresponds to the JSON schema field "kind".
@@ -6584,7 +6768,9 @@ type Wait struct {
 	// for; absent otherwise.
 	Model *Key `json:"model,omitzero"`
 
-	// priority: place in (class, enqueue_seq) order.
+	// priority: place in (class, enqueue_seq) order; landing (when queued outside
+	// the current batch): 1-based place in the repo's landing queue (split halves
+	// before unbatched ready tasks).
 	Position *int `json:"position"`
 
 	// paused, halted: the active pause switch.
@@ -6608,6 +6794,7 @@ const WaitKindBrokerUnavailable WaitKind = "broker_unavailable"
 const WaitKindBrokerWaiting WaitKind = "broker_waiting"
 const WaitKindCheckCapacity WaitKind = "check_capacity"
 const WaitKindHalted WaitKind = "halted"
+const WaitKindLanding WaitKind = "landing"
 const WaitKindModelUnroutable WaitKind = "model_unroutable"
 const WaitKindPaused WaitKind = "paused"
 const WaitKindPriority WaitKind = "priority"

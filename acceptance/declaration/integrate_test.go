@@ -70,3 +70,44 @@ func TestIntegrateStageLoaderRules(t *testing.T) {
 		})
 	}
 }
+
+// AC-2: an integrate stage's unchecked edge is exempt from the bounded-cycle rule, so integrate -> unchecked ->
+// merged_check -> passed -> integrate loads without max_traversals; any other unbounded cycle (such as
+// integrate/conflict -> implement -> check -> review -> deliver -> integrate, or merged_check/failed without a bound)
+// is still refused. INV-3
+func TestUnboundedUncheckedCycleLoadsWhileOtherUnboundedCyclesAreRefused(t *testing.T) {
+	// Start from released v18 (which bounded integrate/unchecked) and drop its bound: it must load.
+	d := releasedDoc(t, "dev.repo", 18)
+	u := edgeOf(t, d, "integrate", "unchecked")
+	delete(u, "max_traversals")
+	delete(u, "exhausted")
+	var terms []any
+	for _, o := range d["terminal_outcomes"].([]any) {
+		if o != "unchecked_exhausted" {
+			terms = append(terms, o)
+		}
+	}
+	d["terminal_outcomes"] = terms
+	decls, err := loadNamed(t, d)
+	must(t, err)
+	if _, _, bounded := decls[0].Graph.Bound("integrate", "unchecked"); bounded {
+		t.Fatal("integrate/unchecked loaded as bounded, want unbounded")
+	}
+
+	// Dropping merged_check/failed's bound leaves an unbounded cycle (merged_check -> implement -> ... -> integrate ->
+	// unchecked -> merged_check, or via implement/rerun -> merged_check/integrate): still refused!
+	d2 := releasedDoc(t, "dev.repo", 18)
+	f := edgeOf(t, d2, "merged_check", "failed")
+	delete(f, "max_traversals")
+	delete(f, "exhausted")
+	var terms2 []any
+	for _, o := range d2["terminal_outcomes"].([]any) {
+		if o != "integrate_failed" {
+			terms2 = append(terms2, o)
+		}
+	}
+	d2["terminal_outcomes"] = terms2
+	if _, err := loadNamed(t, d2); err == nil {
+		t.Fatal("an unbounded cycle through merged_check/failed loaded, want refusal")
+	}
+}

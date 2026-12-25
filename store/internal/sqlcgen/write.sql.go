@@ -1597,8 +1597,9 @@ SET state = ?1,
     tree_sha = ?37,
     output_json = ?38,
     partial_output_json = ?39,
-    limit_windows_json = coalesce(?40, limit_windows_json)
-WHERE id = ?41
+    limit_windows_json = coalesce(?40, limit_windows_json),
+    landing_batch = ?41
+WHERE id = ?42
 `
 
 type UpdateStageRunParams struct {
@@ -1642,6 +1643,7 @@ type UpdateStageRunParams struct {
 	OutputJson            sql.NullString
 	PartialOutputJson     sql.NullString
 	LimitWindowsJson      sql.NullString
+	LandingBatch          sql.NullString
 	ID                    string
 }
 
@@ -1689,6 +1691,7 @@ func (q *Queries) UpdateStageRun(ctx context.Context, arg UpdateStageRunParams) 
 		arg.OutputJson,
 		arg.PartialOutputJson,
 		arg.LimitWindowsJson,
+		arg.LandingBatch,
 		arg.ID,
 	)
 	if err != nil {

@@ -773,7 +773,8 @@
         "stage_runs",
         "accounts",
         "halt",
-        "clis_off"
+        "clis_off",
+        "landings"
       ],
       "properties": {
         "schema": {
@@ -924,6 +925,102 @@
           },
           "uniqueItems": true,
           "description": "The subjects of the active cli_off switches set to 1, sorted."
+        },
+        "landings": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/queue_landing"
+          },
+          "description": "Per-repo landing queue: each repo with a current batch or queued landing tasks, in repo_id order."
+        }
+      }
+    },
+    "queue_landing": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "repo_id",
+        "current",
+        "queued"
+      ],
+      "properties": {
+        "repo_id": {
+          "$ref": "common.v1.json#/$defs/repo_id"
+        },
+        "current": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/queue_landing_batch"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The batch currently being integrated or merged-checked on this repo; null when idle."
+        },
+        "queued": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/queue_landing_member"
+          },
+          "description": "Tasks waiting to land on this repo outside the current batch, in queue order (split halves before unbatched ready tasks)."
+        }
+      },
+      "description": "One repo's landing queue: its current batch and the ordered tasks waiting behind it."
+    },
+    "queue_landing_batch": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "batch_id",
+        "stage",
+        "carrier_run_id",
+        "tasks"
+      ],
+      "properties": {
+        "batch_id": {
+          "$ref": "common.v1.json#/$defs/task_id"
+        },
+        "stage": {
+          "$ref": "common.v1.json#/$defs/stage_id",
+          "description": "The carrier run's current stage (integrate or merged_check)."
+        },
+        "carrier_run_id": {
+          "$ref": "common.v1.json#/$defs/stage_run_id"
+        },
+        "tasks": {
+          "type": "array",
+          "items": {
+            "$ref": "common.v1.json#/$defs/seq"
+          },
+          "minItems": 1,
+          "description": "Task seqs of the batch's members in fold order."
+        }
+      }
+    },
+    "queue_landing_member": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "task_id",
+        "task_seq",
+        "stage_run_id",
+        "position"
+      ],
+      "properties": {
+        "task_id": {
+          "$ref": "common.v1.json#/$defs/task_id"
+        },
+        "task_seq": {
+          "$ref": "common.v1.json#/$defs/seq"
+        },
+        "stage_run_id": {
+          "$ref": "common.v1.json#/$defs/stage_run_id"
+        },
+        "position": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9223372036854775807
         }
       }
     },
@@ -1389,7 +1486,7 @@
           "items": {
             "$ref": "common.v1.json#/$defs/stage_run_id"
           },
-          "description": "agent_slots, account_busy, repo_lease, check_capacity: the runs holding the capacity."
+          "description": "agent_slots, account_busy, repo_lease, check_capacity: the runs holding the capacity; landing (when in the current batch): the carrier run."
         },
         "position": {
           "anyOf": [
@@ -1402,7 +1499,7 @@
               "type": "null"
             }
           ],
-          "description": "priority: place in (class, enqueue_seq) order."
+          "description": "priority: place in (class, enqueue_seq) order; landing (when queued outside the current batch): 1-based place in the repo's landing queue (split halves before unbatched ready tasks)."
         },
         "broker": {
           "type": [
@@ -1439,9 +1536,10 @@
         "account_off",
         "account_signed_out",
         "check_capacity",
-        "model_unroutable"
+        "model_unroutable",
+        "landing"
       ],
-      "description": "model_unroutable: a run that routes by its task's model request has no candidate serving that model with an enabled account any more (the configuration or the model catalog changed after intake); it waits, naming the model, until a reload makes the model routable again or the task is cancelled. check_capacity: a waiting check run that no healthy node fits now while the host has no capacity free now (only while some placeable node could take it at all; with none the check waits for the host in the broker); its holders are the check runs holding node or host capacity, in creation order, and it is admitted where capacity frees first. paused: pause 1, the drain, is on; nothing is claimed or admitted until it clears, while runs already starting or running go on. halted: pause 2 is on; nothing is claimed or admitted until it clears. account_off: every account the run's routing candidates (or its pinned route) could use is switched off by account_off or cli_off. account_signed_out: as account_off, where at least one of those accounts is signed out (an open account_signed_out alert); a wait of each kind then names its own accounts."
+      "description": "landing: a waiting integrate or merged_check run in its repo's landing queue (holders names the carrier while in the current batch; position names its 1-based place outside the current batch). model_unroutable: a run that routes by its task's model request has no candidate serving that model with an enabled account any more (the configuration or the model catalog changed after intake); it waits, naming the model, until a reload makes the model routable again or the task is cancelled. check_capacity: a waiting check run that no healthy node fits now while the host has no capacity free now (only while some placeable node could take it at all; with none the check waits for the host in the broker); its holders are the check runs holding node or host capacity, in creation order, and it is admitted where capacity frees first. paused: pause 1, the drain, is on; nothing is claimed or admitted until it clears, while runs already starting or running go on. halted: pause 2 is on; nothing is claimed or admitted until it clears. account_off: every account the run's routing candidates (or its pinned route) could use is switched off by account_off or cli_off. account_signed_out: as account_off, where at least one of those accounts is signed out (an open account_signed_out alert); a wait of each kind then names its own accounts."
     },
     "nodes": {
       "type": "object",

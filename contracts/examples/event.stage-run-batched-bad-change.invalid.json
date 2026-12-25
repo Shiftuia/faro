@@ -1,0 +1,11 @@
+{
+  "schema": "faro/event.v1",
+  "valid": false,
+  "why": "unknown landing_batch_change",
+  "base": "event.stage-run-batched-joined.json",
+  "patch": {
+    "payload": {
+      "change": "split"
+    }
+  }
+}

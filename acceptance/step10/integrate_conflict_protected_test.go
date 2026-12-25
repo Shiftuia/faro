@@ -198,8 +198,8 @@ func TestAConflictOnOrdinaryPathsStillGoesToImplement(t *testing.T) {
 			beforeIntegrate: mainMoves(t, repo, &m1, map[string]string{"src/main.go": mainsLine})})
 		runs := wantStages(t, out.details[0], "write_tests", "implement", "check", "deliver", "integrate",
 			"implement", "check", "deliver", "integrate")
-		if spec := out.jobs[runs[4].ID].Spec.Integrate; spec == nil || spec.ConflictProtected == nil || !*spec.ConflictProtected {
-			t.Fatalf("the integrate job's part %+v, want conflict_protected routed", spec)
+		if spec := out.jobs[runs[4].ID].Spec.Integrate; spec == nil || len(spec.Members) != 1 || spec.Members[0].ConflictProtected == nil || !*spec.Members[0].ConflictProtected {
+			t.Fatalf("the integrate job's part %+v, want conflict_protected routed on member", spec)
 		}
 		conflict := integrateOutcome(t, runs[4], contract.IntegrateStatusConflict)
 		if !slices.Equal(conflict.Paths, []contract.RelPath{"src/main.go"}) {

@@ -306,7 +306,11 @@ func (o *oracle) checkRuns() {
 			o.errorf("terminal run %s#%d changed beyond its lease view (terminal is absorbing)", br.Stage, br.Attempt)
 		}
 		if br.State != ar.State && !slices.Contains(allowedRunEdges[br.State], ar.State) {
-			o.errorf("run %s#%d moved %s → %s (ADR-0001 §5)", br.Stage, br.Attempt, br.State, ar.State)
+			settledRider := o.in.Event.Kind == contract.EventKindStageRunBatched &&
+				br.State == contract.StageRunStateWaiting && ar.State == contract.StageRunStateSucceeded
+			if !settledRider {
+				o.errorf("run %s#%d moved %s → %s (ADR 0001)", br.Stage, br.Attempt, br.State, ar.State)
+			}
 		}
 	}
 	created := derivedOf[contract.EventPayloadStageRunCreated](o.out)

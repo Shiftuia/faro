@@ -4,6 +4,7 @@ package queue
 import (
 	"cmp"
 	"errors"
+	"maps"
 	"slices"
 	"time"
 	"unicode/utf8"
@@ -58,6 +59,10 @@ type Run struct {
 	// waiting (the host or a node id; empty when no node was configured when it was admitted).
 	Need      Need
 	Placement contract.Key
+	// Batch is the landing batch the run rides, empty for none, and LandingRepo the repo a batched run lands into when
+	// its stage holds no lease on it.
+	Batch       contract.UUID
+	LandingRepo contract.Key
 }
 
 // GateDeadline mirrors an open gate row for deadline evaluation.
@@ -147,13 +152,16 @@ func Evaluate(s Snapshot) (*Decision, WaitMap, error) {
 	effectiveSlots := st.slots
 	agentHolders, accountHolders, repoHolders, runOrder := collectHolders(runs)
 
-	items, err := buildWorkItems(s, now, runs, accountsByID, st, agentHolders, accountHolders, repoHolders, runOrder)
+	held, batches := landingTurns(s)
+	items, err := buildWorkItems(s, now, runs, held, accountsByID, st, agentHolders, accountHolders, repoHolders, runOrder)
 	if err != nil {
 		return nil, nil, err
 	}
 
 	waits, workDecision := selectWorkAndWaits(items, s.Config, switches, now, nowTS, effectiveSlots, agentHolders, accountHolders, repoHolders,
 		newCheckPlacer(s, runs))
+	maps.Copy(waits, held)
+	nameBatch(workDecision, batches)
 	if err := addBrokerWaits(waits, runs); err != nil {
 		return nil, nil, err
 	}
@@ -430,6 +438,9 @@ func validateRunFields(r Run) error {
 		if r.Route != nil {
 			return errors.New("queue: check run must not carry route")
 		}
+		if r.Batch != "" && r.landingRepo() == "" {
+			return errors.New("queue: batched check run missing its landing repo")
+		}
 	}
 	return nil
 }
@@ -538,6 +549,7 @@ func buildWorkItems(
 	s Snapshot,
 	now time.Time,
 	runs []indexedRun,
+	held WaitMap,
 	accountsByID map[contract.Key]contract.Account,
 	st switchState,
 	agentHolders []contract.UUID,
@@ -583,7 +595,7 @@ func buildWorkItems(
 	}
 	for i := range runs {
 		ir := &runs[i]
-		if ir.run.State != contract.ActiveStageRunStateWaiting {
+		if ir.run.State != contract.ActiveStageRunStateWaiting || held[ir.id] != nil {
 			continue
 		}
 		if s.CacheTrimActive && (ir.run.Kind == contract.StageKindExecute || ir.run.Kind == contract.StageKindCheck ||
@@ -863,6 +875,17 @@ func buildAdmitDecision(item workItem, route *contract.Route, placement contract
 			WaitedS:             waitedS,
 			Wait:                split,
 		},
+	}
+}
+
+// nameBatch puts on an integrate carrier's admission the batch it carries.
+func nameBatch(d *Decision, batches map[contract.UUID]*contract.LandingBatch) {
+	if d == nil || d.Event.StageRunID == nil {
+		return
+	}
+	if p, ok := d.Payload.(contract.EventPayloadStageRunAdmitted); ok {
+		p.Batch = batches[*d.Event.StageRunID]
+		d.Payload = p
 	}
 }
 

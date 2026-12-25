@@ -12,7 +12,7 @@ import (
 
 const activeStageRuns = `-- name: ActiveStageRuns :many
 SELECT s.id, s.task_id, s.stage, s.kind, s.attempt, s.state, s.created_seq, s.created_at, s.retry_after, s.account_id,
-       s.repo_lease_repo_id, s.broker_pending, t.priority_class, t.enqueued_at, t.enqueue_seq
+       s.repo_lease_repo_id, s.broker_pending, s.landing_batch, t.priority_class, t.enqueued_at, t.enqueue_seq
 FROM stage_runs s JOIN tasks t ON t.id = s.task_id
 WHERE s.state IN ('waiting', 'starting', 'running', 'stopping') -- enum: common.v1.json#/$defs/active_stage_run_state
 ORDER BY t.priority_class, t.enqueue_seq, s.created_seq
@@ -31,6 +31,7 @@ type ActiveStageRunsRow struct {
 	AccountID       sql.NullString
 	RepoLeaseRepoID sql.NullString
 	BrokerPending   int64
+	LandingBatch    sql.NullString
 	PriorityClass   string
 	EnqueuedAt      string
 	EnqueueSeq      int64
@@ -60,6 +61,7 @@ func (q *Queries) ActiveStageRuns(ctx context.Context) ([]ActiveStageRunsRow, er
 			&i.AccountID,
 			&i.RepoLeaseRepoID,
 			&i.BrokerPending,
+			&i.LandingBatch,
 			&i.PriorityClass,
 			&i.EnqueuedAt,
 			&i.EnqueueSeq,

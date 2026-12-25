@@ -96,6 +96,8 @@ type aggregate struct {
 	// notifyOnEnd is the effective value a fresh intake computed; meaningless
 	// once the task exists, since InsertTask alone writes it.
 	notifyOnEnd bool
+	// members are the job parts of the batch an admission of this task's integrate run carries.
+	members []contract.IntegrateMemberSpec
 }
 
 // requireGraph refuses a write that needs the stage graph on a task whose pin no longer builds one, so the
@@ -516,7 +518,7 @@ func (w *writer) loadRuns(ctx context.Context, taskID string) ([]task.Run, error
 			rec.Invocations = append(rec.Invocations, inv)
 		}
 		// The broker history generation is always 0 and is never stored (INV-21).
-		runs = append(runs, task.Run{Record: rec})
+		runs = append(runs, task.Run{Record: rec, Batch: contract.UUID(r.LandingBatch.String)})
 	}
 	return runs, nil
 }
@@ -746,6 +748,7 @@ func queueRun(cfg contract.Config, agg aggregate, row store.ActiveStageRunsRow) 
 		RepoID:     contract.Key(row.RepoLeaseRepoID.String),
 
 		RequestPending: row.BrokerPending == 1,
+		Batch:          contract.UUID(row.LandingBatch.String),
 	}
 	if rec.Capacity != nil {
 		run.Capacity = &rec.Capacity.Status
@@ -769,6 +772,14 @@ func queueRun(cfg contract.Config, agg aggregate, row store.ActiveStageRunsRow) 
 	case contract.StageKindDeliver, contract.StageKindCheck, contract.StageKindIntegrate:
 	default:
 		return queue.Run{}, errors.New("unknown stage kind " + string(rec.Kind))
+	}
+	if run.Batch != "" {
+		// A batch lands into its tasks' primary repo, which a merged check holds no lease on.
+		for _, r := range owner.Spec.Repos {
+			if r.Kind == contract.RepoKindPrimary {
+				run.LandingRepo = r.RepoID
+			}
+		}
 	}
 	if run.RepoID == "" {
 		stage, ok := agg.graph.Stage(rec.Stage)

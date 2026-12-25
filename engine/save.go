@@ -35,16 +35,17 @@ func (w *writer) saveTask(
 		i := slices.IndexFunc(before.state.Runs, func(r task.Run) bool { return r.Record.ID == run.Record.ID })
 		var old contract.StageRunRecord
 		var oldGen int
+		var oldBatch contract.UUID
 		if i >= 0 {
-			old, oldGen = before.state.Runs[i].Record, before.state.Runs[i].CapacityGen
+			old, oldGen, oldBatch = before.state.Runs[i].Record, before.state.Runs[i].CapacityGen, before.state.Runs[i].Batch
 			// A view re-read in a new history may differ in its generation only.
-			if reflect.DeepEqual(old, run.Record) && oldGen == run.CapacityGen {
+			if reflect.DeepEqual(old, run.Record) && oldGen == run.CapacityGen && oldBatch == run.Batch {
 				continue
 			}
 		} else if err := w.insertRun(ctx, run.Record, derived); err != nil {
 			return err
 		}
-		if err := w.updateRun(ctx, run.Record, in); err != nil {
+		if err := w.updateRun(ctx, run, in); err != nil {
 			return err
 		}
 		if run.Record.Capacity != nil && (!reflect.DeepEqual(old.Capacity, run.Record.Capacity) || oldGen != run.CapacityGen) {
@@ -218,7 +219,8 @@ func (w *writer) insertRun(ctx context.Context, rec contract.StageRunRecord, der
 	return nil
 }
 
-func (w *writer) updateRun(ctx context.Context, rec contract.StageRunRecord, in task.Input) error {
+func (w *writer) updateRun(ctx context.Context, run task.Run, in task.Input) error {
+	rec := run.Record
 	var version, commit sql.NullString
 	if b := rec.FaroBuild; b != nil {
 		version, commit = nullable(&b.Version), nullable(&b.Commit)
@@ -248,6 +250,7 @@ func (w *writer) updateRun(ctx context.Context, rec contract.StageRunRecord, in 
 		ResultSchema:          nullable(rec.ResultSchema),
 		RoutingKey:            nullable(rec.RoutingKey),
 		TreeSha:               nullable(rec.TreeSHA),
+		LandingBatch:          sql.NullString{String: string(run.Batch), Valid: run.Batch != ""},
 	}
 	if rec.Output != nil {
 		raw, err := json.Marshal(rec.Output)

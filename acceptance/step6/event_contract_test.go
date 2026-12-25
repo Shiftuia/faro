@@ -119,8 +119,39 @@ func emitEveryKind(t *testing.T, r *hostRig) {
 	// check holds the node.
 	must(t, r.e.ProbeNodes(ctx))
 	onNode, onHost := r.submit("conform-node"), r.submit("conform-host")
-	r.toCheck(onNode, commitOf("conform-node"))
-	r.toCheck(onHost, commitOf("conform-host"))
+	c1 := r.toCheck(onNode, commitOf("conform-node"))
+	c2 := r.toCheck(onHost, commitOf("conform-host"))
+	// Drive onNode into a running merged_check so the repo's landing runner is busy while onHost and a third task
+	// queue behind it; once onNode lands, onHost and the third task form a batch, emitting stage_run.batched.
+	r.passed(onNode, c1, commitOf("conform-node"))
+	rev1 := r.start(onNode, "review")
+	r.end(onNode, rev1, reviewDoneAs("faro/result.review.v3", "approve", nil)(rev1.run))
+	del1 := r.start(onNode, "deliver")
+	r.end(onNode, del1, delivered(commitOf("conform-node"))(del1.run))
+	int1 := r.start(onNode, "integrate")
+	merged1 := commitOf("merged-conform-node")
+	r.end(onNode, int1, unchecked(onNode, commitOf("moved-main"), merged1)(int1.run))
+	mc1 := r.start(onNode, "merged_check")
+
+	r.passed(onHost, c2, commitOf("conform-host"))
+	rev2 := r.start(onHost, "review")
+	r.end(onHost, rev2, reviewDoneAs("faro/result.review.v3", "approve", nil)(rev2.run))
+	del2 := r.start(onHost, "deliver")
+	r.end(onHost, del2, delivered(commitOf("conform-host"))(del2.run))
+
+	rider := r.submit("conform-rider")
+	c3 := r.toCheck(rider, commitOf("conform-rider"))
+	r.passed(rider, c3, commitOf("conform-rider"))
+	rev3 := r.start(rider, "review")
+	r.end(rider, rev3, reviewDoneAs("faro/result.review.v3", "approve", nil)(rev3.run))
+	del3 := r.start(rider, "deliver")
+	r.end(rider, del3, delivered(commitOf("conform-rider"))(del3.run))
+
+	r.end(onNode, mc1, checkDone(t, "passed", merged1)(mc1.run))
+	int1b := r.start(onNode, "integrate")
+	r.end(onNode, int1b, landed(onNode, 1, merged1, mc1.run)(int1b.run))
+	// Both onHost and rider are waiting at integrate: scheduling admits one batch carrying both (stage_run.batched).
+	r.tick()
 
 	// A research run that ends blocked opens a decision gate; its answer closes it.
 	blocked := task(intake(t, "conform-gate"))

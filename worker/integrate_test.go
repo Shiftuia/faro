@@ -218,24 +218,27 @@ func TestARetryOnAnAlreadyLandedCommitReusesTheCheckOnlyForTheCheckedTree(t *tes
 	different := commit(map[string]string{"notes.txt": "another change\n"}, "land")
 
 	w := New(Dependencies{GitTimeout: time.Minute, Now: time.Now})
-	repo := contract.JobReposElem{RepoID: "faro", ClonePath: contract.AbsPath(clone), MainBranch: "main",
-		Checkout: &contract.JobReposElemCheckout{Commit: checked, FromRun: "00000000-0000-4000-8000-000000000002"}}
-	job := contract.Job{StageRunID: "00000000-0000-4000-8000-000000000001",
+	repo := contract.JobReposElem{RepoID: "faro", ClonePath: contract.AbsPath(clone), MainBranch: "main"}
+	member := contract.IntegrateMemberSpec{StageRunID: "00000000-0000-4000-8000-000000000001", Commit: checked,
+		CheckedCommit: checked, CheckedBy: "00000000-0000-4000-8000-000000000002", Message: "land"}
+	job := contract.Job{StageRunID: member.StageRunID,
 		Paths: contract.JobPaths{RunDir: contract.AbsPath(runDir), Workspace: contract.AbsPath(workspace)},
-		Spec:  contract.JobSpec{Integrate: &contract.IntegrateSpec{Message: "land"}},
+		Spec:  contract.JobSpec{Integrate: &contract.IntegrateSpec{Members: []contract.IntegrateMemberSpec{member}}},
 		Dev:   &contract.DevSpec{Harvest: contract.HarvestSpec{Author: who}}, Repos: []contract.JobReposElem{repo}}
-	run := &integration{w: w, job: job, repo: repo, clone: clone, live: live}
+	run := &integration{w: w, job: job, repo: repo, clone: clone, remote: live, live: live, mainRef: "refs/faro/live/test"}
 
-	result, err := run.finishLanded(ctx, contract.IntegrateResult{}, landed)
+	git(clone, "push", "-q", "--force", live, string(landed)+":refs/heads/main")
+	result, _, err := run.attempt(ctx, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if result.Status != contract.IntegrateStatusLanded || result.CheckedBy == nil || *result.CheckedBy != repo.Checkout.FromRun ||
-		result.Commit == nil || *result.Commit != landed {
+	if result.Status != contract.IntegrateStatusLanded || result.CheckedBy == nil || *result.CheckedBy != member.CheckedBy ||
+		result.Commit == nil || *result.Commit != landed || result.Main != base {
 		t.Fatalf("result %+v, want landed reusing the check run its job names", result)
 	}
+	git(clone, "push", "-q", "--force", live, string(different)+":refs/heads/main")
 	var step *integrateFailure
-	if _, err := run.finishLanded(ctx, contract.IntegrateResult{}, different); !errors.As(err, &step) || step.class != contract.FailureClassTransient {
+	if _, _, err := run.attempt(ctx, 1); !errors.As(err, &step) || step.class != contract.FailureClassTransient {
 		t.Fatalf("a landing of another tree: %v, want a transient failure", err)
 	}
 }

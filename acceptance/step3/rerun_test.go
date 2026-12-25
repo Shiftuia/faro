@@ -71,13 +71,14 @@ func TestARerunAfterARedMergedCheckRunsTheMergedCheckAgain(t *testing.T) {
 	d.reject(d.admitted(second, false), contract.RejectReasonInvalidTransition)
 	job := d.wantIntegrateJob(second, recheck, sha("c"), sha("e"))
 	equal(t, "kind", job.Kind, contract.StageKindIntegrate)
-	if job.Spec.Integrate == nil {
-		t.Fatalf("spec %+v, want the integrate part", job.Spec)
+	if job.Spec.Integrate == nil || len(job.Spec.Integrate.Members) != 1 {
+		t.Fatalf("spec %+v, want the integrate part with 1 member", job.Spec)
 	}
 	task := d.task()
 	want := task.Spec.Title + "\n\n" + implSummary + "\n\nfaro task #" + strconv.FormatInt(int64(task.Seq), 10)
-	equal(t, "the second landing's message, the change's summary and not the rerun's", job.Spec.Integrate.Message, want)
-	if b := job.Spec.Integrate.TaskBranch; b == nil || *b != "faro/7-fixture-change" {
+	member := job.Spec.Integrate.Members[0]
+	equal(t, "the second landing's message, the change's summary and not the rerun's", member.Message, want)
+	if b := member.TaskBranch; b == nil || *b != "faro/7-fixture-change" {
 		t.Fatalf("task branch %v, want the delivered ref faro/7-fixture-change", b)
 	}
 

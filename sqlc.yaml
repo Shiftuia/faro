@@ -27,6 +27,7 @@ sql:
       - "db/migrations/0018_model_data_use.sql"
       - "db/migrations/0019_faro_build.sql"
       - "db/migrations/0020_requested_model.sql"
+      - "db/migrations/0022_landing_batch.sql"
     gen:
       go:
         package: "sqlcgen"

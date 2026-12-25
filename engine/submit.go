@@ -184,7 +184,7 @@ func reportPayload(ev contract.EventRecord) (any, error) {
 		contract.EventKindStageRunCapacityObserved, contract.EventKindConfigApplied, contract.EventKindAlertRaised,
 		contract.EventKindAlertCleared, contract.EventKindBrokerEventImported, contract.EventKindDigestComposed, contract.EventKindQuotaProbed, contract.EventKindTaskStateChanged,
 		contract.EventKindStageRunCreated, contract.EventKindGateOpened, contract.EventKindGateClosed,
-		contract.EventKindEventRejected:
+		contract.EventKindEventRejected, contract.EventKindStageRunBatched:
 		return nil, errors.New("engine: Submit does not accept " + string(ev.Kind))
 	default:
 		return nil, errors.New("engine: unknown event kind " + string(ev.Kind))

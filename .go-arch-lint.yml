@@ -43,6 +43,9 @@ components:
     in: core/node
   coreQuota:
     in: core/quota
+  # The merge queue: which tasks land together.
+  coreLanding:
+    in: core/landing
   coreOps:
     in: core/ops
   # Exact decimals, a stdlib leaf: costs, prices and their sums.
@@ -194,10 +197,14 @@ deps:
   coreMcp:
     mayDependOn:
       - contract
+  coreLanding:
+    mayDependOn:
+      - contract
   coreTask:
     mayDependOn:
       - contract
       - coreGraph
+      - coreLanding
       - coreMcp
       - coreNode
       - coreOutcomerule
@@ -209,6 +216,7 @@ deps:
   coreQueue:
     mayDependOn:
       - contract
+      - coreLanding
       - coreNode
       - coreTask
       - coreOps

@@ -64,6 +64,12 @@ func renderWait(w contract.Wait) waitLabel {
 			n = *w.Position
 		}
 		return waitLabel{Prefix: "#" + strconv.Itoa(n) + " in queue"}
+	case contract.WaitKindLanding:
+		// No position: the run rides the batch in progress, behind the run that carries it.
+		if w.Position == nil {
+			return waitLabel{Prefix: "landing with a batch"}
+		}
+		return waitLabel{Prefix: "waiting to land (position " + strconv.Itoa(*w.Position) + ")"}
 	case contract.WaitKindAgentSlots:
 		return waitLabel{Prefix: "all slots busy (" + runsCount(len(w.Holders)) + ")"}
 	case contract.WaitKindCheckCapacity:

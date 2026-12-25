@@ -1,0 +1,17 @@
+{
+  "schema": "faro/config.v1",
+  "valid": true,
+  "base": "config.example.json",
+  "patch": {
+    "repos": [
+      {
+        "id": "second-brain",
+        "path": "/home/shiftuia/faro-repos/second-brain",
+        "remote": "git@github.com:Shiftuia/second-brain.git",
+        "main_branch": "main",
+        "live_path": "/home/shiftuia/second-brain",
+        "landing_batch_max": 3
+      }
+    ]
+  }
+}

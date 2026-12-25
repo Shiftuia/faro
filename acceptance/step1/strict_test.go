@@ -28,6 +28,7 @@ var openObjects = map[string]string{
 	"examples/delivery.delivered.json":                "/detail",
 	"examples/delivery.recovered.json":                "/detail",
 	"examples/event.config-applied-unknown-form.json": "/payload/unknown_form",
+	"examples/event.stage-run-batched-settled.json":   "/payload/result/body",
 	"examples/event.stage-run-ended-succeeded.json":   "/payload/result/body",
 	"examples/job.deliver-vault.json":                 "/spec/deliver/result/body",
 	"examples/run-manifest.research.json":             "/stage_run/result",
@@ -36,8 +37,9 @@ var openObjects = map[string]string{
 
 // mapObjects hold data keys (role, capacity and image ids), not member names; renaming a key names another row.
 var mapObjects = map[string][]string{
-	"examples/config.example.json":       {"/roles", "/capacity", "/images"},
-	"examples/config.pilot.json":         {"/roles", "/capacity", "/images"},
+	"examples/config.example.json":           {"/roles", "/capacity", "/images"},
+	"examples/config.landing-batch-max.json": {"/roles", "/capacity", "/images"},
+	"examples/config.pilot.json":             {"/roles", "/capacity", "/images"},
 	"examples/config.opencode.json":      {"/roles", "/capacity", "/images"},
 	"examples/config.billing.json":       {"/roles", "/capacity", "/images"},
 	"examples/event.config-applied.json": {"/payload/config/roles", "/payload/config/capacity", "/payload/config/images"},

@@ -250,6 +250,7 @@ type StageRun struct {
 	FaroVersion           sql.NullString
 	FaroCommit            sql.NullString
 	RequestedModel        sql.NullString
+	LandingBatch          sql.NullString
 }
 
 type StrandedSince struct {

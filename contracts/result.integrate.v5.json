@@ -1,0 +1,65 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "faro/result.integrate.v5",
+  "title": "Stage result: integrate",
+  "description": "An integrate run's verdict, stored by the worker as the run's result and fanned out to every batch rider; produced by faro, never by an agent. The run runs no check and no container: it lands only a tree a check passed. Routing key: status. landed: main now names tip (a chain of one squash commit per landed member on main, commit being this member's own squash commit) whose tree is exactly the tree of the commit the passed check checked_by names checked; skipped: the repo contract's [dev] integrate is none, nothing fetched, merged or pushed; conflict: the change does not apply on main, nothing pushed for this member; conflict_protected: a conflict with main at least one of whose paths the job's dev.protected or dev.protected_exact protects, ended only when the member's conflict_protected is true; unchecked: the batch applies on main but the tip tree differs from the tree the input check passed (main moved or multiple members combined), nothing pushed: commit is this member's own squash commit and tip is the batch tip recorded as output.commit for a check stage to check. A member that conflicts only with a batch-mate is reported deferred in members[] and cleared from the batch without a result. Core reads status; a stage listing integrate in input_from takes the whole result as its input.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["status", "main", "commit", "tip", "attempts", "paths", "checked_by", "members"],
+  "properties": {
+    "status": {"$ref": "#/$defs/integrate_status"},
+    "main": {"$ref": "common.v1.json#/$defs/git_sha", "description": "The main branch head of the repo's declared remote the run last fetched: landed, the batch chain's base parent; conflict and conflict_protected, the head the change does not apply on; unchecked, the head the merged chain is built on; skipped, the main branch's pin."},
+    "commit": {"anyOf": [{"$ref": "common.v1.json#/$defs/git_sha"}, {"type": "null"}], "description": "This member's own squash commit: landed, the commit main holds for this member; unchecked, this member's squash commit in the merged chain; null on skipped, conflict and conflict_protected."},
+    "tip": {"anyOf": [{"$ref": "common.v1.json#/$defs/git_sha"}, {"type": "null"}], "description": "The batch chain's tip commit: landed, the commit main now names; unchecked, the merged tip commit recorded as output.commit (base main) for merged_check; null when no member formed a tip (skipped, or every member conflicted)."},
+    "attempts": {"type": "integer", "minimum": 1, "maximum": 3, "description": "Fetches of main the run made: one, plus one each time main moved between the fetch and the push, which starts the run over from a new fetch. A third move ends the run failed(transient) with main untouched."},
+    "paths": {
+      "type": "array",
+      "items": {"$ref": "common.v1.json#/$defs/rel_path"},
+      "maxItems": 1000,
+      "uniqueItems": true,
+      "description": "conflict and conflict_protected: every path the merge left conflicted for this member, in byte order, at least one (semantic rule); empty otherwise."
+    },
+    "checked_by": {
+      "anyOf": [{"$ref": "common.v1.json#/$defs/stage_run_id"}, {"type": "null"}],
+      "description": "landed: the passed check run of this task the landing reuses, whose checked commit has exactly tip's tree; null on skipped, conflict, conflict_protected and unchecked."
+    },
+    "members": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/integrate_member"},
+      "minItems": 1,
+      "maxItems": 64,
+      "description": "Every member of the batch in fold order, carrier first, with its own verdict."
+    }
+  },
+  "$defs": {
+    "integrate_status": {"enum": ["landed", "skipped", "conflict", "conflict_protected", "unchecked"]},
+    "integrate_member_status": {"enum": ["landed", "skipped", "conflict", "conflict_protected", "unchecked", "deferred"]},
+    "integrate_member": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["stage_run_id", "task_id", "task_seq", "status", "commit", "paths", "out_ref", "checked_by"],
+      "properties": {
+        "stage_run_id": {"$ref": "common.v1.json#/$defs/stage_run_id"},
+        "task_id": {"$ref": "common.v1.json#/$defs/task_id"},
+        "task_seq": {"$ref": "common.v1.json#/$defs/seq"},
+        "status": {"$ref": "#/$defs/integrate_member_status"},
+        "commit": {"anyOf": [{"$ref": "common.v1.json#/$defs/git_sha"}, {"type": "null"}], "description": "This member's own squash commit when landed or unchecked; null otherwise."},
+        "paths": {
+          "type": "array",
+          "items": {"$ref": "common.v1.json#/$defs/rel_path"},
+          "maxItems": 1000,
+          "uniqueItems": true,
+          "description": "conflict and conflict_protected: every conflicted path in byte order; empty otherwise."
+        },
+        "out_ref": {
+          "anyOf": [{"type": "string", "minLength": 1, "maxLength": 255}, {"type": "null"}],
+          "description": "The out ref in Faro's clone keeping the tip commit for this member on unchecked (or main on conflict); null otherwise."
+        },
+        "checked_by": {
+          "anyOf": [{"$ref": "common.v1.json#/$defs/stage_run_id"}, {"type": "null"}],
+          "description": "landed: the passed check run of this member's task that checked tip's tree; null otherwise."
+        }
+      }
+    }
+  }
+}

@@ -168,7 +168,7 @@ func workTypeErrors(wt map[string]any, d map[string]any, fname string) []string 
 }
 
 // stageContract is the contract a stage's outcomes come from: an execute stage's agent result schema, a deliver
-// stage's delivery.v2, a check stage's result.check.v1, an integrate stage's result.integrate.v4.
+// stage's delivery.v2, a check stage's result.check.v1, an integrate stage's result.integrate.v5.
 func stageContract(s map[string]any) string {
 	switch s["kind"] {
 	case "deliver":
@@ -176,7 +176,7 @@ func stageContract(s map[string]any) string {
 	case "check":
 		return "faro/result.check.v1"
 	case "integrate":
-		return "faro/result.integrate.v4"
+		return "faro/result.integrate.v5"
 	}
 	agent, _ := s["agent"].(map[string]any)
 	id, _ := agent["result_schema"].(string)
@@ -306,7 +306,7 @@ func TestWorkTypeGraphRulesBite(t *testing.T) {
 	}
 }
 
-// TestWorkTypeGraphRulesBiteIntegrate: an integrate stage's outcomes come from result.integrate.v4 (landed, skipped,
+// TestWorkTypeGraphRulesBiteIntegrate: an integrate stage's outcomes come from result.integrate.v5 (landed, skipped,
 // conflict, unchecked; task 48775 retired failed), so a declaration that leaves one of them unrouted, or routes one it
 // cannot produce, is refused; conflict_protected is routed only by
 // an edge declaring protected_return, and needs none without it.

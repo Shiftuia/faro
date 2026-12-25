@@ -178,10 +178,10 @@ func TestALandingAfterAQuestionAndARerunKeepsTheChangesSummary(t *testing.T) {
 	d.finish(recheck, checkSchema, contract.StageOutcomePassed, checkBody("passed", sha("c")), nil)
 	second := d.next(recheck, "integrate")
 	job := d.admit(second)
-	if job.Spec.Integrate == nil {
-		t.Fatalf("spec %+v, want the integrate part", job.Spec)
+	if job.Spec.Integrate == nil || len(job.Spec.Integrate.Members) != 1 {
+		t.Fatalf("spec %+v, want the integrate part with 1 member", job.Spec)
 	}
-	msg := job.Spec.Integrate.Message
+	msg := job.Spec.Integrate.Members[0].Message
 	if !strings.Contains(msg, "\n\n"+implSummary+"\n\n") {
 		t.Fatalf("the landing's message %q, want the change's summary %q", msg, implSummary)
 	}

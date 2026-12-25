@@ -606,7 +606,7 @@ func schemaViolations(
 		// deliver job's own result, so a malformed envelope never reaches recovery as a verdict.
 		own := contract.OutputContractFaroResultCheckV1
 		if job.Spec.Integrate != nil {
-			own = contract.OutputContractFaroResultIntegrateV4
+			own = contract.OutputContractFaroResultIntegrateV5
 		}
 		if result.Schema != own {
 			return broken("", "$schema")

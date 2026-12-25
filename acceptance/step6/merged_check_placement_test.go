@@ -13,11 +13,17 @@ import (
 
 // unchecked is integrate's result when main moved to main since the check: the change squashed onto it is the merged
 // commit merged, recorded as the run's output for the merged check.
-func unchecked(main, merged string) func(contract.UUID) object {
+func unchecked(task contract.UUID, main, merged string) func(contract.UUID) object {
 	return func(run contract.UUID) object {
-		return object{"schema": "faro/result.integrate.v4", "routing_key": "unchecked", "body": object{"status": "unchecked",
-			"main": main, "commit": merged, "attempts": 1, "paths": []object{}, "checked_by": nil},
-			"output": outputOf(run, main, merged), "tree_sha": nil}
+		out := outputOf(run, main, merged)
+		return object{"schema": "faro/result.integrate.v5", "routing_key": "unchecked", "body": object{
+			"status": "unchecked", "main": main, "commit": merged, "tip": merged, "attempts": 1,
+			"paths": []object{}, "checked_by": nil,
+			"members": []object{{
+				"stage_run_id": string(run), "task_id": string(task), "task_seq": 1, "status": "unchecked",
+				"commit": merged, "paths": []object{}, "out_ref": out["ref"], "checked_by": nil,
+			}},
+		}, "output": out, "tree_sha": nil}
 	}
 }
 
@@ -46,7 +52,7 @@ func (r *hostRig) toMergedCheck(task contract.UUID, commit string, busy bool) (i
 	integ = r.start(task, "integrate")
 	r.lightIntegrate(integ)
 	merged = commitOf("merged-" + commit)
-	r.end(task, integ, unchecked(commitOf("moved-main"), merged)(integ.run))
+	r.end(task, integ, unchecked(task, commitOf("moved-main"), merged)(integ.run))
 	want(r.t, r.runOf(integ.run), "succeeded/-/-")
 	r.b.busy = busy
 	return integ, merged, r.start(task, "merged_check")

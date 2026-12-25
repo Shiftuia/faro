@@ -1,0 +1,9 @@
+{
+  "schema": "faro/result.integrate.v5",
+  "valid": false,
+  "why": "members must contain at least one entry",
+  "base": "result.integrate-batch.json",
+  "patch": {
+    "members": []
+  }
+}

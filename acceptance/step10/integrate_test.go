@@ -405,7 +405,7 @@ func submitLanding(t *testing.T, writer *engine.Engine, repo contract.Key, title
 	return reply.TaskID
 }
 
-// integrateOutcome requires run to be a succeeded integrate run storing a faro/result.integrate.v4 result routed by
+// integrateOutcome requires run to be a succeeded integrate run storing a faro/result.integrate.v5 result routed by
 // its status, and returns that result.
 func integrateOutcome(t *testing.T, run contract.StageRunRecord, status contract.IntegrateStatus) contract.IntegrateResult {
 	t.Helper()
@@ -413,8 +413,8 @@ func integrateOutcome(t *testing.T, run contract.StageRunRecord, status contract
 		t.Fatalf("%s run %s(%s) with result %v, want a succeeded integrate run with a result", run.Stage, run.State,
 			optional(run.FailureClass), run.Result)
 	}
-	if run.ResultSchema == nil || *run.ResultSchema != contract.OutputContractFaroResultIntegrateV4 {
-		t.Fatalf("result schema %v, want faro/result.integrate.v4", run.ResultSchema)
+	if run.ResultSchema == nil || *run.ResultSchema != contract.OutputContractFaroResultIntegrateV5 {
+		t.Fatalf("result schema %v, want faro/result.integrate.v5", run.ResultSchema)
 	}
 	raw, err := json.Marshal(*run.Result)
 	must(t, err)
@@ -440,20 +440,22 @@ func wantLanded(t *testing.T, r contract.IntegrateResult, attempts int, checkedB
 	return string(*r.Commit)
 }
 
-// wantUnchecked requires an unchecked result on main whose merged commit, recorded as the run's output in Faro's clone,
-// is one commit on main, and returns that commit.
+// wantUnchecked requires an unchecked result on main whose merged tip commit, recorded as the run's output in Faro's
+// clone, is built on main, and returns that tip commit.
 func wantUnchecked(t *testing.T, repo contract.ConfigReposElem, run contract.StageRunRecord, main string) string {
 	t.Helper()
 	r := integrateOutcome(t, run, contract.IntegrateStatusUnchecked)
 	equal(t, "unchecked main", string(r.Main), main)
-	if r.Commit == nil || r.CheckedBy != nil || len(r.Paths) != 0 {
-		t.Fatalf("unchecked result %+v, want the merged commit alone", r)
+	if r.Commit == nil || r.Tip == nil || r.CheckedBy != nil || len(r.Paths) != 0 {
+		t.Fatalf("unchecked result %+v, want the merged commit and tip alone", r)
 	}
-	if run.Output == nil || run.Output.Commit != *r.Commit || string(run.Output.Base) != main {
-		t.Fatalf("unchecked run output %+v, want the merged commit %s on %s", run.Output, *r.Commit, main)
+	if run.Output == nil || run.Output.Commit != *r.Tip || string(run.Output.Base) != main {
+		t.Fatalf("unchecked run output %+v, want the merged tip %s on %s", run.Output, *r.Tip, main)
 	}
-	equal(t, "the merged commit's parents", parentsOf(t, string(repo.Path), string(*r.Commit)), main)
-	return string(*r.Commit)
+	if len(r.Members) == 1 {
+		equal(t, "the merged commit's parents", parentsOf(t, string(repo.Path), string(*r.Tip)), main)
+	}
+	return string(*r.Tip)
 }
 
 // wantNoIntegrateContainer requires no integrate run of detail to have created a container or run a command: integrate

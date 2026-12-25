@@ -16,10 +16,12 @@ type Task struct {
 	EnqueueSeq contract.Seq
 }
 
-// Run holds one stage run record and the broker history generation of its stored capacity observation.
+// Run holds one stage run record, the broker history generation of its stored capacity observation and the landing
+// batch it rides (empty for none).
 type Run struct {
 	Record      contract.StageRunRecord
 	CapacityGen int
+	Batch       contract.UUID
 }
 
 // State is the task aggregate: the task, all its stage runs in creation order, and all its gates in opening order.
@@ -48,6 +50,9 @@ type Env struct {
 	// ClientOutputSchema is the applied task's result_schema in RFC 8785 form, set by the writer because core
 	// imports no encoding/json (INV-1); nil for a task without one.
 	ClientOutputSchema *string
+	// Members are the job parts of the batch an admitted integrate run carries, in fold order, built by the writer
+	// from each member's aggregate (MemberSpec); empty for a run that lands its own task alone.
+	Members []contract.IntegrateMemberSpec
 }
 
 // IDSource provides deterministic derived UUIDv7 values outside the pure core.
@@ -234,7 +239,7 @@ func cloneRun(r Run) Run {
 	rec.Unit = copyPtr(rec.Unit)
 	rec.Usage = cloneUsage(rec.Usage)
 	rec.WorkspacePath = copyPtr(rec.WorkspacePath)
-	return Run{Record: rec, CapacityGen: r.CapacityGen}
+	return Run{Record: rec, CapacityGen: r.CapacityGen, Batch: r.Batch}
 }
 
 func cloneInvocations(in []contract.Invocation) []contract.Invocation {

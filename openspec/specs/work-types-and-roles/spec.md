@@ -314,14 +314,14 @@ An edge declaring `protected_return` SHALL leave an `rw-main` agent stage on `pr
 
 #### Scenario: Producing the outcomes (step10: TestAConflictOnAProtectedPathGoesToTheTestAuthorWithItsMarkers, TestAConflictOnOrdinaryPathsStillGoesToImplement)
 - **WHEN** an integrate job's declaration routes `conflict_protected`, and the merge conflicts on a path the job protects or on others alone
-- **THEN** the job carries `integrate.conflict_protected`; the first ends `conflict_protected`, the second `conflict`; a stage produces `protected_edit` or `conflict_protected` only where its rule or such an edge allows
+- **THEN** the job's `integrate.members[]` entry carries `conflict_protected`; the first ends `conflict_protected`, the second `conflict`; a stage produces `protected_edit` or `conflict_protected` only where its rule or such an edge allows
 
 #### Scenario: The owner decides instead (step3: TestAProtectedHandoffToADecisionGateAsksTheOwner)
 - **WHEN** both edges lead to a decision gate and a protected edit and a protected conflict end
 - **THEN** each opens a decision gate of source `protected_edit` on its run naming the paths, offering `owner_resolved` and `cancel` (offered on no other decision gate), `cancel` the default; `owner_resolved` runs the run's stage again with the answer as input
 
 ### Requirement: The dev.repo work type
-`dev.repo` SHALL ship `active` for one repo, as `config/work-types/dev.repo.json`: `design` (M and L), `write_tests` (role `test-author`, writing protected paths), `implement` (role `dev`), `check`, `review` (role `reviewer`, read-only on implement's output), `deliver` to `local-branch`, then `integrate` with `merged_check`. Every loop back is bounded; no `implement` job protects the test author's output.
+`dev.repo` SHALL ship `active` for one repo, as `config/work-types/dev.repo.json`: `design` (M and L), `write_tests` (role `test-author`, writing protected paths), `implement` (role `dev`), `check`, `review` (role `reviewer`, read-only on implement's output), `deliver` to `local-branch`, then `integrate` with `merged_check`. Every loop back except `integrate/unchecked` is bounded; `implement/rerun` returns to `integrate`; no `implement` job protects the test author's output.
 
 #### Scenario: Development graph (declaration: TestDevRepoShipsActive; step3: TestDevRepoWalksTestsImplementCheckReviewDeliver)
 - **WHEN** the shipped declarations load; fake runs report tests written, code done, a passing check, review `changes`, code done again, a passing check, review `approve`, a delivery and a landing
@@ -532,47 +532,55 @@ A task SHALL pin its work type's name, version and bundle hash at intake, unaffe
 - **THEN** its hash changes, and equals the bundle formula
 
 ### Requirement: The integrate stage lands a checked tree
-`dev.repo` SHALL end with an `integrate` stage after `deliver`, holding the task's repo lease, with no container. It SHALL squash the checked change onto the remote's main and push it, move the `live_path` and delete the branch only when that tree is exactly the passed check's, storing `faro/result.integrate.v4`: `landed` naming that check as `checked_by`, `skipped`, `conflict`, `conflict_protected` (where routed) or `unchecked`.
+`dev.repo` SHALL end with `integrate` and `merged_check` after `deliver`. Per repo, ready tasks SHALL batch up to `[[repos]].landing_batch_max` (default 5) on one carrier run folding each change onto remote `main`, storing `faro/result.integrate.v5` for carrier and riders. Only a tree matching the newest passed check SHALL push fast-forward once, move `live_path` and delete branches; main conflicts leave, batch-mate conflicts defer, red shared tips bisect uncharged.
 
 #### Scenario: Two tasks land in sequence (step10: TestTwoTasksOnOneRepoLandOnMainInSequence)
 - **WHEN** two tasks of one repo run in parallel and both pass check, review and delivery
 - **THEN** their integrate runs are never admitted together; the second squashes onto the first's commit and lands through a merged check, the remote's main and the `live_path`'s only move fast-forward and no task branch is left
 
+#### Scenario: Batched landing and queue cap (step10: TestMergeQueueTwoReadyTasksLandAfterOneMergedCheck, TestMergeQueueBatchCapAndTaskReadyDuringCheckJoinsNextBatch)
+- **WHEN** ready tasks wait together, up to `landing_batch_max`, and another task becomes ready while a batch is checking
+- **THEN** the queued tasks land together after one `merged_check`, each keeping its own squash commit and branch cleanup while riders settle without starting a unit; tasks past the cap or ready during a check join the next batch
+
+#### Scenario: Batch conflicts, bisection and outside pushes (step10: TestMergeQueueConflictingTaskLeavesBatchWhileOthersLand, TestMergeQueueBatchMateConflictDefersWithoutReworkUntilMateLands, TestMergeQueueFailingBatchOfThreeBisectsAndReturnsOnlyCulprit, TestMergeQueueOutsidePushRebuildsBatchWithoutChargingTasks)
+- **WHEN** a batch holds a main-conflicting task, a batch-mate-conflicting task, one culprit among three, or sees an outside push during `merged_check`
+- **THEN** a main conflict returns to `implement` while the rest land; a batch-mate conflict defers until its mate resolves; a failing batch bisects uncharged until only the culprit returns with its log; an outside push rebuilds and rechecks uncharged
+
 #### Scenario: An unmoved main lands the checked tree (step3: TestIntegrateOnAnUnmovedMainLandsReusingTheCheck; step10: TestTheCheckArchivesTheTasksOpenSpecChangeAndIntegrateLandsThatTree)
 - **WHEN** the task adds an OpenSpec change and main did not move since its check ran
 - **THEN** the check archived the change before its command, so the landed commit's tree is exactly the checked one, with the archived spec and neither the change nor the archive folder; the landing names that check as `checked_by` and no integrate container, archive or second check ran
 
-#### Scenario: A moved main sends the merged commit to a check (step3: TestAMovedMainSendsTheMergedCommitToTheMergedCheckThenLands, TestMainMovingAFourthTimeEndsTheTaskUncheckedExhausted)
-- **WHEN** main moves after the check passed, and again while the merged check runs
-- **THEN** each integrate ends `unchecked` with the merged commit as its output and nothing pushed, `merged_check` checks that commit, and the integrate after it lands only the tree that check passed, naming it; a landing naming any other check is `invalid_output`; `unchecked` past its bound ends the task `unchecked_exhausted` with no gate
+#### Scenario: A moved main sends the merged commit to a check (step3: TestAMovedMainSendsTheMergedCommitToTheMergedCheckThenLands, TestMainMovingManyTimesNeverEndsUncheckedExhausted, TestV18PinKeepsItsUncheckedBoundOfThree)
+- **WHEN** main moves after the check passed, and repeatedly while merged checks run on current `dev.repo` or a v18 pin
+- **THEN** each integrate ends `unchecked` with the merged tip as its output and nothing pushed, `merged_check` checks that commit, and the integrate after it lands only the tree that check passed, naming it; `unchecked` is unbounded on current `dev.repo`, while a v18 pin keeps its bound of 3
 
 #### Scenario: The merged check is a placed check (step6: TestAMergedCheckIsPlacedOnTheFirstNodeThatFits, TestAMergedCheckNoNodeFitsWaitsInTheHostQueueOnOneRun)
 - **WHEN** an integrate ends `unchecked` and the merged check, a check-kind stage on the `check` capacity, is admitted with a node that fits, and with none
 - **THEN** the first runs on that node and the second waits as one run of the host queue; every integrate job and broker request carries `light` and no placement
 
 #### Scenario: Returns (step10: TestAConflictReturnsToImplementAndTheRebasedChangeLands, TestARedMergedCheckReturnsToImplementOnTheMergedCommitAndItsFixLands)
-- **WHEN** the change conflicts with main, or the merged commit's check is red
+- **WHEN** the change conflicts with main, or a solo merged commit's check is red
 - **THEN** nothing lands, `implement` takes the result as its input (a red merged check on the merged commit, where it may end `rerun`) and its rework lands; past its bound a conflict ends the task `conflict_exhausted`, a red merged check `integrate_failed`, with no gate
 
-#### Scenario: Rerun after a red merged check (step3: TestARerunAfterARedMergedCheckRunsTheMergedCheckAgain; step10: TestARerunAfterARedMergedCheckLandsTheMergedTree)
-- **WHEN** the merged check is red for a reason that is not the change's and `implement` re-runs it green on the unchanged tree
-- **THEN** it ends `rerun` with the evidence, the merged check runs once more on the same commit and then integrate lands it, and a second red merged check ends the task `integrate_failed`; a `done` with no change is still refused, a `rerun` anywhere else, with an output or without its evidence is `invalid_output`
+#### Scenario: Rerun after a red merged check (step3: TestARerunAfterARedMergedCheckRunsTheMergedCheckAgain, TestDevRepoV19RerunReentersIntegrate; step10: TestARerunAfterARedMergedCheckLandsTheMergedTree)
+- **WHEN** a solo merged check is red for a reason that is not the change's and `implement` ends `rerun` with evidence and no output
+- **THEN** current `dev.repo` returns to `integrate` to re-enter the queue (v8 runs `merged_check` directly), a second solo red merged check ends `integrate_failed`, and `rerun` elsewhere, with an output or without evidence is `invalid_output`
 
 #### Scenario: The change's own summary (step3: TestALandingAfterAQuestionAndARerunKeepsTheChangesSummary)
 - **WHEN** after a red merged check `implement` asks a question with no output, then ends `rerun`
 - **THEN** the integrate message's summary stays that of the newest run of the change's stage that recorded an output, neither the question's nor the rerun's
 
-#### Scenario: Opting out (step10: TestARepoThatOptsOutKeepsItsBranchAndEndsChecked; step3: TestDevRepoV2TasksEndCheckedAtTheirDelivery)
-- **WHEN** the repo contract says `integrate = "none"`; a task is pinned to `dev.repo` v2
-- **THEN** the first ends `checked` with no container and its branch kept; the second ends `checked` at its delivery
+#### Scenario: Opting out (step10: TestARepoThatOptsOutKeepsItsBranchAndEndsChecked, TestMergeQueueOptedOutRepoEndsEveryMemberSkipped; step3: TestDevRepoV2TasksEndCheckedAtTheirDelivery)
+- **WHEN** the repo contract says `integrate = "none"` for a solo task or batch; a task is pinned to `dev.repo` v2
+- **THEN** every member ends `checked` with no container and its branch kept; the v2 task ends `checked` at its delivery
 
-#### Scenario: Integrate rules (declaration: TestIntegrateStageLoaderRules)
-- **WHEN** an integrate stage lacks the task's repo lease, names an image, takes a stage but a check, sets another sub-object, or a read-only stage takes its result
-- **THEN** the load fails naming the stage
+#### Scenario: Integrate rules (declaration: TestIntegrateStageLoaderRules, TestUnboundedUncheckedCycleLoadsWhileOtherUnboundedCyclesAreRefused)
+- **WHEN** an integrate stage breaks a loader rule, or leaves `unchecked` unbounded while every other cycle stays bounded
+- **THEN** rule breakers fail naming the stage; an unbounded `unchecked` cycle loads while any other unbounded cycle is refused
 
-#### Scenario: Retry after a push (step10: TestARetryAfterALandedPushFinishesOnTheLandedCommit, TestARetryAfterTheRemotePushMovesTheLiveCheckoutToTheLanding)
-- **WHEN** an integrate run dies after its push to the remote, before its result and before deleting the task's branch
-- **THEN** its run ends `lost`; the retry ends `landed` on the pushed commit, whose tree is the checked one, with no new commit, the `live_path` follows and the branch is deleted
+#### Scenario: Retry after a push and rider cancel (step10: TestARetryAfterALandedPushFinishesOnTheLandedCommit, TestARetryAfterTheRemotePushMovesTheLiveCheckoutToTheLanding, TestMergeQueueCrashAfterBatchPushLandsEveryMemberWithNoDuplicateCommit, TestMergeQueueRiderCancelledDuringCheckDoesNotLand, TestMergeQueueWorkerRefusesLegacyIntegrateJobWithoutMembers)
+- **WHEN** a solo or batch integrate dies after pushing; a rider is cancelled during `merged_check`; an integrate job omits `members`
+- **THEN** the retry lands every member on its pushed commit with no duplicate commit, `live_path` following and branches deleted; a cancelled rider never lands; a job without `members` fails `protocol_error`
 
 #### Scenario: Conflict commit kept (step10: TestAConflictKeepsMainsCommitReadableWhileTheReturnedImplementRuns)
 - **WHEN** main's head conflicts with the change and exists only on the remote

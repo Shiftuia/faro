@@ -36,7 +36,7 @@ A task touching `ui/` runs `scripts/ui-shots.sh` (not in `make check`) and reads
 | Path | What it is |
 |---|---|
 | `contracts`, `contract`, `contract/decode`, `internal/contractgen`, `jcs` | schemas; generated models; strict decoders; the folder path rule; the generator; RFC 8785 canonical JSON (stdlib leaf) |
-| `core/{task,ops,queue,graph,outcomerule,money,pricing,mcp}`, `notify` | the pure core |
+| `core/{task,ops,queue,landing,graph,outcomerule,money,pricing,mcp}`, `notify` | the pure core |
 | `worktype`, `config`, `roles` | declarations; strict TOML config; role manifests at the pinned commit |
 | `store`, `db` | the only SQLite access; migrations and queries |
 | `engine`, `dispatch`, `api`, `cli`, `ui` | single writer; dispatch; `/v1`/`/ui` handlers; HTTP client |

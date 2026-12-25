@@ -333,7 +333,7 @@ func (w *writer) applyOps(
 func (w *writer) taskEnv(ctx context.Context, agg aggregate) (task.Env, error) {
 	env := task.Env{
 		Graph: agg.graph, Config: w.cfg, AgentSkillsCommit: w.skillsCommit, Roles: w.roles, Models: w.models, MCP: w.registry,
-		OffAccounts: map[string]bool{}, OffCLIs: map[string]bool{}, SignedOut: map[string]bool{},
+		OffAccounts: map[string]bool{}, OffCLIs: map[string]bool{}, SignedOut: map[string]bool{}, Members: agg.members,
 	}
 	if rec := agg.state.Task; rec != nil && rec.Record.Spec.ResultSchema != nil {
 		canonical, err := resultschema.CanonicalClientSchema(rec.Record.Spec.ResultSchema)
@@ -443,7 +443,8 @@ func (w *writer) decide(ctx context.Context, decision task.Input) error {
 		if err != nil {
 			return err
 		}
-		if result, err = w.applyTask(ctx, ev, decision.Payload, agg); err != nil {
+		admitted, _ := decision.Payload.(contract.EventPayloadStageRunAdmitted)
+		if result, err = w.applyAdmission(ctx, ev, decision.Payload, agg, admitted.Batch); err != nil {
 			return err
 		}
 	}

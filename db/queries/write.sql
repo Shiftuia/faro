@@ -221,7 +221,8 @@ SET state = sqlc.arg(state),
     tree_sha = sqlc.narg(tree_sha),
     output_json = sqlc.narg(output_json),
     partial_output_json = sqlc.narg(partial_output_json),
-    limit_windows_json = coalesce(sqlc.narg(limit_windows_json), limit_windows_json)
+    limit_windows_json = coalesce(sqlc.narg(limit_windows_json), limit_windows_json),
+    landing_batch = sqlc.narg(landing_batch)
 WHERE id = sqlc.arg(id);
 
 -- name: SetStageRunProcess :execrows

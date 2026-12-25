@@ -57,7 +57,8 @@ func wantAcceptedNoChange(t *testing.T, d *devWorld, r result, run contract.UUID
 }
 
 // After a red merged check, a rerun naming the timed-out test and why it is not the change's, having re-run nothing,
-// runs the merged check again on the merged commit; its pass lands that commit, and the task ends landed.
+// re-enters integrate (v19), whose unchecked merged commit runs the merged check again; its pass lands that commit,
+// and the task ends landed.
 func TestDevRepoV11RerunWithFailingTestEvidenceAndNoFullRunIsAccepted(t *testing.T) {
 	d := newDevWorldV9(t)
 	_, integ := v9ToIntegrate(t, d)
@@ -70,8 +71,10 @@ func TestDevRepoV11RerunWithFailingTestEvidenceAndNoFullRunIsAccepted(t *testing
 	r := d.finish(impl, implV6Schema, "rerun", body, nil)
 	wantAcceptedNoChange(t, d, r, impl, "rerun", body["rerun"])
 
-	recheck := d.next(impl, "merged_check")
-	d.mergedCheckJob(recheck, integ, sha("c"))
+	requeue := d.next(impl, "integrate")
+	d.admit(requeue)
+	recheck := d.unchecked(requeue, sha("e"), sha("c"))
+	d.mergedCheckJob(recheck, requeue, sha("c"))
 	d.finish(recheck, checkSchema, contract.StageOutcomePassed, checkBody("passed", sha("c")), nil)
 	again := d.next(recheck, "integrate")
 	d.wantIntegrateJob(again, recheck, sha("c"), sha("e"))

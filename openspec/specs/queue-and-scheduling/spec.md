@@ -138,3 +138,14 @@ For a stage that takes it, a task's model request SHALL replace the role default
 #### Scenario: Waits (modelrequest: TestABusyAccountIsAWaitForTheModelNeverASwap, TestAModelLostOnReloadWaitsUntilItIsRoutable)
 - **WHEN** the model's only account is busy, switched off, or disabled by a reload after intake
 - **THEN** the task waits `account_busy`, `account_off` or `model_unroutable` naming the model, other work goes on and the task runs once the account is free, on or enabled again
+
+### Requirement: Per-repo landing queue
+Each repo SHALL run at most one landing batch at a time, ordered by `created_seq` (split halves before unbatched runs, never priority). When idle with the repo lease, the scheduler SHALL admit the carrier with up to `[[repos]].landing_batch_max` (default 5, reloadable) runs in `stage_run.admitted.batch`; batch riders SHALL wait `landing` naming the carrier in `holders`, queued runs SHALL carry 1-based `position`, and if the carrier leaves the next active member SHALL carry.
+
+#### Scenario: Batch formation, order and per-repo isolation (step4: TestLandingBatchFormsAtConfigCapDefaultAndCustom, TestLandingQueueOrdersByCreatedSeqNotPriority, TestLandingBatchWaitsForRepoLeaseAndFormsWholeBatchOnceFree, TestLandingQueuesAreIndependentPerRepo)
+- **WHEN** waiting integrate runs exceed the cap, differ in priority, wait on a repo lease, or span two repos
+- **THEN** up to `landing_batch_max` join one batch in `created_seq` order once the lease is free, excess runs carry 1-based `landing` positions, and another repo proceeds independently
+
+#### Scenario: Split halves, carrier failover and live cap reload (step12: TestSplitHalfPrecedesUnbatchedQueueAndCarrierFailover, TestLandingBatchMaxReloadsLiveWithoutRestart)
+- **WHEN** a split half waits beside an unbatched ready run; a batch's carrier is cancelled; `landing_batch_max` changes on reload
+- **THEN** the split half precedes the unbatched run; the next active member carries the batch; the new cap applies without restart

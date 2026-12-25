@@ -44,11 +44,16 @@ func delivered(commit string) func(contract.UUID) object {
 }
 
 // landed is integrate's landing of the checked change on main, reusing check run checkedBy (task 48775).
-func landed(commit string, checkedBy contract.UUID) func(contract.UUID) object {
-	return func(contract.UUID) object {
-		return object{"schema": "faro/result.integrate.v4", "routing_key": "landed", "body": object{"status": "landed",
-			"main": commitOf("main"), "commit": commit, "attempts": 1, "paths": []object{}, "checked_by": string(checkedBy)},
-			"tree_sha": nil}
+func landed(task contract.UUID, seq int64, commit string, checkedBy contract.UUID) func(contract.UUID) object {
+	return func(run contract.UUID) object {
+		return object{"schema": "faro/result.integrate.v5", "routing_key": "landed", "body": object{
+			"status": "landed", "main": commitOf("main"), "commit": commit, "tip": commit, "attempts": 1,
+			"paths": []object{}, "checked_by": string(checkedBy),
+			"members": []object{{
+				"stage_run_id": string(run), "task_id": string(task), "task_seq": seq, "status": "landed",
+				"commit": commit, "paths": []object{}, "out_ref": nil, "checked_by": string(checkedBy),
+			}},
+		}, "tree_sha": nil}
 	}
 }
 
@@ -85,7 +90,7 @@ func TestATaskThatLandsAfterARecheckFilesItsFlakyTest(t *testing.T) {
 	if got := d.filed(); len(got) != 0 {
 		t.Fatalf("filed %+v before the landing, want nothing yet", got)
 	}
-	_, end := d.finish("integrate", landed(commitOf("landed"), check))
+	_, end := d.finish("integrate", landed(d.task, d.seq, commitOf("landed"), check))
 	want(t, scalar[string](t, d.f.peer, "SELECT state||'/'||COALESCE(outcome_code,'-') FROM tasks WHERE id=?", d.task), "done/landed")
 	filed := d.filed()
 	if len(filed) != 1 {

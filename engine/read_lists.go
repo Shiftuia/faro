@@ -252,6 +252,9 @@ func Queue(
 		if out.StageRuns, err = w.activeRuns(ctx, waits); err != nil {
 			return err
 		}
+		if out.Landings, err = w.queueLandings(ctx, snapshot); err != nil {
+			return err
+		}
 		if out.Accounts, err = w.queueAccounts(ctx, now, snapshot); err != nil {
 			return err
 		}

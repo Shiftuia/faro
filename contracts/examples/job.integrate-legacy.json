@@ -1,0 +1,48 @@
+{
+  "schema": "faro/job.v1",
+  "valid": true,
+  "instance": {
+    "schema": "faro.job.v1",
+    "stage_run_id": "0193a1b2-c3d4-7e5f-8a9b-000000000003",
+    "task_id": "0193a1b2-c3d4-7e5f-8a9b-000000000001",
+    "stage": "integrate",
+    "kind": "integrate",
+    "attempt": 1,
+    "interruptible": false,
+    "fencing_token": 531,
+    "paths": {
+      "run_dir": "/home/shiftuia/faro-runs/runs/0193a1b2c3d47e5f8a9b000000000003",
+      "workspace": "/home/shiftuia/faro-ws/0193a1b2c3d47e5f8a9b000000000003",
+      "temp_root": "/var/tmp/faro"
+    },
+    "repos": [
+      {
+        "repo_id": "second-brain",
+        "kind": "primary",
+        "clone_path": "/home/shiftuia/faro-repos/second-brain",
+        "main_branch": "main",
+        "live_path": "/home/shiftuia/second-brain"
+      }
+    ],
+    "workspace_kind": "rw-main",
+    "capacity": {"key": "light", "cpu_tokens": 1, "mem_mib": 512},
+    "timeouts": {
+      "wall_s": 3600,
+      "stall_s": 900,
+      "exit_grace_s": 30,
+      "stop_grace_s": 60,
+      "resume_min_s": 60
+    },
+    "spec": {
+      "type": "integrate",
+      "agent": null,
+      "deliver": null,
+      "integrate": {
+        "remote": "git@github.com:Shiftuia/faro.git",
+        "message": "Legacy stored job\n\nSummary.\n\nfaro task #42",
+        "task_branch": "faro/42-00000001",
+        "task_branch_commit": "2222222222222222222222222222222222222222"
+      }
+    }
+  }
+}

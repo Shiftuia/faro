@@ -1,0 +1,23 @@
+{
+  "schema": "faro/event.v1",
+  "valid": true,
+  "instance": {
+    "schema": "faro.event.v1",
+    "id": "0193a1b2-c3d4-7e5f-8a9b-000000000432",
+    "seq": 532,
+    "ts": "2026-11-26T10:00:00Z",
+    "kind": "stage_run.batched",
+    "task_id": "0193a1b2-c3d4-7e5f-8a9b-000000000002",
+    "stage_run_id": "0193a1b2-c3d4-7e5f-8a9b-000000000004",
+    "actor": {"kind": "system", "id": "engine"},
+    "causation_id": "0193a1b2-c3d4-7e5f-8a9b-000000000431",
+    "causation_kind": "event",
+    "causation_attempt": null,
+    "idempotency_key": null,
+    "payload": {
+      "change": "joined",
+      "batch_id": "0193a1b2-c3d4-7e5f-8a9b-000000000001",
+      "result": null
+    }
+  }
+}

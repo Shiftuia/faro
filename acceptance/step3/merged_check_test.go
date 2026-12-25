@@ -16,6 +16,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/Shiftuia/faro/acceptance/internal/shipped"
 	"github.com/Shiftuia/faro/contract"
 )
 
@@ -115,8 +116,15 @@ func TestAMovedMainSendsTheMergedCommitToTheMergedCheckThenLands(t *testing.T) {
 
 	again := d.next(m, "integrate")
 	job := d.wantIntegrateJob(again, m, sha("c"), sha("e"))
-	equal(t, "the second landing's message", job.Spec.Integrate.Message, first.Spec.Integrate.Message)
-	if c := job.Spec.Integrate.TaskBranchCommit; c == nil || *c != sha("2") {
+	if len(first.Spec.Integrate.Members) != 1 || len(job.Spec.Integrate.Members) != 1 {
+		t.Fatalf("integrate members %d / %d, want 1", len(first.Spec.Integrate.Members), len(job.Spec.Integrate.Members))
+	}
+	m0 := job.Spec.Integrate.Members[0]
+	equal(t, "the second landing's message", m0.Message, first.Spec.Integrate.Members[0].Message)
+	equal(t, "the change to fold stays the task's own check commit", m0.Commit, sha("2"))
+	equal(t, "the checked commit is the merged check's", m0.CheckedCommit, sha("c"))
+	equal(t, "the checked_by is the merged check", m0.CheckedBy, m)
+	if c := m0.TaskBranchCommit; c == nil || *c != sha("2") {
 		t.Fatalf("task branch commit %v, want the delivered commit %s, not the merged one", c, sha("2"))
 	}
 	d.finish(again, integrateSchema, contract.StageOutcomeLanded, landedBody(sha("e"), sha("f"), m), nil)
@@ -144,11 +152,31 @@ func TestALandingAfterAMergedCheckNamingTheEarlierCheckIsInvalidOutput(t *testin
 	wantInvalidOutput(t, d, again)
 }
 
-// Main moving again while a merged check runs sends the newer merged commit to another merged check, at most three
-// times per task: the fourth unchecked ends the task unchecked_exhausted with no gate and no run, its delivery_ref the
-// newest merged commit.
-func TestMainMovingAFourthTimeEndsTheTaskUncheckedExhausted(t *testing.T) {
+// AC-2: in dev.repo v19, integrate/unchecked is unbounded: main moving four or more times while merged checks run
+// never ends the task unchecked_exhausted; each move rebuilds and rechecks until it lands.
+func TestMainMovingManyTimesNeverEndsUncheckedExhausted(t *testing.T) {
 	d := newDevWorldV9(t)
+	_, integ := v9ToIntegrate(t, d)
+	mains, merged := []string{"a", "c", "e", "1", "2"}, []string{"5", "6", "7", "8", "9"}
+	var lastCheck contract.UUID
+	for i := range mains {
+		d.admit(integ)
+		m := d.unchecked(integ, sha(mains[i]), sha(merged[i]))
+		d.mergedCheckJob(m, integ, sha(merged[i]))
+		d.finish(m, checkSchema, contract.StageOutcomePassed, checkBody("passed", sha(merged[i])), nil)
+		lastCheck = m
+		integ = d.next(m, "integrate")
+	}
+	d.admit(integ)
+	d.finish(integ, integrateSchema, contract.StageOutcomeLanded, landedBody(sha("2"), sha("f"), lastCheck), nil)
+	d.mustTask(contract.TaskStateDone)
+	outcomeIs(t, d.world, "landed")
+}
+
+// A task pinned to dev.repo v18 keeps v18's bound of 3 on integrate/unchecked, so a fourth unchecked still ends
+// unchecked_exhausted.
+func TestV18PinKeepsItsUncheckedBoundOfThree(t *testing.T) {
+	d := newDevWorldOf(t, "dev.repo", shipped.Released(t, "dev.repo", 18))
 	_, integ := v9ToIntegrate(t, d)
 	mains, merged := []string{"a", "c", "e"}, []string{"5", "6", "7"}
 	for i := range mains {

@@ -751,8 +751,9 @@ func validateBoundedEdge(e contract.Edge, gateKinds map[contract.GateKind]bool) 
 }
 
 // checkAcyclicWithoutBoundedEdges applies Kahn's algorithm to decl's to.stage edges, a bounded
-// edge removed, and fails naming a stage still on a cycle (work-types-and-roles: "Bounded edges":
-// "Removing every bounded edge SHALL leave the graph acyclic").
+// edge and an integrate stage's unchecked edge removed, and fails naming a stage still on a cycle
+// (work-types-and-roles: "Bounded edges"). unchecked is taken when main moved from outside under a
+// landing batch, which is never the task's doing, so no count may end the task on it.
 func checkAcyclicWithoutBoundedEdges(list []contract.Edge, stages map[contract.Key]contract.WorkTypeStage) error {
 	ids := stageIDsSorted(stages)
 	indegree := make(map[contract.Key]int, len(ids))
@@ -761,7 +762,8 @@ func checkAcyclicWithoutBoundedEdges(list []contract.Edge, stages map[contract.K
 		indegree[id] = 0
 	}
 	for _, e := range list {
-		if e.To.Stage == nil || e.MaxTraversals != nil {
+		if e.To.Stage == nil || e.MaxTraversals != nil ||
+			(stages[e.From].Kind == contract.StageKindIntegrate && e.On == contract.StageOutcomeUnchecked) {
 			continue
 		}
 		adj[e.From] = append(adj[e.From], *e.To.Stage)

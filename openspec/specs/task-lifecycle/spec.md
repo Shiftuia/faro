@@ -243,3 +243,10 @@ Every failed run SHALL store a non-empty `failure_detail`: its validator errors,
 #### Scenario: Redacted at the worker (step9: TestCollectionAndRestartRedactBeforeValidatingTheFailure, TestFailureDetailIncludesOnlyTheLastNonblankStderrLine)
 - **WHEN** a detail holds an MCP token, a bearer word, an address, a long token run, control characters or over 1000 characters, collected or drained after a restart
 - **THEN** each secret is `[redacted]`, the text is one bounded line and the failure keeps its class
+
+### Requirement: Landing batch membership and rider settlement
+`stage_run.batched` (system actor, caused by the carrier's event) SHALL apply only to a `waiting` run to record `joined`, `left` or `settled` (with its result, ending the run `succeeded` with null `started_at`, `unit` and `broker_ref`). A red `merged_check` on a shared tip SHALL NOT follow `failed` or charge its bound, instead creating a waiting `integrate` run in the member's split half; a solo red `merged_check` SHALL follow `failed` and charge its bound.
+
+#### Scenario: Rider lifecycle and shared-tip split (step3: TestStageRunBatchedJoinedLeftAndSettled, TestSharedTipRedMergedCheckSplitsWithoutChargingAnyTask)
+- **WHEN** a waiting run joins, leaves or settles via `stage_run.batched`, or a non-waiting run receives it; a shared-tip or solo `merged_check` fails
+- **THEN** waiting transitions succeed and non-waiting or malformed ones reject; shared-tip failures split uncharged into fresh `integrate` runs while solo failures follow `failed` and charge bound 1

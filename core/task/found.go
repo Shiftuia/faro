@@ -110,7 +110,7 @@ func clipRunes(s string, n int) string {
 // Only an integrate result that landed asks for any, so a task that never lands files none (work-types-and-roles:
 // "Recheck").
 func FlakySpecs(parent contract.TaskRecord, runs []Run, res contract.EventPayloadStageRunEndedResult) []FoundSpec {
-	if res.Schema != contract.OutputContractFaroResultIntegrateV4 || res.RoutingKey != contract.StageOutcomeLanded {
+	if res.Schema != contract.OutputContractFaroResultIntegrateV5 || res.RoutingKey != contract.StageOutcomeLanded {
 		return nil
 	}
 	var specs []FoundSpec

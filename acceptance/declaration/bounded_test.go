@@ -367,9 +367,9 @@ func TestDevRepoShipsActive(t *testing.T) {
 	equal(t, "entry", dev.Graph.Entry(), contract.Key("write_tests"))
 	outcomes := slices.Clone(dev.Decl.TerminalOutcomes)
 	slices.Sort(outcomes)
-	// No failure class ends v16, so failed is no reachable end and no terminal outcome.
+	// No failure class ends v16+, and v19 drops unchecked_exhausted (unchecked is unbounded for outside pushes).
 	wantOutcomes := []contract.OutcomeCode{"check_exhausted", "checked", "conflict_exhausted", "integrate_failed",
-		"landed", "review_exhausted", "test_return_exhausted", "unchecked_exhausted"}
+		"landed", "review_exhausted", "test_return_exhausted"}
 	if !slices.Equal(outcomes, wantOutcomes) {
 		t.Fatalf("terminal outcomes %v, want %v", dev.Decl.TerminalOutcomes, wantOutcomes)
 	}
@@ -505,14 +505,16 @@ func TestDevRepoShipsActive(t *testing.T) {
 	wantEdge(t, dev, "integrate", contract.StageOutcomeConflict, "stage implement")
 	wantBound(t, dev, "integrate", contract.StageOutcomeConflict, 2, "end conflict_exhausted")
 	wantEdge(t, dev, "integrate", contract.StageOutcomeUnchecked, "stage merged_check")
-	wantBound(t, dev, "integrate", contract.StageOutcomeUnchecked, 3, "end unchecked_exhausted")
+	if _, _, bounded := dev.Graph.Bound("integrate", contract.StageOutcomeUnchecked); bounded {
+		t.Error("integrate's unchecked edge is bounded, want unbounded in dev.repo v19 (outside pushes never exhaust a task)")
+	}
 	if _, ok := dev.Graph.Next("integrate", contract.StageOutcomeFailed); ok {
 		t.Error("integrate routes failed: it runs no check, so it has no failed outcome")
 	}
 	wantEdge(t, dev, "merged_check", contract.StageOutcomePassed, "stage integrate")
 	wantEdge(t, dev, "merged_check", contract.StageOutcomeFailed, "stage implement")
 	wantBound(t, dev, "merged_check", contract.StageOutcomeFailed, 1, "end integrate_failed")
-	wantEdge(t, dev, "implement", "rerun", "stage merged_check")
+	wantEdge(t, dev, "implement", "rerun", "stage integrate")
 	if _, _, bounded := dev.Graph.Bound("implement", "rerun"); bounded {
 		t.Error("implement's rerun edge is bounded, want it bounded only by merged_check's failed edge it answers")
 	}

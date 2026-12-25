@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/core/graph"
 )
 
 // buildDevGitRead copies config's [dev] git_read_token_file, git_read_url and
@@ -50,11 +51,14 @@ func buildDevToolchains(images contract.ConfigImages, cacheRoot contract.AbsPath
 
 // countSucceededOnOutcome is the task's succeeded runs of stage whose routing_key is on, the
 // bounded-edge count a run just ending adds itself to (work-types-and-roles: "Traversals
-// counted").
-func countSucceededOnOutcome(runs []Run, stage contract.Key, on contract.StageOutcome) int {
+// counted"). A red check of a shared tip is no task's traversal.
+func countSucceededOnOutcome(g *graph.Graph, runs []Run, stage contract.Key, on contract.StageOutcome) int {
 	n := 0
-	for _, r := range runs {
+	for i, r := range runs {
 		rec := r.Record
+		if _, shared := redSharedTip(g, runs, i); shared {
+			continue
+		}
 		if rec.Stage == stage && rec.State == contract.StageRunStateSucceeded && rec.RoutingKey != nil && *rec.RoutingKey == on {
 			n++
 		}
@@ -166,7 +170,7 @@ func rebaseOf(inputs contract.AgentSpecInputs, checkout *contract.JobReposElemCh
 	in := inputs.StageResult
 	// A continuation's partial already holds the rebased change.
 	if in == nil || checkout == nil || from == nil || checkout.Continuation != nil ||
-		in.Schema != contract.OutputContractFaroResultIntegrateV4 ||
+		in.Schema != contract.OutputContractFaroResultIntegrateV5 ||
 		(in.RoutingKey != contract.StageOutcomeConflict && in.RoutingKey != contract.StageOutcomeConflictProtected) {
 		return nil
 	}
@@ -273,7 +277,7 @@ func roMainOutput(runs []Run, inputFrom []contract.Key, resumed bool) *contract.
 func newestOutputRun(runs []Run) *contract.StageRunRecord {
 	for i := len(runs) - 1; i >= 0; i-- {
 		rec := &runs[i].Record
-		if rec.State == contract.StageRunStateSucceeded && rec.Output != nil {
+		if rec.State == contract.StageRunStateSucceeded && rec.Output != nil && !sharedTip(*rec) {
 			return rec
 		}
 	}

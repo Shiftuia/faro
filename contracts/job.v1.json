@@ -917,9 +917,6 @@
       "type": "object",
       "additionalProperties": false,
       "required": [
-        "message",
-        "task_branch",
-        "task_branch_commit",
         "remote"
       ],
       "properties": {
@@ -931,17 +928,26 @@
         },
         "opted_out": {
           "type": "boolean",
-          "description": "Filled by Prepare from the main branch's repo contract: true when its [dev] integrate is none, so the run fetches, merges and pushes nothing and ends skipped; absent means false."
+          "description": "Filled by Prepare from the main branch's repo contract: true when its [dev] integrate is none, so the run fetches, merges and pushes nothing and ends every member skipped; absent means false."
+        },
+        "members": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/integrate_member_spec"
+          },
+          "minItems": 1,
+          "maxItems": 64,
+          "description": "Ordered batch members to fold onto main, carrier first. Optional in the schema so stored jobs still read; the worker refuses an integrate job without it."
         },
         "message": {
           "type": "string",
           "minLength": 1,
           "maxLength": 8192,
-          "description": "The squash commit's whole message, composed by core: the task title, a blank line, the summary member of the newest succeeded rw-main execute run's result (the change as delivered), a blank line and `faro task #<seq>`, joined by newlines with no trailing newline."
+          "description": "Retired per-task commit message, kept optional so stored jobs still read; new jobs carry members[]."
         },
         "conflict_protected": {
           "type": "boolean",
-          "description": "Filled by core: true when the declaration routes the stage's conflict_protected (an edge declaring protected_return leaves it on conflict_protected); absent means false. True: a conflict one of whose paths dev.protected or dev.protected_exact protects ends conflict_protected, every other conflict conflict; false: every conflict ends conflict."
+          "description": "Retired per-task flag, kept optional so stored jobs still read; new jobs carry members[]."
         },
         "task_branch": {
           "anyOf": [
@@ -954,7 +960,7 @@
               "type": "null"
             }
           ],
-          "description": "The ref of the task's newest delivered delivery.v2 result, the task's branch in the live_path (local-branch: faro/<seq>-<tail>); a landing deletes it once main holds the change. null when the task delivered none."
+          "description": "Retired per-task branch ref, kept optional so stored jobs still read; new jobs carry members[]."
         },
         "task_branch_commit": {
           "anyOf": [
@@ -965,10 +971,88 @@
               "type": "null"
             }
           ],
-          "description": "The commit that delivery.v2 result delivered as task_branch: a landing deletes the branch only while it still names this commit, so a branch someone moved on stays theirs. null exactly when task_branch is null."
+          "description": "Retired per-task branch commit, kept optional so stored jobs still read; new jobs carry members[]."
         }
       },
-      "description": "An integrate job's own part. The commit to land and its diff base are repos[0].checkout, the commit the passed check checkout.from_run names; main is the main_branch of the repo's declared remote, fetched by the run itself, which squashes the change from diff_base to commit onto it and, when that tree is exactly the commit's tree, pushes the landing there and then fast-forwards the live_path's main to it, else ends unchecked with the merged commit; the author is dev.harvest.author. It runs no check and no container."
+      "description": "An integrate job's own part. The payload folds members[] in order onto main_branch of remote (one squash commit each, author dev.harvest.author), pushing fast-forward once and moving live_path when the tip tree equals the newest passed check's tree, else ending unchecked with the merged tip. It runs no check and no container."
+    },
+    "integrate_member_spec": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "stage_run_id",
+        "task_id",
+        "task_seq",
+        "commit",
+        "diff_base",
+        "checked_commit",
+        "checked_by",
+        "message",
+        "task_branch",
+        "task_branch_commit"
+      ],
+      "properties": {
+        "stage_run_id": {
+          "$ref": "common.v1.json#/$defs/stage_run_id"
+        },
+        "task_id": {
+          "$ref": "common.v1.json#/$defs/task_id"
+        },
+        "task_seq": {
+          "$ref": "common.v1.json#/$defs/seq"
+        },
+        "commit": {
+          "$ref": "common.v1.json#/$defs/git_sha",
+          "description": "The commit of this task's own passed check run: the change folded onto main or the preceding member, never a merged tip."
+        },
+        "diff_base": {
+          "$ref": "common.v1.json#/$defs/git_sha",
+          "description": "The root diff base of commit."
+        },
+        "checked_commit": {
+          "$ref": "common.v1.json#/$defs/git_sha",
+          "description": "The commit of the newest passed check among input_from (own check or batch merged_check) whose tree is compared to the batch tip."
+        },
+        "checked_by": {
+          "$ref": "common.v1.json#/$defs/stage_run_id",
+          "description": "The stage_run_id of that newest passed check."
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 8192,
+          "description": "The squash commit's whole message for this member, composed by core."
+        },
+        "conflict_protected": {
+          "type": "boolean",
+          "description": "True when this member's declaration routes conflict_protected; absent means false."
+        },
+        "task_branch": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 471
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The ref of this member's newest delivered delivery.v2 result in live_path; null when none."
+        },
+        "task_branch_commit": {
+          "anyOf": [
+            {
+              "$ref": "common.v1.json#/$defs/git_sha"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The commit delivered as task_branch; null exactly when task_branch is null."
+        }
+      },
+      "description": "One member of a landing batch in fold order."
     },
     "check_spec": {
       "type": "object",

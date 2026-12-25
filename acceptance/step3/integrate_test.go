@@ -20,7 +20,7 @@ import (
 	"github.com/Shiftuia/faro/contract"
 )
 
-const integrateSchema = contract.OutputContractFaroResultIntegrateV4
+const integrateSchema = contract.OutputContractFaroResultIntegrateV5
 
 // implSummary is the summary of the walk's implement results: the integrate job's commit message carries it, never
 // the tests' or the review's.
@@ -29,24 +29,59 @@ const implSummary = "Implemented the landing in one squash."
 // conflictPaths is the typed evidence of a conflict.
 var conflictPaths = []any{"core/task/apply.go", "db/migrations/0006_integrate.sql"}
 
-// integrateBody is a faro/result.integrate.v4 body of status on main that reuses no check: commit is the merged commit
-// of unchecked and null otherwise, a conflict names conflictPaths. A landing is landedBody.
-func integrateBody(status string, main contract.GitSHA, commit contract.GitSHA) map[string]any {
-	body := map[string]any{"status": status, "main": string(main), "commit": nil, "attempts": 1,
-		"paths": []any{}, "checked_by": nil}
-	switch status {
-	case "unchecked":
-		body["commit"] = string(commit)
-	case "conflict":
-		body["paths"] = conflictPaths
+// integrateMember builds one faro/result.integrate.v5 members[] entry.
+func integrateMember(runID, taskID contract.UUID, seq int, status string, commit contract.GitSHA, paths []any, outRef, checkedBy any) map[string]any {
+	var c any
+	if commit != "" {
+		c = string(commit)
 	}
-	return body
+	if paths == nil {
+		paths = []any{}
+	}
+	return map[string]any{
+		"stage_run_id": string(runID),
+		"task_id":      string(taskID),
+		"task_seq":     seq,
+		"status":       status,
+		"commit":       c,
+		"paths":        paths,
+		"out_ref":      outRef,
+		"checked_by":   checkedBy,
+	}
 }
 
-// landedBody is a faro/result.integrate.v4 landing of commit on main reusing check run checkedBy.
+// integrateBody is a faro/result.integrate.v5 body of status on main that reuses no check: commit and tip are the
+// merged commit of unchecked and null otherwise, a conflict names conflictPaths. A landing is landedBody.
+func integrateBody(status string, main contract.GitSHA, commit contract.GitSHA) map[string]any {
+	paths := []any{}
+	var c, tip, outRef any
+	switch status {
+	case "unchecked":
+		if commit != "" {
+			c, tip = string(commit), string(commit)
+			outRef = "refs/faro/out/0193a1b2000070008000000000002329"
+		}
+	case "conflict":
+		paths = conflictPaths
+	}
+	return map[string]any{
+		"status":     status,
+		"main":       string(main),
+		"commit":     c,
+		"tip":        tip,
+		"attempts":   1,
+		"paths":      paths,
+		"checked_by": nil,
+		"members":    []any{integrateMember(uuid7(nsRunRnd, 9001), uuid7(nsTask, 1), 7, status, commit, paths, outRef, nil)},
+	}
+}
+
+// landedBody is a faro/result.integrate.v5 landing of commit on main reusing check run checkedBy.
 func landedBody(main, commit contract.GitSHA, checkedBy contract.UUID) map[string]any {
 	body := integrateBody("landed", main, "")
-	body["commit"], body["checked_by"] = string(commit), string(checkedBy)
+	body["commit"], body["tip"], body["checked_by"] = string(commit), string(commit), string(checkedBy)
+	m := body["members"].([]any)[0].(map[string]any)
+	m["commit"], m["checked_by"] = string(commit), string(checkedBy)
 	return body
 }
 
@@ -187,10 +222,10 @@ func TestShippedDevRepoIntegratesAfterItsDelivery(t *testing.T) {
 		{"integrate", "skipped"}:            {end: "checked"},
 		{"integrate", "conflict"}:           {stage: "implement", bound: 2, exhaustedEnd: "conflict_exhausted"},
 		{"integrate", "conflict_protected"}: {stage: "write_tests", bound: 2, exhaustedGate: "failure"},
-		{"integrate", "unchecked"}:          {stage: "merged_check", bound: 3, exhaustedEnd: "unchecked_exhausted"},
+		{"integrate", "unchecked"}:          {stage: "merged_check"},
 		{"merged_check", "passed"}:          {stage: "integrate"},
 		{"merged_check", "failed"}:          {stage: "implement", bound: 1, exhaustedEnd: "integrate_failed"},
-		{"implement", "rerun"}:              {stage: "merged_check"},
+		{"implement", "rerun"}:              {stage: "integrate"},
 	} {
 		if got, ok := edges[on]; !ok || got != want {
 			t.Errorf("edge %s on %s = %+v (declared %v), want %+v", on[0], on[1], got, ok, want)
@@ -199,8 +234,8 @@ func TestShippedDevRepoIntegratesAfterItsDelivery(t *testing.T) {
 	if _, ok := edges[[2]string{"integrate", "failed"}]; ok {
 		t.Error("an edge leaves integrate on failed: integrate runs no check, so it never fails one")
 	}
-	if !slices.Contains(decl.TerminalOutcomes, "unchecked_exhausted") || !slices.Contains(decl.TerminalOutcomes, "integrate_failed") {
-		t.Fatalf("terminal outcomes %v, want unchecked_exhausted and integrate_failed among them", decl.TerminalOutcomes)
+	if slices.Contains(decl.TerminalOutcomes, "unchecked_exhausted") || !slices.Contains(decl.TerminalOutcomes, "integrate_failed") {
+		t.Fatalf("terminal outcomes %v, want integrate_failed and no unchecked_exhausted", decl.TerminalOutcomes)
 	}
 	// The declaration loads with every shipped result schema it names.
 	newDevWorldV9(t)
@@ -243,11 +278,19 @@ func TestIntegrateJobLandsTheCheckedCommitHoldingTheRepoLease(t *testing.T) {
 	}
 	task := d.task()
 	want := task.Spec.Title + "\n\n" + implSummary + "\n\nfaro task #" + strconv.FormatInt(int64(task.Seq), 10)
-	equal(t, "commit message", spec.Integrate.Message, want)
-	if b := spec.Integrate.TaskBranch; b == nil || *b != "faro/7-fixture-change" {
+	if len(spec.Integrate.Members) != 1 {
+		t.Fatalf("integrate members %+v, want 1 member", spec.Integrate.Members)
+	}
+	member := spec.Integrate.Members[0]
+	equal(t, "member run id", member.StageRunID, integ)
+	equal(t, "member commit", member.Commit, sha("2"))
+	equal(t, "member checked commit", member.CheckedCommit, sha("2"))
+	equal(t, "member checked by", member.CheckedBy, check)
+	equal(t, "commit message", member.Message, want)
+	if b := member.TaskBranch; b == nil || *b != "faro/7-fixture-change" {
 		t.Fatalf("task branch %v, want the delivered ref faro/7-fixture-change", b)
 	}
-	if c := spec.Integrate.TaskBranchCommit; c == nil || *c != sha("2") {
+	if c := member.TaskBranchCommit; c == nil || *c != sha("2") {
 		t.Fatalf("task branch commit %v, want the delivered commit %s", c, sha("2"))
 	}
 	if spec.Integrate.OptedOut != nil && *spec.Integrate.OptedOut {
@@ -372,7 +415,7 @@ func TestAnUnfitIntegrateResultFailsInvalidOutput(t *testing.T) {
 		{"a landing naming no check", integrateSchema, contract.StageOutcomeLanded,
 			func(*devWorld, contract.UUID) map[string]any {
 				b := integrateBody("landed", sha("e"), "")
-				b["commit"] = string(sha("f"))
+				b["commit"], b["tip"] = string(sha("f")), string(sha("f"))
 				return b
 			}, false},
 		{"a landing naming a run that is not its job's check", integrateSchema, contract.StageOutcomeLanded,

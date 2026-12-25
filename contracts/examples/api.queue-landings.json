@@ -1,0 +1,56 @@
+{
+  "schema": "faro/api-read.v1#/$defs/queue",
+  "valid": true,
+  "base": "api.queue-retry-backoff.json",
+  "patch": {
+    "stage_runs": [
+      {
+        "stage_run_id": "0193a1b2-c3d4-7e5f-8a9b-000000000021",
+        "task_id": "0193a1b2-c3d4-7e5f-8a9b-000000000002",
+        "title": "Second task in current batch",
+        "stage": "merged_check",
+        "kind": "check",
+        "state": "waiting",
+        "since": "2026-11-26T10:00:00Z",
+        "running_s": 0,
+        "route": null,
+        "broker_ref": null,
+        "usage_so_far": null,
+        "waits": [{"kind": "landing", "until": null, "switch_id": null, "holders": ["0193a1b2-c3d4-7e5f-8a9b-000000000020"], "position": null, "broker": null}]
+      },
+      {
+        "stage_run_id": "0193a1b2-c3d4-7e5f-8a9b-000000000022",
+        "task_id": "0193a1b2-c3d4-7e5f-8a9b-000000000003",
+        "title": "Third task waiting behind current batch",
+        "stage": "integrate",
+        "kind": "integrate",
+        "state": "waiting",
+        "since": "2026-11-26T10:01:00Z",
+        "running_s": 0,
+        "route": null,
+        "broker_ref": null,
+        "usage_so_far": null,
+        "waits": [{"kind": "landing", "until": null, "switch_id": null, "holders": [], "position": 1, "broker": null}]
+      }
+    ],
+    "landings": [
+      {
+        "repo_id": "faro",
+        "current": {
+          "batch_id": "0193a1b2-c3d4-7e5f-8a9b-000000000001",
+          "stage": "merged_check",
+          "carrier_run_id": "0193a1b2-c3d4-7e5f-8a9b-000000000020",
+          "tasks": [1, 2]
+        },
+        "queued": [
+          {
+            "task_id": "0193a1b2-c3d4-7e5f-8a9b-000000000003",
+            "task_seq": 3,
+            "stage_run_id": "0193a1b2-c3d4-7e5f-8a9b-000000000022",
+            "position": 1
+          }
+        ]
+      }
+    ]
+  }
+}

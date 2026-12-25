@@ -38,6 +38,8 @@ func protectedEditBody(outcome string, own map[string]any) map[string]any {
 func conflictProtectedBody(main contract.GitSHA) map[string]any {
 	body := integrateBody("conflict", main, "")
 	body["status"], body["paths"] = "conflict_protected", []any{protectedPath}
+	m := body["members"].([]any)[0].(map[string]any)
+	m["status"], m["paths"] = "conflict_protected", []any{protectedPath}
 	return body
 }
 
@@ -172,8 +174,8 @@ func TestAConflictOnAProtectedPathGoesToTheTestAuthorRebased(t *testing.T) {
 	d := newDevWorldV9(t)
 	impl, integ := v9ToIntegrate(t, d)
 	job := d.admit(integ)
-	if spec := job.Spec.Integrate; spec == nil || spec.ConflictProtected == nil || !*spec.ConflictProtected {
-		t.Fatalf("v12's integrate job part %+v, want conflict_protected routed", spec)
+	if spec := job.Spec.Integrate; spec == nil || len(spec.Members) != 1 || spec.Members[0].ConflictProtected == nil || !*spec.Members[0].ConflictProtected {
+		t.Fatalf("v12's integrate job part %+v, want conflict_protected routed on member", spec)
 	}
 	d.finish(integ, integrateSchema, contract.StageOutcomeConflictProtected, conflictProtectedBody(sha("e")), nil)
 	if g := d.openGate(); g != nil {
@@ -195,8 +197,8 @@ func TestAConflictOnAProtectedPathGoesToTheTestAuthorRebased(t *testing.T) {
 
 	v8 := newDevWorldV8(t)
 	_, _, _, plain := toIntegrate(t, v8)
-	if spec := v8.admit(plain).Spec.Integrate; spec == nil || (spec.ConflictProtected != nil && *spec.ConflictProtected) {
-		t.Fatalf("v8's integrate job part %+v, want conflict_protected not routed", spec)
+	if spec := v8.admit(plain).Spec.Integrate; spec == nil || len(spec.Members) != 1 || (spec.Members[0].ConflictProtected != nil && *spec.Members[0].ConflictProtected) {
+		t.Fatalf("v8's integrate job part %+v, want conflict_protected not routed on member", spec)
 	}
 }
 

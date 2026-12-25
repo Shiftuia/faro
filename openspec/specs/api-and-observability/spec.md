@@ -65,6 +65,10 @@ The versioned `/v1` API SHALL serve the read routes of `api.v1.yaml`, each answe
 - **THEN** the queue lists every configured account in config order with its holders, usage per window and latest reported windows
 - **AND** residual: an unwritable account sum refuses the queue
 
+#### Scenario: Landing queues in queue read and UI (step12: TestQueueReadAndCLIShowPerRepoLandingBatchAndQueuedPositions, TestUIShowsWaitingToLandPositionAndLandingQueue)
+- **WHEN** a repo has an active landing batch and tasks waiting behind it and `/v1/queue`, `faro queue`, `/v1/tasks/{id}` and `/ui/` are read
+- **THEN** `queue.landings[]` reports each repo's current batch and ordered queued tasks, rider/queued waits agree on `landing` (`holders` / `position`), and the UI renders `waiting to land (position N)`
+
 ### Requirement: Read-answer budget
 A read answer SHALL be at most `decode.MaxReadAnswerBytes`, one constant for server and client: an events page SHALL end early where the next event would not fit, the reader continuing from `last_seq`, and the read client SHALL follow no redirect.
 

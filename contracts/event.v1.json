@@ -370,6 +370,25 @@
       "if": {
         "properties": {
           "kind": {
+            "const": "stage_run.batched"
+          }
+        },
+        "required": [
+          "kind"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/payload/stage_run_batched"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
             "const": "stage_run.started"
           }
         },
@@ -790,6 +809,7 @@
         "switch.set",
         "task.claimed",
         "stage_run.admitted",
+        "stage_run.batched",
         "stage_run.started",
         "stage_run.ended",
         "stage_run.capacity_observed",
@@ -831,6 +851,37 @@
         "stale_attempt"
       ],
       "description": "stale_run: the run is not in a state that accepts this result. stale_attempt: a result from a dispatch attempt older than the outbox row's current attempt."
+    },
+    "landing_batch": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "runs"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "common.v1.json#/$defs/task_id",
+          "description": "The batch id: the task id of the batch's first member."
+        },
+        "runs": {
+          "type": "array",
+          "items": {
+            "$ref": "common.v1.json#/$defs/stage_run_id"
+          },
+          "minItems": 1,
+          "maxItems": 64,
+          "uniqueItems": true,
+          "description": "The member stage_run_ids in fold order, the carrier first."
+        }
+      }
+    },
+    "landing_batch_change": {
+      "enum": [
+        "joined",
+        "left",
+        "settled"
+      ]
     },
     "wait_split": {
       "type": "object",
@@ -1197,9 +1248,82 @@
             },
             "minItems": 1,
             "description": "Routing candidates skipped at admission because their data_use exceeded the task's model_data_use ceiling. Absent when none were skipped."
+          },
+          "batch": {
+            "$ref": "#/$defs/landing_batch",
+            "description": "A carrier integrate admission's batch: the batch id and ordered member run ids, carrier first. Absent on every other admission."
           }
         },
         "description": "Schedule decision `admit`: waiting → starting + start_job (naming the resource profile)."
+      },
+      "stage_run_batched": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "change",
+          "batch_id",
+          "result"
+        ],
+        "properties": {
+          "change": {
+            "$ref": "#/$defs/landing_batch_change"
+          },
+          "batch_id": {
+            "$ref": "common.v1.json#/$defs/task_id",
+            "description": "The landing batch id joined, left or settled."
+          },
+          "result": {
+            "anyOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "schema",
+                  "body",
+                  "routing_key",
+                  "tree_sha"
+                ],
+                "properties": {
+                  "schema": {
+                    "$ref": "common.v1.json#/$defs/output_contract"
+                  },
+                  "body": {
+                    "type": "object"
+                  },
+                  "routing_key": {
+                    "$ref": "common.v1.json#/$defs/stage_outcome"
+                  },
+                  "tree_sha": {
+                    "anyOf": [
+                      {
+                        "$ref": "common.v1.json#/$defs/git_sha"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "output": {
+                    "anyOf": [
+                      {
+                        "$ref": "common.v1.json#/$defs/stage_output"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "The batch tip output recorded for an unchecked integrate settlement; absent or null otherwise."
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Non-null exactly when change is settled (semantic rule)."
+          }
+        },
+        "description": "Landing-batch membership or rider settlement, system actor, caused by the carrier's event; applies only to a waiting run."
       },
       "stage_run_started": {
         "type": "object",
@@ -2540,6 +2664,7 @@
     "switch.set": "input",
     "task.claimed": "input",
     "stage_run.admitted": "input",
+    "stage_run.batched": "input",
     "stage_run.started": "input",
     "stage_run.ended": "input",
     "stage_run.capacity_observed": "input",

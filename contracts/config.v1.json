@@ -446,6 +446,13 @@
             "minimum": 1,
             "maximum": 1048576,
             "description": "Optional memory need in MiB of this repo's check and integrate stages; absent uses `[capacity.check].mem_mib`. Must not exceed `[capacity.check].mem_mib` (semantic rule). Reloadable."
+          },
+          "landing_batch_max": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 64,
+            "default": 5,
+            "description": "Most ready-to-land tasks admitted together in one landing batch for this repo; default 5. Reloadable."
           }
         }
       },
