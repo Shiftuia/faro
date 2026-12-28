@@ -640,15 +640,15 @@ type CheckResult struct {
 
 // A check job's own part. The argv is dev.check_argv; the commit is
 // repos[0].checkout.commit, which a check job always carries. Before the argv the
-// run archives every OpenSpec change (a changes/<id> folder of the repo's OpenSpec
-// directory, the archive folder excepted) that commit adds or edits over the main
-// branch's pin, `openspec archive <id> -y` in byte order, each in a fresh
-// container of the check's image; when any was archived it records the archived
-// tree, without the changes archive folder, as one commit whose parent is the
-// checkout commit, held by the run's out ref and recorded as its output (base the
-// checkout commit) and its result's commit, and the argv checks that tree, so the
-// checked tree is the tree that lands. A failed archive is the check's failed
-// verdict on its output.
+// run archives every built OpenSpec change (a changes/<id> folder of the repo's
+// OpenSpec directory, the archive folder excepted, whose tasks.md lists a task and
+// every one is ticked) that commit adds or edits over the main branch's pin,
+// `openspec archive <id> -y` in byte order, each in a fresh container of the
+// check's image; when any was archived it records the archived tree, without the
+// changes archive folder, as one commit whose parent is the checkout commit, held
+// by the run's out ref and recorded as its output (base the checkout commit) and
+// its result's commit, and the argv checks that tree, so the checked tree is the
+// tree that lands. A failed archive is the check's failed verdict on its output.
 type CheckSpec struct {
 	// Empty in the start job. Published: the contract's [dev.check] env, each given
 	// to the command literally.

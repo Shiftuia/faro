@@ -183,7 +183,7 @@ A check placed on a node SHALL run its container there, otherwise as the host's 
 - **THEN** its container, image (moved once, then reused) and sweep are the node's, the container created by the image's ID with its own cgroup, CPU by weight and memory capped; the host holds only the `remote-check` share, and the node keeps no container, workspace or scratch of the run, whatever its end
 
 ### Requirement: Check output and time
-A check's stdout and stderr SHALL go as one stream to `<run dir>/check.log` (`0600`) up to `output_bytes`, read and counted past it so the command never blocks, and `timeout_s` SHALL bound the command, after which Faro ends it and removes its container. The result's `log_tail` is the output's sanitised last bytes, as `result.check.v1` defines it.
+A check's stdout and stderr SHALL go as one stream to `<run dir>/check.log` (`0600`) up to `output_bytes`, read and counted past it so the command never blocks, and `timeout_s` SHALL bound the command, after which Faro ends it and removes its container. The result's `log_tail` is the sanitised last bytes of the output and of Faro's note of the changes left open, as `result.check.v1` bounds it; the note counts in no `output_bytes`.
 
 #### Scenario: Cap and tail (step10: TestCheckOutputIsCappedAndItsTailSanitised)
 - **WHEN** the command writes a line to stderr, then far more than `output_bytes` to stdout, ending in escape sequences, a carriage return, invalid UTF-8, a NUL, a C1 control, a tab and a multibyte last line

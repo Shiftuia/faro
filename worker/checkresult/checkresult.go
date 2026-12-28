@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"slices"
 	"strings"
 	"sync"
 	"unicode/utf8"
@@ -144,11 +145,12 @@ func (w *Writer) Truncated() bool {
 	return w.total > w.limit
 }
 
-// Tail is the sanitised last bytes of the whole stream.
-func (w *Writer) Tail() string {
+// Tail is the sanitised last bytes of the whole stream followed by note, which is no part of the stream: Len and
+// Truncated count the stream alone.
+func (w *Writer) Tail(note string) string {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	return sanitise(w.ring)
+	return sanitise(append(slices.Clip(w.ring), note...))
 }
 
 // sanitise returns raw's valid, control-free UTF-8: every invalid byte sequence and every control

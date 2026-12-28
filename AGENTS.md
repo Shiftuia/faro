@@ -25,10 +25,10 @@ A task touching `ui/` runs `scripts/ui-shots.sh` (not in `make check`) and reads
 - Work on the step branch, commit logical pieces, push, never force-push; a squash commit records the test, code and review families.
 
 ## Change flow
-1. Write `openspec/changes/<id>/proposal.md` and one delta per touched capability, keeping ids.
-2. Run `go run github.com/Shiftuia/doccheck/v3@v3.0.0 preview <id>`; only a clean result goes on to code.
+1. Write `openspec/changes/<id>/proposal.md`, tasks.md and a delta per touched capability, keeping ids.
+2. Run `go run github.com/Shiftuia/doccheck/v3@v3.0.0 preview <id>`; only a clean one goes on to code.
 3. The brief carries numbered `AC-n` and the invariants; a separate run writes acceptance tests; a cross-family gate checks spec and tests; then contracts, DDL and logic.
-4. At merge, archive into `openspec/specs/` and delete the change folder; never commit OpenSpec's archive folder.
+4. Only a change with every task ticked is archived, at merge; never commit OpenSpec's archive folder.
 
 ## Package map
 `.go-arch-lint.yml` owns the import matrix; a new package joins it in the same commit.

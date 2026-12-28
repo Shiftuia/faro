@@ -102,10 +102,7 @@ func TestATaskOnABaseBranchArchivesTheBaseBranchsOpenSpecChange(t *testing.T) {
 		f, repo := landingFixture(t, integrating())
 		m0 := liveMain(t, repo)
 		live := string(*repo.LivePath)
-		baseBranchPush(t, repo, map[string]string{
-			"openspec/changes/demo-change/proposal.md":           "## Why\n\nWidgets change.\n",
-			"openspec/changes/demo-change/specs/widgets/spec.md": "# widgets\n\nNew.\n",
-		})
+		baseBranchPush(t, repo, builtWidgetChange())
 		out := runLandingFlow(t, f, landingFlow{repo: repo,
 			tasks: []landingTask{{title: "Finish widgets", base: onBase(), steps: []agentStep{{stage: "implement", edit: addNote}}}}})
 		runs := wantStages(t, out.details[0], "implement", "check", "deliver", "integrate")

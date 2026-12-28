@@ -751,7 +751,7 @@ func TestADirtyLiveCheckoutFailsTransientAfterTheRemoteHoldsTheLanding(t *testin
 	})
 }
 
-// AC-1: the task adds an OpenSpec change. The check stage archives it with `openspec archive <id> -y` in its own
+// The task adds a completed OpenSpec change. The check stage archives it with `openspec archive <id> -y` in its own
 // container before the repo check, records the archived tree as one commit on implement's output (its result's
 // commit, the run's output) and checks that tree; what the check writes into its tree is never recorded. The delivery
 // takes that commit, and on an unmoved main integrate lands exactly its tree reusing the check, with no container of
@@ -762,11 +762,8 @@ func TestTheCheckArchivesTheTasksOpenSpecChangeAndIntegrateLandsThatTree(t *test
 	withAdapter(t, func(t *testing.T) {
 		f, repo := landingFixture(t, integrating())
 		m0 := liveMain(t, repo)
-		change := map[string]string{
-			"notes/change.txt":                                   "the agent's work\n",
-			"openspec/changes/demo-change/proposal.md":           "## Why\n\nWidgets change.\n",
-			"openspec/changes/demo-change/specs/widgets/spec.md": "# widgets\n\nNew.\n",
-		}
+		change := builtWidgetChange()
+		change["notes/change.txt"] = "the agent's work\n"
 		out := runLandingFlow(t, f, landingFlow{repo: repo,
 			tasks: []landingTask{{title: "Change widgets", steps: []agentStep{{stage: "implement", edit: editFiles(change)}}}},
 			beforeRun: func(t *testing.T, job contract.Job) {

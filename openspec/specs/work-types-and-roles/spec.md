@@ -547,7 +547,7 @@ A task SHALL pin its work type's name, version and bundle hash at intake, unaffe
 - **THEN** a main conflict returns to `implement` while the rest land; a batch-mate conflict defers until its mate resolves; a failing batch bisects uncharged until only the culprit returns with its log; an outside push rebuilds and rechecks uncharged
 
 #### Scenario: An unmoved main lands the checked tree (step3: TestIntegrateOnAnUnmovedMainLandsReusingTheCheck; step10: TestTheCheckArchivesTheTasksOpenSpecChangeAndIntegrateLandsThatTree)
-- **WHEN** the task adds an OpenSpec change and main did not move since its check ran
+- **WHEN** the task adds a built OpenSpec change and main did not move since its check ran
 - **THEN** the check archived the change before its command, so the landed commit's tree is exactly the checked one, with the archived spec and neither the change nor the archive folder; the landing names that check as `checked_by` and no integrate container, archive or second check ran
 
 #### Scenario: A moved main sends the merged commit to a check (step3: TestAMovedMainSendsTheMergedCommitToTheMergedCheckThenLands, TestMainMovingManyTimesNeverEndsUncheckedExhausted, TestV18PinKeepsItsUncheckedBoundOfThree)
@@ -591,11 +591,15 @@ A task SHALL pin its work type's name, version and bundle hash at intake, unaffe
 - **THEN** the landing's parent is the remote's head and the `live_path` fast-forwards to it; with a dirty `live_path` the remote holds the landing, the run ends `failed(transient)` and the owner's edits stay
 
 ### Requirement: A check run archives the OpenSpec changes it checks
-A check run SHALL, before its argv, archive every OpenSpec change its commit adds or edits over the main branch's pin (`openspec archive <id> -y`, in byte order, each on the host in a fresh container), and when any was archived record the archived tree, without the changes archive folder, as one commit on its checkout commit: held by the run's out ref, its output and its result's commit, and the tree its argv checks. A failed archive SHALL be the check's failed verdict.
+A check run SHALL, before its argv, archive each built OpenSpec change its commit adds or edits over the main branch's pin (`openspec archive <id> -y`, in byte order, on the host, a fresh container each), leaving others open; after any archive it SHALL record the archived tree, without the changes archive folder, as one commit on its checkout commit: held by the run's out ref, its output and result's commit, and the tree its argv checks. A failed archive SHALL be the check's failed verdict.
 
 #### Scenario: The check archives (step10: TestTheCheckArchivesTheTasksOpenSpecChangeAndIntegrateLandsThatTree, TestATaskOnABaseBranchArchivesTheBaseBranchsOpenSpecChange)
-- **WHEN** the task, or its base branch, adds an OpenSpec change
+- **WHEN** the task, or its base branch, adds a built OpenSpec change
 - **THEN** the check ran `openspec archive` once and then its argv, on the archived tree, which is the delivered and landed one
+
+#### Scenario: An unbuilt change stays open (step10: TestTheCheckLeavesADesignOnlyOpenSpecChangeOpen, TestTheCheckArchivesOnlyTheCompletedOpenSpecChange; worker: TestATaskBoxOpenSpecCountsIsATask, TestAChangeLeftOpenIsNamedInTheVerdictNotInTheCommandsOutput)
+- **WHEN** a change is not built, that is its tasks.md is missing, lists no task or has one not ticked
+- **THEN** the check runs no `openspec archive` for it, its folder and the live specs stay as the commit has them, and the result's `log_tail` ends naming it and why, also after a failed archive
 
 ### Requirement: Data terms are config data
 A routing candidate SHALL declare `data_use` (`none`, `retains`, `trains`) when its model runs under third-party terms and none when it runs under its account's own paid terms; config load SHALL refuse a routing row with no candidate lacking `data_use`, and a role's `default_model` that declares one SHALL be refused at intake and in the scheduler, so no repo is left without a route.

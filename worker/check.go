@@ -56,7 +56,7 @@ type CommandResult struct {
 // execCheck runs job's check inside its own container and writes what it found: result.json a
 // faro/result.check.v1 value with routing_key = status, or exit.json a typed failure. Neither
 // file holds an invocation: no CLI process runs for this job (run-isolation: "One container per
-// check run"). The run archives the OpenSpec changes its commit adds first, so the tree it checks is the tree
+// check run"). The run archives the built OpenSpec changes its commit adds first, so the tree it checks is the tree
 // that lands (task 48775); an archived tree is the run's output and its result's commit.
 func (w *Worker) execCheck(ctx context.Context, job contract.Job) error {
 	runDir := string(job.Paths.RunDir)
@@ -98,7 +98,7 @@ func (w *Worker) execCheck(ctx context.Context, job contract.Job) error {
 	}
 	v := ran.verdict
 	result := checkresult.Result(withArgv(job, v.argv), v.result.ExitCode, v.result.Signal, v.result.TimedOut,
-		v.writer.Len(), v.writer.Truncated(), v.writer.Tail())
+		v.writer.Len(), v.writer.Truncated(), v.writer.Tail(ran.leftOpen))
 	result.Commit = ran.checked
 	body, err := checkresult.Body(result)
 	if err != nil {
@@ -123,16 +123,18 @@ func (w *Worker) execCheck(ctx context.Context, job contract.Job) error {
 	return writeJSON(filepath.Join(runDir, exitFile), out)
 }
 
-// checkRan is what a check run left: the verdict of its last command, the commit it checked and whether that is an
-// archived commit it recorded.
+// checkRan is what a check run left: the verdict of its last command, the commit it checked, whether that is an
+// archived commit it recorded and the note naming each change left open.
 type checkRan struct {
 	verdict  commandVerdict
 	checked  contract.GitSHA
 	archived bool
+	leftOpen string
 }
 
-// runChecked archives the OpenSpec changes Prepare listed (those the checked commit adds over the main branch's pin),
-// then runs the repo check on the archived tree. A failed archive ends the run with its own verdict in the check's place.
+// runChecked archives the built ones of the OpenSpec changes Prepare listed (those the checked commit adds over the
+// main branch's pin), then runs the repo check on the archived tree. A failed archive ends the run with its own verdict
+// in the check's place.
 func (w *Worker) runChecked(ctx context.Context, job contract.Job) (checkRan, error) {
 	checked := checkedCommit(job)
 	ran := checkRan{checked: checked}
@@ -140,7 +142,12 @@ func (w *Worker) runChecked(ctx context.Context, job contract.Job) (checkRan, er
 	if err != nil {
 		return ran, atStep("archive list", err)
 	}
-	for _, id := range ids {
+	var built []contract.Key
+	built, ran.leftOpen, err = splitBuilt(string(job.Paths.Workspace), ids)
+	if err != nil {
+		return ran, atStep("archive list", err)
+	}
+	for _, id := range built {
 		// On the host whatever the check's placement: a node's workspace is a copy that is never brought back.
 		host := job
 		host.Placement = nil
@@ -148,8 +155,8 @@ func (w *Worker) runChecked(ctx context.Context, job contract.Job) (checkRan, er
 			return ran, err
 		}
 	}
-	if len(ids) > 0 {
-		if ran.checked, ran.archived, err = w.recordArchive(ctx, job, checked, ids); err != nil {
+	if len(built) > 0 {
+		if ran.checked, ran.archived, err = w.recordArchive(ctx, job, checked, built); err != nil {
 			return ran, atStep("archive", err)
 		}
 	}

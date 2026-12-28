@@ -33,11 +33,8 @@ func TestARetryAfterALandedPushFinishesOnTheLandedCommit(t *testing.T) {
 		f, repo := landingFixture(t, integrating())
 		m0 := liveMain(t, repo)
 		live := string(*repo.LivePath)
-		change := map[string]string{
-			"notes/change.txt":                                   "the agent's work\n",
-			"openspec/changes/demo-change/proposal.md":           "## Why\n\nWidgets change.\n",
-			"openspec/changes/demo-change/specs/widgets/spec.md": "# widgets\n\nNew.\n",
-		}
+		change := builtWidgetChange()
+		change["notes/change.txt"] = "the agent's work\n"
 		var pushed string
 		crashed := false
 		out := runLandingFlow(t, f, landingFlow{repo: repo,

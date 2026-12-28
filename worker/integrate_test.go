@@ -21,8 +21,9 @@ import (
 // into the changes archive folder and applies its spec, as the real command does; any other argv is a repo check
 // that refuses that folder, as doccheck's R6 does.
 type archivingSandbox struct {
-	workspace string
-	ran       []string
+	workspace   string
+	ran         []string
+	failArchive bool
 }
 
 func (s *archivingSandbox) RunCommand(_ context.Context, spec CommandSpec) (CommandResult, error) {
@@ -32,6 +33,11 @@ func (s *archivingSandbox) RunCommand(_ context.Context, spec CommandSpec) (Comm
 	archive := filepath.Join(changes, "archive")
 	code := int64(0)
 	if argv[0] == "openspec" {
+		if s.failArchive {
+			code = 1
+			_, err := fmt.Fprintln(spec.Output, "archive refused")
+			return CommandResult{ExitCode: &code}, err
+		}
 		if err := os.MkdirAll(archive, 0o755); err != nil {
 			return CommandResult{}, err
 		}
@@ -85,7 +91,11 @@ func TestACheckThatArchivesAChangeChecksAndRecordsTheTreeThatLands(t *testing.T)
 		return strings.TrimSpace(string(out))
 	}
 	base := map[string]string{"README.md": "readme\n", "openspec/specs/widgets/spec.md": "Old\n"}
-	change := map[string]string{"openspec/changes/demo/proposal.md": "## Why\n", "openspec/changes/demo/specs/widgets/spec.md": "New\n"}
+	change := map[string]string{
+		"openspec/changes/demo/proposal.md":           "## Why\n",
+		"openspec/changes/demo/tasks.md":              "- [x] Update widgets\n",
+		"openspec/changes/demo/specs/widgets/spec.md": "New\n",
+	}
 	git("init", "-q", "-b", "main")
 	writeTree(t, clone, base)
 	git("add", "-A")
@@ -154,6 +164,68 @@ func TestACheckThatArchivesAChangeChecksAndRecordsTheTreeThatLands(t *testing.T)
 	}
 	if got := git("rev-parse", outRefOf(job.StageRunID)); got != string(archived) {
 		t.Fatalf("out ref %s, want the archived commit %s", got, archived)
+	}
+}
+
+// The note naming a change left open ends the verdict's log tail, after a failed archive too, and is no output of the
+// command: check.log, output_bytes and truncated count the command's bytes alone.
+func TestAChangeLeftOpenIsNamedInTheVerdictNotInTheCommandsOutput(t *testing.T) {
+	for name, tc := range map[string]struct {
+		ids, ran []string
+		output   string
+	}{
+		"a passed check":   {ids: []string{"proposed"}, ran: []string{"make check"}},
+		"a failed archive": {ids: []string{"demo", "proposed"}, ran: []string{"openspec archive demo -y"}, output: "archive refused\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			workspace, runDir := t.TempDir(), t.TempDir()
+			writeTree(t, workspace, map[string]string{
+				"openspec/changes/demo/tasks.md":     "- [x] Update widgets\n",
+				"openspec/changes/proposed/tasks.md": "- [ ] Add controls\n",
+			})
+			list, err := json.Marshal(tc.ids)
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeTree(t, runDir, map[string]string{archiveFile: string(list)})
+			sandbox := &archivingSandbox{workspace: workspace, failArchive: true}
+			// Room for the command's own bytes and no more, so a counted note would report a truncated output.
+			outputBytes, timeoutS := len(tc.output), 600
+			job := contract.Job{StageRunID: "00000000-0000-4000-8000-000000000001", Kind: contract.StageKindCheck,
+				Paths: contract.JobPaths{RunDir: contract.AbsPath(runDir), Workspace: contract.AbsPath(workspace)},
+				Spec:  contract.JobSpec{Check: &contract.CheckSpec{Image: "toolchain", OutputBytes: &outputBytes, TimeoutS: &timeoutS}},
+				Dev:   &contract.DevSpec{CheckArgv: []string{"make", "check"}},
+				Repos: []contract.JobReposElem{{RepoID: "faro",
+					Checkout: &contract.JobReposElemCheckout{Commit: "1111111111111111111111111111111111111111"}}}}
+
+			if err := New(Dependencies{Sandbox: sandbox}).execCheck(t.Context(), job); err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(sandbox.ran, tc.ran) {
+				t.Fatalf("ran %q, want %q", sandbox.ran, tc.ran)
+			}
+			raw, err := os.ReadFile(filepath.Join(runDir, resultFile))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var stored contract.EventPayloadStageRunEndedResult
+			if err := json.Unmarshal(raw, &stored); err != nil {
+				t.Fatal(err)
+			}
+			tail, _ := stored.Body["log_tail"].(string)
+			if !strings.HasPrefix(tail, tc.output) || !strings.Contains(tail[len(tc.output):], "proposed left open") ||
+				!strings.Contains(tail, "unchecked") {
+				t.Errorf("log_tail %q, want the command's output %q then proposed named as left open", tail, tc.output)
+			}
+			if stored.Body["output_bytes"] != float64(len(tc.output)) || stored.Body["truncated"] != false {
+				t.Errorf("output_bytes %v, truncated %v; want %d bytes, not truncated",
+					stored.Body["output_bytes"], stored.Body["truncated"], len(tc.output))
+			}
+			log, err := os.ReadFile(filepath.Join(runDir, checkLogFile))
+			if err != nil || string(log) != tc.output {
+				t.Errorf("check.log %q, %v; want the command's output %q", log, err, tc.output)
+			}
+		})
 	}
 }
 
