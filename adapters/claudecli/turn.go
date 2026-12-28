@@ -141,6 +141,11 @@ func (r *Runner) Turn(in worker.Invocation) (worker.Turn, error) {
 		t.args = append(t.args, "--strict-mcp-config")
 	}
 	t.env = []string{homeEnv + "=" + t.home, "PWD=" + t.workspace}
+	// A repo turn is one-shot: nothing wakes it for a command it left in the background, so it waits
+	// out its budget. Without background tasks a command ends at its own timeout.
+	if in.Job.Dev != nil {
+		t.env = append(t.env, "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1")
+	}
 	tools, err := t.giveMCP(agent, own)
 	if err != nil {
 		return nil, err

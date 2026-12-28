@@ -147,11 +147,15 @@ When an `rw-main` run's harvest is refused `harvest_refused` (`limit`), the payl
 - **THEN** no partial or ref is kept and the retry starts fresh
 
 ### Requirement: A budget stop keeps its tree
-When an `rw-main` agent run ends `failed(budget_exhausted)`, the payload SHALL keep its tree as a limit end's is kept, the end's class staying `budget_exhausted`, so the stage's next attempt, an `extend_budget` or `retry` answer's included, continues from it.
+When an `rw-main` agent run ends `failed(budget_exhausted)` or `failed(stalled)`, the payload SHALL keep its tree as a limit end's is kept, the end's class unchanged, so the stage's next attempt, an `extend_budget` or `retry` answer's included, continues from it.
 
 #### Scenario: A budget partial is kept or not (step10: TestABudgetStoppedRunsPartialIsContinuedAfterExtendBudget, TestABudgetStopWithASecretOrNoChangeRetriesFresh)
 - **WHEN** a run edits its tree and outlives its wall budget, and the failure gate is answered `extend_budget`; a stopped tree holds a secret; a stopped tree is unchanged
 - **THEN** the first records a `partial_output` and no `output`, and the next attempt continues from it with the extension added to its wall budget and lands one commit from the original base; the others keep no ref and no partial, end `budget_exhausted` and retry fresh
+
+#### Scenario: A stalled partial is kept or not (step10: TestAStalledRunAutomaticallyRetriesWithOnlySafePartialWork)
+- **WHEN** a stall stops a run with a changed tree; with an unchanged one; with a secret in it
+- **THEN** the automatic retry continues from the first's `partial_output`; the others keep none and retry fresh
 
 ### Requirement: A stage continues from its partial
 When the newest earlier run of a stage failed holding a `partial_output`, the stage's next `rw-main` agent attempt, on any route, SHALL check out that commit with a `continuation` naming its base, start, cli and model and no rebase; Prepare SHALL publish that base and start as `dev.base` and `dev.start`, so its harvest holds the whole stage change, and SHALL refuse a continuation that also rebases. Any other end of the newest run starts fresh.

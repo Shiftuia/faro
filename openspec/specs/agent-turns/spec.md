@@ -40,6 +40,10 @@ Only typed terminal-event fields SHALL classify a turn: a success or typed `auth
 - **WHEN** a stream's last result is a success with structured output after an earlier success, and the CLI exits 1
 - **THEN** the run succeeds from the last result's output, the exit status only a warning, and each `protocol_error` names its failed check and exit status
 
+#### Scenario: A watchdog's detail names the wait (claudecli: TestWatchdogDetailsCountDistinctWaitsAndIdentifyTheLongestUnfinishedCall)
+- **WHEN** a watchdog stops a Claude turn after tool heartbeats
+- **THEN** `detail` adds the number of calls that sent one, their summed seconds and the longest still running, never a call's input, the signature unchanged
+
 #### Scenario: Empty trailing results decide nothing (step9: TestClaudeTrailingEmptyResultsAreHarvestedDone, TestClaudeOnlyEmptyResultsStayAFailureWithAReason)
 - **WHEN** empty results (no turns, no text, no structured output) follow the last result that carries output, and the CLI exits 1
 - **THEN** the run succeeds from that output with no repair, one warning names each ignored result, and a stream of empty results only, or empty results after a typed failure, decides as before
@@ -58,12 +62,17 @@ A fresh launch SHALL get a candidate session id, and a resume SHALL use only a s
 - **AND** residual: each attempt has its own CLI directory, so a ladder resume starts fresh; `session_fallback` is kept in `exit.json` and the `stage_run.ended` event, not the invocations table; a fallback run records no transcript pointer
 
 ### Requirement: Watchdogs and wall budget (FR-37, FR-38)
-The CLI's spawner SHALL stop it after `stall_s` without a typed event (`stalled`), kill it `exit_grace_s` after its terminal event, and end it when the wall budget, counting only `running` time per tier (`S`, `M`, `L`, bounded by `config.v1`), runs out (`budget_exhausted`), the unit's `RuntimeMaxSec` above their sum.
+The CLI's spawner SHALL stop it after `stall_s` without progress, a typed event other than a CLI's own liveness heartbeat (`stalled`), kill it `exit_grace_s` after its terminal event, and end it when the wall budget, counting only `running` time per tier (`S`, `M`, `L`, bounded by `config.v1`), runs out (`budget_exhausted`), the unit's `RuntimeMaxSec` above their sum.
 
 #### Scenario: L-4 stall (step10: TestClaudeWatchdogParity, TestContainerExitGraceDoesNotResume)
 - **WHEN** the CLI goes silent; outlives its terminal event; a tier exceeds its bound
 - **THEN** `exit.json {watchdog: stall}`, `failed(stalled)`, across a restart `lost`; killed, no repair; load fails
 - **AND** X-45 residual: a descendant leaving the process group outlives the CLI until the unit ends
+
+#### Scenario: A heartbeat is no progress (claudecli: TestToolHeartbeatsConfirmTheSessionWithoutMovingTheStallDeadline, TestToolProgressWithoutABooleanTrueHeartbeatResetsTheStallClock; step9: TestClaudeRunner)
+- **WHEN** a Claude tool call sends only heartbeats past `stall_s`; a `tool_progress` without `heartbeat: true` arrives
+- **THEN** the run ends `stalled` before its wall budget; the other event restarts the stall clock
+- **AND** residual: a chain of shorter waits, or a shell's own background job, still reaches the wall budget; `stall_s` must exceed the CLI's command timeout; the heartbeat replayed has the documented shape, not a captured one
 
 ### Requirement: Raw streams and transcript pointer (FR-95, FR-96)
 Each invocation's stdout and stderr SHALL be written byte for byte to `inv-<n>.std{out,err}` (`0600`) as they arrive; each run SHALL record a `transcript_ref` to the native transcript under `<run dir>/cli`, re-read at collection and `null` when gone, shrunk, linked or another session's; once the run ends it points at the transcript's store object, its digest and size still those of the file.
@@ -134,12 +143,16 @@ A turn with an `account_login` server SHALL use the account's `mcp_home` as its 
 - **THEN** no CLI starts, the task blocks on its failure gate with no retry and the account stays routable; the read answers `unknown`
 
 ### Requirement: Writable turns
-A turn of a run whose stage declares `rw` SHALL run the CLI non-interactively with `Bash`, `Edit` and `Write` pre-approved and no MCP server it was not given, never bypassing permissions: the container is the boundary (ADR 0026). A turn without `rw` SHALL keep its arguments.
+A turn of a run whose stage declares `rw` SHALL run the CLI non-interactively with `Bash`, `Edit` and `Write` pre-approved and no MCP server it was not given, never bypassing permissions: the container is the boundary (ADR 0026). A turn without `rw` SHALL keep its arguments. A turn of a run with a repo (`dev`) SHALL run with the CLI's background tasks off.
 
 #### Scenario: Writable turn replay (step9: TestClaudeRunnerReplaysAWritableTurn)
 - **WHEN** the Claude runner plans an `rw` turn over a recorded tool-use capture, then an `ro` turn of the same job
 - **THEN** the `rw` command has `--allowedTools` with those three, `--strict-mcp-config`, no denied tool and no permission bypass, and classifies as success with its candidate; the `ro` command has neither flag
 - **AND** X-59 residual: the replayed capture is `tool-use-ok` (`--allowedTools Read`); the `rw` flags meet the installed CLI first in the first real run
+
+#### Scenario: No background tasks on a repo turn (claudecli: TestOnlyWritableRepoTurnsDisableBackgroundTasks)
+- **WHEN** the Claude runner plans an `rw` turn of a repo job, and one of a job with no repo
+- **THEN** only the first has `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1`
 
 ### Requirement: What the writable prompt names
 An `rw-main` run's prompt SHALL name its checkout's commit and source (the base branch, or the run whose output or partial commit it continues, a partial with that run's cli, model and base), its protected entries and protected output paths as paths whose change fails the run, and its contract's check argv as one compact JSON array, stating no outcome the check should reach: the stage's guidance states it.

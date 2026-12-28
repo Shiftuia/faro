@@ -60,11 +60,11 @@ func (r *Reading) Outcome(
 	case worker.WatchdogStall:
 		// Each stall is its own incident, so that it follows the retry ladder.
 		return nil, sign(&contract.EventPayloadStageRunEndedFailure{
-			Class: contract.FailureClassStalled, Detail: worker.ExitDetail("stall watchdog fired", exit),
+			Class: contract.FailureClassStalled, Detail: worker.ExitDetail("stall watchdog fired"+r.waits.summary(), exit),
 		}, exit, string(contract.FailureClassStalled), string(run))
 	case worker.WatchdogWall:
 		return nil, sign(&contract.EventPayloadStageRunEndedFailure{
-			Class: contract.FailureClassBudgetExhausted, Detail: worker.ExitDetail("wall watchdog fired", exit),
+			Class: contract.FailureClassBudgetExhausted, Detail: worker.ExitDetail("wall watchdog fired"+r.waits.summary(), exit),
 		}, exit, string(contract.FailureClassBudgetExhausted), string(fired))
 	case worker.WatchdogExitGrace, "":
 		// The grace only follows a terminal event, so there is one nobody knows.

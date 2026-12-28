@@ -43,6 +43,8 @@ type Reading struct {
 	// warned are the windows it warned about, in the order it first did.
 	warned []worker.Warning
 	model  string
+	// waits are the tool calls the CLI sent heartbeats for.
+	waits waits
 	// needsAuth are the MCP servers the CLI reported it could not use without signing in again.
 	needsAuth []string
 	// usage is each message's, as far as the stream showed it.
@@ -60,8 +62,8 @@ type window struct {
 	reset  int64
 }
 
-// line reads one line. typed reports an event of the protocol, which shows the
-// process is alive, and terminal that it is the one that ends the turn. A
+// line reads one line. progress reports an event of the protocol that shows the
+// turn moved on, and terminal that it is the one that ends the turn. A
 // line is read as an event at all only once the module's one strict decoder
 // has accepted it whole: no non-JSON whitespace (plain ASCII JSON whitespace
 // around it aside), no lone surrogate escape, no duplicate member at any
@@ -72,8 +74,10 @@ type window struct {
 // all; any other refused line is skipped, with a warning, and decides
 // nothing. The same goes for an event naming another session's id, or none
 // at all for a result: a result still forbids success, anything else is
-// skipped. Neither path ever reads the line's own bytes into a log.
-func (r *Reading) line(raw []byte) (typed, terminal bool) {
+// skipped. Neither path ever reads the line's own bytes into a log. A tool
+// call's heartbeat is no progress: the CLI sends one for as long as the call
+// runs, hung or not.
+func (r *Reading) line(raw []byte) (progress, terminal bool) {
 	if _, err := decode.Object(raw); err != nil {
 		if lenientType(raw) == "result" {
 			r.malformed = true
@@ -113,6 +117,13 @@ func (r *Reading) line(raw []byte) (typed, terminal bool) {
 		}
 	case "assistant":
 		r.message(object(event["message"]))
+	case "user":
+		r.waits.finish(object(event["message"]))
+	case "tool_progress":
+		if string(event["heartbeat"]) == "true" {
+			r.waits.beat(event)
+			return false, false
+		}
 	}
 	return true, false
 }

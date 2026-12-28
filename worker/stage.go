@@ -253,7 +253,7 @@ func devPrompt(b *strings.Builder, job contract.Job, pins prepare.Pins) error {
 	k := continuationOf(repo)
 	switch {
 	case k != nil:
-		source = "the partial commit run " + string(repo.Checkout.FromRun) + " left when its route hit its limit"
+		source = "the partial commit run " + string(repo.Checkout.FromRun) + " left when it stopped before it finished"
 	case repo.Checkout != nil:
 		source = "the run " + string(repo.Checkout.FromRun) + "'s recorded output"
 	case repo.BaseBranch != nil:
@@ -286,12 +286,12 @@ func devPrompt(b *strings.Builder, job contract.Job, pins prepare.Pins) error {
 	return nil
 }
 
-// whyStopped is the continuation section's account of how the run it continues ended: at its route's limit, or, when
+// whyStopped is the continuation section's account of how the run it continues ended: stopped midway, or, when
 // the owner ruled on its protected edits, with that verdict (task 70469). The checkout the prompt describes is the
 // partial with the verdict executed (settleProtected).
 func whyStopped(k *contract.JobReposElemCheckoutContinuation) string {
 	if k.Protected == nil {
-		return "stopped at its route's limit before it finished."
+		return "stopped before it finished."
 	}
 	paths := make([]string, len(k.Protected.Paths))
 	for i, p := range k.Protected.Paths {

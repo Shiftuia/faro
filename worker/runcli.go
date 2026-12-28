@@ -32,7 +32,7 @@ func InvocationLimits(in Invocation) Limits {
 }
 
 // CLIStream is a CLI adapter's reading of one process's standard output: it takes the bytes, tells
-// the watchdogs what the process last said, and reads what is left of the last line at the end.
+// the watchdogs when the turn last moved on, and reads what is left of the last line at the end.
 type CLIStream interface {
 	io.Writer
 	Clock
@@ -140,28 +140,28 @@ func (t *LineTail) Last() []byte {
 const maxLineBytes = decode.DefaultMaxMessageBytes
 
 // LineStream is the CLIStream of a CLI that writes one JSON event per line: it hands the bytes on
-// as they are, reads each complete line through read, and tells the watchdogs when the process
-// last said something and when it ended the turn.
+// as they are, reads each complete line through read, and tells the watchdogs when the turn last
+// moved on and when it ended.
 type LineStream struct {
 	activity chan struct{}
 	keep     io.Writer
-	read     func(line []byte) (typed, terminal bool)
+	read     func(line []byte) (progress, terminal bool)
 
 	mu      sync.Mutex
 	line    []byte
 	tooLong bool
-	// began is when the process started, heard when its last typed event arrived and terminal
-	// when its first terminal one did.
+	// began is when the process started, heard when its last event of progress arrived and
+	// terminal when its first terminal one did.
 	began, heard, terminal time.Time
 }
 
 var _ CLIStream = (*LineStream)(nil)
 
 // NewLineStream returns a stream keeping every byte to keep. read takes one line at a time, under
-// the stream's lock, and reports whether it was an event of the protocol (which shows the process
-// is alive) and whether that event ends the turn. A line too long to hold is read as the empty
-// line.
-func NewLineStream(keep io.Writer, read func(line []byte) (typed, terminal bool)) *LineStream {
+// the stream's lock, and reports whether the turn moved on (an event of the protocol, other than
+// one that only says the process is alive) and whether that event ends the turn. A line too long
+// to hold is read as the empty line.
+func NewLineStream(keep io.Writer, read func(line []byte) (progress, terminal bool)) *LineStream {
 	return &LineStream{activity: make(chan struct{}, 1), keep: keep, read: read}
 }
 
@@ -214,9 +214,9 @@ func (s *LineStream) hold(part []byte) {
 
 // take reads the line held so far, and starts the next.
 func (s *LineStream) take() {
-	typed, terminal := s.read(s.line)
+	progress, terminal := s.read(s.line)
 	s.line, s.tooLong = s.line[:0], false
-	if !typed {
+	if !progress {
 		return
 	}
 	s.heard = time.Now()

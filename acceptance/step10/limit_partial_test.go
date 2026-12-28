@@ -43,8 +43,7 @@ import (
 // stoppedWork is what the limited agent had written when its route ran out.
 const stoppedWork = "notes/partial.txt"
 
-// turnEnd is how an attempt's agent turn ends: the recorded five-hour 429, the recorded SIGTERM (protocol_error), a
-// done result, or silence past a one-second wall budget, which the wall watchdog stops (budget_exhausted).
+// turnEnd selects a recorded CLI outcome or silence past one of the watchdogs.
 type turnEnd int
 
 const (
@@ -52,6 +51,7 @@ const (
 	endKilled
 	endDone
 	endBudget
+	endStall
 )
 
 // limitAttempt is one implement attempt: the agent's edit of its checkout (nil: none) and how its turn ends.
@@ -89,8 +89,7 @@ func recordedStream(t *testing.T, name, sid string, job contract.Job) string {
 		[]byte(job.Spec.Agent.Session.SessionID)))
 }
 
-// putTurn makes the fake CLI's turns end as end for job. endBudget rewrites job's run directory job.json to a
-// one-second wall budget and holds the silent turn far past it, so the wall watchdog stops it.
+// For a silent turn, shorten only the watchdog under test and hold the fake past its deadline.
 func putTurn(t *testing.T, f runFixture, job contract.Job, end turnEnd) {
 	t.Helper()
 	stream, code, hold := string(devTurn(t, job, nil)), "", ""
@@ -99,8 +98,11 @@ func putTurn(t *testing.T, f runFixture, job contract.Job, end turnEnd) {
 		stream, code = recordedStream(t, "v1-five-hour-429", "b2", job), "1"
 	case endKilled:
 		stream, code = recordedStream(t, "sigterm", "a7", job), "143"
-	case endBudget:
+	case endBudget, endStall:
 		job.Timeouts.WallS, job.Timeouts.StallS = 1, 60
+		if end == endStall {
+			job.Timeouts.WallS, job.Timeouts.StallS = 60, 1
+		}
 		writeJSON(t, filepath.Join(string(job.Paths.RunDir), "job.json"), job)
 		stream, hold = "", "30s"
 	case endDone:

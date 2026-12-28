@@ -388,8 +388,8 @@ func (w *Worker) turns(
 		out.Failure, out.Interrupted = cause, false
 		if job.Dev != nil && (result != nil || keepsPartialTree(cause)) {
 			// Held until the container closes (run-isolation): Exec harvests and
-			// writes result.json and exit.json only then. A limit end holds no result
-			// and harvests its tree as a partial.
+			// writes result.json and exit.json only then. A stopped run holds no
+			// result and harvests its tree as a partial.
 			return &pendingHarvest{result: result, out: out}, nil
 		}
 		if result != nil {

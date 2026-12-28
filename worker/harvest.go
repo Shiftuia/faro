@@ -36,12 +36,13 @@ func (w *Worker) deleteOutRefs(ctx context.Context, job contract.Job) {
 	}
 }
 
-// keepsPartialTree is whether a run's end keeps its tree as a partial commit: a quota limit or the time budget stops
-// the run midway, and the stage's next attempt, on any route, continues from what it did (run-isolation: "A stage
-// continues from its partial", "A budget stop keeps its tree"). Every other failure retries fresh. With
-// keepsRefusedTree, the two predicates that name the class.
+// keepsPartialTree is whether a run's end keeps its tree as a partial commit: a quota limit, the time budget or the
+// stall watchdog stops the run midway, and the stage's next attempt, on any route, continues from what it did
+// (run-isolation: "A stage continues from its partial", "A budget stop keeps its tree"). Every other failure
+// retries fresh. With keepsRefusedTree, the two predicates that name the class.
 func keepsPartialTree(cause *contract.EventPayloadStageRunEndedFailure) bool {
-	return cause != nil && (cause.Class == contract.FailureClassLimit || cause.Class == contract.FailureClassBudgetExhausted)
+	return cause != nil && (cause.Class == contract.FailureClassLimit ||
+		cause.Class == contract.FailureClassBudgetExhausted || cause.Class == contract.FailureClassStalled)
 }
 
 // keepsRefusedTree is whether a refused harvest keeps its tree as a partial: one refused for size did the work the
@@ -55,7 +56,7 @@ func keepsRefusedTree(refusal *harvest.Refusal) bool {
 // limits that refuse a harvest (or that the owner may raise at the gate) never refuse keeping it.
 var partialLimits = harvest.Limits{MaxChangedFiles: math.MaxInt, MaxChangedBytes: math.MaxInt, MaxFileBytes: math.MaxInt}
 
-// keepPartial harvests the tree of a run that ended without landing it, a limit or budget end or a size-refused harvest, into a
+// keepPartial harvests the tree of a run that ended without landing it, a stopped run or a size-refused harvest, into a
 // partial commit on its own out ref and writes pending's exit.json with it as failure.partial_output; the end's class,
 // signature and detail stay as pending holds them. The tree is checked as any harvest's but for the size limits (tree
 // policy any: gitlink, protected paths, secret scan); a refusal or a failed step keeps nothing, never replaces the
@@ -90,11 +91,12 @@ func (w *Worker) keepPartial(ctx context.Context, job contract.Job, pending *pen
 // container has closed, and writes what the harvest decided: result.json with output set (or
 // null for an unchanged blocked tree) and pending's own exit.json, or exit.json alone naming the
 // refusal's class and reason, or protocol_error for any other harvest failure. A pending end
-// without a result is a limit's, kept as a partial; so is the tree of a harvest refused for size (keepPartial).
+// without a result is a stopped run's (keepsPartialTree), kept as a partial; so is the tree of a harvest refused for
+// size (keepPartial).
 func (w *Worker) finishHarvest(ctx context.Context, job contract.Job, pending *pendingHarvest) error {
 	if pending.result == nil {
-		return w.keepPartial(ctx, job, pending, "Partial work of "+string(job.Stage)+", stopped at a limit",
-			"Faro kept this tree when the run's route hit its limit; the stage's next attempt continues from it.")
+		return w.keepPartial(ctx, job, pending, "Partial work of "+string(job.Stage)+", stopped before it finished",
+			"Faro kept this tree when the run stopped before it finished; the stage's next attempt continues from it.")
 	}
 	runDir := string(job.Paths.RunDir)
 	req, err := w.resultRequest(ctx, job, pending.result)

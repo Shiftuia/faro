@@ -32,3 +32,14 @@ func TestShippedDeclarationsKeepTheirReleasedDigests(t *testing.T) {
 		}
 	}
 }
+
+// The guidance for checks that exceed a single command's timeout needs new declaration pins.
+func TestShippedRepoTypesLoadWithNewCheckGuidanceVersions(t *testing.T) {
+	decls, err := worktype.Load(shipped.AllWorkTypes(t))
+	must(t, err)
+	for name, minimum := range map[contract.Key]int{"dev.repo": 20, "dev.repo-lite": 11} {
+		if got := named(t, decls, name).Ref.Version; got < minimum {
+			t.Errorf("%s version = %d, want at least %d", name, got, minimum)
+		}
+	}
+}

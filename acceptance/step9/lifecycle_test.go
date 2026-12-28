@@ -210,6 +210,7 @@ func assertReaped(t *testing.T, f fakeCLI) {
 
 // AC-9, L-4. The payload runs without a daemon watchdog or a real unit manager.
 func testWatchdogs(t *testing.T) {
+	t.Run("tool-heartbeats", testToolHeartbeatsStall)
 	for _, data := range []struct {
 		action string
 		class  contract.FailureClass
@@ -251,6 +252,25 @@ func testWatchdogs(t *testing.T) {
 		checkOutcome(t, job, state.end, contract.FailureClassBudgetExhausted)
 		f.count(t, 0)
 	})
+}
+
+// The fake's wall action repeats a line past both deadlines. This SDKToolProgressMessage
+// is from the documented shape because the recorded tool-use turn has no heartbeat.
+func testToolHeartbeatsStall(t *testing.T) {
+	beat := forSession(fixture(t, "documented-tool-heartbeat"), "a1")
+	f := fakeClaude(t, replay{action: "wall", heartbeat: beat})
+	cmd, job := jobFixture(t, f, 1)
+	job.Timeouts.WallS, job.Timeouts.StallS = 5, 1
+	_, state, _ := runWorker(t, f, cmd, job, &unitFake{})
+	f.count(t, 1)
+	assertReaped(t, f)
+	got := read(t, runFile(job, "inv-1.stdout"))
+	eq(t, "repeated tool heartbeats", bytes.Count(got, beat) > 1, true)
+	eq(t, "watchdog before the wall budget", exitRecord(t, job).Watchdog, "stall")
+	checkOutcome(t, job, state.end, contract.FailureClassStalled)
+	if d := state.end.Failure.Detail; d == nil || !strings.Contains(*d, "Read") || !strings.Contains(*d, "30") {
+		t.Error("stall detail must identify the running Read call and its 30 seconds of waiting")
+	}
 }
 
 func recoverStalled(t *testing.T, f fakeCLI, cmd contract.CommandRecord, job contract.Job) {
