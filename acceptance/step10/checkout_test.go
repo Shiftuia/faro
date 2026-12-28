@@ -1,6 +1,7 @@
 package step10_test
 
 import (
+	"encoding/hex"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,7 +12,7 @@ import (
 	"github.com/Shiftuia/faro/worker/prepare"
 )
 
-// AC-5. The checkout is pinned, has separate object storage and leaves clone administration alone.
+// The detached checkout borrows history and writes new objects only to its own store.
 func TestIndependentPinnedCheckout(t *testing.T) {
 	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
@@ -46,29 +47,34 @@ func TestIndependentPinnedCheckout(t *testing.T) {
 		if after := git(t, clone, "worktree", "list", "--porcelain"); after != before {
 			t.Errorf("checkout added a linked worktree to the source clone:\n%s", after)
 		}
-		checkIndependentObject(t, clone, work, pin)
-		must(t, os.Rename(clone, clone+"-parked"))
-		if got := git(t, work, "show", "HEAD:pinned.txt"); got != "pinned version" {
-			t.Errorf("pinned object cannot be read with the clone absent, got %q", got)
+		checkIndependentCheckout(t, job, pin)
+		// count-objects counts only local objects, including those in packs.
+		for line := range strings.SplitSeq(git(t, work, "count-objects", "-v"), "\n") {
+			key, value, _ := strings.Cut(line, ": ")
+			if key == "count" || key == "in-pack" {
+				equal(t, "checkout "+key, value, "0")
+			}
 		}
+		objects := git(t, clone, "count-objects", "-v")
+		refs := git(t, clone, "show-ref")
+		commitFiles(t, work, map[string]string{"local.txt": "run private"}, "workspace commit")
+		equal(t, "workspace parent", git(t, work, "rev-parse", "HEAD^"), pin)
+		equal(t, "clone objects after commit", git(t, clone, "count-objects", "-v"), objects)
+		equal(t, "clone refs after commit", git(t, clone, "show-ref"), refs)
 	})
 }
 
-func checkIndependentObject(t *testing.T, clone, work, pin string) {
+func checkIndependentCheckout(t *testing.T, job contract.Job, commit string) {
 	t.Helper()
-	loose := filepath.Join("objects", pin[:2], pin[2:])
-	original, err := os.Stat(filepath.Join(clone, ".git", loose))
-	must(t, err)
-	admin := git(t, work, "rev-parse", "--absolute-git-dir")
-	local, err := os.Stat(filepath.Join(admin, loose))
-	if os.IsNotExist(err) {
-		// The checkout may store the commit in a private pack.
-		return
-	}
-	must(t, err)
-	if os.SameFile(original, local) {
-		t.Error("the pinned Git object is hard-linked to the source clone")
-	}
+	ws := string(job.Paths.Workspace)
+	equal(t, "checkout HEAD", git(t, ws, "rev-parse", "HEAD"), commit)
+	equal(t, "detached HEAD", git(t, ws, "branch", "--show-current"), "")
+	alternates := read(t, filepath.Join(ws, ".git", "objects", "info", "alternates"))
+	equal(t, "borrowed store", strings.TrimSuffix(string(alternates), "\n"), objectStore(job.Repos[0]))
+}
+
+func objectStore(repo contract.JobReposElem) string {
+	return filepath.Join(string(repo.ClonePath), ".git", "objects")
 }
 
 func git(t *testing.T, dir string, args ...string) string {
@@ -85,34 +91,41 @@ func git(t *testing.T, dir string, args ...string) string {
 	return strings.TrimSpace(string(out))
 }
 
-// Round 2 AC-5. An independent checkout must dissociate from an upstream
-// object store even when the Faro clone itself borrows all its objects.
-func TestIndependentCheckoutDissociatesAlternates(t *testing.T) {
+// Both branches were created after the mirror. Their names cannot coexist as
+// ordinary Git refs, but a checkout may still borrow the first after it goes.
+func TestPrepareKeepsBorrowedBranchTipsThroughPruning(t *testing.T) {
 	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
-		root := t.TempDir()
-		upstream, clone := filepath.Join(root, "upstream"), filepath.Join(root, "clone")
-		work, runDir := filepath.Join(root, "work"), filepath.Join(root, "run")
-		for _, dir := range []string{upstream, work, runDir} {
-			must(t, os.Mkdir(dir, 0700))
+		repo := devFixtureRepo(t)
+		clone := string(repo.Path)
+		stale := git(t, clone, "rev-parse", "HEAD")
+		commitFiles(t, repo.Remote, map[string]string{"main.txt": "new main"}, "advance main")
+		kept := func(name contract.Key) string {
+			return refIn(t, repo.Path, "refs/faro/branch/"+hex.EncodeToString([]byte(name)))
 		}
-		git(t, upstream, "init", "-b", "main", "--object-format=sha1")
-		must(t, os.WriteFile(filepath.Join(upstream, "pinned.txt"), []byte("borrowed fixture object"), 0600))
-		git(t, upstream, "add", "pinned.txt")
-		git(t, upstream, "commit", "-qm", "fixture pin")
-		pin := git(t, upstream, "rev-parse", "HEAD")
-		git(t, root, "clone", "--shared", upstream, clone)
-
-		job := exampleJob(t)
-		job.Repos[0].ClonePath = contract.AbsPath(clone)
-		job.Paths.Workspace, job.Paths.RunDir = contract.AbsPath(work), contract.AbsPath(runDir)
-		must(t, os.WriteFile(filepath.Join(work, ".faro-owner"), []byte(job.StageRunID), 0600))
-		must(t, pinnedCheckout(t.Context(), job, prepare.Pins{job.Repos[0].RepoID: contract.GitSHA(pin)}))
-		for _, dir := range []string{upstream, clone} {
-			must(t, os.Rename(dir, dir+"-parked"))
-		}
-		if got := git(t, work, "show", "HEAD:pinned.txt"); got != "borrowed fixture object" {
-			t.Errorf("independent checkout read %q after the original stores disappeared", got)
+		main := git(t, repo.Remote, "rev-parse", "HEAD")
+		tips := map[contract.Key]string{}
+		for _, branch := range []contract.Key{"a", "a/b"} {
+			git(t, repo.Remote, "switch", "-c", string(branch), "main")
+			commitFiles(t, repo.Remote, map[string]string{"base.txt": string(branch)}, "advance base")
+			tips[branch] = git(t, repo.Remote, "rev-parse", "HEAD")
+			git(t, repo.Remote, "switch", "main")
+			f := preparedRun(t)
+			withGit(t, f, lookGit(t))
+			out := runDev(t, f, devRun{repo: repo, base: &branch, memMiB: 4096, edit: func(t *testing.T, ws string) {
+				equal(t, "temporary pins", refIn(t, repo.Path, "refs/faro/pin/"), "")
+				equal(t, "clone main", git(t, clone, "rev-parse", "HEAD"), stale)
+				git(t, clone, "reflog", "expire", "--expire=now", "--all")
+				git(t, clone, "gc", "--prune=now")
+				equal(t, "main after pruning", kept("main"), main)
+				for name, pin := range tips {
+					equal(t, string(name)+" after pruning", kept(name), pin)
+				}
+				equal(t, "borrowed contents", git(t, ws, "show", "HEAD:base.txt"), string(branch))
+				addNote(t, ws)
+			}})
+			succeededOnce(t, out.detail)
+			git(t, repo.Remote, "branch", "-D", string(branch))
 		}
 	})
 }

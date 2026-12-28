@@ -325,23 +325,18 @@ func decodeResearch(spec contract.DeliverSpec) (researchResult, error) {
 var errUnsupportedSchema = errors.New("vault: unsupported deliver spec result schema")
 
 // fetch fetches the remote's main branch into scratchRef and returns its tip.
-// An unreachable remote is spawn_error, or git_fetch_timeout past the fetch
-// time limit; class is empty and err non-nil only when ctx itself ended.
+// An unreachable remote is spawn_error, or git_fetch_timeout for a fetch that
+// stalled for FetchTimeout; class is empty and err non-nil only when ctx itself
+// ended.
 func (a *Adapter) fetch(ctx context.Context, clone, remote, mainBranch, scratchRef string) (string, contract.FailureClass, error) {
-	limited := ctx
-	if a.settings.FetchTimeout > 0 {
-		var cancel context.CancelFunc
-		limited, cancel = context.WithTimeout(ctx, a.settings.FetchTimeout)
-		defer cancel()
-	}
-	_, err := gitx.Run(limited, gitx.Options{Helper: a.settings.CredentialHelper}, clone,
+	_, err := gitx.Run(ctx, gitx.Options{Timeout: a.settings.FetchTimeout, Helper: a.settings.CredentialHelper}, clone,
 		"fetch", "--quiet", "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head", "--refmap=",
 		"--", remote, "+refs/heads/"+mainBranch+":"+scratchRef)
 	if err != nil {
 		if ctx.Err() != nil {
 			return "", "", ctx.Err()
 		}
-		if errors.Is(limited.Err(), context.DeadlineExceeded) {
+		if errors.Is(err, gitx.ErrStalled) {
 			return "", contract.FailureClassGitFetchTimeout, err
 		}
 		return "", contract.FailureClassSpawnError, err
@@ -360,13 +355,7 @@ func (a *Adapter) fetch(ctx context.Context, clone, remote, mainBranch, scratchR
 // only on a clean, successful update; otherwise out holds the porcelain
 // report a caller classifies. err is non-nil only when ctx itself ended.
 func (a *Adapter) push(ctx context.Context, clone, remote, mainBranch, commit string) (out string, pushed bool, err error) {
-	limited := ctx
-	if a.settings.FetchTimeout > 0 {
-		var cancel context.CancelFunc
-		limited, cancel = context.WithTimeout(ctx, a.settings.FetchTimeout)
-		defer cancel()
-	}
-	raw, runErr := gitx.Run(limited, gitx.Options{Helper: a.settings.CredentialHelper}, clone,
+	raw, runErr := gitx.Run(ctx, gitx.Options{Timeout: a.settings.FetchTimeout, Helper: a.settings.CredentialHelper}, clone,
 		"push", "--porcelain", "--", remote, commit+":refs/heads/"+mainBranch)
 	if ctx.Err() != nil {
 		return "", false, ctx.Err()

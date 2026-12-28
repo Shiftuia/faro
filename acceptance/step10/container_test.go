@@ -296,6 +296,13 @@ func checkMounts(t *testing.T, f runFixture, args []string) {
 		skillsDir:                     true,
 		filepath.Join(string(f.job.Paths.RunDir), "prompt.md"): true,
 	}
+	for _, repo := range f.job.Repos {
+		store := objectStore(repo)
+		allowed[store] = true
+		if !hasOption(args, "--volume", store+":"+store+":ro") {
+			t.Errorf("no read-only object store at %s in %q", store, args)
+		}
+	}
 	seen := map[string]bool{}
 	check := func(source string, ro bool) {
 		needRO, ok := allowed[source]
@@ -572,6 +579,33 @@ func TestContainerLaunchesTheJobsImage(t *testing.T) {
 		}
 		if sawPodmanVerb(f.fake.calls(t), "create", "run", "start", "exec") {
 			t.Error("a job naming an image by tag reached a container command")
+		}
+	})
+}
+
+func TestAgentMountsOnlyTheStoresItsCheckoutBorrows(t *testing.T) {
+	t.Parallel()
+	withAdapter(t, func(t *testing.T) {
+		for _, kind := range []contract.WorkspaceKind{contract.WorkspaceKindRoMainSet, contract.WorkspaceKindDir, contract.WorkspaceKindWorkdir} {
+			f := preparedRun(t)
+			f.job.WorkspaceKind = kind
+			second := f.job.Repos[0]
+			second.RepoID, second.ClonePath = "another", contract.AbsPath(shortDir(t))
+			f.job.Repos = append(f.job.Repos, second)
+			if got := runContainerTurn(t, f, invocationFor(f.job)); got.Result == nil {
+				t.Fatalf("%s: turn failed: %+v", kind, got.Failure)
+			}
+			args := created(t, f)
+			for _, repo := range f.job.Repos {
+				store := objectStore(repo)
+				if kind == contract.WorkspaceKindRoMainSet {
+					if !hasOption(args, "--volume", store+":"+store+":ro") {
+						t.Errorf("no read-only mount at %s in %q", store, args)
+					}
+				} else if _, ok := bindMounts(args)[store]; ok {
+					t.Errorf("%s without a checkout mounts %s", kind, store)
+				}
+			}
 		}
 	})
 }

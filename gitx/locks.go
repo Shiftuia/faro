@@ -5,9 +5,9 @@ import (
 	"sync"
 )
 
-// CloneLocks serializes git calls against one clone path at a time: the worker's own fetches,
-// checkouts and pin removals and maintenance's GC share one registry, composed once in cmd/faro,
-// so a prune never runs against a clone a fetch or checkout is still writing, and the reverse.
+// CloneLocks serializes git calls against one clone path at a time: the worker's own clones,
+// fetches, review diffs and pin removals and maintenance's GC share one registry, composed once
+// in cmd/faro, so a prune never runs against a clone a fetch is still writing, and the reverse.
 type CloneLocks struct {
 	mu    sync.Mutex
 	turns map[string]chan struct{}

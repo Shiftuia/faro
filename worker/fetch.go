@@ -22,8 +22,10 @@ import (
 // pinNamespace holds the private pins of Prepares, one ref per run.
 const pinNamespace = "refs/faro/pin/"
 
-// errFetchTimeout marks a fetch that outlived its own time limit.
-var errFetchTimeout = errors.New("worker: git fetch timed out")
+// keptNamespace holds the last tip fetched of each branch. Checkouts borrow the clone's objects, and once a pin is
+// gone this ref is what keeps the clone's gc from pruning them. The name is hex, so branches "a" and "a/b" cannot
+// collide as a ref and a directory.
+const keptNamespace = "refs/faro/branch/"
 
 // pinRepos fetches the main branch of each repo of a read-only workspace and then
 // pins the commit it names. A deliver job's Deliverer fetches as part of its own
@@ -62,7 +64,7 @@ func (w *Worker) pinRepos(ctx context.Context, job contract.Job) (prepare.Pins, 
 			return nil, err
 		}
 		pins[repo.RepoID] = ""
-		if err := w.fetch(ctx, repo, remote, "+refs/heads/"+string(repo.MainBranch)+":"+ref); err != nil {
+		if err := w.fetchPin(ctx, repo, remote, repo.MainBranch, ref); err != nil {
 			w.dropPins(ctx, job, pins)
 			return nil, err
 		}
@@ -100,13 +102,13 @@ func (w *Worker) pinRwMain(
 	if err := w.ensureClone(ctx, repo, remote); err != nil {
 		return "", "", nil, err
 	}
-	fetchPin := func(branch contract.Key, part string) (contract.GitSHA, error) {
+	pinBranch := func(branch contract.Key, part string) (contract.GitSHA, error) {
 		ref := rwMainRef(job.StageRunID, part)
 		if err := w.requireAbsent(ctx, repo, ref); err != nil {
 			return "", err
 		}
 		refs = append(refs, ref)
-		if err := w.fetch(ctx, repo, remote, "+refs/heads/"+string(branch)+":"+ref); err != nil {
+		if err := w.fetchPin(ctx, repo, remote, branch, ref); err != nil {
 			return "", err
 		}
 		raw, err := runGit(ctx, w.deps.GitTimeout, string(repo.ClonePath), "show-ref", "--verify", "--hash", ref)
@@ -115,7 +117,7 @@ func (w *Worker) pinRwMain(
 		}
 		return contract.GitSHA(strings.TrimSpace(string(raw))), nil
 	}
-	if mainPin, err = fetchPin(repo.MainBranch, "main"); err != nil {
+	if mainPin, err = pinBranch(repo.MainBranch, "main"); err != nil {
 		return "", "", refs, err
 	}
 	if repo.Checkout != nil {
@@ -125,7 +127,7 @@ func (w *Worker) pinRwMain(
 	if repo.BaseBranch != nil {
 		base = *repo.BaseBranch
 	}
-	checkoutCommit, err = fetchPin(base, "checkout")
+	checkoutCommit, err = pinBranch(base, "checkout")
 	return mainPin, checkoutCommit, refs, err
 }
 
@@ -256,34 +258,50 @@ func (w *Worker) reconcilePins(ctx context.Context) {
 	}
 }
 
-// fetch updates one ref of the repo's clone from its declared remote, fetched
-// directly by URL rather than through whatever "origin" the clone's own git
-// config names (ADR 0031): the clone's existing refs and origin stay as they
-// were. Fetches of one clone take turns, as two that move one ref can fail
-// each other; the wait for a turn does not count against the fetch's time
-// limit.
-func (w *Worker) fetch(ctx context.Context, repo contract.JobReposElem, remote, refspec string) error {
+// fetchPin fetches branch into Prepare's pin ref and into the branch's kept ref, which outlives the pin.
+func (w *Worker) fetchPin(ctx context.Context, repo contract.JobReposElem, remote string, branch contract.Key, ref string) error {
+	from := "+refs/heads/" + string(branch) + ":"
+	return w.fetch(ctx, repo, remote, from+ref, from+keptNamespace+hex.EncodeToString([]byte(branch)))
+}
+
+// fetch updates the refs that refspecs name in the repo's clone from its declared remote, fetched directly by URL
+// rather than through whatever "origin" the clone's own git config names (ADR 0031): the clone's existing refs and
+// origin stay as they were. Fetches of one clone take turns, as two that move one ref can fail each other; a unit's
+// own process does not share that turn, so it fetches only into refs of its run.
+func (w *Worker) fetch(ctx context.Context, repo contract.JobReposElem, remote string, refspecs ...string) error {
 	unlock, err := w.fetchLock(ctx, repo.ClonePath)
 	if err != nil {
 		return err
 	}
 	defer unlock()
-	limited := ctx
-	if w.deps.GitFetchTimeout > 0 {
-		var cancel context.CancelFunc
-		limited, cancel = context.WithTimeout(ctx, w.deps.GitFetchTimeout)
-		defer cancel()
+	if err := dropKeptLocks(string(repo.ClonePath), refspecs); err != nil {
+		return err
 	}
 	// An empty refmap keeps the clone's own fetch mappings from moving other refs. Tags come in
 	// without a force, so a tag the origin moved is refused and named in git's error rather than
 	// overwritten (a tag made after the clone must reach it); no --quiet, which hides that name.
-	_, err = runGitWithHelper(limited, 0, string(repo.ClonePath), w.deps.GitCredentialHelper,
-		"fetch", "--no-recurse-submodules", "--no-prune", "--no-prune-tags",
-		"--no-write-fetch-head", "--refmap=", "--", remote, refspec, "refs/tags/*:refs/tags/*")
-	if err != nil && ctx.Err() == nil && errors.Is(limited.Err(), context.DeadlineExceeded) {
-		return fmt.Errorf("%w: repo %s: %w", errFetchTimeout, repo.RepoID, err)
-	}
+	args := append([]string{"fetch", "--no-recurse-submodules", "--no-prune", "--no-prune-tags",
+		"--no-write-fetch-head", "--refmap=", "--", remote}, refspecs...)
+	_, err = runGitWithHelper(ctx, w.deps.GitFetchTimeout, string(repo.ClonePath), w.deps.GitCredentialHelper,
+		append(args, "refs/tags/*:refs/tags/*")...)
 	return err
+}
+
+// dropKeptLocks removes what a git that died left locking a kept ref refspecs write. Only the daemon writes kept
+// refs, under the clone's lock, which the caller holds: such a file is nobody's, and every run of the repo shares
+// the ref it would block.
+func dropKeptLocks(clone string, refspecs []string) error {
+	for _, spec := range refspecs {
+		_, ref, _ := strings.Cut(spec, ":")
+		if !strings.HasPrefix(ref, keptNamespace) {
+			continue
+		}
+		err := os.Remove(filepath.Join(clone, ".git", filepath.FromSlash(ref)+".lock"))
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("worker: kept ref lock: %w", err)
+		}
+	}
+	return nil
 }
 
 // ensureClone creates repo's configured clone from its declared remote when
@@ -291,8 +309,7 @@ func (w *Worker) fetch(ctx context.Context, repo contract.JobReposElem, remote, 
 // run-unique name and moved into place only once complete, so a crash
 // mid-clone never leaves a half-made directory at the configured path, and a
 // retried Prepare that finds one already there clones nothing again. The
-// remote operation shares its time budget and timeout classification with a
-// fetch: a clone that outlives it is removed and reported as such.
+// remote operation stalls as a fetch does, and its partial clone is removed.
 func (w *Worker) ensureClone(ctx context.Context, repo contract.JobReposElem, remote string) error {
 	clone := string(repo.ClonePath)
 	unlock, err := w.fetchLock(ctx, repo.ClonePath)
@@ -315,18 +332,9 @@ func (w *Worker) ensureClone(ctx context.Context, repo contract.JobReposElem, re
 		return fmt.Errorf("worker: repo %s: %w", repo.RepoID, err)
 	}
 	staging := clone + "-staging-" + hex.EncodeToString(suffix)
-	limited := ctx
-	if w.deps.GitFetchTimeout > 0 {
-		var cancel context.CancelFunc
-		limited, cancel = context.WithTimeout(ctx, w.deps.GitFetchTimeout)
-		defer cancel()
-	}
-	if _, err := runGitWithHelper(limited, 0, parent, w.deps.GitCredentialHelper,
+	if _, err := runGitWithHelper(ctx, w.deps.GitFetchTimeout, parent, w.deps.GitCredentialHelper,
 		"clone", "--quiet", "--origin", "origin", "--branch", string(repo.MainBranch), "--", remote, staging); err != nil {
 		_ = os.RemoveAll(staging)
-		if ctx.Err() == nil && errors.Is(limited.Err(), context.DeadlineExceeded) {
-			return fmt.Errorf("%w: repo %s: %w", errFetchTimeout, repo.RepoID, err)
-		}
 		return fmt.Errorf("worker: repo %s: %w", repo.RepoID, err)
 	}
 	if err := os.Rename(staging, clone); err != nil {
@@ -336,8 +344,8 @@ func (w *Worker) ensureClone(ctx context.Context, repo contract.JobReposElem, re
 	return nil
 }
 
-// runGit runs git in dir with the hardened settings of gitx (ADR 0031). A zero
-// timeout leaves only ctx.
+// runGit runs git in dir with the hardened settings of gitx (ADR 0031). timeout
+// is how long git may make no progress; zero leaves only ctx.
 func runGit(ctx context.Context, timeout time.Duration, dir string, args ...string) ([]byte, error) {
 	return runGitWithHelper(ctx, timeout, dir, "", args...)
 }

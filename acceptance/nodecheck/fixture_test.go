@@ -101,6 +101,8 @@ func (f *nodeFixture) checkJob(t *testing.T, state string) contract.Job {
 	put(t, filepath.Join(workspace, "marker.txt"), hostMarker)
 	put(t, filepath.Join(workspace, "src", "main.go"), "package main\n")
 	must(t, os.MkdirAll(scratch, 0o700))
+	// The clone the checkout borrows from: on the host alone, whose containers mount its object store.
+	must(t, os.MkdirAll(f.path(state, "repos", "faro", ".git", "objects"), 0o700))
 	fencing, timeoutS, outputBytes, scratchMiB := contract.Seq(9), 1800, 1<<20, 2048
 	base := contract.GitSHA(strings.Repeat("a", 40))
 	placement, toolchain := contract.Key(nodeID), contract.Key("build")

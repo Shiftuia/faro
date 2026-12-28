@@ -340,9 +340,9 @@ type Dependencies struct {
 	// workspace path, which is the run's alone. The directory is there, holding the
 	// run's owner file, which stays. What an earlier call left there is not reused.
 	Checkout func(ctx context.Context, job contract.Job, pins prepare.Pins) error
-	// GitTimeout bounds each git call that reads a repo's pin or contract, and
-	// GitFetchTimeout each fetch into a clone; zero leaves only the handler's
-	// context.
+	// GitTimeout is how long a local git call may make no progress, and
+	// GitFetchTimeout a call that reaches a remote; zero leaves only the
+	// handler's context.
 	GitTimeout      time.Duration
 	GitFetchTimeout time.Duration
 	// Clones are the configured repos' clones, whose leftover pins Startup removes.
@@ -450,16 +450,15 @@ type handling struct {
 	// a completion, so that the unit is stopped first.
 	found    *bool
 	mustStop bool
-	// badContract marks a start whose Prepare met a repo contract it cannot apply,
-	// fetchTimedOut one whose fetch outlived its time limit, and toolchainMissing
+	// badContract marks a start whose Prepare met a repo contract it cannot apply, and toolchainMissing
 	// an rw-main start whose [dev] toolchain key config has no row for, and rebaseConflict
 	// a rebasing check whose change does not apply on the main branch.
 	badContract      bool
-	fetchTimedOut    bool
 	toolchainMissing bool
 	rebaseConflict   bool
-	// gitKilled marks a Prepare whose git was killed or timed out: the host's trouble, not the run's.
-	gitKilled bool
+	// gitKilled is what a Prepare whose git was killed or stalled said of it, redacted, else empty: the host's
+	// trouble, not the run's.
+	gitKilled string
 	// native is where the CLI's own transcript was when the last read copied it into the store, for
 	// dropRaw; empty without one.
 	native string

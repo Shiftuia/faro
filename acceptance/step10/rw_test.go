@@ -536,7 +536,7 @@ func TestRwCheckoutClonesTheJobCheckoutElseTheBasePin(t *testing.T) {
 				repos := job["repos"].([]any)
 				repos[0].(map[string]any)["checkout"] = map[string]any{"commit": commit, "from_run": "0193a1b2-c3d4-7e5f-8a9b-0000000000e3"}
 			}, afterExec: func(t *testing.T, job contract.Job, _ worker.Dependencies) {
-				checkIndependentCheckout(t, string(job.Paths.Workspace), commit)
+				checkIndependentCheckout(t, job, commit)
 			}})
 			succeededOnce(t, out.detail)
 			promptNames(t, *out.published, contract.RelPath(commit), "0193a1b2-c3d4-7e5f-8a9b-0000000000e3")
@@ -550,7 +550,7 @@ func TestRwCheckoutClonesTheJobCheckoutElseTheBasePin(t *testing.T) {
 			base := contract.Key("feature")
 			out := runDev(t, f, devRun{repo: repo, base: &base, memMiB: 4096,
 				afterExec: func(t *testing.T, job contract.Job, _ worker.Dependencies) {
-					checkIndependentCheckout(t, string(job.Paths.Workspace), pin)
+					checkIndependentCheckout(t, job, pin)
 				}})
 			succeededOnce(t, out.detail)
 			promptNames(t, *out.published, contract.RelPath(pin), "feature")
@@ -605,15 +605,6 @@ func warnedAbout(t *testing.T, w *warnings, words ...string) {
 		}
 	}
 	t.Errorf("no worker_prepare_failed warning names %q in:\n%s", words, w.out.String())
-}
-
-// checkIndependentCheckout requires workspace to be a clone detached at commit, borrowing no object store.
-func checkIndependentCheckout(t *testing.T, workspace, commit string) {
-	t.Helper()
-	equal(t, "checkout HEAD", git(t, workspace, "rev-parse", "HEAD"), commit)
-	if _, err := os.Stat(filepath.Join(workspace, ".git", "objects", "info", "alternates")); !os.IsNotExist(err) {
-		t.Errorf("checkout borrows objects through alternates: %v", err)
-	}
 }
 
 func equal[T comparable](t *testing.T, what string, got, want T) {

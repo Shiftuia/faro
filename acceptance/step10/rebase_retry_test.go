@@ -95,7 +95,7 @@ func runRebaseFlow(t *testing.T, f runFixture, flow rebaseFlow) rebaseOutcome {
 		}
 		out.found[job.StageRunID] = treeFiles(t, ws)
 		out.heads[job.StageRunID] = git(t, ws, "rev-parse", "HEAD")
-		checkIndependentCheckout(t, ws, out.heads[job.StageRunID])
+		checkIndependentCheckout(t, job, out.heads[job.StageRunID])
 		exit := "0"
 		if checks < len(flow.exits) {
 			exit = flow.exits[checks]

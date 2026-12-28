@@ -7,6 +7,8 @@ package step10_test
 // `FARO_REALPROC_PRIVATE_MODULE`.
 
 import (
+	"bytes"
+	"context"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -15,6 +17,8 @@ import (
 	"testing"
 
 	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/worker"
+	"github.com/Shiftuia/faro/worker/prepare"
 )
 
 // The read credential on the host: the launch a real Prepare publishes for a check, with a real read-only token
@@ -94,4 +98,33 @@ func envOr(name, fallback string) string {
 		return v
 	}
 	return fallback
+}
+
+// The run and the host share a uid. Only the mount makes this otherwise
+// writable store read-only to the command using the borrowed history.
+func TestRealprocCheckReadsHistoryButCannotWriteTheBorrowedStore(t *testing.T) {
+	image := os.Getenv("FARO_REALPROC_TOOLCHAIN_IMAGE")
+	if image == "" {
+		t.Skip("set FARO_REALPROC_TOOLCHAIN_IMAGE on the host")
+	}
+	repo := devFixtureRepo(t)
+	job := preparedRun(t).job
+	job.WorkspaceKind = contract.WorkspaceKindRwMain
+	job.Repos[0].ClonePath = repo.Path
+	pin := git(t, string(repo.Path), "rev-parse", "HEAD")
+	must(t, pinnedCheckout(t.Context(), job, prepare.Pins{job.Repos[0].RepoID: contract.GitSHA(pin)}))
+	checkIndependentCheckout(t, job, pin)
+	job.Kind = contract.StageKindCheck
+	job.Spec = contract.JobSpec{Type: contract.JobSpecTypeCheck, Check: &contract.CheckSpec{Image: image, TimeoutS: new(30)}}
+	job.Dev = &contract.DevSpec{CheckArgv: []string{"sh", "-c", `
+		test -d "$1" && test "$(git log -1 --format=%H)" = "$2" || exit 1
+		touch .git/run-write || exit 2
+		if touch "$1/run-write"; then exit 3; fi
+	`, "probe", objectStore(job.Repos[0]), pin}}
+	runtime := configuredContainerRuntime(containerSettings{verifyPlacement: func(context.Context, int) error { return nil }})
+	var output bytes.Buffer
+	result, err := runtime.RunCommand(withTimeout(t), worker.CommandSpec{Job: job, Output: &output})
+	if err != nil || result.ExitCode == nil || *result.ExitCode != 0 {
+		t.Fatalf("check probe: %+v, %v\n%s", result, err, output.String())
+	}
 }

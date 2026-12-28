@@ -46,7 +46,7 @@ A role SHALL be `roles/<id>/role.yaml` in agent-skills with its ordered instruct
 - **THEN** faro fetches its clone at most once a minute and resolves `agent_skills.ref` (a branch or a commit) when a task is taken or a stage prepared, so the next stage uses the push with no restart and records its commit; the last fetched commit stands; only the broken role is left out; the removed role's work waits and the other work keeps scheduling
 
 ### Requirement: Workspaces by repo count
-An agent stage SHALL declare its workspace kind per repo count, `dir` or `workdir` for 0, `ro-main` for 1, `ro-main-set` for 2+ repos or `rw-main` for one, a slot non-null exactly when `intake.repos` takes its count, each checkout independent, pinned and read-only but `rw-main`'s; `workdir` sits in slot zero alone; a deliver stage's workspace SHALL be `dir`, its Deliverer working in the target's clone.
+An agent stage SHALL declare its workspace kind per repo count, `dir` or `workdir` for 0, `ro-main` for 1, `ro-main-set` for 2+ repos or `rw-main` for one, a slot non-null exactly when `intake.repos` takes its count, each checkout private, pinned and read-only but `rw-main`'s; `workdir` sits in slot zero alone; a deliver stage's workspace SHALL be `dir`, its Deliverer working in the target's clone.
 
 #### Scenario: Repo sets (step8: TestPrepareChecksOutRepoSet, TestPrepareValidatesPinnedExtraRepoContract)
 - **WHEN** a run names a primary and an extra repo; the extra repo's contract is invalid
@@ -171,7 +171,7 @@ A `check` stage SHALL take no agent, route or slot and run its repo contract's `
 
 #### Scenario: A passing check (step10: TestCheckRunOnTheImplementOutputRoutesPassed)
 - **WHEN** an `implement` run records an output and the check command exits 0
-- **THEN** the check run succeeds with `passed`, the output's commit, the toolchain image, the argv, exit code 0 and no timeout; its checkout is an independent clone at that commit; the task takes the `passed` edge
+- **THEN** the check run succeeds with `passed`, the output's commit, the toolchain image, the argv, exit code 0 and no timeout; its checkout is a private clone at that commit; the task takes the `passed` edge
 
 #### Scenario: A failing check (step10: TestCheckFailureOpensAFailureGateWithTheLogTail)
 - **WHEN** the check command prints and exits 3

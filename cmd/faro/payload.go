@@ -72,7 +72,7 @@ func payloadDependencies(agentRuntime worker.AgentRuntime) (worker.Dependencies,
 	if err != nil {
 		return worker.Dependencies{}, err
 	}
-	sandbox = newPlacedSandbox(sandbox, nodes)
+	sandbox = newPlacedSandbox(sandbox, nodes, time.Duration(gitS)*time.Second)
 	deps := worker.Dependencies{
 		Process: worker.HostProcess{}, AgentRuntime: agentRuntime, Sandbox: sandbox, Now: time.Now, Deliverers: deliverers,
 		Runners: buildRunners(), SecretScanner: buildSecretScanner(), GitTimeout: time.Duration(gitS) * time.Second,

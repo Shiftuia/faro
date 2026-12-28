@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 
 	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/worker/prepare"
 )
 
 // createArgs is the podman create command of a fresh, confined container for
@@ -12,7 +13,8 @@ import (
 // Podman's own default rootless network, no capability, no new privilege, a
 // read-only pinned image with bounded tmpfs for /tmp, and only the run's
 // checkout, its own per-run CLI config directory read-write, that
-// directory's `skills` subtree read-only, and, for an rw-main run, its job's
+// directory's `skills` subtree and the object stores the checkout borrows
+// read-only, and, for an rw-main run, its job's
 // dev.launch mounts and variables (a configured git read credential's file
 // mounted read-only among them). No OAuth token file is ever mounted (ADR
 // 0029): the OAuth token value reaches the container only through podman
@@ -50,6 +52,7 @@ func createArgs(name string, job contract.Job, homes ...string) []string {
 		"--volume", cliDir+":"+cliDir,
 		"--volume", skillsDir+":"+skillsDir+":ro",
 	)
+	args = appendStores(args, prepare.ObjectStores(job))
 	for _, home := range homes {
 		args = append(args, "--volume", home+":"+home+":rw")
 	}
@@ -63,6 +66,15 @@ func createArgs(name string, job contract.Job, homes ...string) []string {
 	args = appendDevLaunch(args, job.Dev)
 	if job.Spec.Agent != nil {
 		return append(append(args, job.Spec.Agent.Image), checkEntrypointArgs...)
+	}
+	return args
+}
+
+// appendStores mounts each object store a checkout borrows from, read-only at its own path: the alternates of the
+// checkout read the same inside the container, and a run cannot write the clone.
+func appendStores(args, stores []string) []string {
+	for _, store := range stores {
+		args = append(args, "--volume", store+":"+store+":ro")
 	}
 	return args
 }

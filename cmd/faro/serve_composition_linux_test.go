@@ -149,8 +149,9 @@ func (f serveFixture) checkCheckout(t *testing.T, workspace string) {
 	if got := serveGit(t, workspace, "rev-parse", "HEAD"); got != f.repoCommit {
 		t.Errorf("independent checkout HEAD = %s, want %s", got, f.repoCommit)
 	}
-	if _, err := os.Lstat(filepath.Join(gitDir, "objects", "info", "alternates")); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("independent checkout uses source-clone alternates: %v", err)
+	alternates := readOptional(filepath.Join(gitDir, "objects", "info", "alternates"))
+	if got := strings.TrimSpace(alternates); got != f.path("repo/.git/objects") {
+		t.Errorf("checkout borrows %q, want the clone's object store", got)
 	}
 	if got := serveGit(t, f.path("repo"), "worktree", "list", "--porcelain"); strings.Contains(got, workspace) {
 		t.Error("production Prepare registered the run workspace as a linked worktree")

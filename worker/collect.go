@@ -31,15 +31,13 @@ type evidence struct {
 	// does not satisfy the stage's contract: the rest of the evidence still counts.
 	corrupt bool
 	misfit  bool
-	// fetchTimedOut reports a Prepare whose fetch outlived its time limit.
-	fetchTimedOut bool
 	// toolchainMissing reports an rw-main Prepare whose [dev] toolchain key config
 	// has no row for.
 	toolchainMissing bool
 	// rebaseConflict reports a rebasing check whose change does not apply on main.
 	rebaseConflict bool
-	// gitKilled reports a Prepare whose git was killed or timed out.
-	gitKilled bool
+	// gitKilled says which git of a Prepare was killed or stalled, else empty.
+	gitKilled string
 }
 
 // readEvidence reads a run directory. Without wantResult it does not touch the
@@ -156,7 +154,6 @@ func (h *handling) read(
 	// A declaration Prepare could not apply is one more file that cannot be
 	// understood.
 	proof.corrupt = proof.corrupt || h.badContract
-	proof.fetchTimedOut = h.fetchTimedOut
 	proof.toolchainMissing = h.toolchainMissing
 	proof.rebaseConflict = h.rebaseConflict
 	proof.gitKilled = h.gitKilled
@@ -341,13 +338,9 @@ func conclude(
 		end.State = contract.TerminalStageRunStateStopped
 	case unit.TimedOut:
 		fail(contract.FailureClassBudgetExhausted, "", "the unit timed out")
-	case proof.fetchTimedOut:
-		// One signature, as a spawn that fails the same way twice: the breaker stops
-		// a remote that stays silent.
-		fail(contract.FailureClassGitFetchTimeout, "", "the fetch of a repo outlived its time limit")
-	case proof.gitKilled:
+	case proof.gitKilled != "":
 		// Signed by its own run: the same host load on two attempts must not trip the same-failure breaker.
-		fail(contract.FailureClassTransient, run, "git was killed or timed out while the run was prepared")
+		fail(contract.FailureClassTransient, run, proof.gitKilled)
 	case proof.toolchainMissing:
 		fail(contract.FailureClassToolchainMissing, "", "no config row provides the repo's toolchain")
 	case proof.rebaseConflict:

@@ -33,7 +33,7 @@ const checkLogFile = "check.log"
 // Sandbox isolates a check stage's one command inside its own fresh container (run-isolation:
 // "One container per check run"): one call does its whole lifecycle, create through removal,
 // whatever its command does. An error is the sandbox failing, never a verdict of the command: one wrapping
-// prepare.ErrToolchainMissing ends the run toolchain_missing, any other spawn_error.
+// gitx.ErrKilled ends the run transient, prepare.ErrToolchainMissing toolchain_missing, any other spawn_error.
 type Sandbox interface {
 	RunCommand(ctx context.Context, spec CommandSpec) (CommandResult, error)
 }
@@ -81,11 +81,12 @@ func (w *Worker) execCheck(ctx context.Context, job contract.Job) error {
 		if ctx.Err() != nil {
 			return interrupted()
 		}
+		// Before the sandbox's own errors: making a node's workspace self-contained is a git step too.
+		if errors.Is(err, gitx.ErrKilled) {
+			return end(contract.FailureClassTransient, string(job.StageRunID), err.Error())
+		}
 		var step *integrateFailure
 		if errors.As(err, &step) {
-			if errors.Is(err, gitx.ErrKilled) {
-				return end(contract.FailureClassTransient, string(job.StageRunID), err.Error())
-			}
 			return end(step.class, step.detail, err.Error())
 		}
 		class := contract.FailureClassSpawnError
@@ -111,8 +112,7 @@ func (w *Worker) execCheck(ctx context.Context, job contract.Job) error {
 		if ctx.Err() != nil {
 			return interrupted()
 		}
-		var step *integrateFailure
-		if errors.As(err, &step) && errors.Is(err, gitx.ErrKilled) {
+		if errors.Is(err, gitx.ErrKilled) {
 			return end(contract.FailureClassTransient, string(job.StageRunID), err.Error())
 		}
 		return end(contract.FailureClassProtocolError, "rebase", err.Error())

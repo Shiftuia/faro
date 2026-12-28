@@ -1363,11 +1363,11 @@ type ConfigServerHTTPListen struct {
 
 type ConfigTimeouts struct {
 
-	// Time limit in seconds for each remote Git operation during Prepare, including
-	// initial clone and fetch. Exceeding it fails the run with git_fetch_timeout.
+	// Seconds a remote Git operation may make no progress before it is ended. A
+	// clone or fetch that stalls during Prepare fails the run as transient.
 	GitFetchS int `json:"git_fetch_s"`
 
-	// Time limit in seconds for a local Git operation.
+	// Seconds a local Git operation may make no progress before it is ended.
 	GitS int `json:"git_s"`
 
 	HTTPS int `json:"http_s"`

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -23,15 +24,21 @@ func fakeGit(t *testing.T, script string) {
 
 func TestARunEndedBySignalOrTimeoutIsKilledAndAnExitIsNot(t *testing.T) {
 	fakeGit(t, `kill -KILL $$`)
-	if _, err := Run(context.Background(), Options{}, t.TempDir(), "status"); !errors.Is(err, ErrKilled) {
-		t.Fatalf("signaled git: %v, want ErrKilled", err)
+	if _, err := Run(t.Context(), Options{}, t.TempDir(), "status"); !errors.Is(err, ErrKilled) || errors.Is(err, ErrStalled) {
+		t.Fatalf("signaled git: %v, want ErrKilled alone", err)
 	}
 	fakeGit(t, `exec sleep 30`)
-	if _, err := Run(context.Background(), Options{Timeout: 100 * time.Millisecond}, t.TempDir(), "status"); !errors.Is(err, ErrKilled) {
-		t.Fatalf("timed-out git: %v, want ErrKilled", err)
+	const window = 100 * time.Millisecond
+	_, err := Run(t.Context(), Options{Timeout: window}, t.TempDir(), "status")
+	if !errors.Is(err, ErrStalled) || !errors.Is(err, ErrKilled) {
+		t.Fatalf("silent git: %v, want ErrStalled and ErrKilled", err)
+	}
+	if !strings.Contains(err.Error(), "status") || !strings.Contains(err.Error(), window.String()) {
+		t.Errorf("stall should name the subcommand and window: %v", err)
 	}
 	fakeGit(t, `exit 128`)
-	if _, err := Run(context.Background(), Options{}, t.TempDir(), "status"); err == nil || errors.Is(err, ErrKilled) {
+	_, err = Run(t.Context(), Options{Timeout: time.Minute}, t.TempDir(), "status")
+	if err == nil || errors.Is(err, ErrKilled) || errors.Is(err, ErrStalled) {
 		t.Fatalf("git exiting 128: %v, want an error that is not ErrKilled", err)
 	}
 }
@@ -40,7 +47,8 @@ func TestACancelledCallerIsNotKilled(t *testing.T) {
 	fakeGit(t, `exec sleep 30`)
 	ctx, cancel := context.WithCancel(context.Background())
 	time.AfterFunc(100*time.Millisecond, cancel)
-	if _, err := Run(ctx, Options{Timeout: time.Minute}, t.TempDir(), "status"); err == nil || errors.Is(err, ErrKilled) {
+	_, err := Run(ctx, Options{Timeout: time.Minute}, t.TempDir(), "status")
+	if err == nil || errors.Is(err, ErrKilled) || errors.Is(err, ErrStalled) {
 		t.Fatalf("cancelled git: %v, want an error that is not ErrKilled", err)
 	}
 }

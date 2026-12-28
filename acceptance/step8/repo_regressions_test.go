@@ -132,9 +132,9 @@ func TestPrepareFetchUpdatesOnlyItsDestination(t *testing.T) {
 	}
 }
 
-// K-42. Block the clone's fetch at the process boundary. The separate fetch
-// deadline must kill it and report a typed failure before pinning or launch.
-func TestPrepareReportsGitFetchTimeout(t *testing.T) {
+// K-42. A silent remote uses the fetch window and fails transient before
+// pinning or launch.
+func TestStalledPrepareFetchReportsTransientBeforeLaunch(t *testing.T) {
 	repo, _ := initPrepareRepo(t, repoTempRoot)
 	clone := string(repo.Path)
 	trace := tracePrepareGit(t)
@@ -190,7 +190,11 @@ AND e.kind='stage_run.ended'), '')`, task)
 	if end.Failure == nil {
 		t.Fatal("failed run omitted its typed fetch timeout")
 	}
-	want(t, end.Failure.Class, contract.FailureClassGitFetchTimeout)
+	want(t, end.Failure.Class, contract.FailureClassTransient)
+	if d := end.Failure.Detail; d == nil || !strings.Contains(*d, "fetch") ||
+		(!strings.Contains(*d, "stall") && !strings.Contains(*d, "no progress")) {
+		t.Errorf("failure should identify the stalled fetch in %s", raw)
+	}
 }
 
 func seedRepoDaemon(b *lab, repo contract.ConfigReposElem, key string) contract.UUID {

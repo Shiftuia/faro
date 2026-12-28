@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"time"
 
 	"github.com/Shiftuia/faro/adapters/podman"
 	"github.com/Shiftuia/faro/contract"
@@ -55,11 +56,13 @@ var _ worker.Sandbox = placedSandbox{}
 // newPlacedSandbox is nil when there is neither a host sandbox nor a node, else the sandbox that follows each
 // job's placement: even with no node configured, so a check admitted on a node since removed from the config
 // fails to spawn and is placed again, never runs on the host inside the small remote-check share.
-func newPlacedSandbox(host worker.Sandbox, nodes map[string]string) worker.Sandbox {
+func newPlacedSandbox(host worker.Sandbox, nodes map[string]string, gitTimeout time.Duration) worker.Sandbox {
 	if host == nil && len(nodes) == 0 {
 		return nil
 	}
-	return placedSandbox{host: host, nodes: nodes, node: func(alias string) worker.Sandbox { return podman.NewNodeSandbox(alias) }}
+	return placedSandbox{host: host, nodes: nodes, node: func(alias string) worker.Sandbox {
+		return podman.NewNodeSandbox(alias, gitTimeout)
+	}}
 }
 
 func (p placedSandbox) RunCommand(ctx context.Context, spec worker.CommandSpec) (worker.CommandResult, error) {

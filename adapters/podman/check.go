@@ -12,6 +12,7 @@ import (
 
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/worker"
+	"github.com/Shiftuia/faro/worker/prepare"
 )
 
 // checkEntrypoint overrides the toolchain image's own, untrusted entrypoint with tini supervising
@@ -47,7 +48,8 @@ func (r *Runtime) RunCommand(ctx context.Context, spec worker.CommandSpec) (work
 // localPlan is the plan of a check under this host's lease: no cgroup of its own, the container inherits the
 // lease unit's, whose placement is verified.
 func localPlan(job contract.Job) checkPlan {
-	return checkPlan{image: job.Spec.Check.Image, confine: []string{"--cgroups", "disabled"}, placed: true}
+	return checkPlan{image: job.Spec.Check.Image, confine: []string{"--cgroups", "disabled"}, placed: true,
+		stores: prepare.ObjectStores(job)}
 }
 
 // RunRemoteCheck is RunCommand for a runtime whose transport reaches a podman outside this host's lease
@@ -70,6 +72,8 @@ type checkPlan struct {
 	confine []string
 	// placed makes the run verify the container's host PID under the lease before any command reaches it.
 	placed bool
+	// stores is the object stores the workspace borrows from; none where it arrived self-contained.
+	stores []string
 }
 
 // cpuSharesPerToken is podman's own default CPU weight (1024) for each CPU token of the job: a lone check
@@ -120,7 +124,7 @@ func (r *Runtime) runCheck(ctx context.Context, spec worker.CommandSpec, plan ch
 // checkCreateArgs is the podman create command of a fresh, confined check container
 // (run-isolation: "One container per check run"): crun, the plan's cgroup and resources, no capability, no
 // new privilege, Podman's own default rootless network, a read-only pinned toolchain image with
-// bounded tmpfs for /tmp and /scratch, the checkout mounted writable whole, its job's dev.launch
+// bounded tmpfs for /tmp and /scratch, the checkout mounted writable whole, the plan's borrowed object stores, its job's dev.launch
 // mounts and variables (a configured git read credential's file mounted read-only, and a declared
 // toolchain cache, among them) just before the image, and Faro's own idle entrypoint. No CLI
 // directory and no Faro variable ever reaches it.
@@ -140,6 +144,7 @@ func checkCreateArgs(name string, job contract.Job, plan checkPlan) []string {
 		"--entrypoint", checkEntrypoint,
 		"--volume", workspace+":"+workspace+":rw",
 	)
+	args = appendStores(args, plan.stores)
 	if containerTMPDIR(job) == "/scratch" {
 		args = appendScratch(args, job.Dev)
 	}

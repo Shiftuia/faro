@@ -20,12 +20,16 @@ Every file another process reads SHALL be written by temp file and rename (fsync
 - **THEN** startup rewrites the manifest from the whole run record
 
 ### Requirement: A fresh checkout at a run-private pin
-Outside a `dir` workspace Prepare SHALL fetch each declared remote and branch into `refs/faro/pin/<run id>`, cloning a missing source, and give every attempt a fresh independent checkout at that pin, a `dir` one only ensuring each clone; Git SHALL read no user or system config, hooks or prompts, and only clone and fetch get the configured credential helper.
+Outside a `dir` workspace Prepare SHALL fetch each declared remote and branch into `refs/faro/pin/<run id>` and the kept `refs/faro/branch/<hex name>`, cloning a missing source, and give every attempt a fresh checkout at that pin borrowing the clone's objects, mounted read-only in containers (a `dir` one only ensures clones); Git SHALL read no user or system config, hooks or prompts, and only clone and fetch get the configured credential helper.
 
-#### Scenario: Pins (step8: TestPrepareFetchesPrivatePinWithoutMovingCloneRefs, TestPrepareRefusesSymbolicPin)
-- **WHEN** a clone has pruning, mappings or a symbolic pin; a fetch or clone exceeds `git_fetch_s`; Prepare exits
-- **THEN** no other ref or `FETCH_HEAD` moves, a symbolic pin is refused; `git_fetch_timeout`; the pin is dropped, best effort, and startup sweeps leftovers
-- **AND** X-41 residual: a fetch killed mid-update leaves a ref lock that fails later fetches of that clone
+#### Scenario: Pins (step8: TestPrepareFetchesPrivatePinWithoutMovingCloneRefs, TestPrepareRefusesSymbolicPin; worker: TestAFetchClearsTheLockADeadGitLeftOnAKeptRef)
+- **WHEN** a clone has pruning, mappings or a symbolic pin; a fetch or clone stalls for `git_fetch_s`; Prepare exits
+- **THEN** no ref outside `refs/faro/` and tags, and no `FETCH_HEAD`, moves; a symbolic pin is refused; `transient`, no partial clone; the pin is dropped, best effort, and startup sweeps leftovers
+- **AND** X-41 residual: a fetch killed mid-update leaves a ref lock that fails later fetches of that clone; a kept ref's is cleared by the next fetch writing it
+
+#### Scenario: A borrowed checkout (step10: TestIndependentPinnedCheckout, TestPrepareKeepsBorrowedBranchTipsThroughPruning, TestAgentMountsOnlyTheStoresItsCheckoutBorrows, TestRealprocCheckReadsHistoryButCannotWriteTheBorrowedStore)
+- **WHEN** a run checks out and commits; branches `a`, then `a/b`, are fetched and the clone is pruned; a container runs on the checkout
+- **THEN** the checkout's own store holds no copied object and the clone gains none; the borrowed commit stays readable; history reads and a write to the store fails
 
 ### Requirement: The unit inside its lease
 A run's transient unit SHALL start from the grant's placement, environment and memory maximum (`MemoryMax` in bytes when the grant sets one) with `TimeoutStopSec=stop_grace_s` and `RuntimeMaxSec`, each executable an absolute path checked at startup; supervisor, Git, delivery, broker calls and result validation SHALL stay on the host.
@@ -69,11 +73,11 @@ On every start a daemon with a broker SHALL run `podman image exists <ref>` for 
 - **THEN** each ref is probed once and the daemon serves; startup refuses naming that key and ref, and no socket appears
 
 ### Requirement: The rw-main checkout
-An `rw-main` run's Prepare SHALL make a fresh independent clone of the repo's clone at the job's checkout commit, else at its pin of the task's `base_branch` (the main branch when none), and SHALL refuse before any container: `spawn_error`, before the clone, for a `workspace_root` with less free space than `min_free_mib`; `protocol_error` for a `[dev]` `scratch_mib` whose sum with the 512 MiB of `/tmp` is not below the job's `mem_mib`.
+An `rw-main` run's Prepare SHALL make a fresh borrowing clone of the repo's clone at the job's checkout commit, else at its pin of the task's `base_branch` (the main branch when none), and SHALL refuse before any container: `spawn_error`, before the clone, for a `workspace_root` with less free space than `min_free_mib`; `protocol_error` for a `[dev]` `scratch_mib` whose sum with the 512 MiB of `/tmp` is not below the job's `mem_mib`.
 
 #### Scenario: Checkout commit, else the base pin (step10: TestRwCheckoutClonesTheJobCheckoutElseTheBasePin)
 - **WHEN** a job names a checkout commit held only by the clone's `refs/faro/out/<run>`; a job names none on a task with a `base_branch`
-- **THEN** the workspace is a clone detached at that commit; at the base branch's pin; neither shares objects with the clone
+- **THEN** the workspace is a clone detached at that commit; at the base branch's pin; each borrows the clone's objects and cannot write them
 
 #### Scenario: Room for scratch (step10: TestRwScratchMustStayBelowTheCapacity)
 - **WHEN** `scratch_mib` plus 512 equals the stage capacity's `mem_mib`
@@ -176,11 +180,15 @@ A check run SHALL use one fresh rootless container under the agent run's naming 
 - **THEN** its container create, turn exec and a check run's exec carry the same `TMPDIR` by that rule, and each container mounts `/scratch` exactly then
 
 ### Requirement: A check on a node
-A check placed on a node SHALL run its container there, otherwise as the host's check container, with no placement check against the host, its toolchain image moved by `podman save` and `load`, its workspace pushed by `rsync -a --delete`, and the startup sweep run on the node. ssh's own exit 255 is a spawn failure, so a check that itself exits 255 on a node is retried as one.
+A check placed on a node SHALL run its container there, otherwise as the host's check container, with no placement check against the host, its toolchain image moved by `podman save` and `load`, its workspace made self-contained and pushed by `rsync -a --delete`, and the startup sweep run on the node. ssh's own exit 255 is a spawn failure, so a check that itself exits 255 on a node is retried as one.
 
 #### Scenario: Remote variant (nodecheck: TestANodePlacedCheckRunsInTheLocalContainerOnItsNode, TestASIGTERMedNodeCheckLeavesNothingOnTheNode)
 - **WHEN** a check job names a node
 - **THEN** its container, image (moved once, then reused) and sweep are the node's, the container created by the image's ID with its own cgroup, CPU by weight and memory capped; the host holds only the `remote-check` share, and the node keeps no container, workspace or scratch of the run, whatever its end
+
+#### Scenario: No clone on the node (nodecheck: TestNodePushCarriesBorrowedHistoryWithoutTheHostClone)
+- **WHEN** a workspace borrowing the clone's objects is pushed and the clone is gone
+- **THEN** its history reads on the node and it names no store
 
 ### Requirement: Check output and time
 A check's stdout and stderr SHALL go as one stream to `<run dir>/check.log` (`0600`) up to `output_bytes`, read and counted past it so the command never blocks, and `timeout_s` SHALL bound the command, after which Faro ends it and removes its container. The result's `log_tail` is the sanitised last bytes of the output and of Faro's note of the changes left open, as `result.check.v1` bounds it; the note counts in no `output_bytes`.
@@ -298,7 +306,7 @@ Events, runs, invocations and manifests SHALL be kept. From them GC SHALL remove
 - **THEN** only the first is gone, read-only files included
 
 #### Scenario: A clone's git gc times out (daemon: TestGCWarnsWhenACloneGitGCTimesOut)
-- **WHEN** the clone's `git gc` outlives `timeouts.git_s` while an expired run's logs, workspace and temp dir and its closed task's out ref are due
+- **WHEN** the clone's `git gc` stalls for `timeouts.git_s` while an expired run's logs, workspace and temp dir and its closed task's out ref are due
 - **THEN** all of them go and GC finishes ok with no failed removal, the clone logged by path, `repo_gc_timeouts` 1 and `bytes_freed` exactly the bytes of the files removed (every raw log, workspace and temp dir)
 
 ### Requirement: GC trims run dirs and delivery dirs
@@ -357,7 +365,7 @@ Every agent run and its repair SHALL use one fresh rootless Podman container `fa
 
 #### Scenario: Mount allowlist (step10: TestContainerLaunchAndRepair)
 - **WHEN** a run's container starts
-- **THEN** it mounts only the checkout (per stage permission), `<run dir>/cli` read-write with `skills` read-only and, for an `rw-main` run, its job's `dev.launch`; `job.json`, `result.json`, `exit.json` and `exec.json` go only over `podman exec`
+- **THEN** it mounts only the checkout (per stage permission), the object stores it borrows read-only, `<run dir>/cli` read-write with `skills` read-only and, for an `rw-main` run, its job's `dev.launch`; `job.json`, `result.json`, `exit.json` and `exec.json` go only over `podman exec`
 
 #### Scenario: Unverified isolation (step10: TestContainerRefusesUnverifiedIsolation)
 - **WHEN** Podman is rootful, runs another OCI runtime or answers unreadable facts; the image is unpinned; the stale container cannot be removed; placement is outside the lease
@@ -587,11 +595,19 @@ Once the writer commits an `rw-main` run's end, whatever its harvest decided, th
 - **THEN** that workspace stays and the run's temp dir goes
 
 ### Requirement: A killed Faro git step is transient
-A git step Faro runs for a run (Prepare's checkout or fetch, the harvest's, an integrate fetch) that is killed by a signal or outlives its time limit, but for a Prepare fetch or clone over `git_fetch_s`, which stays `git_fetch_timeout`, SHALL end the run `failed(transient)` with a signature of its own run, so the ladder retries the stage at each `retry.transient_backoff_s` step and gates only after the last; a git step that exits with a status SHALL keep its class.
+A git step Faro runs for a run (Prepare's clone, checkout or fetch, the harvest's, an integrate fetch, a node check's repack) that is killed by a signal or stalls (no output, I/O, CPU second or child change for `git_s`, `git_fetch_s` if remote; never total time) SHALL end the run `failed(transient)` with a signature of its own run, so the ladder retries the stage at each `retry.transient_backoff_s` step and gates only after the last; a git step that exits with a status SHALL keep its class.
 
 #### Scenario: Killed until the ladder ends (step10: TestAKilledCheckoutRetriesOnTheBackoffLadderThenGates, TestAKilledIntegrateFetchRetriesOnTheBackoffLadderThenGates)
 - **WHEN** with a ladder of 60 and 300 s, Prepare's checkout clone, or integrate's fetch of main, is killed on every attempt
 - **THEN** each attempt fails `transient` (no container for the checkout, main unmoved), the retries are fresh and due 60 s, then 300 s, after the previous end, and only the third failure opens a failure gate with class `transient`
+
+#### Scenario: Stalled or slow (step10: TestStalledPrepareFetchRetriesWithBackoffBeforeGating; gitx: TestGitProgressRenewsTheTimeout)
+- **WHEN** a Prepare fetch stays silent for its window on every attempt; a git, or a child of it, works past the window
+- **THEN** the first fails `transient` naming the step, retried at each backoff step before the gate; the second is left to finish
+
+#### Scenario: A node check's repack dies (worker: TestANodeChecksDeadRepackIsTransientForItsRunAndAnExitIsNot)
+- **WHEN** the repack making a node check's workspace self-contained is killed or stalls
+- **THEN** the run fails `transient`, not `spawn_error`, so the node is not held out of placement
 
 #### Scenario: Killed once (step10: TestAKilledHarvestStepRetriesAndTheRetryRecordsItsTree)
 - **WHEN** the harvest's `ls-files` is killed after the agent's `done`

@@ -21,7 +21,11 @@ const removeTimeout = 30 * time.Second
 
 // WorkspaceTransfer puts a check run's files on a node, at the paths they have on this host, and takes them
 // off again.
-type WorkspaceTransfer struct{ Node sshcmd.Remote }
+type WorkspaceTransfer struct {
+	Node sshcmd.Remote
+	// GitTimeout is how long the git that makes a workspace self-contained may make no progress; zero leaves only ctx.
+	GitTimeout time.Duration
+}
 
 // run runs argv on the node and returns its stdout.
 func (w WorkspaceTransfer) run(ctx context.Context, argv ...string) ([]byte, error) {
@@ -44,10 +48,14 @@ func (w WorkspaceTransfer) Require(ctx context.Context, job contract.Job) error 
 	return nil
 }
 
-// Push leaves job's workspace on the node as an exact copy of this host's, at the same path, and makes the
+// Push leaves job's workspace on the node as an exact copy of this host's, at the same path, its checkouts first
+// made self-contained, as the node has no clone to borrow from, and makes the
 // directories the container mounts read-write: its caches and its scratch. Directory times are the node's
 // own, so a sweep reads the time of the push, not of the checkout.
 func (w WorkspaceTransfer) Push(ctx context.Context, job contract.Job) error {
+	if err := prepare.SelfContain(ctx, w.GitTimeout, job); err != nil {
+		return err
+	}
 	workspace := string(job.Paths.Workspace)
 	dirs := append([]string{workspace}, sources(job, false)...)
 	if dev := job.Dev; dev != nil && dev.Launch != nil && dev.Launch.ScratchDir != nil {

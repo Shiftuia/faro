@@ -230,7 +230,7 @@ func (m *Maintenance) gcStaging(ctx context.Context, root string) (freed, failed
 // Stat failure (not ENOENT) counts one failed removal instead, since it confirms nothing about
 // the clone. Every failure is logged and counted; nothing here stops the sweep of
 // the rest. Each clone's own turn, shared with the worker's fetches, checkouts and pin removals,
-// is held for both the deletions and the prune, and every git call bounded by m.gitTimeout.
+// is held for both the deletions and the prune, and every git call ended once it stalls for m.gitTimeout.
 func (m *Maintenance) gcRunRefs(ctx context.Context, cutoff time.Time) (failed, gcTimeouts int, err error) {
 	rows, err := store.New(m.db).RunsOfTasksClosedBefore(ctx, cutoff.Format(canonicalUTCLayout))
 	if err != nil {
@@ -260,10 +260,10 @@ func (m *Maintenance) gcRunRefs(ctx context.Context, cutoff time.Time) (failed, 
 				}
 			}
 		}
-		switch err := m.gitGC(ctx, clone, pruneBefore); {
-		case errors.Is(err, errGitGCTimeout):
-			// A big clone may need more than timeouts.git_s: nothing was left half done, so GC
-			// only says so (the next sweep tries again).
+		switch _, err := gitx.Run(ctx, opts, clone, "gc", "--prune="+pruneBefore); {
+		case errors.Is(err, gitx.ErrStalled):
+			// A gc silent for timeouts.git_s: nothing was left half done, so GC only says so (the
+			// next sweep tries again).
 			gcTimeouts++
 			slog.WarnContext(ctx, "maintenance_gc_repo_gc_timeout", "path", clone, "timeout_s", int(m.gitTimeout.Seconds()))
 		case err != nil:
@@ -273,26 +273,6 @@ func (m *Maintenance) gcRunRefs(ctx context.Context, cutoff time.Time) (failed, 
 		unlock()
 	}
 	return failed, gcTimeouts, nil
-}
-
-// errGitGCTimeout marks a git gc ended by m.gitTimeout while GC's own context was still live.
-var errGitGCTimeout = errors.New("maintenance: git gc timed out")
-
-// gitGC runs git gc --prune=pruneBefore in clone under its own limit, so that a timeout is told
-// from any other failure: git is ended by that limit, and the error it returns then says only that
-// a signal ended it.
-func (m *Maintenance) gitGC(ctx context.Context, clone, pruneBefore string) error {
-	limited := ctx
-	if m.gitTimeout > 0 {
-		var cancel context.CancelFunc
-		limited, cancel = context.WithTimeout(ctx, m.gitTimeout)
-		defer cancel()
-	}
-	_, err := gitx.Run(limited, gitx.Options{}, clone, "gc", "--prune="+pruneBefore)
-	if err != nil && ctx.Err() == nil && errors.Is(limited.Err(), context.DeadlineExceeded) {
-		return errGitGCTimeout
-	}
-	return err
 }
 
 // recordedLogNames returns the raw CLI stderr filenames of runID's recorded

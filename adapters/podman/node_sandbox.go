@@ -23,13 +23,14 @@ type NodeSandbox struct {
 var _ worker.Sandbox = (*NodeSandbox)(nil)
 
 // NewNodeSandbox is the Sandbox of the node behind the ssh alias; the image locks go in the job's temp root,
-// the one directory every run of the daemon shares.
-func NewNodeSandbox(alias string) *NodeSandbox {
+// the one directory every run of the daemon shares. gitTimeout is how long the git that makes a workspace
+// self-contained may make no progress.
+func NewNodeSandbox(alias string, gitTimeout time.Duration) *NodeSandbox {
 	node := sshcmd.New(alias)
 	return &NodeSandbox{
 		runtime:    New(Settings{Transport: nodeTransport{remote: node}}),
 		images:     ImageTransfer{Host: Local(""), Node: node},
-		workspaces: WorkspaceTransfer{Node: node},
+		workspaces: WorkspaceTransfer{Node: node, GitTimeout: gitTimeout},
 	}
 }
 

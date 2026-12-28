@@ -338,14 +338,14 @@
       "default": {},
       "properties": {
         "git_s": {
-          "description": "Time limit in seconds for a local Git operation.",
+          "description": "Seconds a local Git operation may make no progress before it is ended.",
           "type": "integer",
           "minimum": 1,
           "maximum": 9223372036854775807,
           "default": 10
         },
         "git_fetch_s": {
-          "description": "Time limit in seconds for each remote Git operation during Prepare, including initial clone and fetch. Exceeding it fails the run with git_fetch_timeout.",
+          "description": "Seconds a remote Git operation may make no progress before it is ended. A clone or fetch that stalls during Prepare fails the run as transient.",
           "type": "integer",
           "minimum": 1,
           "maximum": 9223372036854775807,

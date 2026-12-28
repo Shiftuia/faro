@@ -173,8 +173,8 @@ func TestGitCloneUsesFetchDeadline(t *testing.T) {
 		if run.FailureClass != nil {
 			class = *run.FailureClass
 		}
-		if run.State != contract.StageRunStateFailed || class != contract.FailureClassGitFetchTimeout {
-			t.Errorf("first run state = %s, failure class = %q, want failed with git_fetch_timeout", run.State, class)
+		if run.State != contract.StageRunStateFailed || class != contract.FailureClassTransient {
+			t.Errorf("first run state = %s, failure class = %q, want failed with transient", run.State, class)
 		}
 		if _, err := os.Stat(f.path("slow-git-target")); err != nil {
 			t.Fatalf("Prepare did not attempt the blocked clone: %v", err)

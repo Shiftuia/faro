@@ -78,7 +78,7 @@ func TestRwRunRefusesAChangeToAProtectedOutput(t *testing.T) {
 				writeTree(t, ws, map[string]string{"pkg/foo_test.go": "package pkg // weakened\n", "src/main.go": "package main // x\n"})
 			},
 			afterExec: func(t *testing.T, job contract.Job, _ worker.Dependencies) {
-				checkIndependentCheckout(t, string(job.Paths.Workspace), commit)
+				checkIndependentCheckout(t, job, commit)
 			}})
 		job := out.published
 		if job == nil || job.Dev == nil {
@@ -137,7 +137,7 @@ func TestReviewRunReadsTheJobCheckoutReadOnly(t *testing.T) {
 		job := out.published
 		equal(t, "workspace kind", job.WorkspaceKind, contract.WorkspaceKindRoMain)
 		ws := string(job.Paths.Workspace)
-		checkIndependentCheckout(t, ws, commit)
+		checkIndependentCheckout(t, *job, commit)
 		if ro, ok := bindMounts(created(t, f))[ws]; !ok || !ro {
 			t.Errorf("checkout mount %v (read-only %v), want it read-only", ok, ro)
 		}

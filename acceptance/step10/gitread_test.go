@@ -81,6 +81,7 @@ func tokenFile(t *testing.T) string {
 // host fact: the fixture contract's 1024 MiB scratch and the toolchain image.
 func todayAgentCreate(name string, job contract.Job) []string {
 	ws := string(job.Paths.Workspace)
+	store := objectStore(job.Repos[0])
 	cli := filepath.Join(string(job.Paths.RunDir), "cli")
 	skills := filepath.Join(cli, "skills")
 	return []string{"create", "--name", name, "--pull", "never", "--runtime", "crun", "--cgroups", "disabled",
@@ -88,16 +89,17 @@ func todayAgentCreate(name string, job contract.Job) []string {
 		"--read-only-tmpfs=false", "--tmpfs", "/tmp:size=512m,mode=1777",
 		"--env", "TMPDIR=/scratch", "--env", "GOTMPDIR=/scratch", "--entrypoint", "/usr/bin/tini",
 		"--volume", ws + ":" + ws + ":rw", "--volume", cli + ":" + cli, "--volume", skills + ":" + skills + ":ro",
-		"--tmpfs", "/scratch:size=1024m,mode=1777", toolchainImage, "--", "sleep", "infinity"}
+		"--volume", store + ":" + store + ":ro", "--tmpfs", "/scratch:size=1024m,mode=1777", toolchainImage, "--", "sleep", "infinity"}
 }
 
 // todayCheckCreate is the check container's create argv before dev containers took any host fact.
 func todayCheckCreate(name string, job contract.Job) []string {
 	ws := string(job.Paths.Workspace)
+	store := objectStore(job.Repos[0])
 	return []string{"create", "--name", name, "--pull", "never", "--runtime", "crun", "--cgroups", "disabled",
 		"--userns", "keep-id", "--cap-drop", "all", "--security-opt", "no-new-privileges", "--read-only",
 		"--read-only-tmpfs=false", "--tmpfs", "/tmp:size=512m,mode=1777", "--entrypoint", "/usr/bin/tini",
-		"--volume", ws + ":" + ws + ":rw", "--tmpfs", "/scratch:size=1024m,mode=1777", toolchainImage,
+		"--volume", ws + ":" + ws + ":rw", "--volume", store + ":" + store + ":ro", "--tmpfs", "/scratch:size=1024m,mode=1777", toolchainImage,
 		"--", "sleep", "infinity"}
 }
 

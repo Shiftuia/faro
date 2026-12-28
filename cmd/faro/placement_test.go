@@ -46,7 +46,7 @@ func TestACheckRunsInTheSandboxItsPlacementNames(t *testing.T) {
 // With no node configured a check still follows its placement: one admitted on a node since removed fails
 // to spawn, never running on the host.
 func TestWithoutNodesAHostCheckRunsOnTheHostAndANodeOneFailsToSpawn(t *testing.T) {
-	sandbox := newPlacedSandbox(named("host sandbox"), nil)
+	sandbox := newPlacedSandbox(named("host sandbox"), nil, 0)
 	gone := contract.Key("mini")
 	if got := placed(t, sandbox, nil); got != "host sandbox" {
 		t.Errorf("an unplaced check ran in %q, want the host's", got)
@@ -54,7 +54,7 @@ func TestWithoutNodesAHostCheckRunsOnTheHostAndANodeOneFailsToSpawn(t *testing.T
 	if got := placed(t, sandbox, &gone); got != `faro: placement "mini" names no configured node` {
 		t.Errorf("a check placed on a removed node got %q, want a spawn failure", got)
 	}
-	if got := newPlacedSandbox(nil, nil); got != nil {
+	if got := newPlacedSandbox(nil, nil, 0); got != nil {
 		t.Errorf("sandbox %v, want none where the platform has none", got)
 	}
 }

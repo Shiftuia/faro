@@ -85,16 +85,18 @@ func (h *handling) start(ctx context.Context) error {
 			return nil
 		}
 		h.warn(ctx, "worker_prepare_failed", err)
-		h.gitKilled = errors.Is(err, gitx.ErrKilled)
 		// A killed git says nothing of the contract it was reading.
-		h.badContract = !h.gitKilled && (errors.Is(err, prepare.ErrRepoContract) || errors.Is(err, prepare.ErrDevSettings))
-		h.fetchTimedOut = errors.Is(err, errFetchTimeout)
+		killed := errors.Is(err, gitx.ErrKilled)
+		if killed {
+			h.gitKilled = redactDetail(job, err.Error())
+		}
+		h.badContract = !killed && (errors.Is(err, prepare.ErrRepoContract) || errors.Is(err, prepare.ErrDevSettings))
 		h.toolchainMissing = errors.Is(err, prepare.ErrToolchainMissing)
 		h.rebaseConflict = errors.Is(err, errRebaseConflict)
 		// No unit exists, so following the run ends it: as protocol_error for a
 		// repo contract that cannot be applied or an unresolvable dev block, as
 		// toolchain_missing for an rw-main run whose toolchain key config lacks, as
-		// git_fetch_timeout for a fetch that took too long, else as spawn_error.
+		// transient for a git that was killed or stalled, else as spawn_error.
 		return h.follow(ctx, job)
 	}
 	submitted, err := h.spawn(ctx, job)

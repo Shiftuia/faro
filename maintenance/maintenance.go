@@ -70,7 +70,7 @@ type Maintenance struct {
 	// loses an unreachable object its own harvest just wrote.
 	pruneGuard time.Duration
 	now        func() time.Time
-	// gitTimeout bounds every git call GC makes against a clone; zero leaves only ctx.
+	// gitTimeout is how long a git call GC makes against a clone may make no progress; zero leaves only ctx.
 	gitTimeout time.Duration
 	// locks serializes GC's own out-ref deletion and prune against the worker's fetches,
 	// checkouts and pin removals of the same clone: cmd/faro composes the same registry into

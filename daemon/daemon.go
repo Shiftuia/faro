@@ -99,10 +99,9 @@ func Run(
 	deps.State = writer
 	withRepoGit(cfg, &deps)
 	if deps.Checkout == nil {
-		// Every run's workspace is read-only inside its own container, mounted
-		// from a host path a linked worktree would still register against its
-		// source clone: the independent checkout reads at its pin with that
-		// clone absent or moved (ADR 0026).
+		// Every run's workspace is mounted into its own container from a host path a
+		// linked worktree would still register against its source clone: the
+		// independent checkout only borrows that clone's objects (ADR 0026).
 		deps.Checkout = prepare.IndependentCheckout(deps.GitTimeout)
 	}
 	jobs := worker.New(deps)

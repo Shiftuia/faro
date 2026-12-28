@@ -24,6 +24,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -42,7 +43,7 @@ const gitFaultDir = "git-faults"
 
 // faultingGit is the PATH's git: real, the host's, unless a file <dir>/git-faults/<mode>-<subcommand>.<n> exists in a
 // directory at or above the one git runs in. Each such file is one fault, used up by the first git of that
-// subcommand to remove it (with rm, the host's, as PATH holds git alone): mode kill ends that git by SIGKILL, mode fail
+// subcommand to remove it (with rm, the host's, as PATH holds git alone): mode stall blocks on a FIFO, mode kill sends SIGKILL, mode fail
 // exits 128 as a git refusing its repository.
 func faultingGit(real, rm string) string {
 	quote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", `'"'"'`) + "'" }
@@ -60,10 +61,11 @@ done
 if [ -n "$sub" ] && cd -P . 2>/dev/null; then
 	d=$PWD
 	while :; do
-		for f in "$d"/` + gitFaultDir + `/kill-"$sub".* "$d"/` + gitFaultDir + `/fail-"$sub".*; do
+		for f in "$d"/` + gitFaultDir + `/stall-"$sub".* "$d"/` + gitFaultDir + `/kill-"$sub".* "$d"/` + gitFaultDir + `/fail-"$sub".*; do
 			[ -e "$f" ] || continue
 			` + quote(rm) + ` "$f" 2>/dev/null || continue
 			case "${f##*/}" in
+			stall-*) read -r unused < "$d/blocked-git"; exit 128 ;;
 			kill-*) kill -KILL $$ ;;
 			*) echo "fatal: fixture git refused $sub" >&2; exit 128 ;;
 			esac
@@ -77,7 +79,7 @@ exec ` + quote(real) + ` "$@"
 `
 }
 
-// plantGitFaults puts n faults of mode (kill or fail) on subcommand under dir.
+// plantGitFaults puts n faults of mode (stall, kill or fail) on subcommand under dir.
 func plantGitFaults(t *testing.T, dir, mode, subcommand string, n int) {
 	t.Helper()
 	faults := filepath.Join(dir, gitFaultDir)
@@ -158,8 +160,9 @@ func retryAfterOf(t *testing.T, db *sql.DB, run contract.UUID) time.Time {
 // and the container worker, every round running each due start; when none is due the clock waits out the earliest
 // retry. beforeExec runs in each started unit before its payload, after the agent's work (addNote).
 type ladderRun struct {
-	repo       contract.ConfigReposElem
-	beforeExec func(t *testing.T, job contract.Job)
+	fetchTimeout time.Duration
+	repo         contract.ConfigReposElem
+	beforeExec   func(t *testing.T, job contract.Job)
 }
 
 type ladderOutcome struct {
@@ -184,7 +187,8 @@ func runLadder(t *testing.T, f runFixture, run ladderRun) ladderOutcome {
 	reply := submitDeclared(t, writer, devDeclaration(t), run.repo.ID, nil)
 	units := &quietUnit{}
 	deps := worker.Dependencies{
-		State: writer, Systemd: units, Launcher: local.(broker.Launcher), Process: forbiddenHostProcess{},
+		GitFetchTimeout: run.fetchTimeout,
+		State:           writer, Systemd: units, Launcher: local.(broker.Launcher), Process: forbiddenHostProcess{},
 		Now: clock.Now, Build: contract.FaroBuild{Version: "v0.0.0-test", Commit: rev}, Executable: "/fixture/faro", Checkout: pinnedCheckout, Repos: shipped.Remotes(cfg),
 		Instructions:   func(context.Context, contract.Job) (string, error) { return "Fixture role", nil },
 		SensitivePaths: sensitive, SecretScanner: gitleaks.New(string(cfg.Harvest.Gitleaks)),
@@ -403,6 +407,29 @@ func TestAKilledIntegrateFetchRetriesOnTheBackoffLadderThenGates(t *testing.T) {
 		equal(t, "live main", liveMain(t, repo), m0)
 		if left := gitFaultsLeft(t, repoRoot); left != 0 {
 			t.Errorf("%d killed fetches were never reached: each integrate run fetches main", left)
+		}
+	})
+}
+
+func TestStalledPrepareFetchRetriesWithBackoffBeforeGating(t *testing.T) {
+	t.Parallel()
+	withAdapter(t, func(t *testing.T) {
+		repo := devFixtureRepo(t)
+		f := preparedRun(t)
+		withGit(t, f, lookGit(t))
+		root := filepath.Dir(string(repo.Path))
+		must(t, syscall.Mkfifo(filepath.Join(root, "blocked-git"), 0600))
+		plantGitFaults(t, root, "stall", "fetch", 3)
+		out := runLadder(t, f, ladderRun{repo: repo, fetchTimeout: time.Second})
+		runs := out.detail.StageRuns
+		if len(runs) != 3 || out.gatedEarly {
+			t.Fatalf("runs %q, early gate %t, want three attempts before gating", ended(runs), out.gatedEarly)
+		}
+		wantTransientLadder(t, out.db, repo, runs, []int{60, 300})
+		wantOneTransientGate(t, out.detail.Gates, runs[2])
+		equal(t, "unused fetch faults", gitFaultsLeft(t, root), 0)
+		if sawPodmanVerb(f.fake.calls(t), "create", "run", "start", "exec") {
+			t.Error("a stalled Prepare fetch reached a container")
 		}
 	})
 }

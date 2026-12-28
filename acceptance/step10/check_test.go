@@ -249,7 +249,7 @@ func TestCheckRunOnTheImplementOutputRoutesPassed(t *testing.T) {
 				t.Fatalf("check job repos %+v, want one with its checkout commit", job.Repos)
 			}
 			ws := string(job.Paths.Workspace)
-			checkIndependentCheckout(t, ws, string(job.Repos[0].Checkout.Commit))
+			checkIndependentCheckout(t, job, string(job.Repos[0].Checkout.Commit))
 			equal(t, "the agent's work in the check's tree", string(read(t, filepath.Join(ws, "notes", "change.txt"))), "the agent's work\n")
 		}})
 		implement := stageRun(t, out.detail, "implement")
@@ -419,8 +419,9 @@ func TestCheckContainerHoldsNoModelSocketOrSecret(t *testing.T) {
 		exec := execs[0]
 		ws := string(out.check.Paths.Workspace)
 
-		if mounts := bindMounts(create); len(mounts) != 1 || mounts[ws] {
-			t.Errorf("bind mounts %v, want the checkout alone, writable", mounts)
+		mounts := bindMounts(create)
+		if ro, ok := mounts[ws]; !ok || ro || len(mounts) != 2 || !mounts[objectStore(out.check.Repos[0])] {
+			t.Errorf("bind mounts %v, want a writable checkout and its read-only object store", mounts)
 		}
 		var scratch bool
 		for _, v := range values(create, "--tmpfs") {
