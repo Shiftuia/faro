@@ -3,6 +3,7 @@ package declaration_test
 import (
 	"encoding/json"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/Shiftuia/faro/acceptance/internal/shipped"
@@ -33,13 +34,21 @@ func TestShippedDeclarationsKeepTheirReleasedDigests(t *testing.T) {
 	}
 }
 
-// The guidance for checks that exceed a single command's timeout needs new declaration pins.
-func TestShippedRepoTypesLoadWithNewCheckGuidanceVersions(t *testing.T) {
+// The prompt's Check section says Faro runs the repository's check after the stage. Guidance that still told the agent
+// to run it would contradict the section and spend the stage's wall budget on it, so no shipped agent stage does; the
+// earlier versions stay frozen.
+func TestShippedRepoTypesLeaveTheFullCheckToFaro(t *testing.T) {
 	decls, err := worktype.Load(shipped.AllWorkTypes(t))
 	must(t, err)
-	for name, minimum := range map[contract.Key]int{"dev.repo": 20, "dev.repo-lite": 11} {
-		if got := named(t, decls, name).Ref.Version; got < minimum {
-			t.Errorf("%s version = %d, want at least %d", name, got, minimum)
+	for name, minimum := range map[contract.Key]int{"dev.repo": 22, "dev.repo-lite": 12} {
+		d := named(t, decls, name)
+		if d.Ref.Version < minimum {
+			t.Errorf("%s version = %d, want at least %d", name, d.Ref.Version, minimum)
+		}
+		for _, s := range d.Decl.Stages {
+			if s.Agent != nil && strings.Contains(strings.ToLower(s.Agent.Guidance), "run the repository's check") {
+				t.Errorf("%s stage %s tells its agent to run the repository's check: %q", name, s.ID, s.Agent.Guidance)
+			}
 		}
 	}
 }

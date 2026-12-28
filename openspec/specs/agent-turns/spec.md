@@ -155,7 +155,7 @@ A turn of a run whose stage declares `rw` SHALL run the CLI non-interactively wi
 - **THEN** only the first has `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1`
 
 ### Requirement: What the writable prompt names
-An `rw-main` run's prompt SHALL name its checkout's commit and source (the base branch, or the run whose output or partial commit it continues, a partial with that run's cli, model and base), its protected entries and protected output paths as paths whose change fails the run, and its contract's check argv as one compact JSON array, stating no outcome the check should reach: the stage's guidance states it.
+An `rw-main` run's prompt SHALL name its checkout's commit and source (the base branch, or the run it continues, a partial with its cli, model and base), its protected entries and protected output paths as paths whose change fails the run, and its contract's check argv as one compact JSON array, stating no outcome (the stage's guidance does) and, in the same words for every stage and repository, that Faro runs it after the stage, which runs only its change's narrowest tests.
 
 #### Scenario: Prompt names the rules (step10: TestRwTurnMountsTheWholeCheckoutWritable, TestRwCheckoutClonesTheJobCheckoutElseTheBasePin)
 - **WHEN** an `rw-main` run is prepared from a run's output; from a base branch; with a check argument holding a space
@@ -172,6 +172,10 @@ An `rw-main` run's prompt SHALL name its checkout's commit and source (the base 
 #### Scenario: Check outcome left to the stage (step10: TestRwPromptNamesTheCheckWithoutItsOutcome)
 - **WHEN** an `rw-main` run is prepared with a check argv
 - **THEN** no prompt line naming the argv says the check should pass or fail
+
+#### Scenario: The full check is Faro's (worker: TestCheckSectionLeavesTheFullCheckToFaro, TestCheckSectionIsTheSameForEveryStageAndRepository; declaration: TestShippedRepoTypesLeaveTheFullCheckToFaro)
+- **WHEN** a test-writing, an implementing and a continued `rw-main` run, and one of another repository, are prepared; the shipped repo work types load
+- **THEN** each prompt says that Faro runs the check itself in the check stage after this stage, in a clean container, that its result decides the task, and that the stage runs the narrowest tests covering its change by the repository's own fast loop, banning no command, the sections differing only in the argv; no agent stage's guidance says to run the repository's check
 
 ### Requirement: Only the terminal event is strict
 Every stream line SHALL be checked before dispatch (valid UTF-8, one object with a `type`, no duplicate member, this session's `session_id`, at most 1 MiB). A refused line SHALL add no result, usage, confirmation or progress and SHALL be logged as a warning and skipped, but a refused line that still reads as a `result`, or a `result` of another session, SHALL forbid success.

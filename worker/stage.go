@@ -281,7 +281,8 @@ func devPrompt(b *strings.Builder, job contract.Job, pins prepare.Pins) error {
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(b, "\n## Check\n\nThe repository's own check: `%s`.\n", argv)
+		// Who runs it is said here: an agent that takes the check for its own duty spends its wall budget on it.
+		fmt.Fprintf(b, "\n## Check\n\nThe repository's own check: `%s`.\n\nFaro runs this command itself in the check stage after this stage ends, in a clean container, and its result decides the task; this stage does not need to run it in full. Run the narrowest tests that cover your change, using the repository's own fast loop as its AGENTS.md describes.\n", argv)
 	}
 	return nil
 }
