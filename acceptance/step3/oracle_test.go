@@ -597,6 +597,7 @@ func (o *oracle) checkCommands() {
 // executes the repo's check (check, integrate) holds for what that check costs, the repo's and not the tier's (task
 // 7548), so here it is only schema-bounded and the step-10 suite pins it against a repo's check timeout. A run an
 // extend_budget answer resumes (its inputs carry extend_budget_s) has the tier's budget plus the extension (task 68561).
+// Only an agent's run carries a bound on its wait for capacity, and only when the config sets one (task 105467).
 func (o *oracle) checkJobTimeouts(kind contract.StageKind, got contract.JobTimeouts, extendS *int) {
 	o.t.Helper()
 	l := o.env.Config.Limits
@@ -609,8 +610,11 @@ func (o *oracle) checkJobTimeouts(kind contract.StageKind, got contract.JobTimeo
 	if kind == contract.StageKindCheck || kind == contract.StageKindIntegrate {
 		want.WallS = got.WallS
 	}
-	if got != want || got.WallS < 1 || got.StallS < 1 || got.ExitGraceS < 1 || got.StopGraceS < 1 || got.ResumeMinS < 1 {
-		o.errorf("%s start_job timeouts %+v; want %+v from config.limits, each >= 1 (job.v1)", kind, got, want)
+	if kind == contract.StageKindExecute && l.GrantWaitS > 0 {
+		want.GrantWaitS = &l.GrantWaitS
+	}
+	if !reflect.DeepEqual(got, want) || got.WallS < 1 || got.StallS < 1 || got.ExitGraceS < 1 || got.StopGraceS < 1 || got.ResumeMinS < 1 {
+		o.errorf("%s start_job timeouts %s; want %s from config.limits, each >= 1 (job.v1)", kind, mustJSON(o.t, got), mustJSON(o.t, want))
 	}
 }
 

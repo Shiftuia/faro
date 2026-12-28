@@ -188,8 +188,9 @@ func (r Run) request() (*wire.LeaseRequest, error) {
 }
 
 // leaseRequest builds the request of a run: class work without a GPU, holding at most the run's wall budget. It
-// waits without bound, so hostres orders it FIFO with every other waiter and one run holds one request. A check
-// placed on a node asks for the host's share of it, not its whole need.
+// waits as long as the job allows, without bound where the job sets no grant wait; either way hostres orders it FIFO
+// with every other waiter and one run holds one request. A check placed on a node asks for the host's share of it,
+// not its whole need.
 func leaseRequest(run broker.Run, requestID string) (*wire.LeaseRequest, error) {
 	if run.Job == nil {
 		return nil, errors.New("hostres: run " + string(run.ID) + " has no start_job")
@@ -202,7 +203,7 @@ func leaseRequest(run broker.Run, requestID string) (*wire.LeaseRequest, error) 
 	label := wire.Label("faro task " + strconv.Itoa(int(run.TaskSeq)) + " " + string(run.Job.Stage))
 	return &wire.LeaseRequest{
 		RequestID: wire.RequestID(requestID), Class: wire.ClassWork, CPUTokens: cpuTokens, MemMiB: memMiB,
-		GPU: wire.GPUNone, MaxHoldS: &hold, HolderLabel: &label,
+		GPU: wire.GPUNone, WaitTimeoutS: run.Job.Timeouts.GrantWaitS, MaxHoldS: &hold, HolderLabel: &label,
 	}, nil
 }
 

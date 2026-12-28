@@ -26,6 +26,7 @@ type reservation struct {
 	confirmed string
 	granted   bool
 	version   int
+	enqueued  time.Time
 }
 
 type submitRecord struct {
@@ -117,6 +118,7 @@ func sessionSecret(sid string) string {
 func (s *wireServer) RoundTrip(r *http.Request) (*http.Response, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.endOverdueWaits()
 	path := r.URL.Path
 	switch path {
 	case "/v1/health":
@@ -209,6 +211,7 @@ func (s *wireServer) RoundTrip(r *http.Request) (*http.Response, error) {
 			case <-time.After(time.Second):
 			}
 			s.mu.Lock()
+			s.endOverdueWaits()
 		}
 		return s.leaseReply(r, http.StatusOK, l)
 	}
@@ -253,7 +256,7 @@ FROM stage_runs WHERE json_extract(broker_ref,'$.request_id')=?`, key).Scan(&sid
 	index := sid + "/" + key
 	l := s.byRequest[index]
 	if l == nil {
-		l = &reservation{request: req, lease: string(id(200 + len(s.byLease))), session: sid, state: s.initial, granted: s.initial == "granted", version: 1}
+		l = &reservation{request: req, lease: string(id(200 + len(s.byLease))), session: sid, state: s.initial, granted: s.initial == "granted", version: 1, enqueued: time.Now()}
 		s.byRequest[index], s.byLease[l.lease] = l, l
 	}
 	if s.loseReplies {
@@ -336,7 +339,7 @@ func (s *wireServer) view(l *reservation) object {
 		v["end_reason"] = l.reason
 	}
 	switch l.state {
-	case "released", "expired", "revoked", "cancelled":
+	case "released", "expired", "revoked", "cancelled", "timed_out":
 		delete(v, "grant")
 		v["ended_at"], v["waited_ms"] = stamp(), 73
 		if l.granted {
@@ -404,6 +407,29 @@ func (s *wireServer) endAll(state, reason string) {
 			s.change(l, "cancelled", reason)
 		case l.state == "granted" || l.state == "queued" || l.state == "draining":
 			s.change(l, state, reason)
+		}
+	}
+}
+
+// endOverdueWaits times out every lease queued for its request's wait_timeout_s; one without it waits without bound.
+func (s *wireServer) endOverdueWaits() {
+	for _, l := range s.byLease {
+		limit, bounded := l.request["wait_timeout_s"].(float64)
+		if l.state == "queued" && bounded && time.Since(l.enqueued) >= time.Duration(limit)*time.Second {
+			s.change(l, "timed_out", "wait_timeout")
+		}
+	}
+}
+
+// grantQueued grants every queued lease, and each later request at once.
+func (s *wireServer) grantQueued() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.initial = "granted"
+	for _, l := range s.byLease {
+		if l.state == "queued" {
+			l.granted = true
+			s.change(l, "granted", "")
 		}
 	}
 }

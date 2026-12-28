@@ -33,6 +33,7 @@ func unitName(j contract.Job) string { return "faro-R" + hexID(j) + ".service" }
 
 type invocation struct {
 	input  worker.Invocation
+	began  time.Time
 	answer chan worker.InvocationResult
 }
 
@@ -53,10 +54,11 @@ func (p *processFake) Run(ctx context.Context, input worker.Invocation) (worker.
 	if err != nil {
 		p.t.Errorf("payload entered before exec evidence: %v", err)
 	}
-	if job.Spec.Agent != nil {
+	// Only a repair turn carries what is left of the budget, and its own prompt.
+	if job.Spec.Agent != nil && input.Wall == 0 {
 		want(p.t, string(input.Stdin), string(read(p.t, filepath.Join(string(job.Paths.RunDir), "prompt.md"))))
 	}
-	call := &invocation{input: input, answer: make(chan worker.InvocationResult, 1)}
+	call := &invocation{input: input, began: time.Now(), answer: make(chan worker.InvocationResult, 1)}
 	p.mu.Lock()
 	p.calls = append(p.calls, call)
 	p.mu.Unlock()
@@ -74,6 +76,7 @@ func (p *processFake) count() int {
 	return len(p.calls)
 }
 
+// invocation is the newest CLI process of a run, once it has one.
 func (b *lab) invocation(j contract.Job) *invocation {
 	b.t.Helper()
 	var match *invocation
@@ -83,10 +86,9 @@ func (b *lab) invocation(j contract.Job) *invocation {
 		for _, call := range b.process.calls {
 			if call.input.Job.StageRunID == j.StageRunID {
 				match = call
-				return true
 			}
 		}
-		return false
+		return match != nil
 	})
 	if match.input.Job.Spec.Agent != nil {
 		want(b.t, match.input.Job.Spec.Agent.TokenFile, b.cfg.Routing.Accounts[0].TokenFile)

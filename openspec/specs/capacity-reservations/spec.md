@@ -81,6 +81,14 @@ A check placed on a node SHALL ask its broker for the `remote-check` row alone a
 - **WHEN** the host is busy and no node is configured, probed, large enough or free; a node frees while the check waits on the host; two checks queue between an earlier and a later agent request
 - **THEN** one check run, attempt 1, whose one request is granted when the host frees; it stays queued on the host; grants follow request order; no `capacity_lost`, `not_placed` or gate
 
+### Requirement: A wait for capacity is not run time
+A run SHALL wait for its grant in `starting`, shown as `broker_waiting` and never charged to its wall budget (agent-turns). An agent run's wait has its own limit, `limits.grant_wait_s` (`0`: none), which its job carries and its request sends as `wait_timeout_s`; every other run waits without bound. The wait ends with the grant, a stop, or the broker ending the reservation, on that timeout too, which is a loss (`capacity_lost`) with the broker's reason, never `budget_exhausted`.
+
+#### Scenario: A long wait (step8: TestWallBudgetExcludesTheWaitForAGrant, TestALongWaitTheBrokerEndsIsCapacityLostNotBudgetExhausted; core/task: TestOnlyAnAgentRunsWaitForAGrantIsBounded; hostres: TestLeaseRequestCarriesTheJobsGrantWait)
+- **WHEN** a request stays queued for longer than the run's wall budget; the broker then grants it, or times it out
+- **THEN** meanwhile no unit, CLI process or end; the run starts with its whole budget; `failed(capacity_lost)` with reason `timeout` and no run time, then a new attempt and no gate
+- **AND** an agent's request carries the configured limit, a check's none
+
 ### Requirement: Broker unavailable (FR-41)
 While the broker is unavailable no new run SHALL start: an unanswered request keeps its run's state with a `broker_unavailable` wait and a `broker_unreachable` alert after `alert_after_s`, running units continue, and Faro SHALL never fall back to another broker or mode.
 

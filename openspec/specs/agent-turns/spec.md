@@ -62,7 +62,7 @@ A fresh launch SHALL get a candidate session id, and a resume SHALL use only a s
 - **AND** residual: each attempt has its own CLI directory, so a ladder resume starts fresh; `session_fallback` is kept in `exit.json` and the `stage_run.ended` event, not the invocations table; a fallback run records no transcript pointer
 
 ### Requirement: Watchdogs and wall budget (FR-37, FR-38)
-The CLI's spawner SHALL stop it after `stall_s` without progress, a typed event other than a CLI's own liveness heartbeat (`stalled`), kill it `exit_grace_s` after its terminal event, and end it when the wall budget, counting only `running` time per tier (`S`, `M`, `L`, bounded by `config.v1`), runs out (`budget_exhausted`), the unit's `RuntimeMaxSec` above their sum.
+The CLI's spawner SHALL stop it after `stall_s` without progress, a typed event other than a CLI's own liveness heartbeat (`stalled`), kill it `exit_grace_s` after its terminal event, and end it when the wall budget (per tier `S`, `M`, `L`, bounded by `config.v1`) runs out (`budget_exhausted`), the unit's `RuntimeMaxSec` above their sum. The budget SHALL never count the wait for a grant (capacity-reservations).
 
 #### Scenario: L-4 stall (step10: TestClaudeWatchdogParity, TestContainerExitGraceDoesNotResume)
 - **WHEN** the CLI goes silent; outlives its terminal event; a tier exceeds its bound
@@ -73,6 +73,11 @@ The CLI's spawner SHALL stop it after `stall_s` without progress, a typed event 
 - **WHEN** a Claude tool call sends only heartbeats past `stall_s`; a `tool_progress` without `heartbeat: true` arrives
 - **THEN** the run ends `stalled` before its wall budget; the other event restarts the stall clock
 - **AND** residual: a chain of shorter waits, or a shell's own background job, still reaches the wall budget; `stall_s` must exceed the CLI's command timeout; the heartbeat replayed has the documented shape, not a captured one
+
+#### Scenario: Budget after a wait (step8: TestWallBudgetExcludesTheWaitForAGrant, TestBudgetExhaustedAfterAWaitCountsOnlyTheAgentsTime)
+- **WHEN** the broker holds a grant back for longer than the wall budget, then grants it; the agent works within the budget, or through it
+- **THEN** the run has its whole budget, a repair turn what the first turn left of it; `budget_exhausted`, `running_s` and the gate's question, none counting the wait
+- **AND** the CLI's watchdog counts from its process's start; a repair turn's remainder and `running_s` count each turn from its start to its runtime's return, an isolated run's container setup included
 
 ### Requirement: Raw streams and transcript pointer (FR-95, FR-96)
 Each invocation's stdout and stderr SHALL be written byte for byte to `inv-<n>.std{out,err}` (`0600`) as they arrive; each run SHALL record a `transcript_ref` to the native transcript under `<run dir>/cli`, re-read at collection and `null` when gone, shrunk, linked or another session's; once the run ends it points at the transcript's store object, its digest and size still those of the file.

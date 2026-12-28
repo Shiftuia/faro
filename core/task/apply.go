@@ -873,7 +873,8 @@ const (
 // repo contract's check costs, which is the repo's to declare and never the task's size: its wall
 // budget is the contract's largest timeout plus a margin whatever the tier, so no repo's check can
 // outlast it. The tier bounds only the agent's turns (task 7548), and extendS, the seconds an extend_budget answer
-// added for the run, lengthens that bound.
+// added for the run, lengthens that bound. The wait for a grant has a limit of its own, never part of the wall budget,
+// and only an agent's run has one: every other run waits in the broker's queue without bound.
 func startJobTimeouts(env Env, tier contract.Tier, kind contract.StageKind, extendS int) (contract.JobTimeouts, error) {
 	wallS, err := wallBudgetForTier(env.Config.Limits.WallBudgetS, tier)
 	if err != nil {
@@ -889,6 +890,9 @@ func startJobTimeouts(env Env, tier contract.Tier, kind contract.StageKind, exte
 		ExitGraceS: env.Config.Limits.ExitGraceS,
 		StopGraceS: env.Config.Limits.StopGraceS,
 		ResumeMinS: env.Config.Limits.ResumeMinS,
+	}
+	if wait := env.Config.Limits.GrantWaitS; kind == contract.StageKindExecute && wait > 0 {
+		timeouts.GrantWaitS = &wait
 	}
 	if timeouts.WallS < 1 || timeouts.StallS < 1 || timeouts.ExitGraceS < 1 || timeouts.StopGraceS < 1 || timeouts.ResumeMinS < 1 {
 		return contract.JobTimeouts{}, errors.New("task: start_job timeouts must all be >= 1")

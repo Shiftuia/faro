@@ -1088,6 +1088,12 @@ type ConfigLimits struct {
 
 	ExitGraceS int `json:"exit_grace_s"`
 
+	// The longest an agent run's capacity request waits for its grant, in seconds,
+	// before the broker ends it (capacity_lost, reason timeout); 0: without bound.
+	// It is never part of the wall budget, and a check's request always waits
+	// without bound.
+	GrantWaitS int `json:"grant_wait_s"`
+
 	// A node whose probe reports less free disk in the home directory than this is
 	// unhealthy (disk_low) and takes no check.
 	NodeMinFreeDiskMiB int `json:"node_min_free_disk_mib"`
@@ -3873,6 +3879,10 @@ const JobSpecTypeIntegrate JobSpecType = "integrate"
 type JobTimeouts struct {
 	// ExitGraceS corresponds to the JSON schema field "exit_grace_s".
 	ExitGraceS int `json:"exit_grace_s"`
+
+	// How long the run's capacity request waits for its grant, a limit apart from
+	// wall_s; absent: without bound.
+	GrantWaitS *int `json:"grant_wait_s,omitzero"`
 
 	// ResumeMinS corresponds to the JSON schema field "resume_min_s".
 	ResumeMinS int `json:"resume_min_s"`

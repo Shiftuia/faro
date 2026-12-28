@@ -21,6 +21,7 @@
 | AC-4 | G-2g covers same-daemon ambiguous starts and unavailable liveness reads. Startup can stop a unit and prove inactivity while job listing is unavailable. |
 | AC-5 | L-1, L-3, L-3b, L-5, L-6, L-7 and R-3 check inactivity, retry, grace, stop-command closure, launcher exits and settled usage (FR-45, FR-93, FR-101, FR-106, FR-107, FR-109). |
 | AC-6 | One worker lifecycle across the hostres manager, the independent fake and none checks port-driven acquisition, started references, prompt and run-file evidence, delivery, interruptible stop and release (FR-21, FR-40, FR-87, FR-95, FR-97, FR-98, FR-104). |
+| Task 105467 | A grant held back for three wall budgets leaves the run its whole budget; `budget_exhausted` and its gate count the agent's time alone; a wait past `limits.grant_wait_s` ends `capacity_lost` (`grant_wait_test.go`). |
 
 Lifecycle cases use a freshly migrated WAL database, a separate read connection, and virtual time. The fake systemd service models start jobs and units. The process fake supplies CLI output at the executor boundary. The hostres transport validates pinned request and response shapes and models launcher confirmation. Its heartbeat lists the session's non-terminal leases, which a restart reads to release a lease no live run owns.
 

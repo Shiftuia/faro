@@ -312,6 +312,12 @@
           "minimum": 1,
           "maximum": 9223372036854775807
         },
+        "grant_wait_s": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 604800,
+          "description": "How long the run's capacity request waits for its grant, a limit apart from wall_s; absent: without bound."
+        },
         "stall_s": {
           "type": "integer",
           "minimum": 1,

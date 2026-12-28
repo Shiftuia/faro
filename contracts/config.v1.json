@@ -291,6 +291,13 @@
           "maximum": 9223372036854775807,
           "default": 60
         },
+        "grant_wait_s": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 604800,
+          "default": 86400,
+          "description": "The longest an agent run's capacity request waits for its grant, in seconds, before the broker ends it (capacity_lost, reason timeout); 0: without bound. It is never part of the wall budget, and a check's request always waits without bound."
+        },
         "node_min_free_disk_mib": {
           "type": "integer",
           "minimum": 0,
