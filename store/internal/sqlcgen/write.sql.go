@@ -1356,8 +1356,8 @@ WHERE tasks.closed_at IS NOT NULL AND tasks.closed_at < CAST(?1 AS TEXT)
 ORDER BY tasks.seq
 `
 
-// Tasks that closed before the given time, for GC's input sweep: a task's own closed_at decides, as for its out
-// refs. A task without input files has no directory, which the sweep skips.
+// Tasks that closed before the given time, for GC's input and delivery sweeps: a task's own closed_at decides, as
+// for its out refs. A task without such files has no directory, which the sweep skips.
 func (q *Queries) TasksClosedBefore(ctx context.Context, before string) ([]string, error) {
 	rows, err := q.db.QueryContext(ctx, tasksClosedBefore, before)
 	if err != nil {
@@ -1382,22 +1382,26 @@ func (q *Queries) TasksClosedBefore(ctx context.Context, before string) ([]strin
 }
 
 const terminalRunsEndedBefore = `-- name: TerminalRunsEndedBefore :many
-SELECT id, run_dir, workspace_path, temp_dir, ended_at FROM stage_runs
+SELECT id, run_dir, workspace_path, temp_dir, ended_at, resolved_cli, transcript_path, transcript_sha256 FROM stage_runs
 WHERE state IN ('succeeded', 'failed', 'stopped') -- enum: common.v1.json#/$defs/terminal_stage_run_state
   AND ended_at IS NOT NULL AND ended_at < CAST(?1 AS TEXT)
 ORDER BY created_seq
 `
 
 type TerminalRunsEndedBeforeRow struct {
-	ID            string
-	RunDir        sql.NullString
-	WorkspacePath sql.NullString
-	TempDir       sql.NullString
-	EndedAt       sql.NullString
+	ID               string
+	RunDir           sql.NullString
+	WorkspacePath    sql.NullString
+	TempDir          sql.NullString
+	EndedAt          sql.NullString
+	ResolvedCli      sql.NullString
+	TranscriptPath   sql.NullString
+	TranscriptSha256 sql.NullString
 }
 
 // Terminal runs old enough for GC to look at; their own ended_at decides, per
-// retention, whether their raw CLI logs, workspace and temp dir go.
+// retention, whether their raw CLI logs, run dir contents, workspace and temp dir go. The CLI and transcript
+// columns tell whether the run dir may still hold the only copy of a transcript.
 func (q *Queries) TerminalRunsEndedBefore(ctx context.Context, before string) ([]TerminalRunsEndedBeforeRow, error) {
 	rows, err := q.db.QueryContext(ctx, terminalRunsEndedBefore, before)
 	if err != nil {
@@ -1413,6 +1417,9 @@ func (q *Queries) TerminalRunsEndedBefore(ctx context.Context, before string) ([
 			&i.WorkspacePath,
 			&i.TempDir,
 			&i.EndedAt,
+			&i.ResolvedCli,
+			&i.TranscriptPath,
+			&i.TranscriptSha256,
 		); err != nil {
 			return nil, err
 		}

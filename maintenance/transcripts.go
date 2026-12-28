@@ -73,8 +73,9 @@ func (r runMigration) run(ctx context.Context, q *store.Queries, id string, path
 // transcript keeps the run's recorded transcript and points its record at the object.
 func (r runMigration) transcript(ctx context.Context, id, path string, sha contract.SHA256, n int) {
 	object := r.m.transcripts.Path(sha)
+	// A record that already names the object has nothing left to move.
 	if path == string(object) {
-		if r.m.transcripts.Has(sha) {
+		if r.m.transcriptStored(path, sha) {
 			r.result.AlreadyInStore++
 		} else {
 			r.result.Missing++
@@ -94,6 +95,12 @@ func (r runMigration) transcript(ctx context.Context, id, path string, sha contr
 		return
 	}
 	r.migrated(n, stored)
+}
+
+// transcriptStored reports that a transcript recorded at path with digest sha is in the store: the record names the
+// object of sha, and that object is there. A sha too short to name an object, as of a damaged record, is not.
+func (m *Maintenance) transcriptStored(path string, sha contract.SHA256) bool {
+	return len(sha) == 64 && path == string(m.transcripts.Path(sha)) && m.transcripts.Has(sha)
 }
 
 // keep stores the file at path and counts it migrated; see store.

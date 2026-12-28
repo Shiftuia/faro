@@ -301,6 +301,25 @@ Events, runs, invocations and manifests SHALL be kept. From them GC SHALL remove
 - **WHEN** the clone's `git gc` outlives `timeouts.git_s` while an expired run's logs, workspace and temp dir and its closed task's out ref are due
 - **THEN** all of them go and GC finishes ok with no failed removal, the clone logged by path, `repo_gc_timeouts` 1 and `bytes_freed` exactly the bytes of the files removed (every raw log, workspace and temp dir)
 
+### Requirement: GC trims run dirs and delivery dirs
+Past `run_dir_retention_days` GC SHALL remove every directory in an ended run's dir, a real directory below `<run_root>/runs`, and keep its files and links; an agent run SHALL be trimmed only when its record names a transcript object the store holds. A closed task's `<run_root>/deliveries/<task hex>` SHALL go at the next GC. Each directory left behind is one failed removal.
+
+#### Scenario: Run dirs (daemon: TestGCTrimsExpiredRunDirs, TestGCTrimsARunDirOnlyPastItsOwnRetention, TestGCTrimFollowsNoLink)
+- **WHEN** runs ended before, at and after the cutoff, their transcripts stored, their dirs holding read-only skills and links
+- **THEN** only those before it lose their directories; `run_dirs_trimmed` and `bytes_freed` count them once and no link's target changes
+
+#### Scenario: No stored transcript (daemon: TestGCKeepsTheRunDirOfAnUnstoredTranscript, TestMigratedTranscriptReleasesItsRunDir)
+- **WHEN** an expired agent run's transcript is still in its run dir, unrecorded, or not the store's object of its digest; a run used no CLI
+- **THEN** the agent run's dir stays whole, counted neither trimmed nor failed, until `migrate-transcripts` stores it; the other is trimmed
+
+#### Scenario: Damaged records and failures (daemon: TestGCTrimsOnlyADirUnderTheRunDirs, TestGCCountsEachDirItCannotTrim)
+- **WHEN** a recorded run dir is a link or lies outside `<run_root>/runs`; a read-only parent keeps its directories
+- **THEN** the first is left, uncounted; each directory of the second is counted and logged by path, the rest goes and GC fails `unavailable`
+
+#### Scenario: Delivery dirs (daemon: TestGCRemovesAClosedTasksDeliveryDir; step8: TestGCRemovesTheDeliveryDirTheJobNamedOnceItsTaskEnds)
+- **WHEN** GC runs over the delivery dirs of a task just closed, an open task and no task
+- **THEN** only the first goes
+
 ### Requirement: Transcripts are kept for good
 When a run's end commits, Faro SHALL keep its native transcript and each invocation's stdout as zstd objects `<server.transcripts_dir>/<sha256[:2]>/<sha256>.zst`, named by the digest of the uncompressed bytes the records keep: a file under the run dir moves, a CLI's shared one (ADR 0033) is copied and stays. GC SHALL never remove them. The host backup SHALL name this directory.
 
@@ -553,7 +572,7 @@ A run whose outcome's rule says `protected_edit = "return"` SHALL NOT fail on an
 - **THEN** `failed(invalid_output)` with no output and no out ref, behind a failure gate, and no `implement` run follows
 
 ### Requirement: A harvested run's workspace goes with its end
-Once the writer commits an `rw-main` run's end, whatever its harvest decided, the worker SHALL remove the run's workspace and temp dir, each only when lexically under its root with a `.faro-owner` naming the run, unless the run's task holds an open gate on that run; those SHALL go once the gate is answered or the task ends. The run dir and out ref SHALL stay; GC past `workspace_retention_days` still sweeps what is left.
+Once the writer commits an `rw-main` run's end, whatever its harvest decided, the worker SHALL remove the run's workspace and temp dir, each only when lexically under its root with a `.faro-owner` naming the run, unless the run's task holds an open gate on that run; those SHALL go once the gate is answered or the task ends. The run's end SHALL leave its run dir and out ref to GC, which past `workspace_retention_days` also sweeps what is left.
 
 #### Scenario: At its end (step10: TestHarvestedRunsWorkspaceGoesOnceItsEndCommits)
 - **WHEN** an implement run records its output and a check stage follows

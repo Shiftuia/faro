@@ -31,6 +31,7 @@ type (
 	SetStageRunTranscriptPathParams  = sqlcgen.SetStageRunTranscriptPathParams
 	SetNormalizedTranscriptParams    = sqlcgen.SetNormalizedTranscriptParams
 	TranscriptNormalizeCandidatesRow = sqlcgen.TranscriptNormalizeCandidatesRow
+	TerminalRunsEndedBeforeRow       = sqlcgen.TerminalRunsEndedBeforeRow
 	InsertResultRoutingKeyParams     = sqlcgen.InsertResultRoutingKeyParams
 	InsertResultSchemaParams         = sqlcgen.InsertResultSchemaParams
 	ListTaskTextsParams              = sqlcgen.ListTaskTextsParams

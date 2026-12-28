@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -19,10 +20,12 @@ import (
 )
 
 // gc removes the raw CLI stderr of runs ended before cli_log_retention_days,
-// and the workspace and temp dir of runs ended before
-// workspace_retention_days whose .faro-owner still names them. An agent's stdout and native transcript
-// are its transcript (ADR 0035): GC never removes them, nor anything in the transcript store.
-// run_dirs_trimmed stays 0: trimming a run dir itself is later work. A path
+// the directories inside the run dir of runs ended before run_dir_retention_days
+// (trimRunDir), and the workspace and temp dir of runs ended before
+// workspace_retention_days whose .faro-owner still names them; a closed task's
+// input files go past workspace_retention_days and its delivery dir at once. An
+// agent's stdout and native transcript are its transcript (ADR 0035): GC never
+// removes them, nor anything in the transcript store. A path
 // GC cannot remove stops nothing else: it is counted and logged by name, and
 // the command then fails unavailable with the result it still built. A clone's git gc ended by
 // its timeout is no removal failure: it is a warning counted in repo_gc_timeouts. A
@@ -30,14 +33,14 @@ import (
 // starts, has no partial removals to report and returns no result at all.
 func (m *Maintenance) gc(ctx context.Context) (*contract.MaintenanceResultGC, error) {
 	now := m.now().UTC()
-	cliCutoff := now.AddDate(0, 0, -m.cfg.CLILogRetentionDays)
-	wsCutoff := now.AddDate(0, 0, -m.cfg.WorkspaceRetentionDays)
-	// The broader of the two cutoffs selects every candidate; each row is then
-	// judged against its own retention.
-	broad := cliCutoff
-	if wsCutoff.After(broad) {
-		broad = wsCutoff
+	cut := gcCutoffs{
+		cliLog:    now.AddDate(0, 0, -m.cfg.CLILogRetentionDays),
+		runDir:    now.AddDate(0, 0, -m.cfg.RunDirRetentionDays),
+		workspace: now.AddDate(0, 0, -m.cfg.WorkspaceRetentionDays),
 	}
+	// The broadest of the cutoffs selects every candidate; each row is then
+	// judged against each retention of its own.
+	broad := slices.MaxFunc([]time.Time{cut.cliLog, cut.runDir, cut.workspace}, time.Time.Compare)
 	rows, err := store.New(m.db).TerminalRunsEndedBefore(ctx, broad.Format(canonicalUTCLayout))
 	if err != nil {
 		return nil, unavailable("terminal_runs")
@@ -52,42 +55,7 @@ func (m *Maintenance) gc(ctx context.Context) (*contract.MaintenanceResultGC, er
 		if err != nil {
 			return nil, unavailable("terminal_runs")
 		}
-		if endedAt.Before(cliCutoff) && row.RunDir.Valid {
-			dir := filepath.Join(m.runRoot, row.RunDir.String)
-			names, nerr := recordedLogNames(ctx, m.db, row.ID)
-			if nerr != nil {
-				failed++
-				slog.WarnContext(ctx, "maintenance_gc_removal_failed", "path", dir, "error", nerr.Error())
-			} else {
-				n, freed, nFailed := removeRawLogs(ctx, dir, names)
-				result.CLILogsRemoved += n
-				result.BytesFreed += freed
-				failed += nFailed
-			}
-		}
-		if !endedAt.Before(wsCutoff) {
-			continue
-		}
-		if row.WorkspacePath.Valid {
-			removed, freed, err := ownedfs.RemoveOwned(row.WorkspacePath.String, m.workspaceRoot, row.ID)
-			if err != nil {
-				failed++
-				slog.WarnContext(ctx, "maintenance_gc_removal_failed", "path", row.WorkspacePath.String, "error", err.Error())
-			} else if removed {
-				result.WorkspacesRemoved++
-				result.BytesFreed += freed
-			}
-		}
-		if row.TempDir.Valid {
-			removed, freed, err := ownedfs.RemoveOwned(row.TempDir.String, m.tempRoot, row.ID)
-			if err != nil {
-				failed++
-				slog.WarnContext(ctx, "maintenance_gc_removal_failed", "path", row.TempDir.String, "error", err.Error())
-			} else if removed {
-				result.TempDirsRemoved++
-				result.BytesFreed += freed
-			}
-		}
+		failed += m.gcRun(ctx, row, endedAt, cut, &result)
 	}
 	trimmed, cacheBytesFreed, cacheFailed, err := m.gcToolchainCaches(ctx)
 	if err != nil {
@@ -99,14 +67,22 @@ func (m *Maintenance) gc(ctx context.Context) (*contract.MaintenanceResultGC, er
 	if trimmed > 0 {
 		result.CachesTrimmed = &trimmed
 	}
-	inputsFreed, inputsFailed, err := m.gcInputs(ctx, wsCutoff)
+	inputsFreed, inputsFailed, err := m.gcInputs(ctx, cut.workspace)
 	if err != nil {
 		result.RemovalsFailed = &failed
 		return &result, err
 	}
 	result.BytesFreed += inputsFreed
 	failed += inputsFailed
-	outRefsFailed, gcTimeouts, err := m.gcRunRefs(ctx, wsCutoff)
+	// A closed task has no run left to deliver from, so its delivery intent needs no retention.
+	deliveriesFreed, deliveriesFailed, err := m.gcTaskDirs(ctx, "deliveries", now)
+	if err != nil {
+		result.RemovalsFailed = &failed
+		return &result, err
+	}
+	result.BytesFreed += deliveriesFreed
+	failed += deliveriesFailed
+	outRefsFailed, gcTimeouts, err := m.gcRunRefs(ctx, cut.workspace)
 	if err != nil {
 		result.RemovalsFailed = &failed
 		return &result, err
@@ -122,16 +98,79 @@ func (m *Maintenance) gc(ctx context.Context) (*contract.MaintenanceResultGC, er
 	return &result, nil
 }
 
-// gcInputs removes the input files of every task that closed before cutoff: <run_root>/inputs/<task hex>, read-only
-// files in a directory only intake's owner may enter. A directory no task names is never touched.
+// gcCutoffs are the times a run must have ended before for each of its retentions to apply.
+type gcCutoffs struct{ cliLog, runDir, workspace time.Time }
+
+// gcRun removes what the ended run of row has past its retentions, adds it to result and returns how many removals
+// failed.
+func (m *Maintenance) gcRun(ctx context.Context, row store.TerminalRunsEndedBeforeRow, endedAt time.Time, cut gcCutoffs, result *contract.MaintenanceResultGC) (failed int) {
+	if endedAt.Before(cut.cliLog) && row.RunDir.Valid {
+		dir := filepath.Join(m.runRoot, row.RunDir.String)
+		names, err := recordedLogNames(ctx, m.db, row.ID)
+		if err != nil {
+			failed++
+			slog.WarnContext(ctx, "maintenance_gc_removal_failed", "path", dir, "error", err.Error())
+		} else {
+			n, freed, nFailed := removeRawLogs(ctx, dir, names)
+			result.CLILogsRemoved += n
+			result.BytesFreed += freed
+			failed += nFailed
+		}
+	}
+	if endedAt.Before(cut.runDir) && row.RunDir.Valid {
+		trimmed, freed, nFailed := m.trimRunDir(ctx, row)
+		if trimmed {
+			result.RunDirsTrimmed++
+		}
+		result.BytesFreed += freed
+		failed += nFailed
+	}
+	if !endedAt.Before(cut.workspace) {
+		return failed
+	}
+	if row.WorkspacePath.Valid {
+		removed, freed, err := ownedfs.RemoveOwned(row.WorkspacePath.String, m.workspaceRoot, row.ID)
+		if err != nil {
+			failed++
+			slog.WarnContext(ctx, "maintenance_gc_removal_failed", "path", row.WorkspacePath.String, "error", err.Error())
+		} else if removed {
+			result.WorkspacesRemoved++
+			result.BytesFreed += freed
+		}
+	}
+	if row.TempDir.Valid {
+		removed, freed, err := ownedfs.RemoveOwned(row.TempDir.String, m.tempRoot, row.ID)
+		if err != nil {
+			failed++
+			slog.WarnContext(ctx, "maintenance_gc_removal_failed", "path", row.TempDir.String, "error", err.Error())
+		} else if removed {
+			result.TempDirsRemoved++
+			result.BytesFreed += freed
+		}
+	}
+	return failed
+}
+
+// gcInputs removes the input files of every task that closed before cutoff (<run_root>/inputs/<task hex>, read-only
+// files in a directory only intake's owner may enter) and the staging dirs an intake left behind.
 func (m *Maintenance) gcInputs(ctx context.Context, cutoff time.Time) (freed, failed int, err error) {
+	freed, failed, err = m.gcTaskDirs(ctx, "inputs", cutoff)
+	if err != nil {
+		return 0, 0, err
+	}
+	stagingFreed, stagingFailed := m.gcStaging(ctx, filepath.Join(m.runRoot, "inputs"))
+	return freed + stagingFreed, failed + stagingFailed, nil
+}
+
+// gcTaskDirs removes <run_root>/<kind>/<task hex> of every task that closed before cutoff. A directory no task names
+// is never touched.
+func (m *Maintenance) gcTaskDirs(ctx context.Context, kind string, cutoff time.Time) (freed, failed int, err error) {
 	tasks, err := store.New(m.db).TasksClosedBefore(ctx, cutoff.Format(canonicalUTCLayout))
 	if err != nil {
-		return 0, 0, unavailable("closed_task_inputs")
+		return 0, 0, unavailable("closed_task_" + kind)
 	}
-	root := filepath.Join(m.runRoot, "inputs")
 	for _, id := range tasks {
-		dir := filepath.Join(root, strings.ReplaceAll(id, "-", ""))
+		dir := filepath.Join(m.runRoot, kind, strings.ReplaceAll(id, "-", ""))
 		info, err := os.Lstat(dir)
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
@@ -147,8 +186,7 @@ func (m *Maintenance) gcInputs(ctx context.Context, cutoff time.Time) (freed, fa
 			slog.WarnContext(ctx, "maintenance_gc_removal_failed", "path", dir, "error", err.Error())
 		}
 	}
-	stagingFreed, stagingFailed := m.gcStaging(ctx, root)
-	return freed + stagingFreed, failed + stagingFailed, nil
+	return freed, failed, nil
 }
 
 // stagingWindow is how long an intake may keep writing into <run_root>/inputs/.staging-*: a staging dir whose last

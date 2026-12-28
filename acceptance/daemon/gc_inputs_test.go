@@ -25,11 +25,20 @@ func seedClosableTask(t *testing.T, f *fixture, db *sql.DB, cfg contract.Config,
 	return reply.TaskID
 }
 
-// seedInputs writes a task's input dir under the run root as intake leaves it: read-only files in a dir only the
-// owner may enter, which GC must still remove.
+// taskHex names a task's own dirs under the run root.
+func taskHex(task contract.UUID) string { return strings.ReplaceAll(string(task), "-", "") }
+
+// seedInputs writes a task's input dir under the run root as intake leaves it.
 func seedInputs(t *testing.T, f *fixture, name string) string {
 	t.Helper()
-	dir := filepath.Join(f.dir, "runs", "inputs", name)
+	return seedTaskDir(t, f, "inputs", name)
+}
+
+// seedTaskDir writes <run_root>/<kind>/<name>: read-only files in a dir only the owner may enter, which GC must still
+// remove.
+func seedTaskDir(t *testing.T, f *fixture, kind, name string) string {
+	t.Helper()
+	dir := filepath.Join(f.dir, "runs", kind, name)
 	must(t, os.MkdirAll(dir, 0o700))
 	for file, body := range map[string]string{"frame.png": "\x89PNG frame", "notes.txt": "Two boats.\n"} {
 		put(t, filepath.Join(dir, file), []byte(body))
@@ -53,16 +62,15 @@ func TestGCRemovesAClosedTasksInputFiles(t *testing.T) {
 		execSQL(t, db, `UPDATE tasks SET state='cancelled', outcome_code='cancelled', closed_at=?,
 			outcome_json='{"code":"cancelled","delivery_ref":null,"gate_id":null}' WHERE id=?`, closed, task)
 	}
-	hexOf := func(task contract.UUID) string { return strings.ReplaceAll(string(task), "-", "") }
 	old := seedClosableTask(t, f, db, cfg, "inputs-old")
 	recent := seedClosableTask(t, f, db, cfg, "inputs-recent")
 	open := seedClosableTask(t, f, db, cfg, "inputs-open")
 	closedAgo(old, 10)
 	closedAgo(recent, 1)
 	dirs := map[string]bool{
-		seedInputs(t, f, hexOf(old)):                         false,
-		seedInputs(t, f, hexOf(recent)):                      true,
-		seedInputs(t, f, hexOf(open)):                        true,
+		seedInputs(t, f, taskHex(old)):                       false,
+		seedInputs(t, f, taskHex(recent)):                    true,
+		seedInputs(t, f, taskHex(open)):                      true,
 		seedInputs(t, f, "0193a1b20000700080000000000ffff0"): true,
 	}
 	p := start(t, faroBinary, f)
@@ -106,11 +114,11 @@ func TestGCSweepsStagingDirsOlderThanTheSafetyWindow(t *testing.T) {
 	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
 	open := seedClosableTask(t, f, db, cfg, "staging-open")
 	dirs := map[string]bool{
-		seedStaging(t, f, ".staging-1111", now, 2*time.Hour):        false,
-		seedStaging(t, f, ".staging-2222", now, 25*time.Hour):       false,
-		seedStaging(t, f, ".staging-3333", now, 10*time.Minute):     true,
-		seedStaging(t, f, ".staging-4444", now, 50*time.Minute):     true,
-		seedInputs(t, f, strings.ReplaceAll(string(open), "-", "")): true,
+		seedStaging(t, f, ".staging-1111", now, 2*time.Hour):    false,
+		seedStaging(t, f, ".staging-2222", now, 25*time.Hour):   false,
+		seedStaging(t, f, ".staging-3333", now, 10*time.Minute): true,
+		seedStaging(t, f, ".staging-4444", now, 50*time.Minute): true,
+		seedInputs(t, f, taskHex(open)):                         true,
 	}
 
 	result, err := maintenance.New(db, cfg, func() time.Time { return now }, nil).Run(t.Context(),

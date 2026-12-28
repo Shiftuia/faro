@@ -27,8 +27,9 @@ SELECT count(*) FROM events WHERE seq <= sqlc.arg(max_seq);
 
 -- name: TerminalRunsEndedBefore :many
 -- Terminal runs old enough for GC to look at; their own ended_at decides, per
--- retention, whether their raw CLI logs, workspace and temp dir go.
-SELECT id, run_dir, workspace_path, temp_dir, ended_at FROM stage_runs
+-- retention, whether their raw CLI logs, run dir contents, workspace and temp dir go. The CLI and transcript
+-- columns tell whether the run dir may still hold the only copy of a transcript.
+SELECT id, run_dir, workspace_path, temp_dir, ended_at, resolved_cli, transcript_path, transcript_sha256 FROM stage_runs
 WHERE state IN ('succeeded', 'failed', 'stopped') -- enum: common.v1.json#/$defs/terminal_stage_run_state
   AND ended_at IS NOT NULL AND ended_at < CAST(sqlc.arg(before) AS TEXT)
 ORDER BY created_seq;
@@ -47,8 +48,8 @@ WHERE tasks.closed_at IS NOT NULL AND tasks.closed_at < CAST(sqlc.arg(before) AS
 ORDER BY stage_runs.created_seq;
 
 -- name: TasksClosedBefore :many
--- Tasks that closed before the given time, for GC's input sweep: a task's own closed_at decides, as for its out
--- refs. A task without input files has no directory, which the sweep skips.
+-- Tasks that closed before the given time, for GC's input and delivery sweeps: a task's own closed_at decides, as
+-- for its out refs. A task without such files has no directory, which the sweep skips.
 SELECT tasks.id FROM tasks
 WHERE tasks.closed_at IS NOT NULL AND tasks.closed_at < CAST(sqlc.arg(before) AS TEXT)
 ORDER BY tasks.seq;

@@ -1,12 +1,16 @@
 package step8_test
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"github.com/Shiftuia/faro/acceptance/internal/shipped"
 	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/maintenance"
 )
 
 // A research task's deliver stage carries the stored execute result to the
@@ -48,6 +52,39 @@ FROM stage_runs WHERE id=?`, d.StageRunID), "faro/delivery.v2 delivered vault 0 
 		ref := scalar[string](t, b.peer, "SELECT json_extract(result_json,'$.ref') || '@' || json_extract(result_json,'$.commit') FROM stage_runs WHERE id=?", d.StageRunID)
 		want(t, scalar[string](t, b.peer, "SELECT state || ':' || outcome_code FROM tasks WHERE id=?", task), "done:delivered")
 		want(t, scalar[string](t, b.peer, "SELECT json_extract(outcome_json,'$.delivery_ref') FROM tasks WHERE id=?", task), ref)
+	})
+}
+
+// The delivery dir a deliver job names outlives every GC while its task is open, so a retry finds the intent in it, and
+// goes at the first GC after the task closes.
+func TestGCRemovesTheDeliveryDirTheJobNamedOnceItsTaskEnds(t *testing.T) {
+	scenario(t, "none", func(b *lab) {
+		t := b.t
+		task := b.intake("deliver-dir-gc")
+		j := b.start(task, "execute")
+		b.finish(j)
+		b.terminal(j, "succeeded", "")
+		d := b.start(task, "deliver")
+		dir := string(d.Spec.Deliver.DeliveryDir)
+		must(t, os.MkdirAll(dir, 0o700))
+		must(t, os.WriteFile(filepath.Join(dir, "intent.json"), []byte("{}\n"), 0o600))
+		// The lab's clones and the example's image caches are none of this sweep's business.
+		cfg := b.cfg
+		cfg.Repos, cfg.Images = nil, nil
+		dirAfterGC := func() bool {
+			advance(time.Second)
+			_, err := maintenance.New(b.peer, cfg, time.Now, nil).Run(t.Context(), contract.CommandPayloadRunMaintenance{
+				Kind: contract.MaintenanceKindGC, Trigger: contract.CommandPayloadRunMaintenanceTriggerOperator})
+			must(t, err)
+			_, err = os.Stat(filepath.Join(dir, "intent.json"))
+			return err == nil
+		}
+
+		want(t, dirAfterGC(), true)
+		b.finish(d)
+		b.terminal(d, "succeeded", "")
+		want(t, scalar[string](t, b.peer, "SELECT state FROM tasks WHERE id=?", task), "done")
+		want(t, dirAfterGC(), false)
 	})
 }
 
