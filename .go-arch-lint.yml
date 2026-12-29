@@ -518,10 +518,12 @@ deps:
       - worker
       - workerDelivertest
       - workerPrepare
+      - worktype
     canUse:
       - sysUnix
       - toml
       - godbusDbus # The Linux composition tests export a fake user systemd manager.
+      - sqlite # The screen read benchmark counts the database pages a read takes.
   worktype:
     mayDependOn:
       - contract

@@ -20,8 +20,9 @@ ORDER BY t.priority_class, t.enqueue_seq, s.created_seq;
 
 -- name: SwitchRows :many
 -- Active switches (expiry -> a switch.set decision naming set_seq) and the pause history (levels 1 and 2) since
--- the oldest waiter (paused share).
-SELECT s.id, s.kind, s.value_int, s.created_at, s.expires_at, s.superseded_at, e.seq AS set_seq FROM switches s JOIN events e ON e.id = s.set_event_id
+-- the oldest waiter (paused share). CROSS JOIN keeps switches the outer loop: for the order by e.seq the planner
+-- would otherwise walk the whole event log.
+SELECT s.id, s.kind, s.value_int, s.created_at, s.expires_at, s.superseded_at, e.seq AS set_seq FROM switches s CROSS JOIN events e ON e.id = s.set_event_id
 WHERE s.superseded_at IS NULL OR (s.kind = 'pause' AND s.value_int IN (1, 2) AND s.superseded_at > CAST(sqlc.arg(since) AS TEXT))
 ORDER BY e.seq;
 

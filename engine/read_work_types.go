@@ -30,15 +30,7 @@ func WorkTypes(
 	}
 	err = store.ReadTx(ctx, db, func(tx *sql.Tx) error {
 		w := &writer{q: store.New(tx)}
-		refs, err := w.appliedRefs(ctx)
-		if err != nil {
-			return err
-		}
-		shas := make([]string, len(refs))
-		for i, ref := range refs {
-			shas[i] = string(ref.SHA256)
-		}
-		decls, err := w.appliedDeclarations(ctx, shas)
+		applied, err := w.appliedTypes(ctx)
 		if err != nil {
 			return err
 		}
@@ -52,14 +44,10 @@ func WorkTypes(
 			pinned[c.Sha256] = contract.WorkTypeEntryTasks{Open: int(c.Open), Total: int(c.Total)}
 			openByName[contract.Key(c.Name)] += int(c.Open)
 		}
-		for _, ref := range refs {
-			decl, ok := decls[string(ref.SHA256)]
-			if !ok {
-				return fmt.Errorf("work type %s is applied but not stored", ref.SHA256)
-			}
-			tasks := pinned[string(ref.SHA256)]
-			tasks.OpenAllRevisions = openByName[decl.Name]
-			out.Items = append(out.Items, workTypeEntry(cfg, skills.roles, models, ref, decl, tasks))
+		for _, a := range applied {
+			tasks := pinned[string(a.ref.SHA256)]
+			tasks.OpenAllRevisions = openByName[a.decl.Name]
+			out.Items = append(out.Items, workTypeEntry(cfg, skills.roles, models, a.ref, a.decl, tasks))
 		}
 		return nil
 	})
@@ -67,6 +55,38 @@ func WorkTypes(
 		return contract.WorkTypeList{}, fmt.Errorf("engine: work types: %w", err)
 	}
 	slices.SortFunc(out.Items, func(a, b contract.WorkTypeEntry) int { return strings.Compare(string(a.Name), string(b.Name)) })
+	return out, nil
+}
+
+// appliedType is one work type of the latest config.applied: its pin and stored declaration.
+type appliedType struct {
+	ref  contract.WorkTypeRef
+	decl contract.WorkType
+}
+
+// appliedTypes reads every applied work type in two statements, without building a graph. An applied pin whose
+// declaration is not stored is an error.
+func (w *writer) appliedTypes(ctx context.Context) ([]appliedType, error) {
+	refs, err := w.appliedRefs(ctx)
+	if err != nil {
+		return nil, err
+	}
+	shas := make([]string, len(refs))
+	for i, ref := range refs {
+		shas[i] = string(ref.SHA256)
+	}
+	decls, err := w.appliedDeclarations(ctx, shas)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]appliedType, len(refs))
+	for i, ref := range refs {
+		decl, ok := decls[string(ref.SHA256)]
+		if !ok {
+			return nil, fmt.Errorf("work type %s is applied but not stored", ref.SHA256)
+		}
+		out[i] = appliedType{ref: ref, decl: decl}
+	}
 	return out, nil
 }
 

@@ -306,7 +306,12 @@ func invalidAt(path, detail string) *engine.Refusal {
 func fail(w http.ResponseWriter, r *http.Request, err error) {
 	var refusal *engine.Refusal
 	if !errors.As(err, &refusal) {
-		slog.ErrorContext(r.Context(), "write failed", "path", r.URL.Path, "error", err)
+		// A caller that left cancels its own request: nobody waits for the answer and nothing failed here.
+		if errors.Is(err, context.Canceled) && r.Context().Err() != nil {
+			slog.WarnContext(r.Context(), "request abandoned", "path", r.URL.Path)
+		} else {
+			slog.ErrorContext(r.Context(), "request failed", "path", r.URL.Path, "error", err)
+		}
 		refusal = &engine.Refusal{Code: contract.ErrorCodeInternal, Detail: "internal error"}
 	}
 	details := refusal.Details

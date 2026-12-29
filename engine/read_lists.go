@@ -1,11 +1,13 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -140,13 +142,17 @@ func TaskList(ctx context.Context, db *sql.DB, query TaskListQuery) (contract.Ta
 	return out, nil
 }
 
-// listRows reads the page's rows, one more than the limit so the caller sees whether older ones remain. A text
-// filter first picks the tasks whose words match, in Go, and the page is read for those.
+// TaskStates is every task state. A list read walks one state at a time, so a state missing here is never listed.
+var TaskStates = []contract.TaskState{
+	contract.TaskStateBacklog, contract.TaskStateQueued, contract.TaskStateRunning, contract.TaskStateBlocked,
+	contract.TaskStateDone, contract.TaskStateCancelled,
+}
+
+// listRows reads the page's rows, one more than the limit so the caller sees whether older ones remain. Each state
+// is its own walk of the (state, seq) index, so a page costs no more as other states' history grows: without a
+// state filter the walks of every state are merged, newest first.
 func (w *writer) listRows(ctx context.Context, query TaskListQuery) ([]store.ListTasksRow, error) {
-	params := store.ListTasksParams{MaxRows: int64(query.Limit) + 1}
-	if query.State != nil {
-		params.State = sql.NullString{String: string(*query.State), Valid: true}
-	}
+	params := store.ListTasksParams{MaxRows: int64(query.Limit) + 1, BeforeSeq: math.MaxInt64}
 	if query.Repo != nil {
 		params.Repo = sql.NullString{String: string(*query.Repo), Valid: true}
 	}
@@ -160,11 +166,31 @@ func (w *writer) listRows(ctx context.Context, query TaskListQuery) ([]store.Lis
 		params.IncludeArchived = 1
 	}
 	if query.BeforeSeq != nil {
-		params.BeforeSeq = sql.NullInt64{Int64: int64(*query.BeforeSeq), Valid: true}
+		params.BeforeSeq = int64(*query.BeforeSeq)
 	}
-	if len(query.Words) > 0 {
-		seqs, err := w.matchingSeqs(ctx, params, query.Words)
+	states := TaskStates
+	if query.State != nil {
+		states = []contract.TaskState{*query.State}
+	}
+	var rows []store.ListTasksRow
+	for _, state := range states {
+		params.State = string(state)
+		page, err := w.stateRows(ctx, params, query.Words)
 		if err != nil {
+			return nil, err
+		}
+		rows = append(rows, page...)
+	}
+	slices.SortFunc(rows, func(a, b store.ListTasksRow) int { return cmp.Compare(b.Seq, a.Seq) })
+	return rows[:min(len(rows), int(params.MaxRows))], nil
+}
+
+// stateRows reads one state's newest rows. A text filter first picks the tasks whose words match, in Go, and the
+// rows are read for those.
+func (w *writer) stateRows(ctx context.Context, params store.ListTasksParams, words []string) ([]store.ListTasksRow, error) {
+	if len(words) > 0 {
+		seqs, err := w.matchingSeqs(ctx, params, words)
+		if err != nil || len(seqs) == 0 {
 			return nil, err
 		}
 		raw, err := json.Marshal(seqs)
@@ -199,7 +225,7 @@ func (w *writer) matchingSeqs(ctx context.Context, params store.ListTasksParams,
 		if len(rows) < textBatch {
 			return seqs, nil
 		}
-		candidates.BeforeSeq = sql.NullInt64{Int64: rows[len(rows)-1].Seq, Valid: true}
+		candidates.BeforeSeq = rows[len(rows)-1].Seq
 	}
 }
 
@@ -496,23 +522,26 @@ type accountWindow struct {
 	runID   contract.UUID
 }
 
-// accountWindows reads each account's latest ended run, by created_seq, that
-// reported any usage windows.
+// accountWindows reads each configured account's latest ended run, by
+// created_seq, that reported any usage windows.
 func (w *writer) accountWindows(ctx context.Context) (map[contract.Key]accountWindow, error) {
-	rows, err := w.q.AccountLatestWindows(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("engine: account latest windows: %w", err)
-	}
-	out := make(map[contract.Key]accountWindow, len(rows))
-	for _, r := range rows {
-		if !r.AccountID.Valid || !r.EndedAt.Valid || !r.LimitWindowsJson.Valid {
+	out := make(map[contract.Key]accountWindow, len(w.cfg.Routing.Accounts))
+	for _, a := range w.cfg.Routing.Accounts {
+		r, err := w.q.AccountLatestWindow(ctx, string(a.ID))
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("engine: account latest windows: %w", err)
+		}
+		if !r.EndedAt.Valid || !r.LimitWindowsJson.Valid {
 			continue
 		}
 		var windows []contract.LimitWindow
 		if err := json.Unmarshal([]byte(r.LimitWindowsJson.String), &windows); err != nil {
-			return nil, fmt.Errorf("engine: account %s windows: %w", r.AccountID.String, err)
+			return nil, fmt.Errorf("engine: account %s windows: %w", a.ID, err)
 		}
-		out[contract.Key(r.AccountID.String)] = accountWindow{
+		out[a.ID] = accountWindow{
 			windows: windows, endedAt: contract.Timestamp(r.EndedAt.String), runID: contract.UUID(r.ID),
 		}
 	}
@@ -724,19 +753,15 @@ func Health(
 // appliedWorkTypes lists every work type of the latest config.applied, by name, sorted by name: a
 // preview's status and gaps are read from its stored declaration like any other.
 func (w *writer) appliedWorkTypes(ctx context.Context) ([]contract.HealthWorkTypesElem, error) {
-	refs, err := w.appliedRefs(ctx)
+	applied, err := w.appliedTypes(ctx)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]contract.HealthWorkTypesElem, 0, len(refs))
-	for _, ref := range refs {
-		decl, err := w.declaration(ctx, string(ref.SHA256))
-		if err != nil {
-			return nil, err
-		}
+	out := make([]contract.HealthWorkTypesElem, 0, len(applied))
+	for _, a := range applied {
 		out = append(out, contract.HealthWorkTypesElem{
-			Name: decl.decl.Name, Version: decl.decl.Version,
-			Status: contract.HealthWorkTypesElemStatus(decl.decl.Status), Gaps: decl.decl.Gaps,
+			Name: a.decl.Name, Version: a.decl.Version,
+			Status: contract.HealthWorkTypesElemStatus(a.decl.Status), Gaps: a.decl.Gaps,
 		})
 	}
 	slices.SortFunc(out, func(a, b contract.HealthWorkTypesElem) int { return strings.Compare(string(a.Name), string(b.Name)) })

@@ -347,7 +347,7 @@ const maxTextChars = 200
 func (q query) taskFilters(out *engine.TaskListQuery) error {
 	if text, ok := q.get("state"); ok {
 		state := contract.TaskState(text)
-		if !slices.Contains(taskStates, state) {
+		if !slices.Contains(engine.TaskStates, state) {
 			return errors.New("state is not a task state")
 		}
 		out.State = &state
@@ -543,15 +543,9 @@ func answer(w http.ResponseWriter, req *http.Request, doc any) {
 	}
 }
 
-var (
-	taskStates = []contract.TaskState{
-		contract.TaskStateBacklog, contract.TaskStateQueued, contract.TaskStateRunning, contract.TaskStateBlocked,
-		contract.TaskStateDone, contract.TaskStateCancelled,
-	}
-	insightNames = []contract.InsightName{
-		contract.InsightNameUsage, contract.InsightNameTime, contract.InsightNameFailureRate, contract.InsightNameModels,
-	}
-)
+var insightNames = []contract.InsightName{
+	contract.InsightNameUsage, contract.InsightNameTime, contract.InsightNameFailureRate, contract.InsightNameModels,
+}
 
 // query is a request's parameters, each allowed once and only by name.
 type query struct{ values url.Values }

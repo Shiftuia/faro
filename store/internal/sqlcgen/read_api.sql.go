@@ -86,49 +86,27 @@ func (q *Queries) AccountLastSuccess(ctx context.Context, accountID sql.NullStri
 	return ended_at, err
 }
 
-const accountLatestWindows = `-- name: AccountLatestWindows :many
-SELECT s.account_id AS account_id, s.id AS id, s.ended_at AS ended_at, s.limit_windows_json AS limit_windows_json
+const accountLatestWindow = `-- name: AccountLatestWindow :one
+SELECT s.id AS id, s.ended_at AS ended_at, s.limit_windows_json AS limit_windows_json
 FROM stage_runs s
-WHERE s.account_id IS NOT NULL AND s.limit_windows_json IS NOT NULL
-  AND s.created_seq = (SELECT max(o.created_seq) FROM stage_runs o
-                        WHERE o.account_id = s.account_id AND o.limit_windows_json IS NOT NULL)
+WHERE s.account_id = ?1 AND s.limit_windows_json IS NOT NULL
+ORDER BY s.created_seq DESC
+LIMIT 1
 `
 
-type AccountLatestWindowsRow struct {
-	AccountID        sql.NullString
+type AccountLatestWindowRow struct {
 	ID               string
 	EndedAt          sql.NullString
 	LimitWindowsJson sql.NullString
 }
 
-// Each configured account's latest ended run, by created_seq, that reported
-// any usage windows.
-func (q *Queries) AccountLatestWindows(ctx context.Context) ([]AccountLatestWindowsRow, error) {
-	rows, err := q.db.QueryContext(ctx, accountLatestWindows)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []AccountLatestWindowsRow{}
-	for rows.Next() {
-		var i AccountLatestWindowsRow
-		if err := rows.Scan(
-			&i.AccountID,
-			&i.ID,
-			&i.EndedAt,
-			&i.LimitWindowsJson,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
+// The account's latest ended run, by created_seq, that reported any usage
+// windows; no row when none did. One seek of stage_runs_windows.
+func (q *Queries) AccountLatestWindow(ctx context.Context, accountID sql.NullString) (AccountLatestWindowRow, error) {
+	row := q.db.QueryRowContext(ctx, accountLatestWindow, accountID)
+	var i AccountLatestWindowRow
+	err := row.Scan(&i.ID, &i.EndedAt, &i.LimitWindowsJson)
+	return i, err
 }
 
 const activeSwitches = `-- name: ActiveSwitches :many
@@ -742,7 +720,8 @@ SELECT (SELECT count(*) FROM events e1) AS event_count, (SELECT max(e2.seq) FROM
        (SELECT count(*) FROM outbox o1 WHERE o1.state = 'pending' AND (o1.not_before IS NULL OR o1.not_before <= CAST(?1 AS TEXT))) AS outbox_due,
        (SELECT min(coalesce(o2.not_before, o2.created_at)) FROM outbox o2 WHERE o2.state = 'pending' AND (o2.not_before IS NULL OR o2.not_before <= CAST(?1 AS TEXT))) AS outbox_oldest_due_at,
        (SELECT count(*) FROM events e3 WHERE e3.kind = 'broker.event_imported' AND e3.ts > CAST(?2 AS TEXT)) AS broker_warnings_24h,
-       (SELECT count(*) FROM stage_runs r1 WHERE r1.state IN ('starting', 'running', 'stopping')) AS running_runs
+       (SELECT count(*) FROM stage_runs r1 WHERE r1.state IN ('waiting', 'starting', 'running', 'stopping') -- enum: common.v1.json#/$defs/active_stage_run_state
+          AND r1.state <> 'waiting') AS running_runs
 `
 
 type HealthCountsParams struct {
@@ -1216,7 +1195,7 @@ type LastMaintenanceRow struct {
 	At   string
 }
 
-// enum: common.v1.json#/$defs/active_stage_run_state minus waiting
+// both lines, so that stage_runs_active serves the count
 // A rejected report (a superseded attempt) is not a success.
 func (q *Queries) LastMaintenance(ctx context.Context) ([]LastMaintenanceRow, error) {
 	rows, err := q.db.QueryContext(ctx, lastMaintenance)
@@ -1267,24 +1246,24 @@ func (q *Queries) LastNotificationResult(ctx context.Context) (LastNotificationR
 const listTaskTexts = `-- name: ListTaskTexts :many
 SELECT t.seq, t.title, CAST(json_extract(t.spec_json, '$.brief_md') AS TEXT) AS brief
 FROM tasks t JOIN work_types w ON w.sha256 = t.work_type_sha256
-WHERE (t.state = ?1 OR ?1 IS NULL)
+WHERE t.state = ?1
   AND (t.primary_repo = ?2 OR ?2 IS NULL)
   AND (w.name = ?3 OR ?3 IS NULL)
   AND (CAST(?4 AS TEXT) IS NULL OR EXISTS (SELECT 1 FROM task_labels l WHERE l.task_id = t.id AND l.label = CAST(?4 AS TEXT)))
   AND (CAST(?5 AS INTEGER) = 1 OR t.archived_at IS NULL)
-  AND (t.seq < ?6 OR ?6 IS NULL)
+  AND t.seq < ?6
   AND NOT EXISTS (SELECT 1 FROM task_labels p WHERE p.task_id = t.id AND p.label GLOB 'faro:probe:*')
 ORDER BY t.seq DESC
 LIMIT ?7
 `
 
 type ListTaskTextsParams struct {
-	State           sql.NullString
+	State           string
 	Repo            sql.NullString
 	WorkType        sql.NullString
 	Label           sql.NullString
 	IncludeArchived int64
-	BeforeSeq       sql.NullInt64
+	BeforeSeq       int64
 	MaxRows         int64
 }
 
@@ -1338,12 +1317,12 @@ SELECT t.id, t.seq, t.title, w.name AS work_type, t.work_type_sha256, t.state, t
 FROM tasks t JOIN work_types w ON w.sha256 = t.work_type_sha256
 LEFT JOIN gates g ON g.task_id = t.id AND g.state = 'open'
 LEFT JOIN stage_runs gr ON gr.id = g.stage_run_id
-WHERE (t.state = ?1 OR ?1 IS NULL)
+WHERE t.state = ?1
   AND (t.primary_repo = ?2 OR ?2 IS NULL)
   AND (w.name = ?3 OR ?3 IS NULL)
   AND (CAST(?4 AS TEXT) IS NULL OR EXISTS (SELECT 1 FROM task_labels l WHERE l.task_id = t.id AND l.label = CAST(?4 AS TEXT)))
   AND (CAST(?5 AS INTEGER) = 1 OR t.archived_at IS NULL)
-  AND (t.seq < ?6 OR ?6 IS NULL)
+  AND t.seq < ?6
   AND (CAST(?7 AS TEXT) IS NULL OR t.seq IN (SELECT value FROM json_each(CAST(?7 AS TEXT))))
   AND NOT EXISTS (SELECT 1 FROM task_labels p WHERE p.task_id = t.id AND p.label GLOB 'faro:probe:*')
 ORDER BY t.seq DESC
@@ -1351,12 +1330,12 @@ LIMIT ?8
 `
 
 type ListTasksParams struct {
-	State           sql.NullString
+	State           string
 	Repo            sql.NullString
 	WorkType        sql.NullString
 	Label           sql.NullString
 	IncludeArchived int64
-	BeforeSeq       sql.NullInt64
+	BeforeSeq       int64
 	Seqs            sql.NullString
 	MaxRows         int64
 }
@@ -1388,7 +1367,8 @@ type ListTasksRow struct {
 
 // /v1 read API (contracts/api-read.v1.json). Read connections only. Keyset paging on writer seq; no OFFSET.
 // sqlc (engine: sqlite).
-// One keyset page, newest first. Every filter is optional and they are ANDed; archived tasks stay out unless
+// One keyset page of one state, newest first: state and before_seq are required, so both bound the index walk. Every
+// other filter is optional and they are ANDed; archived tasks stay out unless
 // include_archived is 1; a quota probe (a label under faro:probe:) is no task anyone lists. seqs, when given (a JSON array), narrows the page to the tasks a Go-side text match kept.
 func (q *Queries) ListTasks(ctx context.Context, arg ListTasksParams) ([]ListTasksRow, error) {
 	rows, err := q.db.QueryContext(ctx, listTasks,
@@ -1596,7 +1576,7 @@ func (q *Queries) NotificationTaskEnd(ctx context.Context, taskID string) (Notif
 
 const openAlerts = `-- name: OpenAlerts :many
 SELECT a.id, a.kind, a.subject, a.severity, e.ts AS raised_at
-FROM alerts a JOIN events e ON e.id = a.raised_event_id WHERE a.cleared_event_id IS NULL ORDER BY e.seq
+FROM alerts a CROSS JOIN events e ON e.id = a.raised_event_id WHERE a.cleared_event_id IS NULL ORDER BY e.seq
 `
 
 type OpenAlertsRow struct {
@@ -1607,6 +1587,7 @@ type OpenAlertsRow struct {
 	RaisedAt string
 }
 
+// CROSS JOIN keeps alerts the outer loop: for the order by e.seq the planner would otherwise walk the whole event log.
 func (q *Queries) OpenAlerts(ctx context.Context) ([]OpenAlertsRow, error) {
 	rows, err := q.db.QueryContext(ctx, openAlerts)
 	if err != nil {

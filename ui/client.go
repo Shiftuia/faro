@@ -48,8 +48,12 @@ func (c *capture) Write(p []byte) (int, error) { return c.body.Write(p) }
 func (c *capture) WriteHeader(status int) { c.status = status }
 
 // get issues one in-process GET of path against reads, carrying ctx and the
-// caller's own Authorization header, and reports its status and body.
+// caller's own Authorization header, and reports its status and body. Every
+// read goes through here: once the caller has left, none is made.
 func get(ctx context.Context, reads http.Handler, authorization []string, path string) (int, []byte) {
+	if ctx.Err() != nil {
+		return http.StatusInternalServerError, nil
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, path, nil)
 	if err != nil {
 		return http.StatusInternalServerError, nil

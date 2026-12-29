@@ -457,10 +457,10 @@ func (q *Queries) AccountInvocationUsage(ctx context.Context, arg AccountInvocat
 	return q.gen.AccountInvocationUsage(ctx, arg)
 }
 
-// AccountLatestWindows returns each account's latest ended run that reported
-// any usage windows.
-func (q *Queries) AccountLatestWindows(ctx context.Context) ([]sqlcgen.AccountLatestWindowsRow, error) {
-	return q.gen.AccountLatestWindows(ctx)
+// AccountLatestWindow returns the account's latest ended run that reported any
+// usage windows, sql.ErrNoRows when none did.
+func (q *Queries) AccountLatestWindow(ctx context.Context, account string) (sqlcgen.AccountLatestWindowRow, error) {
+	return q.gen.AccountLatestWindow(ctx, sql.NullString{String: account, Valid: true})
 }
 
 // AccountLastSuccess returns when the account's newest run that ended succeeded ended; empty when none did.

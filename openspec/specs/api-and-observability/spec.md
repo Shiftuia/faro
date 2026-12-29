@@ -520,3 +520,17 @@ A task spec MAY carry `notify_ref`, 1 to 256 printable characters, else `422 sch
 #### Scenario: Carried and filtered (backlog: TestEventsCarryTheirTasksNotifyRef, TestEventsFilterByNotifyRef)
 - **WHEN** events are read with and without `notify_ref=R`, with `task`, `since` and `limit`, with a ref that only starts with R, an empty, over-long, unprintable or repeated value, and `faro events --notify-ref R`
 - **THEN** each event of a task with a ref carries it and others (no task, or no ref) carry none; only the events of tasks whose ref is R, whole; `422`; the CLI sends the value whole, and exits 2 on an empty, valueless or repeated flag before any request
+
+### Requirement: Screen read cost
+What the screen and a task page read SHALL cost what they answer, not what history holds: closed and archived tasks, ended runs, old invocations and finished or rejected events. Health's `event_count` and finished maintenance commands are the reads that still grow.
+
+#### Scenario: Long history (step12: TestScreenReadsCostIndependentOfHistory, TestTaskListMergesStatesInSeqOrder, TestQueueAccountWindowsAreTheLatestRunsOwn)
+- **WHEN** the reads are made over a short and a long history; a list names no state; an account has been idle
+- **THEN** about the same database pages; one page in seq order across states; each account's own latest windows
+
+### Requirement: Abandoned reads
+A screen or page whose caller left SHALL make no further `/v1` read, and a request cancelled by its own caller SHALL log one WARN `request abandoned` with its path, never an ERROR; any other failure SHALL log ERROR `request failed`.
+
+#### Scenario: Caller leaves (step12: TestScreenStopsReadingWhenItsCallerLeft, TestOnlyCallerCancellationDowngradesReadErrors)
+- **WHEN** the caller leaves during the first read; a dependency cancels while the caller waits; a real failure meets a departed caller
+- **THEN** one read and one warning; ERROR; ERROR, the answers unchanged

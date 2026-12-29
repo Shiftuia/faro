@@ -2,7 +2,8 @@
 -- sqlc (engine: sqlite).
 
 -- name: ListTasks :many
--- One keyset page, newest first. Every filter is optional and they are ANDed; archived tasks stay out unless
+-- One keyset page of one state, newest first: state and before_seq are required, so both bound the index walk. Every
+-- other filter is optional and they are ANDed; archived tasks stay out unless
 -- include_archived is 1; a quota probe (a label under faro:probe:) is no task anyone lists. seqs, when given (a JSON array), narrows the page to the tasks a Go-side text match kept.
 SELECT t.id, t.seq, t.title, w.name AS work_type, t.work_type_sha256, t.state, t.priority_class, t.tier,
        t.primary_repo, t.current_stage, t.outcome_code, t.created_at, t.updated_at, t.closed_at, t.archived_at,
@@ -13,12 +14,12 @@ SELECT t.id, t.seq, t.title, w.name AS work_type, t.work_type_sha256, t.state, t
 FROM tasks t JOIN work_types w ON w.sha256 = t.work_type_sha256
 LEFT JOIN gates g ON g.task_id = t.id AND g.state = 'open'
 LEFT JOIN stage_runs gr ON gr.id = g.stage_run_id
-WHERE (t.state = sqlc.narg(state) OR sqlc.narg(state) IS NULL)
+WHERE t.state = sqlc.arg(state)
   AND (t.primary_repo = sqlc.narg(repo) OR sqlc.narg(repo) IS NULL)
   AND (w.name = sqlc.narg(work_type) OR sqlc.narg(work_type) IS NULL)
   AND (CAST(sqlc.narg(label) AS TEXT) IS NULL OR EXISTS (SELECT 1 FROM task_labels l WHERE l.task_id = t.id AND l.label = CAST(sqlc.narg(label) AS TEXT)))
   AND (CAST(sqlc.arg(include_archived) AS INTEGER) = 1 OR t.archived_at IS NULL)
-  AND (t.seq < sqlc.narg(before_seq) OR sqlc.narg(before_seq) IS NULL)
+  AND t.seq < sqlc.arg(before_seq)
   AND (CAST(sqlc.narg(seqs) AS TEXT) IS NULL OR t.seq IN (SELECT value FROM json_each(CAST(sqlc.narg(seqs) AS TEXT))))
   AND NOT EXISTS (SELECT 1 FROM task_labels p WHERE p.task_id = t.id AND p.label GLOB 'faro:probe:*')
 ORDER BY t.seq DESC
@@ -29,12 +30,12 @@ LIMIT sqlc.arg(max_rows);
 -- order: the Go match keeps the first page's worth and hands their seqs back to ListTasks.
 SELECT t.seq, t.title, CAST(json_extract(t.spec_json, '$.brief_md') AS TEXT) AS brief
 FROM tasks t JOIN work_types w ON w.sha256 = t.work_type_sha256
-WHERE (t.state = sqlc.narg(state) OR sqlc.narg(state) IS NULL)
+WHERE t.state = sqlc.arg(state)
   AND (t.primary_repo = sqlc.narg(repo) OR sqlc.narg(repo) IS NULL)
   AND (w.name = sqlc.narg(work_type) OR sqlc.narg(work_type) IS NULL)
   AND (CAST(sqlc.narg(label) AS TEXT) IS NULL OR EXISTS (SELECT 1 FROM task_labels l WHERE l.task_id = t.id AND l.label = CAST(sqlc.narg(label) AS TEXT)))
   AND (CAST(sqlc.arg(include_archived) AS INTEGER) = 1 OR t.archived_at IS NULL)
-  AND (t.seq < sqlc.narg(before_seq) OR sqlc.narg(before_seq) IS NULL)
+  AND t.seq < sqlc.arg(before_seq)
   AND NOT EXISTS (SELECT 1 FROM task_labels p WHERE p.task_id = t.id AND p.label GLOB 'faro:probe:*')
 ORDER BY t.seq DESC
 LIMIT sqlc.arg(max_rows);
@@ -170,14 +171,14 @@ FROM invocations i JOIN stage_runs s ON s.id = i.stage_run_id
 WHERE s.account_id IS NOT NULL AND i.ended_at IS NOT NULL
   AND i.ended_at >= CAST(sqlc.arg(since_7d) AS TEXT) AND i.ended_at < CAST(sqlc.arg(computed_at) AS TEXT);
 
--- name: AccountLatestWindows :many
--- Each configured account's latest ended run, by created_seq, that reported
--- any usage windows.
-SELECT s.account_id AS account_id, s.id AS id, s.ended_at AS ended_at, s.limit_windows_json AS limit_windows_json
+-- name: AccountLatestWindow :one
+-- The account's latest ended run, by created_seq, that reported any usage
+-- windows; no row when none did. One seek of stage_runs_windows.
+SELECT s.id AS id, s.ended_at AS ended_at, s.limit_windows_json AS limit_windows_json
 FROM stage_runs s
-WHERE s.account_id IS NOT NULL AND s.limit_windows_json IS NOT NULL
-  AND s.created_seq = (SELECT max(o.created_seq) FROM stage_runs o
-                        WHERE o.account_id = s.account_id AND o.limit_windows_json IS NOT NULL);
+WHERE s.account_id = sqlc.arg(account_id) AND s.limit_windows_json IS NOT NULL
+ORDER BY s.created_seq DESC
+LIMIT 1;
 
 -- name: EventsSince :many
 -- The notify_ref is the event's task's, read from its spec and never stored with the event, '' when there is none (a ref
@@ -190,8 +191,9 @@ WHERE e.seq > sqlc.arg(since) AND (e.task_id = sqlc.narg(task_id) OR sqlc.narg(t
 ORDER BY e.seq LIMIT sqlc.arg(max_rows);
 
 -- name: OpenAlerts :many
+-- CROSS JOIN keeps alerts the outer loop: for the order by e.seq the planner would otherwise walk the whole event log.
 SELECT a.id, a.kind, a.subject, a.severity, e.ts AS raised_at
-FROM alerts a JOIN events e ON e.id = a.raised_event_id WHERE a.cleared_event_id IS NULL ORDER BY e.seq;
+FROM alerts a CROSS JOIN events e ON e.id = a.raised_event_id WHERE a.cleared_event_id IS NULL ORDER BY e.seq;
 
 -- name: ActiveSwitches :many
 -- The active row of each switch kind and subject with who set it and why, for GET /v1/switches and the queue's
@@ -204,7 +206,8 @@ SELECT (SELECT count(*) FROM events e1) AS event_count, (SELECT max(e2.seq) FROM
        (SELECT count(*) FROM outbox o1 WHERE o1.state = 'pending' AND (o1.not_before IS NULL OR o1.not_before <= CAST(sqlc.arg(now) AS TEXT))) AS outbox_due,
        (SELECT min(coalesce(o2.not_before, o2.created_at)) FROM outbox o2 WHERE o2.state = 'pending' AND (o2.not_before IS NULL OR o2.not_before <= CAST(sqlc.arg(now) AS TEXT))) AS outbox_oldest_due_at,
        (SELECT count(*) FROM events e3 WHERE e3.kind = 'broker.event_imported' AND e3.ts > CAST(sqlc.arg(day_ago) AS TEXT)) AS broker_warnings_24h,
-       (SELECT count(*) FROM stage_runs r1 WHERE r1.state IN ('starting', 'running', 'stopping')) AS running_runs; -- enum: common.v1.json#/$defs/active_stage_run_state minus waiting
+       (SELECT count(*) FROM stage_runs r1 WHERE r1.state IN ('waiting', 'starting', 'running', 'stopping') -- enum: common.v1.json#/$defs/active_stage_run_state
+          AND r1.state <> 'waiting') AS running_runs; -- both lines, so that stage_runs_active serves the count
 
 -- name: LastMaintenance :many
 -- A rejected report (a superseded attempt) is not a success.
