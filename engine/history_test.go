@@ -194,7 +194,7 @@ func TestReadsOfATaskPinnedToABrokenDeclarationMarkItsPipelineUnavailable(t *tes
 	wantUnavailable(t, "task detail", detail.PipelineUnavailable, detail.Pipeline)
 }
 
-// A start job an earlier release stored is what a restart's manifest repair reads back.
+// A capacity pass reads back a start job an earlier release stored.
 func TestBrokerRunReadsAStartJobWithARemovedField(t *testing.T) {
 	db := historyDB(t, storedDeclaration(t, withRemovedFields))
 	ctx := t.Context()

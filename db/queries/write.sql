@@ -327,13 +327,6 @@ WHERE s.broker_settled = 0
   AND EXISTS (SELECT 1 FROM outbox o WHERE o.stage_run_id = s.id AND o.kind = 'start_job' AND o.attempts > 0)
 ORDER BY s.created_seq;
 
--- name: EndedJobRuns :many
--- Runs that are over and had a start_job, so may have a run directory: those a restart checks for a manifest that
--- never reached their end.
-SELECT s.id FROM stage_runs s JOIN outbox o ON o.stage_run_id = s.id AND o.kind = 'start_job'
-WHERE s.state IN ('succeeded', 'failed', 'stopped') -- enum: local
-ORDER BY s.created_seq;
-
 -- name: EndedRwMainWorkspaces :many
 -- Ended runs whose start_job asked for a read-write main workspace and whose release has not failed for good, with the
 -- paths a release removes: the run's own recorded workspace and temp dir (a run that ended before it started

@@ -10,22 +10,6 @@ import (
 	"github.com/Shiftuia/faro/store"
 )
 
-// EndedRuns are the runs that are over and had a start_job, oldest first.
-func (e *Engine) EndedRuns(ctx context.Context) ([]contract.UUID, error) {
-	var out []contract.UUID
-	err := store.ReadTx(ctx, e.db, func(tx *sql.Tx) error {
-		ids, err := store.New(tx).EndedJobRuns(ctx)
-		for _, id := range ids {
-			out = append(out, contract.UUID(id))
-		}
-		return err
-	})
-	if err != nil {
-		return nil, fmt.Errorf("engine: ended runs: %w", err)
-	}
-	return out, nil
-}
-
 // EndedRwMainWorkspaces are the ended runs that held an rw-main workspace, oldest first, each with the paths a
 // release removes, read without decoding their jobs or their tasks.
 func (e *Engine) EndedRwMainWorkspaces(ctx context.Context) ([]contract.EndedWorkspace, error) {

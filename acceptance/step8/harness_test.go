@@ -134,7 +134,6 @@ type lab struct {
 	startedSeen     chan contract.EventRecord
 	resumeStarted   <-chan struct{}
 	beforeEnd       func(context.Context, contract.EventRecord) error
-	afterEnd        func(context.Context, contract.EventRecord) error
 	instructions    func(context.Context, contract.Job) (string, error)
 	deliverer       *deliverFake
 }
@@ -648,11 +647,7 @@ func (s *workerState) Submit(ctx context.Context, ev contract.EventRecord) error
 			return err
 		}
 	}
-	err := s.Engine.Submit(ctx, ev)
-	if err == nil && s.b.afterEnd != nil {
-		return s.b.afterEnd(ctx, ev)
-	}
-	return err
+	return s.Engine.Submit(ctx, ev)
 }
 
 type plainLauncher struct{}

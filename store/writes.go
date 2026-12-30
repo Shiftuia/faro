@@ -274,11 +274,6 @@ func (q *Queries) BrokerWork(ctx context.Context) ([]string, error) {
 	return q.gen.BrokerWork(ctx)
 }
 
-// EndedJobRuns returns the runs that are over and had a start_job.
-func (q *Queries) EndedJobRuns(ctx context.Context) ([]string, error) {
-	return q.gen.EndedJobRuns(ctx)
-}
-
 // EndedRwMainWorkspaces returns the ended runs whose start_job asked for an rw-main workspace, with the paths a
 // release removes.
 func (q *Queries) EndedRwMainWorkspaces(ctx context.Context) ([]sqlcgen.EndedRwMainWorkspacesRow, error) {

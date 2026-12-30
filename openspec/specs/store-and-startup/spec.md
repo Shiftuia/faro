@@ -189,7 +189,7 @@ A document an earlier release stored (a declaration, task spec, start job) SHALL
 
 #### Scenario: Old declarations (step12: TestReadsServeTasksPinnedToOldDeclarations, TestWritePathsStayStrictForOldDeclarations; engine: TestBrokerRunReadsAStartJobWithARemovedField)
 - **WHEN** a task is pinned to a declaration stored without `intake`, with an intake lacking `repos`, with members since removed such as a stage's `network`, or before work-type v2; its run's stored start job carries a removed member
-- **THEN** the task list, queue, screen and task show succeed with the whole pipeline and a null marker; the run's capacity state, which manifest repair reads, loads; the same bytes through the strict decoder are refused
+- **THEN** the task list, queue, screen and task show succeed with the whole pipeline and a null marker; the run's capacity state loads; the same bytes through the strict decoder are refused
 
 #### Scenario: Broken history (step12: TestUnreadableDeclarationMarksOnlyItsOwnRow, TestUnreadableDeclarationIsLoggedOncePerSha)
 - **WHEN** a stored declaration lacks a stage's `kind`, has an unknown stage kind or `stages` that is not a list; a stored start job lacks `paths`

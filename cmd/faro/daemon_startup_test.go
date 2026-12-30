@@ -17,8 +17,18 @@ import (
 	"github.com/Shiftuia/faro/worker"
 )
 
-// K-63. A failure in the worker's startup read must occur before the bind
-// callback. Retain the writer's startup schema and requeue path.
+// failingSweep is an agent runtime whose leftover containers cannot be swept.
+type failingSweep struct {
+	worker.AgentRuntime
+	err error
+}
+
+func (s failingSweep) Sweep(context.Context, func(context.Context, contract.UUID) (bool, error)) error {
+	return s.err
+}
+
+// K-63. A failure in the worker's startup recovery, its container sweep, must
+// refuse the start before the bind callback.
 func TestWorkerRecoveryPrecedesBind(t *testing.T) {
 	ctx := liveContext(t)
 	db, err := store.OpenWriter(ctx, filepath.Join(t.TempDir(), "faro.db"))
@@ -29,9 +39,6 @@ func TestWorkerRecoveryPrecedesBind(t *testing.T) {
 	if err := store.MigrateUp(ctx, db); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.ExecContext(ctx, "ALTER TABLE outbox RENAME COLUMN stage_run_id TO inaccessible_run_id"); err != nil {
-		t.Fatal(err)
-	}
 
 	attemptedBind := false
 	bind := func(context.Context, *engine.Engine) (daemon.Loop, error) {
@@ -39,10 +46,11 @@ func TestWorkerRecoveryPrecedesBind(t *testing.T) {
 		return func(ctx context.Context) error { return ctx.Err() }, nil
 	}
 	cfg := contract.Config{Broker: contract.ConfigBrokerFake}
-	deps := worker.Dependencies{Now: time.Now}
+	errSweep := errors.New("container sweep failed")
+	deps := worker.Dependencies{Now: time.Now, AgentRuntime: failingSweep{err: errSweep}}
 	err = runDaemon(ctx, db, cfg, staticRoles(""), nil, deps, bind)
-	if err == nil || !strings.Contains(err.Error(), "ended runs") || !strings.Contains(err.Error(), "stage_run_id") {
-		t.Fatalf("want the worker recovery query error, got %v", err)
+	if !errors.Is(err, errSweep) {
+		t.Fatalf("want the container sweep's error, got %v", err)
 	}
 	if attemptedBind {
 		t.Error("daemon began binding before worker recovery failed")

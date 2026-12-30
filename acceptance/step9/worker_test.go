@@ -109,7 +109,6 @@ func (s *stateFake) BrokerRun(context.Context, contract.UUID) (broker.Run, error
 func (s *stateFake) StageRun(context.Context, contract.UUID) (contract.StageRunRecord, error) {
 	return s.record, nil
 }
-func (*stateFake) EndedRuns(context.Context) ([]contract.UUID, error) { return nil, nil }
 
 // OpenGateOn answers that a gate is open on every run, so no run here ever has its workspace removed.
 func (*stateFake) OpenGateOn(context.Context, contract.UUID) (bool, error)      { return true, nil }

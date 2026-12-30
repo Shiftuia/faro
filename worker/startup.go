@@ -1,77 +1,22 @@
 package worker
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
 	"errors"
-	"io/fs"
-	"log/slog"
-	"os"
-	"path/filepath"
 
 	"github.com/Shiftuia/faro/contract"
-	"github.com/Shiftuia/faro/worker/prepare"
 )
 
-// Startup writes again the manifest of every run that is over and whose manifest
-// is missing or does not show the run as committed: a daemon that died after the end committed,
-// or an end nobody was following, leaves no command to write it. Call it after the
-// writer's startup and before dispatch. A run whose files cannot be repaired is
-// logged and left.
+// Startup drops leftover pins, then removes the containers of runs that are not
+// alive. Call it after the writer's startup and before dispatch. It leaves an
+// ended run's files alone: the database is the record.
 func (w *Worker) Startup(ctx context.Context) error {
 	w.reconcilePins(ctx)
-	if w.deps.AgentRuntime != nil {
-		if err := w.deps.AgentRuntime.Sweep(ctx, w.containerOwned); err != nil {
-			return err
-		}
+	if w.deps.AgentRuntime == nil {
+		return nil
 	}
-	runs, err := w.deps.State.EndedRuns(ctx)
-	if err != nil {
-		return err
-	}
-	for _, run := range runs {
-		if err := w.repairManifest(ctx, run); err != nil {
-			slog.WarnContext(ctx, "worker_manifest_repair_failed", "stage_run_id", string(run), "error", err.Error())
-		}
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// repairManifest writes the manifest of an ended run that does not show it as it
-// is.
-func (w *Worker) repairManifest(ctx context.Context, id contract.UUID) error {
-	run, err := w.deps.State.BrokerRun(ctx, id)
-	if err != nil || run.Job == nil {
-		return err
-	}
-	job := *run.Job
-	if own, err := prepare.HasRunDir(job); err != nil || !own {
-		return err
-	}
-	raw, err := os.ReadFile(filepath.Join(string(job.Paths.RunDir), manifestFile))
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-	case err != nil:
-		return err
-	default:
-		record, err := w.deps.State.StageRun(ctx, id)
-		if err != nil {
-			return err
-		}
-		// One that does not read back is written again, like a missing one, and so
-		// is one that differs from the committed run in anything: its capacity, say,
-		// can settle after the end.
-		if old, err := decodeAs[contract.RunManifest]("faro/run-manifest.v1", raw); err == nil {
-			if same, err := sameRecord(old.StageRun, record); err != nil || same {
-				return err
-			}
-		}
-	}
-	return w.writeManifest(ctx, job)
+	return w.deps.AgentRuntime.Sweep(ctx, w.containerOwned)
 }
 
 // containerOwned reports whether a named container's run is still alive:
@@ -96,14 +41,4 @@ func (w *Worker) containerOwned(ctx context.Context, run contract.UUID) (bool, e
 	default:
 		return false, errors.New("worker: unknown run state " + string(record.State))
 	}
-}
-
-// sameRecord reports two run records that read the same on the wire.
-func sameRecord(a, b contract.StageRunRecord) (bool, error) {
-	left, err := encode(a)
-	if err != nil {
-		return false, err
-	}
-	right, err := encode(b)
-	return bytes.Equal(left, right), err
 }

@@ -26,7 +26,7 @@ package worker // Dependencies.Build contract.FaroBuild replaces Revision; the m
 - The catalog reaches reads through `ReadDeps.Catalog`, like `ReadDeps.Config`, instead of new `ApplyConfig` and
   `Reload` parameters: every existing caller stays as it is, and the estimate is a read-time derivation.
 - `estimate`, `invocation_estimates` and `faro_build` on `stage-run.v1` are optional-nullable, not required:
-  the worker decodes stored run manifests (`worker/startup.go`) and an older manifest must still decode.
+  released schemas are frozen, so a record written before them must still decode.
 - An estimate's `usd` is compared as an exact rational, never as text: `"0.0000003"` and `"3E-7"` are equal.
 - Name: `model_reported`, else the route model; a reported name that does not resolve never falls back.
 - The price in force is the model's row with the greatest `effective_from` at or before the invocation's

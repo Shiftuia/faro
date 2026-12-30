@@ -89,7 +89,7 @@ func Run(
 		return errors.New("faro: unknown broker " + string(cfg.Broker))
 	}
 	// Recovery comes before anything is scheduled, dispatched or served, and the
-	// worker's own read of ended runs before a listener is bound. The caller
+	// worker's pin cleanup and container sweep before a listener is bound. The caller
 	// already checked startup integrity and registered the build's reference
 	// rows over a writer of its own, before this one existed, so recovery here
 	// finds every value it needs.

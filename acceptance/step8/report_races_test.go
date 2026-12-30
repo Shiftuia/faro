@@ -2,8 +2,6 @@ package step8_test
 
 import (
 	"context"
-	"os"
-	"strings"
 	"sync"
 	"testing"
 
@@ -185,102 +183,5 @@ AND NOT EXISTS (SELECT 1 FROM events x WHERE x.kind='event.rejected' AND x.causa
 		want(t, b.attempts(j, "start_job"), 2)
 		want(t, b.units.callCounts().starts, 1)
 		want(t, b.process.count(), 1)
-	})
-}
-
-// K-28, AC-6, X-30. End is committed and the original command is closed before
-// the daemon dies. Startup must regenerate the manifest from the committed run.
-func TestStartupRepairsTerminalManifest(t *testing.T) {
-	for _, damage := range []string{"stale", "missing", "same-state-metadata"} {
-		t.Run(damage, func(t *testing.T) {
-			scenario(t, "hostres", func(b *lab) {
-				t := b.t
-				committed := make(chan struct{}, 1)
-				b.afterEnd = func(ctx context.Context, _ contract.EventRecord) error {
-					committed <- struct{}{}
-					<-ctx.Done()
-					return ctx.Err()
-				}
-				j := b.start(b.intake("manifest-crash"), "execute")
-				b.started(j, false, true, 1)
-				b.finish(j)
-				b.until("terminal commit before manifest write", func() bool { return len(committed) == 1 })
-				b.terminal(j, "succeeded", "")
-				b.settled(j, "released")
-				b.shutdown()
-				path := b.file(j, "manifest.json")
-				old := parse[contract.RunManifest](t, read(t, path))
-				want(t, old.StageRun.State, contract.StageRunStateRunning)
-				switch damage {
-				case "missing":
-					must(t, os.Remove(path))
-				case "same-state-metadata":
-					record, err := b.e.StageRun(t.Context(), j.StageRunID)
-					must(t, err)
-					old.StageRun = record
-					stale := hash([]byte("older prompt"))
-					old.StageRun.PromptSHA256 = &stale
-					raw := encode(t, old)
-					_, err = decode.Decode("faro/run-manifest.v1", raw)
-					must(t, err)
-					must(t, os.WriteFile(path, raw, 0600))
-				}
-				b.afterEnd = nil
-				b.boot()
-				b.manifest(j, "succeeded")
-				got := parse[contract.RunManifest](t, read(t, path))
-				record, err := b.e.StageRun(t.Context(), j.StageRunID)
-				must(t, err)
-				if damage == "same-state-metadata" && (got.StageRun.PromptSHA256 == nil || *got.StageRun.PromptSHA256 != *record.PromptSHA256) {
-					t.Fatal("startup left stale prompt metadata on a terminal manifest")
-				}
-				equalJSON(t, encode(t, got.StageRun), encode(t, record))
-				want(t, strings.Contains(string(read(t, path)), stdout), false)
-				want(t, b.attempts(j, "start_job"), 1)
-				want(t, b.process.count(), 1)
-				b.terminal(j, "succeeded", "")
-			})
-		})
-	}
-}
-
-// K-28. A terminal manifest can be written before its reservation settles.
-// After a restart it must agree with the complete settled run projection.
-func TestStartupRepairsTerminalManifestWithHeldCapacity(t *testing.T) {
-	scenario(t, "hostres", func(b *lab) {
-		t := b.t
-		allowRelease := make(chan struct{})
-		release := sync.OnceFunc(func() { close(allowRelease) })
-		defer release()
-		b.server.setBeforeRelease(func() { <-allowRelease })
-		j := b.start(b.intake("manifest-before-broker-settlement"), "execute")
-		b.started(j, false, true, 1)
-		b.finish(j)
-		b.terminal(j, "succeeded", "")
-		b.manifest(j, "succeeded")
-		path := b.file(j, "manifest.json")
-		stale := read(t, path)
-		old := parse[contract.RunManifest](t, stale)
-		want(t, old.StageRun.Capacity != nil, true)
-		want(t, old.StageRun.Capacity.Status, contract.BrokerStatusHeld)
-		want(t, old.StageRun.Capacity.Settled, false)
-		release()
-		b.settled(j, "released")
-		b.shutdown()
-		must(t, os.WriteFile(path, stale, 0600))
-		b.boot()
-		b.manifest(j, "succeeded")
-		got := parse[contract.RunManifest](t, read(t, path))
-		record, err := b.e.StageRun(t.Context(), j.StageRunID)
-		must(t, err)
-		want(t, record.Capacity != nil, true)
-		want(t, record.Capacity.Status, contract.BrokerStatusEnded)
-		want(t, record.Capacity.Settled, true)
-		want(t, got.StageRun.Capacity != nil, true)
-		if got.StageRun.Capacity.Status != record.Capacity.Status || got.StageRun.Capacity.Settled != record.Capacity.Settled {
-			t.Fatalf("startup left manifest capacity %s (settled: %t), committed capacity is %s (settled: %t)",
-				got.StageRun.Capacity.Status, got.StageRun.Capacity.Settled, record.Capacity.Status, record.Capacity.Settled)
-		}
-		equalJSON(t, encode(t, got.StageRun), encode(t, record))
 	})
 }

@@ -42,8 +42,6 @@ type State interface {
 	// SubmitCompletion applies, as Submit does but in one transaction, the end of
 	// a run and the start it still owes.
 	SubmitCompletion(ctx context.Context, started, ended contract.EventRecord) error
-	// EndedRuns are the runs that are over and had a start_job.
-	EndedRuns(ctx context.Context) ([]contract.UUID, error)
 	// OpenGateOn reports an open gate on the run, whose workspace its owner may still inspect.
 	OpenGateOn(ctx context.Context, run contract.UUID) (bool, error)
 	RaiseAlert(ctx context.Context, kind contract.AlertKind, subject string) error

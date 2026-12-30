@@ -13,11 +13,16 @@ A stage run SHALL be a `job.v1` document carrying every worker input, and the wo
 - **THEN** it decodes as `faro/job.v1` with `[]`; a copy sharing nothing with the spec
 
 ### Requirement: Run files written atomically (NFR-13, FR-97)
-Every file another process reads SHALL be written by temp file and rename (fsync for intents and credentials); `job.json` SHALL be written last under the spawn mutex, and `faro.run-manifest.v1`, with no message text, at collection, at the terminal state and by startup when missing or stale.
+Every file another process reads SHALL be written by temp file and rename (fsync for intents and credentials); `job.json` SHALL be written last under the spawn mutex, and `faro.run-manifest.v1`, with no message text, at collection and at the terminal state. Startup SHALL leave an ended run's files alone.
 
-#### Scenario: X-30 manifests (step8: TestStartupRepairsTerminalManifest, TestStartupRepairsTerminalManifestWithHeldCapacity)
-- **WHEN** the daemon died between a run's end and its manifest; capacity settled after the end
-- **THEN** startup rewrites the manifest from the whole run record
+#### Scenario: Terminal manifest (step8: TestWorkerLifecycleAcrossBrokers)
+- **WHEN** a run ends
+- **THEN** its manifest shows the terminal state
+
+#### Scenario: X-30 ended runs at startup (daemon: TestServeLeavesEndedRunsAlone)
+- **WHEN** faro starts, twice, over ended runs whose stored start jobs or pinned declaration it can no longer read
+- **THEN** `/v1/health` answers 200, nothing is logged about them or a manifest, and their manifests keep their bytes
+- **AND** residual: a daemon death between a run's end and its manifest, or capacity settling after the end, leaves that file stale or missing; the database is the record
 
 ### Requirement: A fresh checkout at a run-private pin
 Outside a `dir` workspace Prepare SHALL fetch each declared remote and branch into `refs/faro/pin/<run id>` and the kept `refs/faro/branch/<hex name>`, cloning a missing source, and give every attempt a fresh checkout at that pin borrowing the clone's objects, mounted read-only in containers (a `dir` one only ensures clones); Git SHALL read no user or system config, hooks or prompts, and only clone and fetch get the configured credential helper.
