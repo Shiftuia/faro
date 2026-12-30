@@ -14,7 +14,9 @@ import (
 // withAgyAccount adds an enabled agy account whose token_file is home, and the routing rows that
 // make it routable: the fallback stays on the subscription, and the owner's own row sends
 // research to an agy Gemini model.
-func withAgyAccount(f *fixture, home string) {
+func withAgyAccount(t *testing.T, f *fixture, home string) {
+	t.Helper()
+	f.cfg["model_catalog_file"] = filepath.Join(shipped.Root(t), "config", "models.toml")
 	routing := table(f.cfg, "routing")
 	accounts, _ := routing["accounts"].([]map[string]any)
 	routing["accounts"] = append(accounts, map[string]any{
@@ -24,7 +26,7 @@ func withAgyAccount(f *fixture, home string) {
 		{"work_type": "*", "stage": "*", "tier": "*",
 			"candidates": []map[string]any{{"cli": "subscription", "model": "sonnet", "effort": "medium"}}},
 		{"work_type": "research", "stage": "*", "tier": "*",
-			"candidates": []map[string]any{{"cli": "agy", "model": "gemini-3.1-pro-high", "effort": "high"}}},
+			"candidates": []map[string]any{{"cli": "agy", "model": "gemini-4-neon-high", "effort": "none"}}},
 	}
 }
 
@@ -34,7 +36,7 @@ func TestValidateAdmitsAnAgyAccountByItsHome(t *testing.T) {
 	f := newFixture(t)
 	home := filepath.Join(f.root, "agy-home")
 	must(t, os.MkdirAll(filepath.Join(home, ".gemini", "antigravity-cli"), 0o700))
-	withAgyAccount(f, home)
+	withAgyAccount(t, f, home)
 	f.write(t, f.cfg)
 	stdout, stderr, code := f.run(t, "config", "validate")
 	if code != 0 || stdout != "ok\n" || stderr != "" {
@@ -54,7 +56,7 @@ func TestValidateRefusesAnAgyAccountWithoutItsHome(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f := newFixture(t)
-			withAgyAccount(f, c.home(f))
+			withAgyAccount(t, f, c.home(f))
 			f.write(t, f.cfg)
 			stdout, stderr, code := f.run(t, "config", "validate")
 			message, ended := strings.CutSuffix(stderr, "\n")

@@ -19,7 +19,7 @@ provider = "anthropic"
 family = "claude"
 label = "Claude Sonnet 5.5"
 aliases = []
-efforts = { subscription = ["low", "medium", "high", "max"], agy = [] }
+efforts = { subscription = ["low", "medium", "high", "max"] }
 
 [[models]]
 id = "gemini-4-neon-high"
@@ -27,7 +27,7 @@ provider = "google"
 family = "gemini"
 label = "Gemini 4 Neon"
 aliases = []
-efforts = { agy = ["low", "medium", "high", "xhigh"] }
+efforts = { agy = [] }
 
 [[prices]]
 model = "claude-sonnet-5-5"
@@ -67,9 +67,7 @@ usd_per_mtok = { input = "2", output = "10" }
 	}
 }
 
-// AC-1: config/models.toml declares per-CLI effort support: agy does not accept --effort for claude-sonnet-5-5
-// (empty list), while Gemini models on agy accept --effort (including high, never max), and subscription accepts
-// efforts for Claude models.
+// Only Gemini has an agy effort declaration. Its model ids already select effort.
 func TestShippedCatalogDeclaresAgyEffortSupport(t *testing.T) {
 	_, doc := decodeShippedCatalog(t)
 	byID := map[contract.Key]contract.CatalogModel{}
@@ -81,9 +79,10 @@ func TestShippedCatalogDeclaresAgyEffortSupport(t *testing.T) {
 	if !ok {
 		t.Fatal("config/models.toml lacks claude-sonnet-5-5")
 	}
-	agySonnet, hasAgy := sonnet55.Efforts["agy"]
-	if !hasAgy || len(agySonnet) != 0 {
-		t.Errorf("claude-sonnet-5-5 efforts[agy] = %v (present=%v), want present empty []", agySonnet, hasAgy)
+	for _, m := range doc.Models {
+		if _, ok := m.Efforts["agy"]; ok && m.Family != "gemini" {
+			t.Errorf("%s (%s) still declares efforts for agy", m.ID, m.Family)
+		}
 	}
 	subSonnet := sonnet55.Efforts["subscription"]
 	for _, e := range []contract.Effort{contract.EffortLow, contract.EffortMedium, contract.EffortHigh, contract.EffortMax} {
@@ -99,17 +98,8 @@ func TestShippedCatalogDeclaresAgyEffortSupport(t *testing.T) {
 			continue
 		}
 		agyEfforts, present := m.Efforts["agy"]
-		if !present {
-			t.Errorf("%s lacks efforts[agy]", id)
-			continue
-		}
-		for _, want := range []contract.Effort{contract.EffortLow, contract.EffortMedium, contract.EffortHigh, contract.EffortXhigh} {
-			if !slices.Contains(agyEfforts, want) {
-				t.Errorf("%s efforts[agy] = %v, want %s", id, agyEfforts, want)
-			}
-		}
-		if slices.Contains(agyEfforts, contract.EffortMax) {
-			t.Errorf("%s efforts[agy] = %v must not allow max", id, agyEfforts)
+		if !present || len(agyEfforts) != 0 {
+			t.Errorf("%s efforts[agy] = %v (present=%v), want an explicit empty list", id, agyEfforts, present)
 		}
 	}
 }

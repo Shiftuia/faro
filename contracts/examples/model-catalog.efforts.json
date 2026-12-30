@@ -10,8 +10,7 @@
         "family": "claude",
         "label": "Claude Sonnet 5.5",
         "efforts": {
-          "subscription": ["low", "medium", "high", "max"],
-          "agy": []
+          "subscription": ["low", "medium", "high", "max"]
         }
       },
       {
@@ -20,7 +19,7 @@
         "family": "gemini",
         "label": "Gemini 4 Neon",
         "efforts": {
-          "agy": ["low", "medium", "high", "xhigh"]
+          "agy": []
         }
       }
     ],

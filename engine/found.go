@@ -27,6 +27,9 @@ func (w *writer) applyEndFiling(ctx context.Context, r runReport, ended contract
 	if err := w.observeQuota(ctx, r, ended); err != nil {
 		return outcome{}, err
 	}
+	if err := w.watchRoute(ctx, r.record.Route, ended); err != nil {
+		return outcome{}, err
+	}
 	if err := w.fileSpecs(ctx, r, r.record.ID, specs); err != nil {
 		return outcome{}, err
 	}

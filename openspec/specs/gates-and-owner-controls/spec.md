@@ -165,11 +165,11 @@ The chat sink SHALL take only the `digest`, the `no_runnable_account` alert's ra
 - **THEN** one post after the delay, counted from the switch, sign-in alert or quota observation so a restart keeps it, with an account off, signed out or inside a rejected quota window unusable, and one at the clear; none for the rest; the agent sink alone gets the others
 
 ### Requirement: Notification messages
-`faro serve` SHALL send each sink's due `send_notification` rows one at a time in `seq` order through that sink's Notifier as one message of at most 2,000 characters mentioning no one: a gate's task title, stage, kind, question, options, default, failure class and source and `faro gate answer <gate-id> <option>` per option; an alert's kind, subject and severity; a task end's title, seq, work type, outcome, delivery ref, failure class, cost, duration and `faro task show <task-id>`.
+`faro serve` SHALL send each sink's due `send_notification` rows one at a time in `seq` order through that sink's Notifier as one message of at most 2,000 characters mentioning no one: a gate's task title, stage, kind, question, options, default, failure class and source and `faro gate answer <gate-id> <option>` per option; an alert's kind, subject, severity and detail; a task end's title, seq, work type, outcome, delivery ref, failure class, cost, duration and `faro task show <task-id>`.
 
-#### Scenario: Messages (step6: TestGateNotificationMessage; daemon: TestServeSendsChatAlertOnce)
+#### Scenario: Messages (step6: TestGateNotificationMessage; daemon: TestServeSendsChatAlertOnce; step12: TestRouteIncompatibleAlertsOnceAcrossAccountsUntilSuccess)
 - **WHEN** a failure gate's notification is due, also with a 4,000-character question; an alert is raised, then cleared
-- **THEN** one message and one `command.finished` with its reference; the question cut on a character, every answer kept; each state
+- **THEN** one message and one `command.finished` with its reference; the question cut on a character, every answer kept; each state, the raise with its detail and the clear without
 
 #### Scenario: Task-end message (step6: TestTaskEndedMessageReportsTheDelivery, TestTaskEndedAtAFailureGateNamesItsClass)
 - **WHEN** a research task is delivered; a task blocked at a failure gate is cancelled by its answer

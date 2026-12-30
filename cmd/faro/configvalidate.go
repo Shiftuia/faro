@@ -59,6 +59,9 @@ func validateServeAs(ctx context.Context, path string, data []byte, merge func(c
 	if err := checkRunners(cfg, runners); err != nil {
 		return validated{}, &codedError{codeSchemaInvalid, err}
 	}
+	if err := checkRouteFamilies(cfg, catalog, runners); err != nil {
+		return validated{}, &codedError{codeSchemaInvalid, err}
+	}
 	registry, err := loadMCPRegistry(cfg, runners)
 	if err != nil {
 		return validated{}, &codedError{codeSchemaInvalid, err}

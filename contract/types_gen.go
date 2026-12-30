@@ -358,6 +358,7 @@ const AlertKindNoRunnableAccount AlertKind = "no_runnable_account"
 const AlertKindNodeUnhealthy AlertKind = "node_unhealthy"
 const AlertKindNotificationFailed AlertKind = "notification_failed"
 const AlertKindOutboxStuck AlertKind = "outbox_stuck"
+const AlertKindRouteIncompatible AlertKind = "route_incompatible"
 
 type Answer struct {
 	// Actor corresponds to the JSON schema field "actor".
@@ -2028,6 +2029,10 @@ type EventPayloadAlertRaised struct {
 	// AlertID corresponds to the JSON schema field "alert_id".
 	AlertID UUID `json:"alert_id"`
 
+	// What the raiser knows beyond the subject, one line with no control characters;
+	// absent when it knows nothing more.
+	Detail *string `json:"detail,omitzero"`
+
 	// Kind corresponds to the JSON schema field "kind".
 	Kind AlertKind `json:"kind"`
 
@@ -3057,6 +3062,10 @@ const HealthNotificationsLastErrorCodeTimeout HealthNotificationsLastErrorCode =
 const HealthNotificationsLastErrorCodeUnavailable HealthNotificationsLastErrorCode = "unavailable"
 
 type HealthOpenAlertsElem struct {
+
+	// The detail of the event that raised the alert; null when it has none.
+	Detail *string `json:"detail"`
+
 	// ID corresponds to the JSON schema field "id".
 	ID UUID `json:"id"`
 

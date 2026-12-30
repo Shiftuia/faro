@@ -20,16 +20,14 @@ import (
 )
 
 // Task 82953:
-//   - AC-1: an agy account with known usage shows its groups' weekly and five-hour windows (% used, reset)
+//   - AC-1: an agy account with known usage shows Gemini's weekly and five-hour windows (% used, reset)
 //     before any limit, using the facts the agy adapter reads; without fresh numbers it says when it last knew.
 //   - AC-2: a bar at or near its limit, or limited, never renders in the calm colour; one colour rule for all CLIs,
 //     with native meter appearance disabled so browsers cannot paint an exhausted bar green.
 //   - AC-3: the subscription dollar figures (account row spend and counter strip) say they are API-price estimates.
 
-// agyPreLimitJSON is a pre-limit `agy usage --json` reply matching the agy 1.5.31 wire shape (testdata/agy/usage-v1.5.31.json):
-// Gemini weekly 77% remaining (23% used), 3p weekly 73% remaining (27% used) and 5h 47% remaining (53% used),
-// all allowed with reset times. When gemini5hDisabled is false, Gemini 5h is 90% remaining (10% used).
-func agyPreLimitJSON(gemWeekReset, gem5hReset, tpWeekReset, tp5hReset string, gemini5hDisabled bool) string {
+// agyPreLimitJSON varies the Gemini buckets of the recorded usage reply.
+func agyPreLimitJSON(gemWeekReset, gem5hReset string, gemini5hDisabled bool) string {
 	gem5h := `{"id":"gemini-5h","name":"Five Hour Limit Remaining","window":"5h","remaining_fraction":0.9,"reset_time":"` + gem5hReset + `"}`
 	if gemini5hDisabled {
 		gem5h = `{"id":"gemini-5h","name":"Five Hour Limit Remaining","window":"5h","disabled":true,"remaining_fraction":1}`
@@ -37,11 +35,7 @@ func agyPreLimitJSON(gemWeekReset, gem5hReset, tpWeekReset, tp5hReset string, ge
 	return `{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[` +
 		`{"name":"Gemini Models","buckets":[` +
 		`{"id":"gemini-weekly","name":"Weekly Limit Remaining","window":"weekly","remaining_fraction":0.77,"reset_time":"` + gemWeekReset + `"},` +
-		gem5h + `]},` +
-		`{"name":"Claude and GPT models","buckets":[` +
-		`{"id":"3p-weekly","name":"Weekly Limit Remaining","window":"weekly","remaining_fraction":0.73,"reset_time":"` + tpWeekReset + `"},` +
-		`{"id":"3p-5h","name":"Five Hour Limit Remaining","window":"5h","remaining_fraction":0.47,"reset_time":"` + tp5hReset + `"}` +
-		`]}]}}}` + "\n"
+		gem5h + `]}]}}}` + "\n"
 }
 
 // writeFakeAgyUsage writes a fake agy binary that serves per-HOME JSON files from replyDir and exits 1 otherwise.
@@ -79,7 +73,7 @@ func agyPreLimitFixture(t *testing.T) (*fixture, string) {
 	}
 	cfg.Routing.Table = []contract.ConfigRoutingTableElem{{
 		WorkType: "*", Stage: "*", Tier: "*",
-		Candidates: []contract.Candidate{{CLI: contract.CLIAgy, Model: "gemini-3.1-pro-high", Effort: contract.EffortHigh}},
+		Candidates: []contract.Candidate{{CLI: contract.CLIAgy, Model: "gemini-3.1-pro-high", Effort: contract.EffortNone}},
 	}}
 	cfg.Quota.UsageProbeEveryMin = 60
 	f := setupWithDeclarations(t, cfg, shipped.AllWorkTypes(t))
@@ -90,18 +84,15 @@ func agyPreLimitFixture(t *testing.T) (*fixture, string) {
 	for i, acc := range []string{"agy-varya", "agy-fallback"} {
 		f.finished(t, 10+i, "execute", "succeeded", "", 5, lastOK)
 		write(t, f.db, "UPDATE stage_runs SET account_id=? WHERE id=?", acc, id((10+i)*10))
-		for _, pool := range []string{"gemini", "3p"} {
-			write(t, f.db, `INSERT INTO quota_windows(account_id,pool,window_name,status,used_pct,resets_at,observed_at,source,stage_run_id)
- VALUES(?,?,'limit','rejected',NULL,?,?, 'turn', ?)`, acc, pool, plus(readOffset-3*time.Hour-time.Minute), plus(0), id((10+i)*10))
-		}
+		write(t, f.db, `INSERT INTO quota_windows(account_id,pool,window_name,status,used_pct,resets_at,observed_at,source,stage_run_id)
+ VALUES(?,'gemini','limit','rejected',NULL,?,?, 'turn', ?)`, acc, plus(readOffset-3*time.Hour-time.Minute), plus(0), id((10+i)*10))
 	}
 
 	gemWeek, gem5h := plus(readOffset+4*24*time.Hour), plus(readOffset+3*time.Hour)
-	tpWeek, tp5h := plus(readOffset+4*24*time.Hour), plus(readOffset+2*time.Hour)
 	bin := writeFakeAgyUsage(t, root, map[string]string{
-		homes["agy-varya"]: agyPreLimitJSON(gemWeek, gem5h, tpWeek, tp5h, false),
-		homes["agy-clean"]: agyPreLimitJSON(gemWeek, gem5h, tpWeek, tp5h, true),
-		homes["agy-stale"]: agyPreLimitJSON(gemWeek, gem5h, tpWeek, tp5h, true),
+		homes["agy-varya"]: agyPreLimitJSON(gemWeek, gem5h, false),
+		homes["agy-clean"]: agyPreLimitJSON(gemWeek, gem5h, true),
+		homes["agy-stale"]: agyPreLimitJSON(gemWeek, gem5h, true),
 	})
 
 	// Probe agy-stale 2h before the read, then agy-varya and agy-clean 10m before the read.
@@ -121,7 +112,7 @@ func agyPreLimitFixture(t *testing.T) (*fixture, string) {
 }
 
 // TestUIAgyAccountShowsGroupWindowsBeforeAnyLimit pins AC-1: an agy account with known usage from the agy usage
-// adapter shows each model group's weekly and five-hour windows (% used, reset) as bars before any limit — even
+// adapter shows Gemini's weekly and five-hour windows (% used, reset) as bars before any limit — even
 // when it previously had passed generic blocks and a later successful turn — and without fresh numbers shows either
 // the stale reading's age or "last ok <age>" as the other accounts do.
 func TestUIAgyAccountShowsGroupWindowsBeforeAnyLimit(t *testing.T) {
@@ -129,46 +120,26 @@ func TestUIAgyAccountShowsGroupWindowsBeforeAnyLimit(t *testing.T) {
 
 	varya := uiAccountRow(t, body, "agy-varya")
 	want(t, rowState(t, varya), wordAvailable)
-	if ws := windowsOf(t, varya); len(ws) != 0 {
-		t.Errorf("agy-varya shows windows %q on its own row, want them on its pool sub-rows", labelsOf(ws))
-	}
-	tp, _ := uiPoolLine(t, body, "agy-varya", "3p")
-	wantWindows(t, cliWindows{"agy-varya 3p", []string{"5h", "week"}, []float64{53, 27},
-		[][]string{{"53%", "resets in 2h"}, {"27%", "resets in 4d"}}}, windowsOf(t, tp))
-	hides(t, visible(tp), "last ok", "no data", "limited", "until")
-
-	gem, _ := uiPoolLine(t, body, "agy-varya", "gemini")
-	wantWindows(t, cliWindows{"agy-varya gemini", []string{"5h", "week"}, []float64{10, 23},
-		[][]string{{"10%", "resets in 3h"}, {"23%", "resets in 4d"}}}, windowsOf(t, gem))
-	hides(t, visible(gem), "last ok", "no data", "limited", "until")
+	want(t, len(poolLines(t, body, "agy-varya")), 0)
+	wantWindows(t, cliWindows{"agy-varya", []string{"5h", "week"}, []float64{10, 23},
+		[][]string{{"10%", "resets in 3h"}, {"23%", "resets in 4d"}}}, windowsOf(t, varya))
+	hides(t, visible(varya), "last ok", "no data", "limited", "until")
 
 	clean := uiAccountRow(t, body, "agy-clean")
 	want(t, rowState(t, clean), wordAvailable)
-	cleanTP, _ := uiPoolLine(t, body, "agy-clean", "3p")
-	wantWindows(t, cliWindows{"agy-clean 3p", []string{"5h", "week"}, []float64{53, 27},
-		[][]string{{"53%", "resets in 2h"}, {"27%", "resets in 4d"}}}, windowsOf(t, cleanTP))
-	cleanGem, _ := uiPoolLine(t, body, "agy-clean", "gemini")
-	wantWindows(t, cliWindows{"agy-clean gemini", []string{"week"}, []float64{23},
-		[][]string{{"23%", "resets in 4d"}}}, windowsOf(t, cleanGem))
-	hides(t, visible(cleanGem), "5h", "0%", "last ok", "no data")
+	wantWindows(t, cliWindows{"agy-clean", []string{"week"}, []float64{23},
+		[][]string{{"23%", "resets in 4d"}}}, windowsOf(t, clean))
+	hides(t, visible(clean), "5h", "0%", "last ok", "no data")
 
-	staleTP, _ := uiPoolLine(t, body, "agy-stale", "3p")
-	wantWindows(t, cliWindows{"agy-stale 3p", []string{"5h", "week"}, []float64{53, 27},
-		[][]string{{"53%", "resets in 2h", "2h ago"}, {"27%", "resets in 4d", "2h ago"}}}, windowsOf(t, staleTP))
-	staleGem, _ := uiPoolLine(t, body, "agy-stale", "gemini")
-	wantWindows(t, cliWindows{"agy-stale gemini", []string{"week"}, []float64{23},
-		[][]string{{"23%", "resets in 4d", "2h ago"}}}, windowsOf(t, staleGem))
+	stale := uiAccountRow(t, body, "agy-stale")
+	wantWindows(t, cliWindows{"agy-stale", []string{"week"}, []float64{23},
+		[][]string{{"23%", "resets in 4d", "2h ago"}}}, windowsOf(t, stale))
 
 	fb := uiAccountRow(t, body, "agy-fallback")
 	want(t, rowState(t, fb), wordAvailable)
-	for _, pool := range []string{"3p", "gemini"} {
-		line, _ := uiPoolLine(t, body, "agy-fallback", pool)
-		if ws := windowsOf(t, line); len(ws) != 0 {
-			t.Errorf("agy-fallback %s without usage numbers shows windows %q", pool, labelsOf(ws))
-		}
-		shows(t, visible(line), "last ok 3h ago")
-		hides(t, visible(line), "%")
-	}
+	want(t, len(windowsOf(t, fb)), 0)
+	shows(t, visible(fb), "last ok 3h ago")
+	hides(t, visible(fb), "%")
 }
 
 // barColourFixture configures subscription, codex and agy accounts covering calm, warning, high/near-limit,
@@ -223,15 +194,15 @@ func barColourFixture(t *testing.T) (*fixture, string, string) {
 		{"codex-levels", "default", "seven_day", "allowed", 80, 4 * 24 * time.Hour},
 		{"codex-high", "default", "seven_day", "allowed", 92, 4 * 24 * time.Hour},
 		{"codex-limit", "default", "limit", "rejected", nil, time.Hour},
-		{"agy-levels", "3p", "5h", "allowed", 23, 2 * time.Hour},
-		{"agy-levels", "3p", "weekly", "allowed", 80, 4 * 24 * time.Hour},
-		{"agy-levels", "gemini", "weekly", "allowed", 92, 4 * 24 * time.Hour},
+		{"agy-levels", "alpha", "5h", "allowed", 23, 2 * time.Hour},
+		{"agy-levels", "alpha", "weekly", "allowed", 80, 4 * 24 * time.Hour},
+		{"agy-levels", "beta", "weekly", "allowed", 92, 4 * 24 * time.Hour},
 		// agy-dima: both groups limited (one rejected weekly 100%, one generic limit block).
-		{"agy-dima", "3p", "weekly", "rejected", 100, 4 * 24 * time.Hour},
-		{"agy-dima", "gemini", "limit", "rejected", nil, 6 * 24 * time.Hour},
+		{"agy-dima", "alpha", "weekly", "rejected", 100, 4 * 24 * time.Hour},
+		{"agy-dima", "beta", "limit", "rejected", nil, 6 * 24 * time.Hour},
 		// agy-reset: a previously rejected window whose reset has passed -> 0% calm.
-		{"agy-reset", "3p", "weekly", "rejected", 100, -5 * time.Minute},
-		{"agy-reset", "gemini", "weekly", "allowed", 23, 4 * 24 * time.Hour},
+		{"agy-reset", "alpha", "weekly", "rejected", 100, -5 * time.Minute},
+		{"agy-reset", "beta", "weekly", "allowed", 23, 4 * 24 * time.Hour},
 	}
 	for _, r := range rows {
 		write(t, f.db, `INSERT INTO quota_windows(account_id,pool,window_name,status,used_pct,resets_at,observed_at,source)
@@ -435,12 +406,12 @@ func checkBarColoursAtWidth(t *testing.T, rules []cssRule, all []htmlTag, body s
 	check := func(w shownWindow) barFillSpec { return inspectBar(t, rules, all, body, w) }
 	subRow := uiAccountRow(t, body, "sub-levels")
 	codexRow := uiAccountRow(t, body, "codex-levels")
-	agyTP, _ := uiPoolLine(t, body, "agy-levels", "3p")
-	agyGem, _ := uiPoolLine(t, body, "agy-levels", "gemini")
+	agyAlpha, _ := uiPoolLine(t, body, "agy-levels", "alpha")
+	agyBeta, _ := uiPoolLine(t, body, "agy-levels", "beta")
 
 	calmSub := check(windowByLabel(t, subRow, "5h"))
 	assertUniformBand(t, width, "calm 23%", calmSub, map[string]barFillSpec{
-		"sub 23%": calmSub, "codex 23%": check(windowByLabel(t, codexRow, "5h")), "agy 23%": check(windowByLabel(t, agyTP, "5h")),
+		"sub 23%": calmSub, "codex 23%": check(windowByLabel(t, codexRow, "5h")), "agy 23%": check(windowByLabel(t, agyAlpha, "5h")),
 	}, func(name string, spec barFillSpec) {
 		if hasToken(spec.colours, "--warn") || hasToken(spec.colours, "--bad") {
 			t.Errorf("at %.0f px %s renders warning/alarm (%q), want calm", width, name, spec.colours)
@@ -449,25 +420,25 @@ func checkBarColoursAtWidth(t *testing.T, rules []cssRule, all []htmlTag, body s
 
 	assertNonCalmBand(t, width, calmSub.colours, false, map[string]barFillSpec{
 		"sub 80%": check(windowByLabel(t, subRow, "week")), "codex 80%": check(windowByLabel(t, codexRow, "week")),
-		"agy 80%": check(windowByLabel(t, agyTP, "week")),
+		"agy 80%": check(windowByLabel(t, agyAlpha, "week")),
 	})
 	assertNonCalmBand(t, width, calmSub.colours, false, map[string]barFillSpec{
-		"sub 92%": check(windowByLabel(t, uiAccountRow(t, body, "sub-high"), "week")),
+		"sub 92%":   check(windowByLabel(t, uiAccountRow(t, body, "sub-high"), "week")),
 		"codex 92%": check(windowByLabel(t, uiAccountRow(t, body, "codex-high"), "week")),
-		"agy 92%": check(windowByLabel(t, agyGem, "week")),
+		"agy 92%":   check(windowByLabel(t, agyBeta, "week")),
 	})
 
-	dimaTP, _ := uiPoolLine(t, body, "agy-dima", "3p")
-	dimaGem, _ := uiPoolLine(t, body, "agy-dima", "gemini")
+	dimaAlpha, _ := uiPoolLine(t, body, "agy-dima", "alpha")
+	dimaBeta, _ := uiPoolLine(t, body, "agy-dima", "beta")
 	assertNonCalmBand(t, width, calmSub.colours, true, map[string]barFillSpec{
-		"sub limit":             check(windowsOf(t, uiAccountRow(t, body, "sub-limit"))[0]),
-		"codex limit":           check(windowsOf(t, uiAccountRow(t, body, "codex-limit"))[0]),
-		"agy-dima 3p limit":     check(windowsOf(t, dimaTP)[0]),
-		"agy-dima gemini limit": check(windowsOf(t, dimaGem)[0]),
+		"sub limit":            check(windowsOf(t, uiAccountRow(t, body, "sub-limit"))[0]),
+		"codex limit":          check(windowsOf(t, uiAccountRow(t, body, "codex-limit"))[0]),
+		"agy-dima alpha limit": check(windowsOf(t, dimaAlpha)[0]),
+		"agy-dima beta limit":  check(windowsOf(t, dimaBeta)[0]),
 	})
 
-	resetTP, _ := uiPoolLine(t, body, "agy-reset", "3p")
-	if spec := check(windowByLabel(t, resetTP, "week")); hasToken(spec.colours, "--bad") || hasToken(spec.colours, "--warn") {
+	resetAlpha, _ := uiPoolLine(t, body, "agy-reset", "alpha")
+	if spec := check(windowByLabel(t, resetAlpha, "week")); hasToken(spec.colours, "--bad") || hasToken(spec.colours, "--warn") {
 		t.Errorf("at %.0f px reset 0%% bar renders warning/alarm (%q), want calm", width, spec.colours)
 	}
 }

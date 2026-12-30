@@ -44,7 +44,7 @@ func (w *writer) observeQuota(ctx context.Context, r runReport, ended contract.E
 		}
 	}
 	if ended.State == contract.TerminalStageRunStateFailed && ended.Failure != nil && ended.Failure.Class == contract.FailureClassAuth {
-		return w.raiseAlert(ctx, contract.AlertKindAccountSignedOut, string(route.AccountID))
+		return w.raiseAlert(ctx, contract.AlertKindAccountSignedOut, string(route.AccountID), nil)
 	}
 	return nil
 }

@@ -192,7 +192,8 @@ ORDER BY e.seq LIMIT sqlc.arg(max_rows);
 
 -- name: OpenAlerts :many
 -- CROSS JOIN keeps alerts the outer loop: for the order by e.seq the planner would otherwise walk the whole event log.
-SELECT a.id, a.kind, a.subject, a.severity, e.ts AS raised_at
+SELECT a.id, a.kind, a.subject, a.severity, e.ts AS raised_at,
+       CAST(coalesce(json_extract(e.payload_json, '$.detail'), '') AS TEXT) AS detail
 FROM alerts a CROSS JOIN events e ON e.id = a.raised_event_id WHERE a.cleared_event_id IS NULL ORDER BY e.seq;
 
 -- name: ActiveSwitches :many

@@ -20,7 +20,11 @@ func buildHealth(reads screenReads, now time.Time) healthView {
 		Broker: brokerText(h.Broker), AsOf: timeOf(h.CheckedAt, now),
 	}
 	for _, a := range h.OpenAlerts {
-		v.OpenAlerts = append(v.OpenAlerts, string(a.Kind)+": "+a.Subject)
+		line := string(a.Kind) + ": " + a.Subject
+		if a.Detail != nil {
+			line += " — " + *a.Detail
+		}
+		v.OpenAlerts = append(v.OpenAlerts, line)
 	}
 	for _, wt := range h.WorkTypes {
 		if wt.Status == contract.HealthWorkTypesElemStatusPreview {

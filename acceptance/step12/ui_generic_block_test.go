@@ -23,18 +23,18 @@ type genericBlock struct {
 }
 
 // TestUIAGenericBlockThatHoldsIsTheStatusAndOneFullBar pins AC-1's block that holds: codex-hit (the block alone),
-// codex-live (the block beside its 5h and week windows) and agy-hit's gemini pool read "limited until" the block's
+// codex-live (the block beside its 5h and week windows) and agy-hit's beta pool read "limited until" the block's
 // end in their status; their windows column holds every window they reported with its own share and one more bar,
-// full, with no percent and "until" the end's local time; no window reads "limit". agy-hit, whose 3p pool is not
+// full, with no percent and "until" the end's local time; no window reads "limit". agy-hit, whose alpha pool is not
 // blocked, stays available.
 func TestUIAGenericBlockThatHoldsIsTheStatusAndOneFullBar(t *testing.T) {
 	_, body := windowsFixture(t)
-	gemini, _ := uiPoolLine(t, body, "agy-hit", "gemini")
+	beta, _ := uiPoolLine(t, body, "agy-hit", "beta")
 	for _, b := range []genericBlock{
 		{"codex-hit", uiAccountRow(t, body, "codex-hit"), cliWindows{account: "codex-hit"}, plus(windowsRead + time.Hour)},
 		{"codex-live", uiAccountRow(t, body, "codex-live"), cliWindows{"codex-live", []string{"5h", "week"},
 			[]float64{35, 60}, [][]string{{"35%", "resets in 3h"}, {"60%", "resets in 4d"}}}, plus(windowsRead + 50*time.Minute)},
-		{"agy-hit gemini", gemini, cliWindows{account: "agy-hit gemini"}, plus(windowsRead + 2*time.Hour)},
+		{"agy-hit beta", beta, cliWindows{account: "agy-hit beta"}, plus(windowsRead + 2*time.Hour)},
 	} {
 		if state := rowState(t, b.row); !strings.HasPrefix(state, wordLimited+" ") {
 			t.Errorf("%s, blocked until %s, reads %q, want %q and its time", b.what, b.end, state, wordLimited)
@@ -66,10 +66,10 @@ func TestUIAGenericBlockThatHoldsIsTheStatusAndOneFullBar(t *testing.T) {
 		localTime(t, bars[0].markup, b.end)
 	}
 	want(t, rowState(t, uiAccountRow(t, body, "agy-hit")), wordAvailable)
-	thirdParty, _ := uiPoolLine(t, body, "agy-hit", "3p")
-	wantWindows(t, cliWindows{"agy-hit 3p", []string{"5h", "week"}, []float64{10, 20}, [][]string{{"10%"}, {"20%"}}},
-		windowsOf(t, thirdParty))
-	hides(t, visible(thirdParty), "limited", "until")
+	alpha, _ := uiPoolLine(t, body, "agy-hit", "alpha")
+	wantWindows(t, cliWindows{"agy-hit alpha", []string{"5h", "week"}, []float64{10, 20}, [][]string{{"10%"}, {"20%"}}},
+		windowsOf(t, alpha))
+	hides(t, visible(alpha), "limited", "until")
 }
 
 // TestUIAGenericBlockThatPassedIsNotShown pins AC-1's passed block (codex-vpbobrova's third row): codex-passed, whose

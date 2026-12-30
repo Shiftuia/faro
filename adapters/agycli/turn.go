@@ -24,15 +24,13 @@ type turn struct {
 	home, workspace string
 	// conversation is the one a resume runs, empty for a fresh turn.
 	conversation string
-	// model is the route's, which chooses the limit pool a limit failure names.
-	model      string
-	usage      quota.Prober
-	output     contract.OutputContract
-	limits     worker.Limits
-	stageRunID contract.UUID
-	stdin      []byte
-	stdout     io.Writer
-	stderr     io.Writer
+	usage        quota.Prober
+	output       contract.OutputContract
+	limits       worker.Limits
+	stageRunID   contract.UUID
+	stdin        []byte
+	stdout       io.Writer
+	stderr       io.Writer
 }
 
 var _ worker.Turn = (*turn)(nil)
@@ -80,7 +78,7 @@ func (r *Runner) Turn(in worker.Invocation) (worker.Turn, error) {
 		return nil, fmt.Errorf("adapters/agycli: %w: %w", worker.ErrRefused, err)
 	}
 	t := &turn{
-		output: agent.Result.ID, stageRunID: in.Job.StageRunID, model: string(agent.Route.Model), usage: r.usage,
+		output: agent.Result.ID, stageRunID: in.Job.StageRunID, usage: r.usage,
 		home:      string(agent.TokenFile),
 		workspace: filepath.Clean(string(in.Job.Paths.TurnDir())),
 		stdin:     message, stdout: in.Stdout, stderr: in.Stderr,
@@ -90,7 +88,7 @@ func (r *Runner) Turn(in worker.Invocation) (worker.Turn, error) {
 	}
 	t.args = []string{
 		"--print=", "--input-format", "stream-json", "--output-format", "stream-json", "--json-schema", agent.Result.Wire,
-		"--model", t.model, "--dangerously-skip-permissions",
+		"--model", string(agent.Route.Model), "--dangerously-skip-permissions",
 	}
 	if agent.Route.Effort != contract.EffortNone {
 		t.args = append(t.args, "--effort", string(agent.Route.Effort))
@@ -167,14 +165,13 @@ func (t *turn) Run(ctx context.Context, cmd *exec.Cmd) (worker.InvocationResult,
 	}
 	out.TerminalEvent = len(read.results) > 0
 	out.Usage = read.accounting()
-	pool := poolOf(t.model)
 	var unsettled bool
-	out.Result, out.Failure, unsettled = read.outcome(t.output, t.stageRunID, pool, out.Watchdog, out.ExitCode, ctx.Err() != nil, time.Now())
+	out.Result, out.Failure, unsettled = read.outcome(t.output, t.stageRunID, out.Watchdog, out.ExitCode, ctx.Err() != nil, time.Now())
 	if unsettled {
-		t.askUsage(ctx, &out, pool)
+		t.askUsage(ctx, &out)
 	}
-	if out.Failure != nil && out.Failure.Class == contract.FailureClassLimit && pool != "" {
-		rejected := contract.LimitWindowStatusRejected
+	if out.Failure != nil && out.Failure.Class == contract.FailureClassLimit {
+		pool, rejected := poolGemini, contract.LimitWindowStatusRejected
 		// The pool is the meter; agy names no window inside it, and the failure's reset is the pool's.
 		out.LimitWindows = []contract.LimitWindow{{Pool: &pool, Window: quota.GenericBlockWindow, Status: &rejected, ResetsAt: out.Failure.ResetsAt}}
 	}
@@ -188,7 +185,7 @@ func (t *turn) Run(ctx context.Context, cmd *exec.Cmd) (worker.InvocationResult,
 
 // askUsage settles out's failure by the account's usage, asked once. A stop during the lookup
 // leaves an unexplained failure to whatever stopped the payload.
-func (t *turn) askUsage(ctx context.Context, out *worker.InvocationResult, pool string) {
+func (t *turn) askUsage(ctx context.Context, out *worker.InvocationResult) {
 	if t.usage == nil {
 		addDetail(out.Failure, "no usage lookup is configured")
 		return
@@ -198,5 +195,5 @@ func (t *turn) askUsage(ctx context.Context, out *worker.InvocationResult, pool 
 		out.Failure = nil
 		return
 	}
-	settleByUsage(out.Failure, out.ExitCode, pool, windows, err)
+	settleByUsage(out.Failure, out.ExitCode, windows, err)
 }

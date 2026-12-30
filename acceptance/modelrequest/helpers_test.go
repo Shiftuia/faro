@@ -124,21 +124,22 @@ func candidate(cli, model, effort string) contract.Candidate {
 }
 
 // withRouting is the fixture's routing: agent.run's own row puts Opus before Gemini (as the CLIs spell them), the
-// */*/* row Sonnet, GPT-5 on the disabled codex account, Gemini at low effort and gpt-oss under retained data.
+// */*/* row Sonnet, GPT-5 on the disabled codex account, Gemini without effort and gpt-oss under retained data.
 func withRouting(cfg *contract.Config) {
 	cfg.Routing.Accounts = []contract.Account{
 		account("claude-main", "subscription", true), account("google-main", "agy", true), account("openai-main", "codex", false),
+		account("open-main", "opencode", true),
 	}
 	retains := contract.DataUseRetains
-	oss := candidate("agy", "gpt-oss-120b-medium", "medium")
+	oss := candidate("opencode", "gpt-oss-120b-medium", "medium")
 	oss.DataUse = &retains
 	cfg.Routing.Table = []contract.ConfigRoutingTableElem{
 		{WorkType: "agent.run", Stage: "*", Tier: "*", Candidates: []contract.Candidate{
-			candidate("subscription", "opus", "high"), candidate("agy", "gemini-3.1-pro-high", "high"),
+			candidate("subscription", "opus", "high"), candidate("agy", "gemini-3.1-pro-high", "none"),
 		}},
 		{WorkType: "*", Stage: "*", Tier: "*", Candidates: []contract.Candidate{
 			candidate("subscription", "sonnet", "medium"), candidate("codex", "gpt-5-codex", "high"),
-			candidate("agy", "gemini-3-pro", "low"), oss,
+			candidate("agy", "gemini-3-pro", "none"), oss,
 		}},
 	}
 }

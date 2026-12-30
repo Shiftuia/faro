@@ -13,11 +13,9 @@ import (
 // adapter checks it at startup: a token file, a codex login file, or a home directory.
 type account struct{ id, cli string }
 
-// accounts are the configured accounts, one per state the accounts panel shows: alpha is working, beta (agy) is
-// available with a blocked pool, gamma (codex) available after a passed generic block, delta (agy) limited with
-// every pool blocked, epsilon's five-hour window has reset, zeta is off, eta signed out, theta (opencode) has no
-// usage to show, iota (subscription) reported only its weekly window and kappa (codex) is limited by a live
-// generic block beside its two windows.
+// Alpha is working, beta has both Gemini windows in use, gamma has a passed block,
+// delta and zeta are off, epsilon has reset and eta is signed out. Theta has no
+// usage, iota has only its weekly window and kappa is limited by a generic block.
 var accounts = []account{
 	{"alpha", "subscription"}, {"beta", "agy"}, {"gamma", "codex"}, {"delta", "agy"},
 	{"epsilon", "subscription"}, {"zeta", "subscription"}, {"eta", "subscription"}, {"theta", "opencode"},
@@ -46,9 +44,10 @@ func accountsTOML(dir string) string {
 }
 
 // configTOML is a broker-none configuration: faro serve then answers reads and intake only (no unit is ever
-// started), so the seeded running run is never recovered or ended. Every path is under @DIR@.
+// started), so the seeded running run is never recovered or ended. The catalogue is the shipped file.
 const configTOML = `config_version = 1
 work_types_dir = "@DIR@/types"
+model_catalog_file = "@CATALOG@"
 broker = "none"
 clients = []
 
@@ -127,7 +126,7 @@ tier = "*"
 candidates = [
   {cli = "subscription", model = "sonnet", effort = "medium"},
   {cli = "codex", model = "gpt-5.2-codex", effort = "high"},
-  {cli = "agy", model = "gemini-3-pro", effort = "high"},
+  {cli = "agy", model = "gemini-4-neon-high", effort = "none"},
   {cli = "opencode", model = "opencode/free-model", effort = "high", data_use = "none"},
 ]
 
@@ -173,8 +172,9 @@ func writeTree(ctx context.Context, dir, shipped string) error {
 			return err
 		}
 	}
+	catalog := filepath.Join(filepath.Dir(shipped), "models.toml")
 	files := map[string]string{
-		"config.toml": strings.ReplaceAll(strings.Replace(configTOML, "@ACCOUNTS@", accountsTOML(dir), 1), "@DIR@", dir),
+		"config.toml": strings.NewReplacer("@ACCOUNTS@", accountsTOML(dir), "@DIR@", dir, "@CATALOG@", catalog).Replace(configTOML),
 	}
 	for _, a := range accounts {
 		switch a.cli {

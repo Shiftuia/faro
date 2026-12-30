@@ -13,10 +13,10 @@ import (
 // with another model is an idempotency conflict, the same spec a replay.
 func TestAModelRequestIsStoredWithTheTask(t *testing.T) {
 	f := newFixture(t)
-	s := spec("stored", model(geminiID, "high"))
+	s := spec("stored", model(opusID, "high"))
 	task := f.created(s)
 	want(t, "stored model", scalar[string](t, f.peer, "SELECT json_extract(spec_json,'$.model') FROM tasks WHERE id=?", task),
-		`{"effort":"high","id":"`+geminiID+`"}`)
+		`{"effort":"high","id":"`+opusID+`"}`)
 	f.submit(studioToken, s, http.StatusOK)
 	refused(t, f.submit(studioToken, spec("stored", model(sonnetID, "high")), http.StatusConflict), "idempotency_conflict", "")
 	refused(t, f.submit(studioToken, spec("stored", nil), http.StatusConflict), "idempotency_conflict", "")

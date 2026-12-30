@@ -77,9 +77,9 @@ func hasRed(rules []cssRule, all []htmlTag, body, fragment string, at int) bool 
 	return false
 }
 
-// uiProbeFixture seeds three agy accounts via ProbeUsage: agy-varya fresh (gemini blocked 100% + disabled 5h,
-// 3p allowed 17.3% + 5h 0%), agy-dima stale (both pools blocked), and agy-off reset-passed (unknown).
-func uiProbeFixture(t *testing.T, readAt, gemReset, tpReset string) (*fixture, http.Handler) {
+// uiProbeFixture seeds three agy accounts via ProbeUsage: agy-varya fresh (beta blocked 100% + disabled 5h,
+// alpha allowed 17.3% + 5h 0%), agy-dima stale (both pools blocked), and agy-off reset-passed (unknown).
+func uiProbeFixture(t *testing.T, readAt, betaReset, alphaReset string) (*fixture, http.Handler) {
 	t.Helper()
 	f := usageProbeRouting(t, 60)
 	now := instant(epoch)
@@ -88,19 +88,19 @@ func uiProbeFixture(t *testing.T, readAt, gemReset, tpReset string) (*fixture, h
 	post(t, w, "/v1/switches", switchBody("off-agy-off", "account_off", 1, "agy-off", "paused"), 200)
 	must(t, e.RaiseAlert(t.Context(), contract.AlertKindAccountSignedOut, "agy-signed-out"))
 
-	gem, tp := "gemini", "3p"
+	beta, alpha := "beta", "alpha"
 	rej, ok := contract.LimitWindowStatusRejected, contract.LimitWindowStatusAllowed
 	pct100, pct40 := contract.Decimal("100"), contract.Decimal("40")
-	gr, pr := contract.Timestamp(gemReset), contract.Timestamp(plus(30*time.Minute))
+	gr, pr := contract.Timestamp(betaReset), contract.Timestamp(plus(30*time.Minute))
 
 	e.SetUsageProbers(map[contract.CLI]quota.Prober{contract.CLIAgy: &fakeUsageProber{windows: map[contract.Key][]contract.LimitWindow{
-		"agy-varya": agyProbeWindows(gemReset, tpReset),
+		"agy-varya": twoPoolWindows(betaReset, alphaReset),
 		"agy-dima": {
-			{Pool: &gem, Window: "weekly", Status: &rej, UsedPct: &pct100, ResetsAt: &gr},
-			{Pool: &tp, Window: "weekly", Status: &rej, UsedPct: &pct100, ResetsAt: &gr},
+			{Pool: &beta, Window: "weekly", Status: &rej, UsedPct: &pct100, ResetsAt: &gr},
+			{Pool: &alpha, Window: "weekly", Status: &rej, UsedPct: &pct100, ResetsAt: &gr},
 		},
 		"agy-off": {
-			{Pool: &gem, Window: "weekly", Status: &ok, UsedPct: &pct40, ResetsAt: &pr},
+			{Pool: &beta, Window: "weekly", Status: &ok, UsedPct: &pct40, ResetsAt: &pr},
 		},
 	}}})
 

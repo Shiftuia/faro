@@ -18,9 +18,7 @@
       "account_id": "agy-varya",
       "windows": [
         {"pool": "gemini", "window": "weekly", "status": "rejected", "used_pct": 100.0, "resets_at": "2026-12-20T17:07:23Z"},
-        {"pool": "gemini", "window": "5h", "status": "allowed", "used_pct": null, "resets_at": null},
-        {"pool": "3p", "window": "weekly", "status": "allowed", "used_pct": 17.3, "resets_at": "2026-12-15T13:24:18Z"},
-        {"pool": "3p", "window": "5h", "status": "allowed", "used_pct": 0.0, "resets_at": null}
+        {"pool": "gemini", "window": "5h", "status": "allowed", "used_pct": null, "resets_at": null}
       ]
     }
   }

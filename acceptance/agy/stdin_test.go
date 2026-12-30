@@ -119,7 +119,7 @@ func TestAgyPromptIsOneStreamJSONMessageOnStdin(t *testing.T) {
 // first turn confirmed; the planned command of either turn puts no flag after a bare print flag.
 func TestAgyResumedTurnFeedsItsPromptOnStdin(t *testing.T) {
 	f := newFakeAgy(t)
-	job := agyJob(t, f.root, newAccount(t, f.root), claudeModel)
+	job := agyJob(t, f.root, newAccount(t, f.root), geminiModel)
 	f.plan(t, succeed(t, researchBody(t)))
 	f.plan(t, succeed(t, researchBody(t)))
 	if first := runPrompt(t, job, prompt); first.SessionID == nil || *first.SessionID != conversationOf(1) {

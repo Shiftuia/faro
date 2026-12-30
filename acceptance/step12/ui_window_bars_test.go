@@ -94,24 +94,24 @@ func windowRows() []windowRow {
 	}
 }
 
-// agyHitPools are agy-hit's stored windows by pool: a generic block still ahead on its gemini pool, two windows in
-// use on its 3p pool. Offsets are from the read, observed at epoch.
+// agyHitPools are agy-hit's stored windows by pool: a generic block still ahead on its beta pool, two windows in
+// use on its alpha pool. Offsets are from the read, observed at epoch.
 var agyHitPools = []struct {
 	pool, window string
 	status, pct  any
 	resets       time.Duration
 }{
-	{"gemini", "limit", "rejected", nil, 2 * time.Hour},
-	{"3p", "5h", "allowed", 10, 3 * time.Hour},
-	{"3p", "weekly", "allowed", 20, 5 * 24 * time.Hour},
+	{"beta", "limit", "rejected", nil, 2 * time.Hour},
+	{"alpha", "5h", "allowed", 10, 3 * time.Hour},
+	{"alpha", "weekly", "allowed", 20, 5 * 24 * time.Hour},
 }
 
-// agyGeminiReset and agyThirdPartyReset are when agy-varya's probed weekly windows reset.
-var agyGeminiReset, agyThirdPartyReset = plus(5 * 24 * time.Hour), plus(5 * time.Hour)
+// agyBetaReset and agyAlphaReset are when agy-varya's probed weekly windows reset.
+var agyBetaReset, agyAlphaReset = plus(5 * 24 * time.Hour), plus(5 * time.Hour)
 
-// windowsFixture configures windowsAccounts, probes agy-varya's usage through the prober fake replaying
-// testdata/agy/usage-v1.5.31.json (agyProbeWindows: gemini weekly blocked at 100 % with its five-hour limit
-// disabled, 3p weekly 17.3 % and five-hour 0 %), stores windowRows and agyHitPools and renders the screen at the read.
+// windowsFixture configures windowsAccounts, probes agy-varya through a fake with two neutral pools
+// (twoPoolWindows: beta weekly blocked at 100 % with its five-hour limit
+// disabled, alpha weekly 17.3 % and five-hour 0 %), stores windowRows and agyHitPools and renders the screen at the read.
 func windowsFixture(t *testing.T) (*fixture, string) {
 	t.Helper()
 	cfg := brokerConfig(t, example[contract.Config](t, "config.example"), "fake")
@@ -132,7 +132,7 @@ func windowsFixture(t *testing.T) (*fixture, string) {
 
 	e := f.brokerEngine(at(epoch), brokertest.NewFake("held"))
 	e.SetUsageProbers(map[contract.CLI]quota.Prober{contract.CLIAgy: &fakeUsageProber{windows: map[contract.Key][]contract.LimitWindow{
-		"agy-varya": agyProbeWindows(agyGeminiReset, agyThirdPartyReset),
+		"agy-varya": twoPoolWindows(agyBetaReset, agyAlphaReset),
 	}, errs: map[contract.Key]error{"agy-hit": errors.New("fixture: agy-hit's windows are stored, not probed")}}})
 	must(t, e.ProbeUsage(t.Context()))
 	for _, w := range windowRows() {
@@ -161,8 +161,8 @@ type cliWindows struct {
 
 // TestUIEveryCLIShowsEachOfItsWindows pins AC-2 per CLI: a Claude subscription and a Codex account each show their
 // five-hour and weekly windows as two bars on their row, five-hour first, with percent used and reset; an agy
-// account with two pools shows no window on its own row and one sub-row per pool in the same columns (the 3p pool's
-// 5h at 0 % and week at 17.3 %; the gemini pool's week as a full bar until its end, no 5h and no 0 %); an OpenCode
+// account with two pools shows no window on its own row and one sub-row per pool in the same columns (the alpha pool's
+// 5h at 0 % and week at 17.3 %; the beta pool's week as a full bar until its end, no 5h and no 0 %); an OpenCode
 // account, which has no usage command, shows no bar and no percent, only its note. A one-pool account never names
 // its pool.
 func TestUIEveryCLIShowsEachOfItsWindows(t *testing.T) {
@@ -188,20 +188,20 @@ func TestUIEveryCLIShowsEachOfItsWindows(t *testing.T) {
 	if lines := poolLines(t, body, "agy-varya"); len(lines) != 2 {
 		t.Errorf("agy-varya shows %d pool sub-rows, want one per pool (2): %q", len(lines), lines)
 	}
-	thirdParty, _ := uiPoolLine(t, body, "agy-varya", "3p")
-	wantWindows(t, cliWindows{"3p", []string{"5h", "week"}, []float64{0, 17.3}, [][]string{{"0%"}, {"17.3%", "resets in"}}},
-		windowsOf(t, thirdParty))
-	hides(t, visible(thirdParty), "limit", "until")
-	gemini, _ := uiPoolLine(t, body, "agy-varya", "gemini")
-	ws := windowsOf(t, gemini)
-	wantWindows(t, cliWindows{"gemini", []string{"week"}, []float64{100}, [][]string{{"100%", "until"}}}, ws)
-	shows(t, visible(gemini), "limited until")
-	hides(t, visible(gemini), "5h")
-	if slices.Contains(strings.Fields(visible(gemini)), "0%") {
-		t.Errorf("the disabled five-hour window shows as 0%% on the gemini sub-row: %q", visible(gemini))
+	alpha, _ := uiPoolLine(t, body, "agy-varya", "alpha")
+	wantWindows(t, cliWindows{"alpha", []string{"5h", "week"}, []float64{0, 17.3}, [][]string{{"0%"}, {"17.3%", "resets in"}}},
+		windowsOf(t, alpha))
+	hides(t, visible(alpha), "limit", "until")
+	beta, _ := uiPoolLine(t, body, "agy-varya", "beta")
+	ws := windowsOf(t, beta)
+	wantWindows(t, cliWindows{"beta", []string{"week"}, []float64{100}, [][]string{{"100%", "until"}}}, ws)
+	shows(t, visible(beta), "limited until")
+	hides(t, visible(beta), "5h")
+	if slices.Contains(strings.Fields(visible(beta)), "0%") {
+		t.Errorf("the disabled five-hour window shows as 0%% on the beta sub-row: %q", visible(beta))
 	}
 	if len(ws) == 1 {
-		localTime(t, ws[0].markup, agyGeminiReset)
+		localTime(t, ws[0].markup, agyBetaReset)
 	}
 
 	opencode := uiAccountRow(t, body, "opencode-a")
@@ -255,14 +255,14 @@ func TestUIABlockedWindowIsAFullLimitBarUntilItsEnd(t *testing.T) {
 	hides(t, visible(hit), "%")
 	live := uiAccountRow(t, body, "codex-live")
 	ws = append(ws, windowsOf(t, live)...)
-	agyGemini, _ := uiPoolLine(t, body, "agy-hit", "gemini")
-	agyThirdParty, _ := uiPoolLine(t, body, "agy-hit", "3p")
-	ws = append(append(ws, windowsOf(t, agyGemini)...), windowsOf(t, agyThirdParty)...)
+	agyBeta, _ := uiPoolLine(t, body, "agy-hit", "beta")
+	agyAlpha, _ := uiPoolLine(t, body, "agy-hit", "alpha")
+	ws = append(append(ws, windowsOf(t, agyBeta)...), windowsOf(t, agyAlpha)...)
 	ws = append(ws, windowsOf(t, uiAccountRow(t, body, "codex-passed"))...)
 
-	gemini, _ := uiPoolLine(t, body, "agy-varya", "gemini")
-	thirdParty, _ := uiPoolLine(t, body, "agy-varya", "3p")
-	ws = append(append(ws, windowsOf(t, gemini)...), windowsOf(t, thirdParty)...)
+	beta, _ := uiPoolLine(t, body, "agy-varya", "beta")
+	alpha, _ := uiPoolLine(t, body, "agy-varya", "alpha")
+	ws = append(append(ws, windowsOf(t, beta)...), windowsOf(t, alpha)...)
 	ws = append(append(ws, windowsOf(t, uiAccountRow(t, body, "codex-a"))...), windowsOf(t, uiAccountRow(t, body, "reset-a"))...)
 	for _, w := range ws {
 		blocked := strings.Contains(w.text, "until")

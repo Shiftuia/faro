@@ -25,7 +25,7 @@ func TestTheModelsReadListsTheChoosableModels(t *testing.T) {
 }
 
 // AC-3: the list follows the configuration and the catalog in force: a reload that disables Google's account drops
-// Gemini and gpt-oss, one that enables codex's adds GPT-5, and a catalog without Sonnet drops it; a switched-off
+// Gemini, one that enables codex's adds GPT-5, and a catalog without Sonnet drops it; a switched-off
 // account is a wait, not an absence, so it keeps its models listed.
 func TestTheModelsReadFollowsReloads(t *testing.T) {
 	f := newFixture(t)
@@ -35,7 +35,7 @@ func TestTheModelsReadFollowsReloads(t *testing.T) {
 
 	f.reload(func(cfg *contract.Config) { accountEnabled(cfg, "google-main", false) })
 	requireIDs(t, "models without Google", modelIDs(f.get("/v1/models", studioToken, schemaModels, http.StatusOK)),
-		[]string{opusID, sonnetID})
+		[]string{opusID, sonnetID, ossID})
 
 	f.reload(func(cfg *contract.Config) {
 		accountEnabled(cfg, "google-main", true)

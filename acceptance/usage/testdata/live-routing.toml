@@ -18,10 +18,4 @@ candidates = [
 work_type = "dev.repo"
 stage = "review"
 tier = "*"
-candidates = [{cli = "agy", model = "gemini-4-neon-high", effort = "high"}]
-
-[[routing.table]]
-work_type = "dev.repo"
-stage = "implement"
-tier = "*"
-candidates = [{cli = "agy", model = "claude-sonnet-5-5", effort = "high"}]
+candidates = [{cli = "agy", model = "gemini-4-neon-high", effort = "none"}]

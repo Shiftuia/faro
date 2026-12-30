@@ -22,6 +22,8 @@ const (
 	homeEnv = "HOME"
 	// maxConversationBytes bounds a conversation id the CLI names.
 	maxConversationBytes = 128
+	// familyGemini is the model catalog's family of the models the CLI serves.
+	familyGemini contract.Key = "gemini"
 )
 
 // Runner is the worker.Runner of the Antigravity CLI.
@@ -42,6 +44,9 @@ func NewWithUsage(usage quota.Prober) *Runner { return &Runner{usage: usage} }
 // NamesOwnSessions reports that the CLI names each conversation itself: a fresh turn takes no
 // session id from its caller.
 func (*Runner) NamesOwnSessions() bool { return true }
+
+// ServesFamilies names the one model family the CLI serves.
+func (*Runner) ServesFamilies() []contract.Key { return []contract.Key{familyGemini} }
 
 // Transcript is nil: the CLI keeps its conversations in a store no runner can point at, so no
 // record is ever trusted.

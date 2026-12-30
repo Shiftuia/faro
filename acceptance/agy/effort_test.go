@@ -18,7 +18,7 @@ func (p panicProber) Usage(context.Context, contract.Account) ([]contract.LimitW
 	return nil, nil
 }
 
-// AC-2: agy's invalid model selection errors (unsupported --effort on claude-sonnet-5-5, or an unknown model)
+// AC-2: agy's invalid model selection errors (unsupported --effort, or an unknown model)
 // classify as route_incompatible so the retry ladder moves to the next candidate instead of gating, with no
 // limit windows, no session and no usage probe.
 func TestAgyInvalidModelSelectionIsRouteIncompatible(t *testing.T) {
@@ -28,7 +28,7 @@ func TestAgyInvalidModelSelectionIsRouteIncompatible(t *testing.T) {
 		model   string
 		wantSub string
 	}{
-		{"unsupported-effort", "unsupported-effort", "claude-sonnet-5-5", "--effort is not supported"},
+		{"unsupported-effort", "unsupported-effort", "gemini-4-neon-high", "--effort is not supported"},
 		{"unknown-model", "unknown-model", "does-not-exist-model", "invalid model selection"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

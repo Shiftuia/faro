@@ -224,7 +224,7 @@ Each `workdir_roots` row SHALL name a configured client and a root that is an ex
 - **THEN** the first loads; each of the others fails naming `workdir_roots`
 
 ### Requirement: The model catalog is a faro-owned file loaded with the config
-`model_catalog_file` SHALL name a TOML file of `faro/model-catalog.v1`, every model with `family`, `label` and optional per-CLI `efforts`, read strictly at start, on every reload and by config validate: a bad row or a routing candidate pinning an effort its `(cli, model)` does not accept refuses start and validate and keeps the old config and catalog on reload, naming it; none named is the empty catalog.
+`model_catalog_file` SHALL name a TOML file of `faro/model-catalog.v1`, every model with `family`, `label` and optional per-CLI `efforts`, read strictly at start, on every reload and by config validate: a bad row, or a routing candidate pinning an effort its `(cli, model)` does not accept or a model outside the families its CLI serves, refuses start and validate and keeps the old config and catalog on reload, naming it; none named is the empty catalog.
 
 #### Scenario: Bad rows and reloads (daemon: TestServeRefusesABadCatalogRowNamingIt, TestReloadRefusesABadCatalogAndKeepsTheOldPrices)
 - **WHEN** a row has a negative or float rate, an unknown model or a duplicate date; a fixed row is reloaded; no catalog is named
@@ -232,7 +232,11 @@ Each `workdir_roots` row SHALL name a configured client and a root that is an ex
 
 #### Scenario: Effort support per (cli, model) (usage: TestCatalogRefusesInvalidEffortDeclarations, TestShippedCatalogDeclaresAgyEffortSupport; daemon: TestConfigValidateAndServeRefuseUnsupportedPinnedEffort, TestReloadRefusesUnsupportedPinnedEffortAndKeepsLiveConfig)
 - **WHEN** a catalog declares invalid effort lists, the shipped catalog is read, or a config pins an unsupported effort for a `(cli, model)` at start, validate or reload
-- **THEN** invalid declarations are refused naming the model, the shipped catalog marks `claude-sonnet-5-5` with no `agy` effort and Gemini models with `agy` efforts (not `max`), and configs pinning unsupported efforts are refused while `effort = "none"` is accepted
+- **THEN** invalid declarations are refused naming the model, the shipped catalog gives `agy` an empty list on its Gemini models (the model id carries the effort) and names it on no other model, and configs pinning unsupported efforts are refused while `effort = "none"` is accepted
+
+#### Scenario: Families a CLI serves (daemon: TestAgyCandidatesRequireACataloguedGeminiFamily, TestAgyCandidateWithoutACatalogCannotEstablishItsFamily, TestReloadRefusesNonGeminiAgyCandidateAndKeepsLiveConfig)
+- **WHEN** an agy candidate names a Gemini id or alias, a Claude or GPT one, an alias that only looks like Gemini, an unknown model, or any model with no catalog named; a reload brings a Claude one
+- **THEN** the Gemini ones validate; each other is refused naming its row, CLI, model, the model's family (or `not in the model catalog`) and the families served; the reload keeps the old config
 
 #### Scenario: The loader and the shipped file (usage: TestLoadModelCatalogReadsTOMLStrictly, TestTheShippedCatalogLoadsAndPricesEveryShippedRoute)
 - **WHEN** the file has a float rate, an unknown key, a missing member (a model's family or label), an impossible date, an alias another model owns or a source that is no https URL; `config/models.toml` is loaded

@@ -10,7 +10,9 @@ import (
 	"time"
 
 	"github.com/Shiftuia/faro/acceptance/internal/livewait"
+	"github.com/Shiftuia/faro/acceptance/internal/shipped"
 	"github.com/Shiftuia/faro/adapters/agycli"
+	"github.com/Shiftuia/faro/config"
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/worker"
 	"github.com/Shiftuia/faro/worker/runnertest"
@@ -63,6 +65,13 @@ func agyTurn(t *testing.T, behaviour runnertest.Behaviour) turn {
 	return turn{}
 }
 
+func TestAgyServesOnlyTheGeminiFamily(t *testing.T) {
+	runner, ok := any(agycli.New()).(interface{ ServesFamilies() []contract.Key })
+	if !ok || !slices.Equal(runner.ServesFamilies(), []contract.Key{"gemini"}) {
+		t.Fatal("agy must declare exactly the gemini family")
+	}
+}
+
 // The agy runner passes the Runner conformance suite every adapter passes (ADR 0030), on the
 // shared CLI process runner.
 func TestAgyCLIPassesTheRunnerSuite(t *testing.T) {
@@ -112,10 +121,11 @@ func TestAgyTurnCommandPinsRouteAndPermission(t *testing.T) {
 		model       string
 		effort      contract.Effort
 	}{
-		{"ro-gemini-low", []contract.Permission{contract.PermissionRo}, geminiModel, contract.EffortLow},
-		{"ro-claude-medium", []contract.Permission{contract.PermissionRo}, claudeModel, contract.EffortMedium},
-		{"rw-gemini-high", []contract.Permission{contract.PermissionRw}, geminiModel, contract.EffortHigh},
-		{"ro-web-claude-xhigh", []contract.Permission{contract.PermissionRo, contract.PermissionWeb}, claudeModel, contract.EffortXhigh},
+		{"ro-gemini", []contract.Permission{contract.PermissionRo}, geminiModel, contract.EffortNone},
+		{"rw-gemini", []contract.Permission{contract.PermissionRw}, geminiModel, contract.EffortNone},
+		{"ro-web-gemini", []contract.Permission{contract.PermissionRo, contract.PermissionWeb}, geminiModel, contract.EffortNone},
+		// An adapter passes through an effort the catalogue did allow.
+		{"explicit-effort", []contract.Permission{contract.PermissionRo}, "custom-alias", contract.EffortMedium},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFakeAgy(t)
@@ -132,12 +142,6 @@ func TestAgyTurnCommandPinsRouteAndPermission(t *testing.T) {
 				t.Fatalf("turn failure %+v, result %v", got.Failure, got.Result)
 			}
 			argv := f.argv(t, 1)
-			if printing, _ := printMode(argv); !printing {
-				t.Fatalf("argv %q, want agy in print mode (-p)", argv)
-			}
-			if format, ok := option(argv, "--output-format", ""); !ok || format != "stream-json" {
-				t.Errorf("output format %q (%v), want stream-json", format, ok)
-			}
 			if !slices.Contains(argv, "--dangerously-skip-permissions") {
 				t.Errorf("argv %q lacks --dangerously-skip-permissions: the container is the sandbox", argv)
 			}
@@ -149,7 +153,7 @@ func TestAgyTurnCommandPinsRouteAndPermission(t *testing.T) {
 			if model, ok := option(argv, "--model", ""); !ok || model != tc.model {
 				t.Errorf("model %q (%v), want the route's %s", model, ok, tc.model)
 			}
-			if effort, ok := option(argv, "--effort", ""); !ok || effort != string(tc.effort) {
+			if effort, ok := option(argv, "--effort", ""); ok != (tc.effort != contract.EffortNone) || ok && effort != string(tc.effort) {
 				t.Errorf("effort %q (%v), want the route's %s", effort, ok, tc.effort)
 			}
 			if got := f.field(t, 1, "schema"); got != job.Spec.Agent.Result.Wire {
@@ -193,36 +197,35 @@ func TestAgyTurnCommandPinsRouteAndPermission(t *testing.T) {
 	}
 }
 
-// AC-1: a route at effort none (such as claude-sonnet-5-5 on agy) runs without --effort, a route at a supported
-// effort (such as gemini-4-neon-high at high) passes --effort, and an empty effort is refused before any process starts.
-func TestAgyEffortNoneOmitsFlagAndEmptyEffortIsRefused(t *testing.T) {
+// The model id already selects the effort. Resolve both role defaults and explicit
+// none through the same catalogue that admission and pinned retries use.
+func TestAgyShippedGeminiRouteOmitsEffortFlag(t *testing.T) {
+	catalog, err := config.LoadModelCatalog(filepath.Join(shipped.Root(t), "config", "models.toml"))
+	must(t, err)
+	const model = "gemini-4-neon-high"
+	for _, effort := range []contract.Effort{contract.EffortHigh, contract.EffortNone} {
+		t.Run(string(effort), func(t *testing.T) {
+			root := t.TempDir()
+			job := agyJob(t, root, newAccount(t, root), model)
+			route := &job.Spec.Agent.Route
+			route.Effort = catalog.EffortFor(route.CLI, route.Model, effort)
+			runner := agycli.New()
+			plan, err := runner.Turn(worker.Invocation{Job: job, Runner: runner, Stdin: []byte(prompt)})
+			must(t, err)
+			argv := plan.Command()
+			if got, ok := option(argv, "--model", ""); !ok || got != model {
+				t.Errorf("got model %q, want %s", got, model)
+			}
+			if _, ok := option(argv, "--effort", ""); ok || slices.Contains(argv, "--effort") {
+				t.Errorf("%s at %s still carries --effort after catalogue resolution", model, effort)
+			}
+		})
+	}
+}
+
+func TestAgyEmptyEffortIsRefusedBeforeStarting(t *testing.T) {
 	f := newFakeAgy(t)
 	a := newAccount(t, f.root)
-
-	sonnet := agyJob(t, f.root, a, "claude-sonnet-5-5")
-	sonnet.Spec.Agent.Route.Effort = contract.EffortNone
-	f.plan(t, succeed(t, researchBody(t)))
-	if got := runTurn(t, sonnet); got.Failure != nil || got.Result == nil {
-		t.Fatalf("claude-sonnet-5-5 at effort none: failure %+v, result %v", got.Failure, got.Result)
-	}
-	argv1 := f.argv(t, 1)
-	if model, ok := option(argv1, "--model", ""); !ok || model != "claude-sonnet-5-5" {
-		t.Errorf("model %q (%v), want claude-sonnet-5-5", model, ok)
-	}
-	if eff, ok := option(argv1, "--effort", ""); ok || slices.Contains(argv1, "--effort") {
-		t.Errorf("argv %q passed --effort %q for effort none", argv1, eff)
-	}
-
-	gemini := agyJob(t, f.root, a, "gemini-4-neon-high")
-	gemini.Spec.Agent.Route.Effort = contract.EffortHigh
-	f.plan(t, succeed(t, researchBody(t)))
-	if got := runTurn(t, gemini); got.Failure != nil || got.Result == nil {
-		t.Fatalf("gemini-4-neon-high at effort high: failure %+v, result %v", got.Failure, got.Result)
-	}
-	if eff, ok := option(f.argv(t, 2), "--effort", ""); !ok || eff != "high" {
-		t.Errorf("gemini-4-neon-high effort %q (%v), want high", eff, ok)
-	}
-
 	empty := agyJob(t, f.root, a, geminiModel)
 	empty.Spec.Agent.Route.Effort = ""
 	in := worker.Invocation{Job: empty, Runner: agycli.New(), Stdin: []byte(prompt)}
@@ -232,8 +235,8 @@ func TestAgyEffortNoneOmitsFlagAndEmptyEffortIsRefused(t *testing.T) {
 	if _, err := (worker.HostProcess{}).Run(livewait.Context(t), in); !errors.Is(err, worker.ErrRefused) {
 		t.Errorf("Run with empty effort = %v, want ErrRefused", err)
 	}
-	if f.calls(t) != 2 {
-		t.Errorf("%d agy processes, want only the two valid turns", f.calls(t))
+	if f.calls(t) != 0 {
+		t.Errorf("%d agy processes for an invalid effort", f.calls(t))
 	}
 }
 
@@ -316,42 +319,24 @@ func TestAgyRecordedFailuresAreTyped(t *testing.T) {
 	}
 }
 
-// An agy account has two limit pools: Gemini models, and Claude and GPT models, chosen by the
-// route's model. A limit is a rejected `limit` window of the pool it hit (task 1536: the window's
-// pool member), so a reader of the run and the account's quota tell an exhausted Gemini pool from
-// an exhausted Claude and GPT pool on the same account; a model of neither family names no pool
-// rather than a guessed one. One pool's limit is one
-// failure whichever of its models hit it, and another pool's a different one, so the
-// same-failure breaker never mistakes one pool for the other.
+// An alias need not carry the family name. Its limits still share the same breaker signature.
 func TestAgyLimitNamesItsPool(t *testing.T) {
-	signatures := map[string][]contract.SHA256{}
-	for _, tc := range []struct{ model, pool string }{
-		{geminiModel, "gemini"},
-		{"gemini-3.8-flash-medium", "gemini"},
-		{claudeModel, "3p"},
-		{"gpt-oss-120b-medium", "3p"},
-		{"custom-local-model", ""},
-	} {
-		t.Run(tc.model, func(t *testing.T) {
+	var signatures []contract.SHA256
+	for _, model := range []string{geminiModel, "neon-alias"} {
+		t.Run(model, func(t *testing.T) {
 			f := newFakeAgy(t)
-			job := agyJob(t, f.root, newAccount(t, f.root), tc.model)
+			job := agyJob(t, f.root, newAccount(t, f.root), model)
 			f.plan(t, turn{stdout: fixture(t, "quota-exhausted"), code: 1})
 			got := runTurn(t, job)
 			if got.Failure == nil || got.Failure.Class != contract.FailureClassLimit {
 				t.Fatalf("failure %+v, want limit", got.Failure)
 			}
-			if tc.pool == "" {
-				if len(got.LimitWindows) != 0 {
-					t.Errorf("a model of no known family named windows %+v", got.LimitWindows)
-				}
-				return
-			}
 			if len(got.LimitWindows) != 1 {
-				t.Fatalf("limit windows %+v, want exactly the %s pool", got.LimitWindows, tc.pool)
+				t.Fatalf("limit windows %+v, want exactly the gemini pool", got.LimitWindows)
 			}
 			w := got.LimitWindows[0]
-			if w.Pool == nil || *w.Pool != tc.pool || w.Window != "limit" || w.Status == nil || *w.Status != contract.LimitWindowStatusRejected {
-				t.Errorf("window %+v, want the %s pool's limit window rejected", w, tc.pool)
+			if w.Pool == nil || *w.Pool != "gemini" || w.Window != "limit" || w.Status == nil || *w.Status != contract.LimitWindowStatusRejected {
+				t.Errorf("window %+v, want the gemini pool's limit window rejected", w)
 			}
 			if w.UsedPct != nil {
 				t.Errorf("used_pct %s, but agy reports no share used", *w.UsedPct)
@@ -361,18 +346,11 @@ func TestAgyLimitNamesItsPool(t *testing.T) {
 					t.Errorf("resets_at %q is no timestamp: %v", *w.ResetsAt, err)
 				}
 			}
-			signatures[tc.pool] = append(signatures[tc.pool], got.Failure.Signature)
+			signatures = append(signatures, got.Failure.Signature)
 		})
 	}
-	gemini, other := signatures["gemini"], signatures["3p"]
-	if len(gemini) != 2 || len(other) != 2 {
-		t.Fatalf("signatures %v, want two per pool", signatures)
-	}
-	if gemini[0] != gemini[1] || other[0] != other[1] {
+	if len(signatures) != 2 || signatures[0] != signatures[1] {
 		t.Errorf("one pool's limit signed differently by model: %v", signatures)
-	}
-	if gemini[0] == other[0] {
-		t.Errorf("both pools' limits signed %s", gemini[0])
 	}
 }
 

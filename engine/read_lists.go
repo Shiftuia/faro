@@ -694,10 +694,14 @@ func Health(
 			return err
 		}
 		for _, a := range alerts {
-			out.OpenAlerts = append(out.OpenAlerts, contract.HealthOpenAlertsElem{
+			alert := contract.HealthOpenAlertsElem{
 				ID: contract.UUID(a.ID), Kind: contract.AlertKind(a.Kind), Subject: a.Subject,
 				Severity: contract.HealthOpenAlertsElemSeverity(a.Severity), RaisedAt: contract.Timestamp(a.RaisedAt),
-			})
+			}
+			if a.Detail != "" {
+				alert.Detail = &a.Detail
+			}
+			out.OpenAlerts = append(out.OpenAlerts, alert)
 		}
 		kinds, err := w.q.LastMaintenance(ctx)
 		if err != nil {

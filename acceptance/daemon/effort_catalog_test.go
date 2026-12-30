@@ -16,15 +16,22 @@ provider = "anthropic"
 family = "claude"
 label = "Claude Sonnet 5.5"
 aliases = []
-efforts = { subscription = ["low", "medium", "high", "max"], agy = [] }
+efforts = { subscription = ["low", "medium", "high", "max"] }
 
 [[models]]
 id = "gemini-4-neon-high"
 provider = "google"
 family = "gemini"
 label = "Gemini 4 Neon"
-aliases = []
-efforts = { agy = ["low", "medium", "high", "xhigh"] }
+aliases = ["neon"]
+efforts = { agy = [] }
+
+[[models]]
+id = "gpt-5"
+provider = "openai"
+family = "gpt"
+label = "GPT-5"
+aliases = ["gemini-lookalike"]
 
 [[models]]
 id = "claude-sonnet-5-6"
@@ -32,7 +39,7 @@ provider = "anthropic"
 family = "claude"
 label = "Claude Sonnet 5.6"
 aliases = ["sonnet"]
-efforts = { subscription = ["low", "medium", "high", "max"], agy = [] }
+efforts = { subscription = ["low", "medium", "high", "max"] }
 
 [[prices]]
 model = "claude-sonnet-5-5"
@@ -75,7 +82,7 @@ func (f *fixture) setupAgyEffortConfig(t *testing.T, candidates []document) {
 }
 
 // AC-1: config validation and serve refuse a routing candidate pinning an effort its (cli, model) does not accept,
-// and accept effort = "none" for models without effort support and supported efforts for Gemini models on agy.
+// and accept effort = "none" on agy alongside a supported subscription effort.
 func TestConfigValidateAndServeRefuseUnsupportedPinnedEffort(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -83,9 +90,9 @@ func TestConfigValidateAndServeRefuseUnsupportedPinnedEffort(t *testing.T) {
 		names []string
 	}{
 		{
-			name:  "agy-claude-sonnet-5-5-pins-high",
-			cand:  document{"cli": "agy", "model": "claude-sonnet-5-5", "effort": "high"},
-			names: []string{"claude-sonnet-5-5", "high"},
+			name:  "agy-gemini-pins-high",
+			cand:  document{"cli": "agy", "model": "gemini-4-neon-high", "effort": "high"},
+			names: []string{"gemini-4-neon-high", "high"},
 		},
 		{
 			name:  "agy-gemini-4-neon-high-pins-max",
@@ -120,11 +127,10 @@ func TestConfigValidateAndServeRefuseUnsupportedPinnedEffort(t *testing.T) {
 		})
 	}
 
-	t.Run("valid-none-and-supported-gemini-high", func(t *testing.T) {
+	t.Run("valid-none-and-supported-subscription-high", func(t *testing.T) {
 		f := newFixture(t)
 		f.setupAgyEffortConfig(t, []document{
-			{"cli": "agy", "model": "claude-sonnet-5-5", "effort": "none"},
-			{"cli": "agy", "model": "gemini-4-neon-high", "effort": "high"},
+			{"cli": "agy", "model": "gemini-4-neon-high", "effort": "none"},
 			{"cli": "subscription", "model": "sonnet", "effort": "high"},
 		})
 		stdout, stderr, err := f.cli(t, nil, nil, "config", "validate")
@@ -137,12 +143,69 @@ func TestConfigValidateAndServeRefuseUnsupportedPinnedEffort(t *testing.T) {
 	})
 }
 
-// AC-1: a SIGHUP reload that introduces a routing candidate pinning an unsupported effort is refused whole and keeps
-// the live configuration unchanged.
-func TestReloadRefusesUnsupportedPinnedEffortAndKeepsLiveConfig(t *testing.T) {
+// The family comes from the catalogue, even when the alias suggests a different one.
+func TestAgyCandidatesRequireACataloguedGeminiFamily(t *testing.T) {
+	for _, tc := range []struct{ model, refusal string }{
+		{"gemini-4-neon-high", ""},
+		{"neon", ""},
+		{"sonnet", "claude"},
+		{"claude-sonnet-5-5", "claude"},
+		{"gpt-5", "gpt"},
+		{"gemini-lookalike", "gpt"},
+		{"gemini-unknown", "not in the model catalog"},
+	} {
+		t.Run(tc.model, func(t *testing.T) {
+			f := newFixture(t)
+			f.setupAgyEffortConfig(t, []document{
+				{"cli": "subscription", "model": "sonnet", "effort": "high"},
+				{"cli": "agy", "model": tc.model, "effort": "none"},
+			})
+			_, stderr, err := f.cli(t, nil, nil, "config", "validate")
+			if tc.refusal == "" {
+				if err != nil {
+					t.Fatalf("valid Gemini candidate refused: %s", stderr)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatalf("config validate accepted agy/%s", tc.model)
+			}
+			for _, name := range []string{"routing.table[0]", "agy", tc.model, tc.refusal, "gemini"} {
+				if !strings.Contains(stderr, name) {
+					t.Errorf("refusal %q does not name %q", stderr, name)
+				}
+			}
+		})
+	}
+}
+
+func TestAgyCandidateWithoutACatalogCannotEstablishItsFamily(t *testing.T) {
 	f := newFixture(t)
 	f.setupAgyEffortConfig(t, []document{
-		{"cli": "agy", "model": "claude-sonnet-5-5", "effort": "none"},
+		{"cli": "agy", "model": "gemini-4-neon-high", "effort": "none"},
+		{"cli": "subscription", "model": "sonnet", "effort": "high"},
+	})
+	delete(f.cfg, "model_catalog_file")
+	f.writeConfig(t)
+	_, stderr, err := f.cli(t, nil, nil, "config", "validate")
+	if err == nil || !strings.Contains(stderr, "gemini-4-neon-high") || !strings.Contains(stderr, "not in the model catalog") {
+		t.Errorf("want a named missing-model refusal without a catalogue, got %v, %q", err, stderr)
+	}
+}
+
+func TestReloadRefusesUnsupportedPinnedEffortAndKeepsLiveConfig(t *testing.T) {
+	checkAgyReloadRefusal(t, "gemini-4-neon-high", "high", "high")
+}
+
+func TestReloadRefusesNonGeminiAgyCandidateAndKeepsLiveConfig(t *testing.T) {
+	checkAgyReloadRefusal(t, "sonnet", "none", "claude")
+}
+
+func checkAgyReloadRefusal(t *testing.T, model, effort, reason string) {
+	t.Helper()
+	f := newFixture(t)
+	f.setupAgyEffortConfig(t, []document{
+		{"cli": "agy", "model": "gemini-4-neon-high", "effort": "none"},
 		{"cli": "subscription", "model": "sonnet", "effort": "high"},
 	})
 	p, log := startLogged(t, f)
@@ -152,15 +215,22 @@ func TestReloadRefusesUnsupportedPinnedEffortAndKeepsLiveConfig(t *testing.T) {
 	routing["table"] = []document{{
 		"work_type": "*", "stage": "*", "tier": "*",
 		"candidates": []document{
-			{"cli": "agy", "model": "claude-sonnet-5-5", "effort": "high"},
+			{"cli": "agy", "model": model, "effort": effort},
 			{"cli": "subscription", "model": "sonnet", "effort": "high"},
 		},
 	}}
 	f.writeConfig(t)
 	p.reload(t)
 
-	line := p.awaitLog(t, log, "config_reload_failed")
-	for _, n := range []string{"claude-sonnet-5-5", "high"} {
+	var line string
+	p.await(t, "reload outcome", func(context.Context) bool {
+		line = logLine(t, log, "config_reload_failed")
+		return line != "" || logLine(t, log, "config_reloaded") != ""
+	})
+	if line == "" {
+		t.Fatalf("reload accepted agy/%s at effort %s", model, effort)
+	}
+	for _, n := range []string{"agy", model, reason} {
 		if !strings.Contains(line, n) {
 			t.Errorf("config_reload_failed %q does not name %q", line, n)
 		}

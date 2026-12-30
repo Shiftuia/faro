@@ -97,17 +97,23 @@ type Alert struct {
 	Kind     contract.AlertKind
 	Subject  string
 	Severity contract.EventPayloadAlertRaisedSeverity
-	Cleared  bool
+	// Detail is what a raise says beyond the subject; a clearing carries none.
+	Detail  string
+	Cleared bool
 }
 
-// RenderAlert renders an alert's kind, subject and severity, or that it cleared.
+// RenderAlert renders an alert's kind, subject, severity and detail, or that it cleared.
 func RenderAlert(a Alert) (title, body string) {
 	title = fmt.Sprintf("%s: %s", a.Kind, a.Subject)
 	state := string(a.Severity)
 	if a.Cleared {
 		state = "cleared"
 	}
-	body = clip(title, "subject "+a.Subject+"\n", state, "")
+	detail := ""
+	if a.Detail != "" {
+		detail = "\n" + a.Detail
+	}
+	body = clip(title, "subject "+a.Subject+"\n"+state, detail, "")
 	return title, body
 }
 

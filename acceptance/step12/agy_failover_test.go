@@ -10,11 +10,11 @@ import (
 // must advance to the subscription or wait, depending on the routes still open.
 func TestAgyUsageLimitFallsThroughOrWaitsForItsReset(t *testing.T) {
 	const reset = "2026-12-23T00:34:33Z"
-	const reason = "5-hour third-party usage limit reached"
+	const reason = "5-hour Gemini usage limit reached"
 	for _, mode := range []string{"fallback", "wait"} {
 		t.Run(mode, func(t *testing.T) {
 			accounts := []contract.Account{timelineAccount("agy-owner", contract.CLIAgy)}
-			candidates := []contract.Candidate{{CLI: contract.CLIAgy, Model: "claude-sonnet-5-5", Effort: contract.EffortHigh}}
+			candidates := []contract.Candidate{{CLI: contract.CLIAgy, Model: "gemini-3.1-pro-high", Effort: contract.EffortNone}}
 			if mode == "fallback" {
 				accounts = append(accounts, timelineAccount("primary", contract.CLISubscription))
 				candidates = append(candidates, contract.Candidate{CLI: contract.CLISubscription, Model: "sonnet", Effort: contract.EffortHigh})
@@ -27,7 +27,7 @@ func TestAgyUsageLimitFallsThroughOrWaitsForItsReset(t *testing.T) {
 			r.now = instant(minute)
 			endAt(t, r.f, r.e, first, minute, object{
 				"class": "limit", "detail": reason, "http_status": nil, "error_code": nil, "resets_at": reset,
-			}, []object{{"pool": "3p", "window": "limit", "status": "rejected", "resets_at": reset}})
+			}, []object{{"pool": "gemini", "window": "limit", "status": "rejected", "resets_at": reset}})
 			db := r.f.peer
 			want(t, scalar[int](t, db, "SELECT count(*) FROM gates WHERE task_id=?", task), 0)
 			want(t, scalar[string](t, db, "SELECT failure_class FROM stage_runs WHERE id=?", first.run), "limit")

@@ -301,7 +301,7 @@ func (w *writer) watchNoRunnableAccount(ctx context.Context) error {
 		return w.clearAlert(ctx, contract.AlertKindNoRunnableAccount, noAccountSubject)
 	}
 	if now.Sub(since) > delay {
-		return w.raiseAlert(ctx, contract.AlertKindNoRunnableAccount, noAccountSubject)
+		return w.raiseAlert(ctx, contract.AlertKindNoRunnableAccount, noAccountSubject, nil)
 	}
 	return nil
 }

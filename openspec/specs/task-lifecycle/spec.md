@@ -204,6 +204,10 @@ An enabled account that is neither `account_off`, nor on a switched-off CLI, nor
 - **WHEN** agy accounts are on, off, cli-off, disabled or signed out and a codex one has no prober; time passes 59 and 60 minutes; a probe fails
 - **THEN** only the on, signed-in agy accounts are asked, at first sight and every interval, and one `quota.probed` event each; a failed one is asked again after the interval and records nothing; a switched-on account is asked at the next tick
 
+#### Scenario: Migration 0025 (epoch2: TestMigrationRetiresOnlyCurrentThirdPartyWindows)
+- **WHEN** a database at 0024 holds rejected windows and observations of the pools `gemini` and `3p`
+- **THEN** only the current windows of `3p` are gone; every observation is kept
+
 #### Scenario: Migration 0014 (epoch2: TestMigration0014AddsQuotaSourceAndDropsClaudeGPTCurrentWindows)
 - **WHEN** a database at 0013 with a run's observations of two pools, one of them `claude_gpt`, is migrated
 - **THEN** every observation and current window is source `turn` with its run, the current windows of `claude_gpt` are gone, a probe row has no run, and a probe with a run or a turn without one is refused
@@ -214,6 +218,17 @@ A run on an account that ends failed `auth` SHALL raise that account's one `acco
 #### Scenario: An expired login (step12: TestAuthFailureSignsTheAccountOut, TestCodexAuthFailureGatesWithoutFailover)
 - **WHEN** a codex login expires, then another account's
 - **THEN** the gate opens on that run and no other run starts for the task; one alert and one alert notification per account; `/v1/quota` shows each `signed_out` since its end
+
+### Requirement: A refused route alerts
+A run that ends failed `route_incompatible` SHALL raise one `route_incompatible` alert in its end's transaction, subject `<cli>/<model>`, its detail the account, the effort and the CLI's own text on one line; a later refusal of the pair SHALL raise nothing more while it is open. The pair's next succeeded run, or a newly applied configuration whose routing table does not name the pair, SHALL clear it. It SHALL switch no account, CLI or route off.
+
+#### Scenario: Raised once, cleared by a success (step12: TestRouteIncompatibleAlertsOnceAcrossAccountsUntilSuccess)
+- **WHEN** two tasks' runs of one agy model on two accounts are refused, the first with a text holding a line break and an escape; a third run of it succeeds
+- **THEN** one open alert and one alert notification to the agent sink, with the first refusal's account, effort and text on one line; no switch is written; the success clears it, the chat sink takes neither
+
+#### Scenario: One per pair, cleared by a reload (step12: TestReloadClearsOnlyRetiredRouteAlerts)
+- **WHEN** a task's runs are refused on two agy models, one with no text, and on another CLI's candidate of the same name; a reload keeps one pair
+- **THEN** three open alerts, the one with no text naming its account and effort alone; the kept pair's stays open
 
 ### Requirement: A resumed task continues from an ended task's output
 A task that ended without landing and recorded an output SHALL be resumable into a new task with the old spec, `rerun_of_task_id`, the note's line `Resumed from #<seq> (ended <code>): <note>` before the old brief and a `resume` record of its newest output, entering at a check or `rw-main` agent stage (the request's, else the work type's entry). Until a run of its own records an output, its checkouts are that change rebased onto main's pin. A task with input files SHALL NOT be resumed.

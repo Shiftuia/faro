@@ -16,6 +16,7 @@ const (
 	switchSlotsMax     = 64
 	reasonMaxRunes     = 2000
 	subjectMaxRunes    = 256
+	detailMaxRunes     = 1200
 )
 
 var (
@@ -253,6 +254,9 @@ func applyAlertRaised(s State, in task.Input, p contract.EventPayloadAlertRaised
 	}
 	if !validText(p.Subject, false, 1, subjectMaxRunes) {
 		return reject(s, in, ids, contract.RejectReasonSchemaInvalid, "invalid alert subject"), nil
+	}
+	if p.Detail != nil && !validText(*p.Detail, false, 1, detailMaxRunes) {
+		return reject(s, in, ids, contract.RejectReasonSchemaInvalid, "invalid alert detail"), nil
 	}
 	if _, exists := s.Alerts[p.AlertID]; exists {
 		return reject(s, in, ids, contract.RejectReasonInvalidTransition, "alert id already open"), nil

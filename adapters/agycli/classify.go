@@ -31,25 +31,8 @@ var (
 	routeMarkers = []string{"invalid model selection"}
 )
 
-// Limit pools of an account: the Gemini models, and the Claude and GPT models, each metered on
-// its own. A limit on one leaves the other usable.
-const (
-	poolGemini    = "gemini"
-	poolClaudeGPT = "3p"
-)
-
-// poolOf is the limit pool of a route's model, by the family its name starts with; "" for a model
-// of neither family, since a guessed pool would mislead the quota reader.
-func poolOf(model string) string {
-	lower := strings.ToLower(model)
-	switch {
-	case strings.HasPrefix(lower, "gemini"):
-		return poolGemini
-	case strings.HasPrefix(lower, "claude"), strings.HasPrefix(lower, "gpt"):
-		return poolClaudeGPT
-	}
-	return ""
-}
+// poolGemini is the one limit pool of an account: the CLI serves Gemini models alone.
+const poolGemini = "gemini"
 
 // outcome is what the process came to: the structured candidate of a successful turn, a typed
 // failure, or neither for a successful turn that carries no structured result. A failure the
@@ -63,7 +46,6 @@ func poolOf(model string) string {
 func (r *reading) outcome(
 	output contract.OutputContract,
 	run contract.UUID,
-	pool string,
 	fired worker.Watchdog,
 	exit int,
 	interrupted bool,
@@ -73,7 +55,7 @@ func (r *reading) outcome(
 	if ok && event.status == statusSuccess && r.confirmed {
 		return r.candidate(output, event), nil, false
 	}
-	askable := pool != "" && !interrupted && fired != worker.WatchdogStall && fired != worker.WatchdogWall
+	askable := !interrupted && fired != worker.WatchdogStall && fired != worker.WatchdogWall
 	// A failed result states its error as text; agy's stderr line states it beside or instead.
 	var text string
 	if ok && event.status != statusSuccess {
@@ -94,7 +76,7 @@ func (r *reading) outcome(
 	if failed != nil {
 		failed.ErrorCode, failed.Detail = code, &said
 		unsettled = askable && failed.Class == contract.FailureClassLimit && failed.ResetsAt == nil
-		return nil, sign(failed, exit, string(failed.Class), status(failed), pool), unsettled
+		return nil, sign(failed, exit, string(failed.Class), status(failed), poolGemini), unsettled
 	}
 	switch fired {
 	case worker.WatchdogStall:
@@ -122,13 +104,12 @@ func (r *reading) outcome(
 }
 
 // settleByUsage folds what the account's usage says into a failure the turn left unsettled: a
-// used-up window of the model's pool makes it a limit of that pool, reset at the latest of its
+// used-up window of the pool makes it a limit of that pool, reset at the latest of its
 // used-up windows' resets and unknown when one of them states none. Window names are not read, so
 // every window follows the one rule. err is why there is no usage to read.
 func settleByUsage(
 	failed *contract.EventPayloadStageRunEndedFailure,
 	exit int,
-	pool string,
 	windows []contract.LimitWindow,
 	err error,
 ) {
@@ -145,7 +126,7 @@ func settleByUsage(
 	var latest time.Time
 	var reset *contract.Timestamp
 	for _, w := range windows {
-		if w.Pool == nil || *w.Pool != pool || w.Status == nil || *w.Status != contract.LimitWindowStatusRejected {
+		if w.Pool == nil || *w.Pool != poolGemini || w.Status == nil || *w.Status != contract.LimitWindowStatusRejected {
 			continue
 		}
 		used = true
@@ -158,7 +139,7 @@ func settleByUsage(
 		}
 	}
 	if !used {
-		addDetail(failed, "usage shows quota left in pool "+pool)
+		addDetail(failed, "usage shows quota left in pool "+poolGemini)
 		return
 	}
 	if undated {
@@ -167,10 +148,10 @@ func settleByUsage(
 	if failed.Class != contract.FailureClassLimit {
 		// No HTTP status: nobody stated one.
 		failed.Class = contract.FailureClassLimit
-		sign(failed, exit, string(failed.Class), status(failed), pool)
+		sign(failed, exit, string(failed.Class), status(failed), poolGemini)
 	}
 	failed.ResetsAt = reset
-	addDetail(failed, "usage shows pool "+pool+" used up")
+	addDetail(failed, "usage shows pool "+poolGemini+" used up")
 }
 
 func addDetail(failed *contract.EventPayloadStageRunEndedFailure, note string) {

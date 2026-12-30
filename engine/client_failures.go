@@ -41,5 +41,5 @@ func (w *writer) watchClientFailures(ctx context.Context, before aggregate, afte
 			return nil
 		}
 	}
-	return w.raiseAlert(ctx, contract.AlertKindClientFailures, source.ID)
+	return w.raiseAlert(ctx, contract.AlertKindClientFailures, source.ID, nil)
 }

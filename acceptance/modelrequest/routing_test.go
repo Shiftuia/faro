@@ -33,9 +33,9 @@ func TestARequestedModelRunsOnTheCandidateServingIt(t *testing.T) {
 	f := newFixture(t)
 	task := f.created(spec("gemini", model(geminiID, "")))
 	r := f.claim(task)
-	want(t, "job route", f.jobRoute(r), "agy/gemini-3.1-pro-high/high")
-	requireRoute(t, f.route(r.id), "agy", "gemini-3.1-pro-high", "high", "google-main", "routing_table", geminiID)
-	requireRoute(t, f.admittedRoute(task), "agy", "gemini-3.1-pro-high", "high", "google-main", "routing_table", geminiID)
+	want(t, "job route", f.jobRoute(r), "agy/gemini-3.1-pro-high/none")
+	requireRoute(t, f.route(r.id), "agy", "gemini-3.1-pro-high", "none", "google-main", "routing_table", geminiID)
+	requireRoute(t, f.admittedRoute(task), "agy", "gemini-3.1-pro-high", "none", "google-main", "routing_table", geminiID)
 }
 
 // AC-2: a model only another row serves is found there, and a requested effort replaces the candidate's.
@@ -52,7 +52,7 @@ func TestARequestReplacesTheRoleDefault(t *testing.T) {
 	s := spec("critic-gemini", model(geminiID, ""))
 	s["role"] = "critic"
 	r := f.claim(f.created(s))
-	requireRoute(t, f.route(r.id), "agy", "gemini-3.1-pro-high", "high", "google-main", "routing_table", geminiID)
+	requireRoute(t, f.route(r.id), "agy", "gemini-3.1-pro-high", "none", "google-main", "routing_table", geminiID)
 }
 
 // AC-2: while the requested model's only account is busy the task waits account_busy naming the model, though
@@ -73,7 +73,7 @@ func TestABusyAccountIsAWaitForTheModelNeverASwap(t *testing.T) {
 
 	f.finish(first)
 	r := f.claim(second)
-	requireRoute(t, f.route(r.id), "agy", "gemini-3.1-pro-high", "high", "google-main", "routing_table", geminiID)
+	requireRoute(t, f.route(r.id), "agy", "gemini-3.1-pro-high", "none", "google-main", "routing_table", geminiID)
 }
 
 // AC-2: a switched-off account is a wait for the model, naming the account and the model.
@@ -106,7 +106,7 @@ func TestAModelLostOnReloadWaitsUntilItIsRoutable(t *testing.T) {
 
 	f.reload(func(cfg *contract.Config) { accountEnabled(cfg, "google-main", true) })
 	r := f.claim(task)
-	requireRoute(t, f.route(r.id), "agy", "gemini-3.1-pro-high", "high", "google-main", "routing_table", geminiID)
+	requireRoute(t, f.route(r.id), "agy", "gemini-3.1-pro-high", "none", "google-main", "routing_table", geminiID)
 }
 
 // AC-2: a limit fails over only inside the requested model: with another account serving it the retry runs there
@@ -120,7 +120,7 @@ func TestALimitFailsOverOnlyInsideTheRequestedModel(t *testing.T) {
 		r := f.claim(task)
 		f.failLimit(r, f.now.Add(3*time.Hour))
 		retry := f.claim(task)
-		requireRoute(t, f.route(retry.id), "agy", "gemini-3.1-pro-high", "high", "google-spare", "routing_table", geminiID)
+		requireRoute(t, f.route(retry.id), "agy", "gemini-3.1-pro-high", "none", "google-spare", "routing_table", geminiID)
 	})
 	t.Run("only other models remain", func(t *testing.T) {
 		f := newFixture(t)

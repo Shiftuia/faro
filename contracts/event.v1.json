@@ -2047,6 +2047,12 @@
               "warning",
               "alert"
             ]
+          },
+          "detail": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1200,
+            "description": "What the raiser knows beyond the subject, one line with no control characters; absent when it knows nothing more."
           }
         },
         "description": "From the health checker for a stateful condition; it raises alert.cleared when the condition ends."

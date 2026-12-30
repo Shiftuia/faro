@@ -18,6 +18,7 @@ var KnownAlertKindValues = []AlertKind{
 	AlertKind("node_unhealthy"),
 	AlertKind("notification_failed"),
 	AlertKind("outbox_stuck"),
+	AlertKind("route_incompatible"),
 }
 
 // KnownEffortValues is every Effort this build knows (ref_efforts): the reference data engine.ApplyConfig registers.

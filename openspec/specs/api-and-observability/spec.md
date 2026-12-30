@@ -119,11 +119,15 @@ Tokens and `cost_usd` SHALL be summed exactly in Go per run, stage, task and ins
 - **THEN** the backlog, its last error and an alert; the webhook in no log, event or answer
 
 ### Requirement: Alerts (FR-81)
-Health degradations SHALL raise and clear typed alerts through `notify`, open alerts unique by `(kind, subject)` and cleared only by an open alert id; broker outage and contract alerts take the run id as subject, a history regression's `broker_contract` the host id.
+Health degradations SHALL raise and clear typed alerts through `notify`, open alerts unique by `(kind, subject)` and cleared only by an open alert id; broker outage and contract alerts take the run id as subject, a history regression's `broker_contract` the host id. An alert MAY carry a `detail`, within the bound `event.v1` states and with no control character; health and the screen SHALL show it.
 
 #### Scenario: Alert lifecycle (step4: TestFR68AlertLifecycle; boundary: TestAlertAndEventKinds)
 - **WHEN** an alert is raised twice; cleared by a closed id; kinds are inspected
 - **THEN** one open alert; refused; kinds speak port words only
+
+#### Scenario: Alert detail (step4: TestAlertDetailBoundMatchesTheEventAndOps; step12: TestHealthAlertsStatusAndWarnings, TestRouteIncompatibleAlertsOnceAcrossAccountsUntilSuccess)
+- **WHEN** an alert is raised with no detail, with one at the bound, one character over it, or with a control character
+- **THEN** health lists it with a null detail; the detail whole; both others refused, nothing raised
 
 ### Requirement: CLI and logs (FR-90)
 One command table SHALL drive the CLI's dispatch and help, only `faro serve` starting the daemon, reads going to `FARO_URL` with `FARO_TOKEN` when set, else the socket; logs SHALL be JSON lines on stderr with `ts`, `level`, a fixed `msg` code and the `seq`, `task_id`, `stage_run_id` or `command_id` they concern.
@@ -187,7 +191,7 @@ The `/ui/` pages SHALL be HTML built only from strictly decoded in-process `/v1`
 
 #### Scenario: Header (step12: TestUIHealthIsOneHeaderLine, TestUIMoneyIsDollarsWithCents)
 - **WHEN** the screen shows health, open alerts and costs; the queue read fails; an account's 24 h invocations reported no cost or a zero one
-- **THEN** a status dot, `N of M agent slots busy` (`M agent slots` without the queue), the revision and "as of" muted, "paused" only while paused, the broker only when not ok, alerts as kind and subject; "as of" the health check's clock time in a `<time>` the browser localizes; `$` with two decimals from one producer of a nullable decimal; the spend count "—" and an account's row showing no spend
+- **THEN** a status dot, `N of M agent slots busy` (`M agent slots` without the queue), the revision and "as of" muted, "paused" only while paused, the broker only when not ok, alerts as kind, subject and any detail; "as of" the health check's clock time in a `<time>` the browser localizes; `$` with two decimals from one producer of a nullable decimal; the spend count "—" and an account's row showing no spend
 
 ### Requirement: Owner screen
 The `/ui/` screen SHALL show a header, state counts, Now (running and blocked tasks, gated first, circles, phrase, route, cost), Queue (queued tasks in order, wait time, first wait) and Finished (done and cancelled tasks, newest page of 100 with show-more via `/ui/finished?before_seq=`, columns `#seq`, title, repo, work type, outcome, finished, duration, cost, labels), each task in one block only, no per-task read; unknown cost SHALL read "—".
@@ -425,13 +429,13 @@ The screen SHALL show the accounts in one block: a row per account naming it and
 - **THEN** each says in words or tooltip that it is an API-price estimate, never money paid
 
 #### Scenario: Pool lines (step12: TestUIEveryCLIShowsEachOfItsWindows, TestUIABlockedWindowIsAFullLimitBarUntilItsEnd)
-- **WHEN** a Claude subscription, a Codex, an agy and an OpenCode account are read from their captures; the agy account has `gemini` blocked with its 5h window not applying and `3p` at 17.3 %; a window is blocked with and without a share; windows reset before the read; windows are named `five_hour`, `5h`, `seven_day`, `weekly`, `seven_day_opus` and an unknown name; the blocks ended a minute before the read
-- **THEN** an account with one pool shows its windows on its own row, never naming the pool, one with more a sub-row per pool in the same columns, `limited until` while blocked: Claude and Codex show `5h` and `week` on their rows; agy reads `available` with a `3p` sub-row (`5h` 0 %, `week` 17.3 %) and a `gemini` sub-row (a full red `week` until its end, no 5h, no 0 %); OpenCode shows no bar
+- **WHEN** a Claude subscription, a Codex, an agy and an OpenCode account report their windows; the agy account has two pools, `beta` blocked with its 5h window not applying and `alpha` at 17.3 %; a window is blocked with and without a share; windows reset before the read; windows are named `five_hour`, `5h`, `seven_day`, `weekly`, `seven_day_opus` and an unknown name; the blocks ended a minute before the read
+- **THEN** an account with one pool shows its windows on its own row, never naming the pool, one with more a sub-row per pool in the same columns, `limited until` while blocked: Claude and Codex show `5h` and `week` on their rows; agy reads `available` with an `alpha` sub-row (`5h` 0 %, `week` 17.3 %) and a `beta` sub-row (a full red `week` until its end, no 5h, no 0 %); OpenCode shows no bar
 - **AND** each window reads its name in words (`5h`, `week`, `Opus week`, an unknown name's words, the plain week last) with its percent used: a blocked one a full red bar `until` its end, a reset one `0%` and `reset`, any other its share, reset and stale age; one with no share is not shown; with ended blocks nothing says limited
 
 #### Scenario: Usage shown before a limit (step12: TestUIAgyAccountShowsGroupWindowsBeforeAnyLimit; daemon: TestServeProbesAgyUsageBeforeAnyLimit)
 - **WHEN** agy accounts were probed before any limit holds, one two hours ago and one whose probe fails
-- **THEN** each pool shows its weekly and five-hour windows with share and reset, the old ones with their age; the failed one reads `last ok` and its age
+- **THEN** each shows its Gemini weekly and five-hour windows on its own row with share and reset, the old ones with their age; the failed one reads `last ok` and its age
 
 #### Scenario: Generic blocks (step12: TestUIAGenericBlockThatHoldsIsTheStatusAndOneFullBar, TestUIAGenericBlockThatPassedIsNotShown)
 - **WHEN** a Codex account holds a `limit` rejection (one naming no window) still ahead alone and beside its 5h and week windows; an agy pool holds one; another account's ended five minutes before the read, beside two windows and alone

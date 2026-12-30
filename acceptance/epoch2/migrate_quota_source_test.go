@@ -11,15 +11,14 @@ import (
 	"github.com/Shiftuia/faro/store"
 )
 
-// migrationsThrough0013 returns the shipped migrations up through 0013_last_success.sql, so a test can seed a
-// pre-0014 database and upgrade it to the current build.
-func migrationsThrough0013(t *testing.T) fs.FS {
+// migrationsBefore builds the pre-upgrade database from the shipped files.
+func migrationsBefore(t *testing.T, firstExcluded string) fs.FS {
 	t.Helper()
 	entries, err := fs.ReadDir(db.Migrations(), ".")
 	must(t, err)
 	out := fstest.MapFS{}
 	for _, e := range entries {
-		if !strings.HasSuffix(e.Name(), ".sql") || e.Name() > "0013_last_success.sql" {
+		if !strings.HasSuffix(e.Name(), ".sql") || e.Name() >= firstExcluded {
 			continue
 		}
 		raw, err := fs.ReadFile(db.Migrations(), e.Name())
@@ -73,7 +72,7 @@ func seed0013QuotaRows(t *testing.T, w *sql.DB, runID string) {
 // (including claude_gpt), drops renamed pool claude_gpt from current quota_windows, and keeps the observation index.
 func TestMigration0014AddsQuotaSourceAndDropsClaudeGPTCurrentWindows(t *testing.T) {
 	path, backups := dataDir(t)
-	must(t, migrate(t, path, migrationsThrough0013(t), backups))
+	must(t, migrate(t, path, migrationsBefore(t, "0014"), backups))
 	runID := "0193a1b2-0000-7000-8000-000000000003"
 	w, err := store.OpenWriter(t.Context(), path)
 	must(t, err)
@@ -102,10 +101,10 @@ func TestMigration0014AddsQuotaSourceAndDropsClaudeGPTCurrentWindows(t *testing.
 	// Probe rows allow NULL stage_run_id and enforce CHECK ((source='turn') = (stage_run_id IS NOT NULL)).
 	ts := "2026-12-15T09:44:00.000000000Z"
 	_, err = w.ExecContext(t.Context(), `INSERT INTO quota_observations(account_id,pool,window_name,status,used_pct,resets_at,observed_at,source,stage_run_id)
-		VALUES('agy-varya','3p','weekly','allowed',17.3,NULL,?,'probe',NULL)`, ts)
+		VALUES('agy-varya','gemini','weekly','allowed',17.3,NULL,?,'probe',NULL)`, ts)
 	must(t, err)
 	_, err = w.ExecContext(t.Context(), `INSERT INTO quota_windows(account_id,pool,window_name,status,used_pct,resets_at,observed_at,source,stage_run_id)
-		VALUES('agy-varya','3p','weekly','allowed',17.3,NULL,?,'probe',NULL)`, ts)
+		VALUES('agy-varya','gemini','weekly','allowed',17.3,NULL,?,'probe',NULL)`, ts)
 	must(t, err)
 
 	for _, bad := range []struct {
@@ -127,5 +126,29 @@ func TestMigration0014AddsQuotaSourceAndDropsClaudeGPTCurrentWindows(t *testing.
 				t.Errorf("quota_windows accepted %s", bad.name)
 			}
 		})
+	}
+}
+
+// An old rejected window would keep a retired pool visible and affect routing.
+func TestMigrationRetiresOnlyCurrentThirdPartyWindows(t *testing.T) {
+	path, backups := dataDir(t)
+	must(t, migrate(t, path, migrationsBefore(t, "0025"), backups))
+	w, err := store.OpenWriter(t.Context(), path)
+	must(t, err)
+	for _, table := range []string{"quota_windows", "quota_observations"} {
+		for _, pool := range []string{"gemini", "3p"} {
+			_, err := w.ExecContext(t.Context(), `INSERT INTO `+table+`
+				(account_id,pool,window_name,status,used_pct,observed_at,source)
+				VALUES('agy-varya',?,'weekly','rejected',100,'2026-12-15T09:44:00.000000000Z','probe')`, pool)
+			must(t, err)
+		}
+	}
+	must(t, w.Close())
+	must(t, migrate(t, path, db.Migrations(), backups))
+	q := inspect(t, path)
+	equal(t, scalar[int](t, q, "SELECT count(*) FROM quota_windows WHERE pool='3p'"), 0)
+	equal(t, scalar[int](t, q, "SELECT count(*) FROM quota_windows WHERE pool='gemini' AND status='rejected'"), 1)
+	for _, pool := range []string{"gemini", "3p"} {
+		equal(t, scalar[int](t, q, "SELECT count(*) FROM quota_observations WHERE pool=? AND status='rejected'", pool), 1)
 	}
 }

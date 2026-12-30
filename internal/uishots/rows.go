@@ -128,9 +128,6 @@ func seedRows(ctx context.Context, conn *sql.DB, fx *Fixture, ref contract.WorkT
 		if err := r.recent(fx); err != nil {
 			return fmt.Errorf("recent: %w", err)
 		}
-		if err := r.probes(); err != nil {
-			return fmt.Errorf("probes: %w", err)
-		}
 		if err := r.accounts(); err != nil {
 			return fmt.Errorf("accounts: %w", err)
 		}
@@ -277,32 +274,7 @@ var quota = []struct {
 // probedAt is the minute of every probe: after the last succeeded run ends (minute 129).
 const probedAt = 130
 
-// probed is what a usage probe of beta learned in two pools of its own: one blocked until its weekly reset with its
-// five-hour window not applying, one in use. It stresses the pool lines of the owner screen.
-var probed = []struct {
-	pool, name, status, resets string
-	used                       sql.NullFloat64
-}{
-	{"gemini", "weekly", "rejected", "2027-01-06T17:07:23.000000000Z", sql.NullFloat64{Float64: 100, Valid: true}},
-	{"gemini", "5h", "allowed", "", sql.NullFloat64{}},
-	{"3p", "weekly", "allowed", "2027-01-05T13:24:18.000000000Z", sql.NullFloat64{Float64: 17.3, Valid: true}},
-	{"3p", "5h", "allowed", "", sql.NullFloat64{Float64: 0, Valid: true}},
-}
-
-// probes stores the probed windows as beta's current quota, observed after the last turn that succeeded on any account, which would otherwise supersede a rejection.
-func (r *rows) probes() error {
-	for _, w := range probed {
-		if err := r.q.UpsertQuotaWindow(r.ctx, store.UpsertQuotaWindowParams{
-			AccountID: "beta", Pool: w.pool, WindowName: w.name, Status: text(w.status), UsedPct: w.used,
-			ResetsAt: text(w.resets), ObservedAt: stamp(probedAt), Source: "probe",
-		}); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-// otherAccounts is what usage probes of the remaining accounts learned. faro serve reads the wall clock while the seed
+// otherAccounts holds the accounts’ usage probes. faro serve reads the wall clock while the seed
 // sits at epoch, so a block that holds ends in 2027 and epsilon's ended in the seeded past.
 var otherAccounts = []struct {
 	account, pool, name, status, resets string
@@ -310,8 +282,8 @@ var otherAccounts = []struct {
 }{
 	{"gamma", "default", "five_hour", "allowed", "2027-01-01T14:00:00.000000000Z", 22},
 	{"gamma", "default", "seven_day", "allowed", "2027-01-05T09:00:00.000000000Z", 41},
-	{"delta", "gemini", "weekly", "rejected", "2027-01-03T08:00:00.000000000Z", 100},
-	{"delta", "3p", "weekly", "rejected", "2027-01-03T08:00:00.000000000Z", 100},
+	{"beta", "gemini", "weekly", "allowed", "2027-01-05T13:24:18.000000000Z", 17.3},
+	{"beta", "gemini", "5h", "allowed", "2027-01-01T14:00:00.000000000Z", 10},
 	{"epsilon", "default", "five_hour", "rejected", "2026-12-01T10:00:00.000000000Z", 100},
 	{"zeta", "default", "five_hour", "allowed", "2027-01-01T14:00:00.000000000Z", 64},
 	{"iota", "default", "seven_day", "allowed", "2027-01-05T09:00:00.000000000Z", 64},
@@ -328,7 +300,7 @@ var genericBlocks = []struct {
 	{"gamma", "rejected", "2026-12-01T10:00:00.000000000Z"},
 }
 
-// accounts stores those probes, switches zeta off and signs eta out.
+// accounts stores those probes, switches delta and zeta off, signs eta out and has agy refuse a route.
 func (r *rows) accounts() error {
 	for _, w := range otherAccounts {
 		if err := r.q.UpsertQuotaWindow(r.ctx, store.UpsertQuotaWindowParams{
@@ -346,34 +318,43 @@ func (r *rows) accounts() error {
 			return err
 		}
 	}
-	one := 1
-	set := contract.EventPayloadSwitchSet{
-		Cause: contract.EventPayloadSwitchSetCauseOperator, Kind: contract.SwitchKindAccountOff, Reason: "fixture",
-		Subject: new(contract.Key("zeta")), SwitchID: uid(ownerBase), Value: &one,
+	for i, account := range []contract.Key{"zeta", "delta"} {
+		one := 1
+		set := contract.EventPayloadSwitchSet{
+			Cause: contract.EventPayloadSwitchSetCauseOperator, Kind: contract.SwitchKindAccountOff, Reason: "fixture",
+			Subject: &account, SwitchID: uid(ownerBase + i), Value: &one,
+		}
+		evt, _, err := r.event(126, contract.EventKindSwitchSet, nil, nil, "", set)
+		if err != nil {
+			return err
+		}
+		if err := r.q.InsertSwitch(r.ctx, store.InsertSwitchParams{
+			ID: string(set.SwitchID), Kind: string(set.Kind), Subject: string(account), ValueInt: sql.NullInt64{Int64: 1, Valid: true},
+			Cause: string(set.Cause), ActorKind: "human", ActorID: "owner", Reason: string(set.Reason), CreatedAt: stamp(126),
+			SetEventID: string(evt),
+		}); err != nil {
+			return err
+		}
 	}
-	evt, _, err := r.event(126, contract.EventKindSwitchSet, nil, nil, "", set)
-	if err != nil {
-		return err
+	refusal := "account beta, effort none: invalid model selection (--model \"gemini-3.1-pro-high\"): " +
+		"model gemini-3.1-pro-high is not recognized as a known model or custom model in settings"
+	for i, raised := range []contract.EventPayloadAlertRaised{
+		{Kind: contract.AlertKindAccountSignedOut, Subject: "eta"},
+		{Kind: contract.AlertKindRouteIncompatible, Subject: "agy/gemini-3.1-pro-high", Detail: &refusal},
+	} {
+		raised.AlertID, raised.Severity = uid(ownerBase+2+i), contract.EventPayloadAlertRaisedSeverityAlert
+		evt, _, err := r.event(127+i, contract.EventKindAlertRaised, nil, nil, "", raised)
+		if err != nil {
+			return err
+		}
+		if err := r.q.InsertAlert(r.ctx, store.InsertAlertParams{
+			ID: string(raised.AlertID), Kind: string(raised.Kind), Subject: raised.Subject, Severity: string(raised.Severity),
+			RaisedEventID: string(evt),
+		}); err != nil {
+			return err
+		}
 	}
-	if err := r.q.InsertSwitch(r.ctx, store.InsertSwitchParams{
-		ID: string(set.SwitchID), Kind: string(set.Kind), Subject: "zeta", ValueInt: sql.NullInt64{Int64: 1, Valid: true},
-		Cause: string(set.Cause), ActorKind: "human", ActorID: "owner", Reason: string(set.Reason), CreatedAt: stamp(126),
-		SetEventID: string(evt),
-	}); err != nil {
-		return err
-	}
-	raised := contract.EventPayloadAlertRaised{
-		AlertID: uid(ownerBase + 1), Kind: contract.AlertKindAccountSignedOut, Subject: "eta",
-		Severity: contract.EventPayloadAlertRaisedSeverityAlert,
-	}
-	evt, _, err = r.event(127, contract.EventKindAlertRaised, nil, nil, "", raised)
-	if err != nil {
-		return err
-	}
-	return r.q.InsertAlert(r.ctx, store.InsertAlertParams{
-		ID: string(raised.AlertID), Kind: string(raised.Kind), Subject: raised.Subject, Severity: string(raised.Severity),
-		RaisedEventID: string(evt),
-	})
+	return nil
 }
 
 // recent closes recentTasks tasks, each with a title and a delivery ref long enough to stress a table cell and one

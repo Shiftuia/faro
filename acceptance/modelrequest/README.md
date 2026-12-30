@@ -18,9 +18,9 @@ Task 75832: a client chooses the model an `agent.run` task runs on; routing hono
   decoded by `decode.Decode` as `faro/api-read.v1#/$defs/model_list`, which `decode.Decoders` registers.
 - `GET /v1/stage-runs/{id}` serves `route.requested_model` (stored as `stage_runs.requested_model`).
 
-The fixture's routing: `agent.run`'s row holds `subscription/opus/high` then `agy/gemini-3.1-pro-high/high`; the
-`*/*/*` row `subscription/sonnet/medium`, `codex/gpt-5-codex/high` (its account disabled), `agy/gemini-3-pro/low` and
-`agy/gpt-oss-120b-medium` under `data_use = "retains"`. Each CLI spelling is a catalog alias. The `critic` role's
+The fixture's routing: `agent.run`'s row holds `subscription/opus/high` then `agy/gemini-3.1-pro-high/none`; the
+`*/*/*` row `subscription/sonnet/medium`, `codex/gpt-5-codex/high` (its account disabled), `agy/gemini-3-pro/none` and
+`opencode/gpt-oss-120b-medium` under `data_use = "retains"`. Each CLI spelling is a catalog alias. The `critic` role's
 default model is Haiku, which no routing candidate serves.
 
 ## Acceptance

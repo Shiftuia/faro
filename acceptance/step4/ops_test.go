@@ -1,7 +1,9 @@
 package step4_test
 
 import (
+	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/Shiftuia/faro/contract"
@@ -289,4 +291,52 @@ func TestSwitchReplacementCannotPredateCreation(t *testing.T) {
 		equal(t, "new switch remains active", replacement.SupersededAt, (*contract.Timestamp)(nil))
 		equal(t, "new pause value", replacement.Value, ptr(0))
 	})
+}
+
+// A stored raise may lack detail. New details share one character bound on
+// the wire and in the writer, including multi-byte text.
+func TestAlertDetailBoundMatchesTheEventAndOps(t *testing.T) {
+	cfg := snapshot(t).Config
+	for _, tc := range []struct {
+		name, detail string
+		valid        bool
+	}{
+		{"at bound", strings.Repeat("界", 1200), true},
+		{"too long", strings.Repeat("界", 1201), false},
+		{"control", "model\x1brefused", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := []byte(encoded(t, map[string]any{
+				"alert_id": id(8), "kind": "route_incompatible", "severity": "alert",
+				"subject": "agy/neon", "detail": tc.detail,
+			}))
+			if tc.name != "control" {
+				_, err := decode.Decode("faro/event.v1#/$defs/payload/alert_raised", raw)
+				if (err == nil) != tc.valid {
+					t.Errorf("wire validity = %t, want %t: %v", err == nil, tc.valid, err)
+				}
+			}
+			var p contract.EventPayloadAlertRaised
+			if err := json.Unmarshal(raw, &p); err != nil {
+				t.Fatal(err)
+			}
+			in := input(300, at(0), "alert.raised", p)
+			out, err := ops.Apply(ops.State{}, in, nil, cfg, &ids{30000})
+			if !tc.valid {
+				requireSchemaInvalid(t, ops.State{}, out, err)
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			requireAccepted(t, out)
+			var stored map[string]any
+			if err := json.Unmarshal([]byte(encoded(t, out.State.Alerts[id(8)])), &stored); err != nil {
+				t.Fatal(err)
+			}
+			if stored["detail"] != tc.detail {
+				t.Error("the full detail did not survive the alert raise")
+			}
+		})
+	}
 }

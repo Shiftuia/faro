@@ -203,6 +203,17 @@ func (c Catalog) Resolve(name contract.Key) (contract.Key, bool) {
 	return id, ok
 }
 
+// Family is the family of the model an id or alias names.
+func (c Catalog) Family(name contract.Key) (contract.Key, bool) {
+	id, ok := c.names[name]
+	for _, m := range c.models {
+		if ok && m.ID == id {
+			return m.Family, true
+		}
+	}
+	return "", false
+}
+
 // Models are the catalog's models, id, family and label, in file order.
 func (c Catalog) Models() []contract.ModelEntry { return slices.Clone(c.models) }
 

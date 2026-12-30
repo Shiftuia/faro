@@ -2286,6 +2286,7 @@
               "id",
               "kind",
               "subject",
+              "detail",
               "severity",
               "raised_at"
             ],
@@ -2300,6 +2301,19 @@
                 "type": "string",
                 "minLength": 1,
                 "maxLength": 256
+              },
+              "detail": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 1200
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The detail of the event that raised the alert; null when it has none."
               },
               "severity": {
                 "enum": [

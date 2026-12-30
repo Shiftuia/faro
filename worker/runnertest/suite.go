@@ -311,6 +311,10 @@ func (s suite) credentials(t *testing.T) {
 // as absolute, clean directories holding the token file, and nothing for a token read by value.
 func (s suite) capabilities(t *testing.T) {
 	r, cli := s.newPair(t)
+	if limited, ok := r.(interface{ ServesFamilies() []contract.Key }); ok {
+		families := limited.ServesFamilies()
+		check(t, len(families) > 0 && !slices.Contains(families, ""), "invalid served families %q", families)
+	}
 	job := agentJob(t, cli)
 	check(t, r.NamesOwnSessions() == gaps(cli).OwnSession,
 		"NamesOwnSessions = %v, want %v", r.NamesOwnSessions(), gaps(cli).OwnSession)

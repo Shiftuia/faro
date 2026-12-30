@@ -9,12 +9,13 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Shiftuia/faro/acceptance/internal/shipped"
 	"github.com/Shiftuia/faro/internal/fakebin"
 )
 
 // TestServeProbesAgyUsageBeforeAnyLimit pins AC-1 (task 82953) on the composed daemon: faro serve runs
 // `agy usage --json` under each enabled agy account's HOME on startup without waiting for any turn or limit,
-// records its model groups' weekly and five-hour windows with source "probe", and renders them as bars with
+// records Gemini's weekly and five-hour windows with source "probe", and renders them as bars with
 // % used and reset time on /ui/.
 func TestServeProbesAgyUsageBeforeAnyLimit(t *testing.T) {
 	f := newFixture(t)
@@ -29,7 +30,10 @@ func TestServeProbesAgyUsageBeforeAnyLimit(t *testing.T) {
 	if gotLog := strings.TrimSpace(string(readFile(t, logPath))); !strings.Contains(gotLog, home+"|usage --json") {
 		t.Errorf("fake agy log = %q, want %q", gotLog, home+"|usage --json")
 	}
-	for key, wantPct := range map[string]float64{"gemini/weekly": 23, "gemini/5h": 10, "3p/weekly": 27, "3p/5h": 53} {
+	if len(gotPct) != 2 {
+		t.Errorf("want only two Gemini windows, got %v", gotPct)
+	}
+	for key, wantPct := range map[string]float64{"gemini/weekly": 23, "gemini/5h": 10} {
 		if got := gotPct[key]; got != wantPct {
 			t.Errorf("/v1/quota agy-varya %s used_pct = %v, want %v", key, got, wantPct)
 		}
@@ -37,7 +41,7 @@ func TestServeProbesAgyUsageBeforeAnyLimit(t *testing.T) {
 
 	resp, err := request(t, t.Context(), client, http.MethodGet, "http://unix/ui/", "", nil)
 	screen := string(response(t, resp, err, http.StatusOK))
-	for _, wantText := range []string{"agy-varya", "3p", "gemini", "53%", "27%", "23%", "10%", "resets"} {
+	for _, wantText := range []string{"agy-varya", "23%", "10%", "resets"} {
 		if !strings.Contains(screen, wantText) {
 			t.Errorf("/ui/ missing %q for pre-limit agy-varya", wantText)
 		}
@@ -48,13 +52,14 @@ func TestServeProbesAgyUsageBeforeAnyLimit(t *testing.T) {
 func configureAgyUsageProbe(t *testing.T, f *fixture, home string) string {
 	t.Helper()
 	must(t, os.MkdirAll(home, 0o700))
+	f.cfg["model_catalog_file"] = filepath.Join(shipped.Root(t), "config", "models.toml")
 	routing := f.cfg["routing"].(document)
 	routing["accounts"] = append(routing["accounts"].([]any), document{
 		"id": "agy-varya", "cli": "agy", "token_file": home, "max_concurrent": int64(1), "enabled": true,
 	})
 	fallback := routing["table"].([]any)[0].(document)
 	fallback["candidates"] = append(fallback["candidates"].([]any), document{
-		"cli": "agy", "model": "gemini-3.1-pro-high", "effort": "high",
+		"cli": "agy", "model": "gemini-4-neon-high", "effort": "none",
 	})
 	f.writeConfig(t)
 
@@ -62,10 +67,6 @@ func configureAgyUsageProbe(t *testing.T, f *fixture, home string) string {
 		`{"name":"Gemini Models","buckets":[` +
 		`{"id":"gemini-weekly","name":"Weekly Limit Remaining","window":"weekly","remaining_fraction":0.77,"reset_time":"2099-12-27T17:07:23Z"},` +
 		`{"id":"gemini-5h","name":"Five Hour Limit Remaining","window":"5h","remaining_fraction":0.9,"reset_time":"2099-12-23T12:00:00Z"}` +
-		`]},` +
-		`{"name":"Claude and GPT models","buckets":[` +
-		`{"id":"3p-weekly","name":"Weekly Limit Remaining","window":"weekly","remaining_fraction":0.73,"reset_time":"2099-12-27T13:24:18Z"},` +
-		`{"id":"3p-5h","name":"Five Hour Limit Remaining","window":"5h","remaining_fraction":0.47,"reset_time":"2099-12-23T10:30:00Z"}` +
 		`]}]}}}`
 	logPath := filepath.Join(f.dir, "state", "agy-probe.log")
 	script := "#!/bin/sh\nset -eu\nprintf '%s|%s\\n' \"$HOME\" \"$*\" >>" + logPath + "\nprintf '%s\\n' '" + usageReply + "'\n"
@@ -98,7 +99,7 @@ func awaitAgyProbeQuota(t *testing.T, p *child, client *http.Client) map[string]
 			return false
 		}
 		for _, a := range quota.Accounts {
-			if a.AccountID == "agy-varya" && len(a.Pools) == 2 {
+			if a.AccountID == "agy-varya" && len(a.Pools) > 0 {
 				return true
 			}
 		}

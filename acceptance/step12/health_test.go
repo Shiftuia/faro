@@ -115,6 +115,9 @@ func TestHealthAlertsStatusAndWarnings(t *testing.T) {
 	a := alerts[0].(object)
 	want(t, a["kind"], any("engine_lag"))
 	want(t, a["subject"], any("writer behind"))
+	detail, present := a["detail"]
+	want(t, present, true)
+	want(t, detail, nil)
 	want(t, a["severity"], any("alert"))
 	want(t, a["raised_at"], any(epoch))
 

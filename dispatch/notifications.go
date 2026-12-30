@@ -648,7 +648,11 @@ func renderAlert(ctx context.Context, q *store.Queries, eventID contract.UUID) (
 		if err := json.Unmarshal([]byte(event.PayloadJson), &raised); err != nil {
 			return notify.Alert{}, fmt.Errorf("dispatch: alert.raised %s: %w", eventID, err)
 		}
-		return notify.Alert{Kind: raised.Kind, Subject: raised.Subject, Severity: raised.Severity}, nil
+		alert := notify.Alert{Kind: raised.Kind, Subject: raised.Subject, Severity: raised.Severity}
+		if raised.Detail != nil {
+			alert.Detail = *raised.Detail
+		}
+		return alert, nil
 	case contract.EventKind(event.Kind) == contract.EventKindAlertCleared:
 		var cleared contract.EventPayloadAlertCleared
 		if err := json.Unmarshal([]byte(event.PayloadJson), &cleared); err != nil {

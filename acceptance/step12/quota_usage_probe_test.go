@@ -38,16 +38,16 @@ func (p *fakeUsageProber) Usage(_ context.Context, a contract.Account) ([]contra
 	return slices.Clone(p.windows[a.ID]), nil
 }
 
-func agyProbeWindows(geminiReset, thirdPartyReset string) []contract.LimitWindow {
-	gem, tp := "gemini", "3p"
+func twoPoolWindows(betaReset, alphaReset string) []contract.LimitWindow {
+	beta, alpha := "beta", "alpha"
 	rej, ok := contract.LimitWindowStatusRejected, contract.LimitWindowStatusAllowed
 	pct100, pct173, pct0 := contract.Decimal("100"), contract.Decimal("17.3"), contract.Decimal("0")
-	gr, tpr := contract.Timestamp(geminiReset), contract.Timestamp(thirdPartyReset)
+	gr, tpr := contract.Timestamp(betaReset), contract.Timestamp(alphaReset)
 	return []contract.LimitWindow{
-		{Pool: &gem, Window: "weekly", Status: &rej, UsedPct: &pct100, ResetsAt: &gr},
-		{Pool: &gem, Window: "5h", Status: &ok},
-		{Pool: &tp, Window: "weekly", Status: &ok, UsedPct: &pct173, ResetsAt: &tpr},
-		{Pool: &tp, Window: "5h", Status: &ok, UsedPct: &pct0},
+		{Pool: &beta, Window: "weekly", Status: &rej, UsedPct: &pct100, ResetsAt: &gr},
+		{Pool: &beta, Window: "5h", Status: &ok},
+		{Pool: &alpha, Window: "weekly", Status: &ok, UsedPct: &pct173, ResetsAt: &tpr},
+		{Pool: &alpha, Window: "5h", Status: &ok, UsedPct: &pct0},
 	}
 }
 
@@ -71,7 +71,7 @@ func usageProbeRouting(t *testing.T, everyMin int) *fixture {
 	cfg.Routing.Table = []contract.ConfigRoutingTableElem{{
 		WorkType: "*", Stage: "*", Tier: "*",
 		Candidates: []contract.Candidate{
-			{CLI: contract.CLIAgy, Model: "gemini-3.1-pro-high", Effort: contract.EffortHigh},
+			{CLI: contract.CLIAgy, Model: "gemini-3.1-pro-high", Effort: contract.EffortNone},
 			{CLI: contract.CLICodex, Model: "gpt-5.2-codex", Effort: contract.EffortHigh},
 		},
 	}}
@@ -119,10 +119,10 @@ func TestUsageProbeRecordsTwoPoolsWithSourceProbeAndFreshness(t *testing.T) {
 	post(t, f.writes(e), "/v1/switches", switchBody("off-agy", "account_off", 1, "agy-off", "paused"), 200)
 	must(t, e.RaiseAlert(t.Context(), contract.AlertKindAccountSignedOut, "agy-signed-out"))
 
-	gemReset, tpReset := plus(5*24*time.Hour), plus(4*time.Hour)
+	betaReset, alphaReset := plus(5*24*time.Hour), plus(4*time.Hour)
 	prober := &fakeUsageProber{windows: map[contract.Key][]contract.LimitWindow{
-		"agy-varya": agyProbeWindows(gemReset, tpReset),
-		"agy-dima":  agyProbeWindows(gemReset, tpReset),
+		"agy-varya": twoPoolWindows(betaReset, alphaReset),
+		"agy-dima":  twoPoolWindows(betaReset, alphaReset),
 	}}
 	e.SetUsageProbers(map[contract.CLI]quota.Prober{contract.CLIAgy: prober})
 	must(t, e.ProbeUsage(t.Context()))
@@ -132,21 +132,21 @@ func TestUsageProbeRecordsTwoPoolsWithSourceProbeAndFreshness(t *testing.T) {
 
 	q := quotaOf(t, f, plus(5*time.Minute))
 	a := quotaAccount(t, q, "agy-varya")
-	want(t, names(t, a["pools"], "pool"), `["3p","gemini"]`)
+	want(t, names(t, a["pools"], "pool"), `["alpha","beta"]`)
 
-	gem := quotaPool(t, a, "gemini")
-	quotaInstant(t, "gemini blocked_until", gem["blocked_until"], gemReset)
-	wantProbeWindow(t, quotaWindow(t, gem, "weekly"), any("rejected"), 100, gemReset, minute, "fresh")
-	wantProbeWindow(t, quotaWindow(t, gem, "5h"), any("allowed"), -1, "", minute, "fresh")
+	beta := quotaPool(t, a, "beta")
+	quotaInstant(t, "beta blocked_until", beta["blocked_until"], betaReset)
+	wantProbeWindow(t, quotaWindow(t, beta, "weekly"), any("rejected"), 100, betaReset, minute, "fresh")
+	wantProbeWindow(t, quotaWindow(t, beta, "5h"), any("allowed"), -1, "", minute, "fresh")
 
-	tp := quotaPool(t, a, "3p")
-	want(t, tp["blocked_until"], nil)
-	wantProbeWindow(t, quotaWindow(t, tp, "weekly"), any("allowed"), 17.3, tpReset, minute, "fresh")
-	wantProbeWindow(t, quotaWindow(t, tp, "5h"), any("allowed"), 0, "", minute, "fresh")
+	alpha := quotaPool(t, a, "alpha")
+	want(t, alpha["blocked_until"], nil)
+	wantProbeWindow(t, quotaWindow(t, alpha, "weekly"), any("allowed"), 17.3, alphaReset, minute, "fresh")
+	wantProbeWindow(t, quotaWindow(t, alpha, "5h"), any("allowed"), 0, "", minute, "fresh")
 
 	// Stale after 3600 s.
 	staleQ := quotaOf(t, f, plus(time.Hour+2*time.Minute))
-	want(t, quotaWindow(t, quotaPool(t, quotaAccount(t, staleQ, "agy-varya"), "3p"), "weekly")["freshness"], any("stale"))
+	want(t, quotaWindow(t, quotaPool(t, quotaAccount(t, staleQ, "agy-varya"), "alpha"), "weekly")["freshness"], any("stale"))
 
 	// `faro quota` prints GET /v1/quota unchanged.
 	reads := f.reads(at(plus(5 * time.Minute)))
@@ -177,8 +177,8 @@ func TestUsageProbeIntervalSkipsAt59MinAndProbesAt60Min(t *testing.T) {
 	must(t, e.RaiseAlert(t.Context(), contract.AlertKindAccountSignedOut, "agy-signed-out"))
 
 	prober := &fakeUsageProber{windows: map[contract.Key][]contract.LimitWindow{
-		"agy-varya": agyProbeWindows(plus(5*24*time.Hour), plus(4*time.Hour)),
-		"agy-dima":  agyProbeWindows(plus(5*24*time.Hour), plus(4*time.Hour)),
+		"agy-varya": twoPoolWindows(plus(5*24*time.Hour), plus(4*time.Hour)),
+		"agy-dima":  twoPoolWindows(plus(5*24*time.Hour), plus(4*time.Hour)),
 	}}
 	e.SetUsageProbers(map[contract.CLI]quota.Prober{contract.CLIAgy: prober})
 
@@ -192,7 +192,7 @@ func TestUsageProbeIntervalSkipsAt59MinAndProbesAt60Min(t *testing.T) {
 	now = now.Add(time.Minute)
 	must(t, e.ProbeUsage(t.Context()))
 	want(t, len(prober.asked), 4)
-	want(t, observations(t, f, "agy-varya", "3p", "weekly"), 2)
+	want(t, observations(t, f, "agy-varya", "alpha", "weekly"), 2)
 }
 
 // AC-2: accounts switched off (account_off or cli_off), disabled, signed out, or on a CLI without a usage prober
@@ -206,9 +206,9 @@ func TestUsageProbeSkipsOffDisabledSignedOutAndUnprobedAccounts(t *testing.T) {
 	must(t, e.RaiseAlert(t.Context(), contract.AlertKindAccountSignedOut, "agy-signed-out"))
 
 	prober := &fakeUsageProber{windows: map[contract.Key][]contract.LimitWindow{
-		"agy-varya": agyProbeWindows(plus(5*24*time.Hour), plus(4*time.Hour)),
-		"agy-dima":  agyProbeWindows(plus(5*24*time.Hour), plus(4*time.Hour)),
-		"agy-off":   agyProbeWindows(plus(5*24*time.Hour), plus(4*time.Hour)),
+		"agy-varya": twoPoolWindows(plus(5*24*time.Hour), plus(4*time.Hour)),
+		"agy-dima":  twoPoolWindows(plus(5*24*time.Hour), plus(4*time.Hour)),
+		"agy-off":   twoPoolWindows(plus(5*24*time.Hour), plus(4*time.Hour)),
 	}}
 	e.SetUsageProbers(map[contract.CLI]quota.Prober{contract.CLIAgy: prober})
 
@@ -245,7 +245,7 @@ func TestUsageProbeFailureRecordsNothingAndWaitsFullInterval(t *testing.T) {
 
 	prober := &fakeUsageProber{
 		windows: map[contract.Key][]contract.LimitWindow{
-			"agy-varya": agyProbeWindows(plus(5*24*time.Hour), plus(4*time.Hour)),
+			"agy-varya": twoPoolWindows(plus(5*24*time.Hour), plus(4*time.Hour)),
 		},
 		errs: map[contract.Key]error{
 			"agy-varya": &quota.Failure{Reason: "unreachable", Err: errors.New("agy not found")},
@@ -269,7 +269,7 @@ func TestUsageProbeFailureRecordsNothingAndWaitsFullInterval(t *testing.T) {
 	must(t, e.ProbeUsage(t.Context()))
 	want(t, len(prober.asked), 2)
 	want(t, scalar[int](t, f.peer, "SELECT count(*) FROM events WHERE kind='quota.probed'"), 1)
-	want(t, names(t, quotaAccount(t, quotaOf(t, f, plus(62*time.Minute)), "agy-varya")["pools"], "pool"), `["3p","gemini"]`)
+	want(t, names(t, quotaAccount(t, quotaOf(t, f, plus(62*time.Minute)), "agy-varya")["pools"], "pool"), `["alpha","beta"]`)
 }
 
 // AC-1: an agy 429 with a parsed reset duration (end + 4m44s) blocks the account's pool until that instant and reads

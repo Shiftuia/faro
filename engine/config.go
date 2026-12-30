@@ -138,7 +138,7 @@ func (e *Engine) applyConfig(
 				return fmt.Errorf("engine: store work type %s v%d: %w", t.Ref.Name, t.Ref.Version, err)
 			}
 		}
-		return nil
+		return w.clearRetiredRoutes(ctx)
 	}, func() { e.applied.Store(&next) })
 	return sum, err
 }

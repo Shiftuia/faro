@@ -19,8 +19,8 @@ import (
 // Task 58870 (AC-2): agy's usage probe adapter implements core/quota.Prober by running `agy usage --json`
 // with HOME set to the account's home (TokenFile), AGY_CLI_DISABLE_AUTO_UPDATE=true and PATH alone.
 // It decodes only status and command.data.groups[].buckets[] (no free text is ever stored), maps
-// remaining_fraction to used_pct, handles disabled buckets and absent reset_time, keeps unknown bucket
-// ids as data (no allowlist), drops invalid buckets, and returns typed *quota.Failure reasons
+// remaining_fraction to used_pct, handles disabled buckets and absent reset_time, keeps only Gemini
+// windows, drops invalid buckets, and returns typed *quota.Failure reasons
 // ("unreachable", "refused", "unreadable").
 //
 // Required symbols:
@@ -81,7 +81,7 @@ func assertLimitWindow(t *testing.T, w contract.LimitWindow, wantPool, wantWin s
 	}
 }
 
-// AC-2: the verbatim agy 1.5.31 capture produces exactly the four expected windows, runs `agy usage --json`
+// AC-2: the verbatim agy 1.5.31 capture produces only the two Gemini windows, runs `agy usage --json`
 // with HOME set to the account's home and AGY_CLI_DISABLE_AUTO_UPDATE=true, and leaks no host credentials.
 func TestAgyUsageProbeParsesPinnedCaptureAndSetsAccountHome(t *testing.T) {
 	f := newFakeAgy(t)
@@ -90,13 +90,11 @@ func TestAgyUsageProbeParsesPinnedCaptureAndSetsAccountHome(t *testing.T) {
 
 	windows, err := agycli.NewUsageProbe().Usage(livewait.Context(t), usageAccount("agy-varya", a.home))
 	must(t, err)
-	if len(windows) != 4 {
-		t.Fatalf("got %d windows (%+v), want 4", len(windows), windows)
+	if len(windows) != 2 {
+		t.Fatalf("got %d windows (%+v), want only Gemini weekly and 5h", len(windows), windows)
 	}
 	assertLimitWindow(t, windows[0], "gemini", "weekly", contract.LimitWindowStatusRejected, 100, "2026-12-20T17:07:23Z")
 	assertLimitWindow(t, windows[1], "gemini", "5h", contract.LimitWindowStatusAllowed, -1, "")
-	assertLimitWindow(t, windows[2], "3p", "weekly", contract.LimitWindowStatusAllowed, 17.3, "2026-12-15T13:24:18Z")
-	assertLimitWindow(t, windows[3], "3p", "5h", contract.LimitWindowStatusAllowed, 0, "")
 
 	if argv := f.argv(t, 1); !slices.Equal(argv, []string{"usage", "--json"}) {
 		t.Errorf("argv = %q, want [usage --json]", argv)
@@ -127,8 +125,8 @@ func assertProbeFailure(t *testing.T, err error, wantReason string) {
 }
 
 // AC-2: non-SUCCESS status is refused, missing command.data or zero usable buckets is unreadable,
-// non-zero exit or missing binary is unreachable, invalid token_file spawns nothing, and unknown bucket
-// ids are kept as data while malformed buckets are dropped.
+// non-zero exit or missing binary is unreachable, invalid token_file spawns nothing, and Gemini windows
+// with new names are kept while foreign and malformed buckets are dropped.
 func TestAgyUsageProbeHandlesEdgeCasesAndTypedFailures(t *testing.T) {
 	t.Run("typed failures", func(t *testing.T) {
 		for _, tc := range []struct {
@@ -141,7 +139,8 @@ func TestAgyUsageProbeHandlesEdgeCasesAndTypedFailures(t *testing.T) {
 			{"missing command", `{"status":"SUCCESS"}` + "\n", 0, "unreadable"},
 			{"missing command data", `{"status":"SUCCESS","command":{"name":"usage"}}` + "\n", 0, "unreadable"},
 			{"malformed json", `{not json` + "\n", 0, "unreadable"},
-			{"no usable buckets", `{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"buckets":[{"id":"x-a","window":"five-hour","remaining_fraction":0.5},{"id":"x-b","window":"daily","remaining_fraction":1.2}]}]}}}` + "\n", 0, "unreadable"},
+			{"no usable buckets", `{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"buckets":[{"id":"gemini-a","window":"five-hour","remaining_fraction":0.5},{"id":"gemini-b","window":"daily","remaining_fraction":1.2}]}]}}}` + "\n", 0, "unreadable"},
+			{"only foreign pools", `{"status":"SUCCESS","command":{"data":{"groups":[{"buckets":[{"id":"other-weekly","window":"weekly","remaining_fraction":0}]}]}}}`, 0, "unreadable"},
 			{"nonzero exit", `{"status":"SUCCESS"}` + "\n", 1, "unreachable"},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
@@ -174,18 +173,19 @@ func TestAgyUsageProbeHandlesEdgeCasesAndTypedFailures(t *testing.T) {
 		}
 	})
 
-	t.Run("unknown bucket ids kept and invalid buckets dropped", func(t *testing.T) {
+	t.Run("only valid Gemini buckets kept", func(t *testing.T) {
 		f := newFakeAgy(t)
 		a := newAccount(t, f.root)
 		payload := `{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"buckets":[` +
-			`{"id":"x-daily","window":"daily","remaining_fraction":0.5},` +
+			`{"id":"other-5h","window":"5h","remaining_fraction":0},` +
+			`{"id":"gemini-daily","window":"daily","remaining_fraction":0.5},` +
 			`{"id":"GEMINI-weekly","window":"weekly","remaining_fraction":0,"reset_time":"2026-12-20T17:07:23+02:00"},` +
-			`{"id":"3p-5h","window":"5h","disabled":true,"remaining_fraction":0,"reset_time":"2026-12-20T17:07:23Z"},` +
-			`{"id":"bad-dashed","window":"five-hour","remaining_fraction":0.5},` +
-			`{"id":"bad-over","window":"daily","remaining_fraction":1.2},` +
-			`{"id":"bad-neg","window":"daily","remaining_fraction":-0.1},` +
-			`{"id":"bad-missing","window":"daily"},` +
-			`{"id":"bad-reset","window":"daily","remaining_fraction":0.5,"reset_time":"tomorrow"},` +
+			`{"id":"gemini-5h","window":"5h","disabled":true,"remaining_fraction":0,"reset_time":"2026-12-20T17:07:23Z"},` +
+			`{"id":"gemini-dashed","window":"five-hour","remaining_fraction":0.5},` +
+			`{"id":"gemini-over","window":"daily","remaining_fraction":1.2},` +
+			`{"id":"gemini-neg","window":"daily","remaining_fraction":-0.1},` +
+			`{"id":"gemini-missing","window":"daily"},` +
+			`{"id":"gemini-reset","window":"daily","remaining_fraction":0.5,"reset_time":"tomorrow"},` +
 			`{"id":"nodash","window":"daily","remaining_fraction":0.5}` +
 			`]}]}}}` + "\n"
 		f.plan(t, turn{stdout: []byte(payload)})
@@ -194,36 +194,23 @@ func TestAgyUsageProbeHandlesEdgeCasesAndTypedFailures(t *testing.T) {
 		if len(windows) != 3 {
 			t.Fatalf("got %d windows (%+v), want 3 valid buckets", len(windows), windows)
 		}
-		assertLimitWindow(t, windows[0], "x", "daily", contract.LimitWindowStatusAllowed, 50, "")
+		assertLimitWindow(t, windows[0], "gemini", "daily", contract.LimitWindowStatusAllowed, 50, "")
 		assertLimitWindow(t, windows[1], "gemini", "weekly", contract.LimitWindowStatusRejected, 100, "2026-12-20T15:07:23Z")
-		assertLimitWindow(t, windows[2], "3p", "5h", contract.LimitWindowStatusAllowed, -1, "")
+		assertLimitWindow(t, windows[2], "gemini", "5h", contract.LimitWindowStatusAllowed, -1, "")
 	})
 }
 
-// AC-2: the pool prefixes produced by the usage probe on the pinned capture equal the pool names
-// reported by agy limit turns on Gemini and Claude/GPT models, so turn 429s and probes share one pool.
 func TestAgyUsageProbePoolsMatchTurnLimitPools(t *testing.T) {
 	f := newFakeAgy(t)
 	a := newAccount(t, f.root)
 	f.plan(t, turn{stdout: usageCapture(t, "usage-v1.5.31.json")})
 	probed, err := agycli.NewUsageProbe().Usage(livewait.Context(t), usageAccount("agy-varya", a.home))
 	must(t, err)
-	var probePools []string
+	got := limitOf(t, "quota-exhausted")
+	pool := got.LimitWindows[0].Pool
 	for _, w := range probed {
-		if w.Pool != nil && !slices.Contains(probePools, *w.Pool) {
-			probePools = append(probePools, *w.Pool)
+		if pool == nil || w.Pool == nil || *pool != *w.Pool {
+			t.Errorf("usage window %+v disagrees with turn limit %+v", w, got.LimitWindows[0])
 		}
-	}
-	var turnPools []string
-	for _, model := range []string{geminiModel, claudeModel} {
-		got := limitOfModel(t, "quota-exhausted", model)
-		if w := got.LimitWindows[0]; w.Pool != nil && !slices.Contains(turnPools, *w.Pool) {
-			turnPools = append(turnPools, *w.Pool)
-		}
-	}
-	slices.Sort(probePools)
-	slices.Sort(turnPools)
-	if !slices.Equal(probePools, turnPools) {
-		t.Fatalf("usage probe pools %v != turn limit pools %v", probePools, turnPools)
 	}
 }

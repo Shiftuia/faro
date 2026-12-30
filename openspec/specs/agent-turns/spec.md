@@ -247,11 +247,11 @@ A CLI naming its own session SHALL have its confirmed one resumed, and collectio
 - **THEN** the failure is `protocol_error` with error code `input_too_large`, so the ladder gates it at once instead of running the same input again
 
 ### Requirement: A turn of a third CLI
-A turn of the agy CLI SHALL be one print-mode invocation (`--print=`, stream-json in and out) with the prompt as one stream-json user message on stdin, `--json-schema`, the route's model, `--effort` unless `none` (refusing empty) and a resumed `--conversation`; a result with status ERROR is a failure carrying its error, an invalid model or effort selection `route_incompatible`, its structured result the candidate and its tokens the usage with null cost.
+A turn of the agy CLI, which serves the `gemini` family alone, SHALL be one print-mode invocation (`--print=`, stream-json in and out) with the prompt as one stream-json user message on stdin, `--json-schema`, the route's model, `--effort` unless `none` (refusing empty) and a resumed `--conversation`; a result with status ERROR is a failure carrying its error, an invalid model or effort selection `route_incompatible`, its structured result the candidate and its tokens the usage with null cost.
 
-#### Scenario: An agy turn (agy: TestAgyCLIPassesTheRunnerSuite, TestAgyTurnCommandPinsRouteAndPermission, TestAgyEffortNoneOmitsFlagAndEmptyEffortIsRefused)
-- **WHEN** a route names agy for a stage of each permission, with `claude-sonnet-5-5` at effort `none`, with empty effort, a later attempt resumes, and the result is structured, then plain
-- **THEN** the turn omits `--effort` for `none`, refuses empty effort before any process, resumes the confirmed conversation, yields the result, then none; usage has a null cost
+#### Scenario: An agy turn (agy: TestAgyCLIPassesTheRunnerSuite, TestAgyTurnCommandPinsRouteAndPermission, TestAgyShippedGeminiRouteOmitsEffortFlag, TestAgyEmptyEffortIsRefusedBeforeStarting, TestAgyServesOnlyTheGeminiFamily)
+- **WHEN** a route names agy for a stage of each permission, with a shipped Gemini model at `high` and `none` resolved by the catalog, with empty effort, a later attempt resumes, and the result is structured, then plain
+- **THEN** the turn carries no `--effort` for either, refuses empty effort before any process, resumes the confirmed conversation, yields the result, then none; usage has a null cost
 
 #### Scenario: Invalid model or effort selection (agy: TestAgyInvalidModelSelectionIsRouteIncompatible)
 - **WHEN** agy returns an error result stating an invalid model selection or unsupported `--effort`
@@ -259,7 +259,7 @@ A turn of the agy CLI SHALL be one print-mode invocation (`--print=`, stream-jso
 
 #### Scenario: Typed failures and pools (agy: TestAgyRecordedFailuresAreTyped, TestAgyLimitNamesItsPool)
 - **WHEN** recorded streams end in a rate limit, an exhausted quota, a sign-in failure, a locked keyring or a broken stream
-- **THEN** the limit ones are `limit` and name the pool of the route's model (Gemini, or Claude and GPT), the sign-in ones `auth`, a broken stream is no success; a status code counts only as a whole number; a limit message that states a reset (Codex: a local clock time or date after "try again at"; agy: a span after "reset after" or "resets in") records it as `resets_at`, one that states none records none
+- **THEN** the limit ones are `limit` and name the pool `gemini` however the route spells its model, the sign-in ones `auth`, a broken stream is no success; a status code counts only as a whole number; a limit message that states a reset (Codex: a local clock time or date after "try again at"; agy: a span after "reset after" or "resets in") records it as `resets_at`, one that states none records none
 - **AND** the stream states an error as text alone, so one list of fixed phrases is the only text read (ADR 0034)
 
 #### Scenario: Routing (deploy: TestValidateRefusesAnAgyAccountWithoutItsHome, TestNoShippedWorkTypeRoutesToAgy)
@@ -269,20 +269,20 @@ A turn of the agy CLI SHALL be one print-mode invocation (`--print=`, stream-jso
 ### Requirement: An agy failure is typed from its stderr line
 A failed agy turn that its result's error text does not type SHALL be typed from the last stderr line starting `AGY_ERROR: ` with a JSON object holding a `status`, classified with its `short_error`, never overriding a success. A `protocol_error` with no such status, or a `limit` with no stated reset, SHALL be settled by one `agy usage --json` of its account; a watchdog or stopped turn SHALL ask nothing.
 
-#### Scenario: A third-party limit and a missing entity (agy: TestAgyErrorOnStderrTypesAThirdPartyLimit, TestAgyNonRetryableErrorNamesItsStatus)
+#### Scenario: A limit and a missing entity (agy: TestAgyErrorOnStderrTypesALimit, TestAgyNonRetryableErrorNamesItsStatus)
 - **WHEN** a failed turn's stderr ends in a 429 `RESOURCE_EXHAUSTED` line stating "Resets in 4h34m55s", a 404 `NOT_FOUND` line, or an unreadable one
-- **THEN** the first is a `limit` on the pool of the route's model with that reset, the second a `protocol_error` whose `error_code` is `NOT_FOUND` (`status` with no error text, part of its signature) and whose signature differs from the unexplained one, the third the unexplained `protocol_error`
+- **THEN** the first is a `limit` on the pool `gemini` with that reset, the second a `protocol_error` whose `error_code` is `NOT_FOUND` (`status` with no error text, part of its signature) and whose signature differs from the unexplained one, the third the unexplained `protocol_error`
 
 #### Scenario: A five-minute limit (agy: TestAgyLimitRecordsResetsInDuration; step12: TestAgyLimitResetsInBlocksUntilResetAndClearsOnSuccess)
 - **WHEN** an agy turn ends on "Individual quota reached. ... Resets in 4m44s."
 - **THEN** the pool's window `limit` is rejected with `resets_at` the turn's end plus the span, the pool is blocked until it, and a later success clears it
 
 #### Scenario: Used-up windows (agy: TestAgyExhaustedWindowsDecideUnexplainedFailuresByPool; step12: TestAgyUsageLimitFallsThroughOrWaitsForItsReset)
-- **WHEN** a five-hour, weekly or other window of the model's pool is used up and the turn ends with no explanation, or on "usage limit" text
+- **WHEN** a five-hour, weekly or other window of the pool `gemini` is used up and the turn ends with no explanation, or on "usage limit" text
 - **THEN** the run ends `limit` with the pool's window `limit` rejected, reset at the latest of those windows' resets (none when one states none), no `http_status` unless the CLI stated one, and the ladder moves to the next candidate or waits for the reset
 
 #### Scenario: No evidence (agy: TestAgyUnexplainedFailureNeedsEvidenceFromItsOwnPool, TestAgyDecidedTurnsDoNotConsultUsage)
-- **WHEN** only the other pool is used up, the model has no pool, the lookup fails or none is configured, a watchdog ends the turn, or the CLI's own words already decide it
+- **WHEN** only a pool of other models is reported, the lookup fails or none is configured, a watchdog ends the turn, or the CLI's own words already decide it
 - **THEN** the class stands, with a detail saying why the run failed
 
 ### Requirement: A turn of a fourth CLI
@@ -302,22 +302,22 @@ An OpenCode turn SHALL be one `opencode run` in the account's HOME, asking no pe
 - **AND** the stream states an error as text alone, so one list of fixed phrases is the only text read (ADR 0036)
 
 ### Requirement: Window share and pool
-A reported window SHALL carry the share used as `used_pct`, 100 × the CLI's `utilization` for it (the event's own, else its `unifiedWindows` entry's) rounded to one decimal, null when the CLI gave none, and SHALL name its pool only when the account meters pools apart: an agy limit SHALL be the rejected window `limit` of the route's model family's pool (`gemini` or `3p`).
+A reported window SHALL carry the share used as `used_pct`, 100 × the CLI's `utilization` for it (the event's own, else its `unifiedWindows` entry's) rounded to one decimal, null when the CLI gave none, and SHALL name its pool only when the account meters pools apart: an agy limit SHALL be the rejected window `limit` of the pool `gemini`.
 
 #### Scenario: Share and pool (step9: TestRunReportsTheShareOfEachWindowUsed; agy: TestAgyLimitNamesItsPool)
-- **WHEN** Claude windows report a utilization of their own, only a unified one, or none; agy limits hit each pool
-- **THEN** 84, 102.5 and null with no pool; the `limit` window of the gemini or 3p pool, rejected, with no share
+- **WHEN** Claude windows report a utilization of their own, only a unified one, or none; an agy limit is hit
+- **THEN** 84, 102.5 and null with no pool; the `limit` window of the gemini pool, rejected, with no share
 
 ### Requirement: The agy usage probe
-The agy adapter SHALL implement the usage probe as `agy usage --json` under the account's home and a turn's host environment, reading only `status` and `command.data.groups[].buckets[]`: pool the id up to its first dash, window `window`, share used 100 × (1 − `remaining_fraction`) to one decimal, rejected at none remaining, reset `reset_time` (none before the window starts); a `disabled` bucket SHALL be allowed with no share or reset.
+The agy adapter SHALL implement the usage probe as `agy usage --json` under the account's home and a turn's host environment, reading only `status` and `command.data.groups[].buckets[]`: pool the id up to its first dash, a pool other than `gemini` dropped, window `window`, share used 100 × (1 − `remaining_fraction`) to one decimal, rejected at none remaining, reset `reset_time` (none before the window starts); a `disabled` bucket SHALL be allowed with no share or reset.
 
 #### Scenario: A recorded usage (agy: TestAgyUsageProbeParsesPinnedCaptureAndSetsAccountHome, TestAgyUsageProbePoolsMatchTurnLimitPools)
 - **WHEN** the recorded capture is read
-- **THEN** `gemini` weekly is rejected at 100 with its reset, `gemini` 5h allowed with none, `3p` weekly 17.3 with its reset and `3p` 5h 0; the command runs with the account's home, no auto-update and no host credential; the pools are the ones a turn's limit names
+- **THEN** `gemini` weekly is rejected at 100 with its reset, `gemini` 5h allowed with none, and the other group's windows are dropped; the command runs with the account's home, no auto-update and no host credential; the pool is the one a turn's limit names
 
 #### Scenario: Failures and odd buckets (agy: TestAgyUsageProbeHandlesEdgeCasesAndTypedFailures)
-- **WHEN** the status is not `SUCCESS`, the answer has no command data or no usable bucket, the process fails, or a bucket has an unknown id, a name that is no quota name or a share outside 0..1
-- **THEN** the probe fails `refused`, `unreadable` or `unreachable` and stores nothing; the unknown id is kept as data and the unusable bucket dropped
+- **WHEN** the status is not `SUCCESS`, the answer has no command data or no usable bucket, the process fails, no bucket is Gemini's, or a Gemini bucket has an unfamiliar window, a name that is no quota name or a share outside 0..1
+- **THEN** the probe fails `refused`, `unreadable` or `unreachable` and stores nothing; the unfamiliar window is kept as data and the unusable bucket dropped
 
 ### Requirement: A turn runs in the job's turn directory
 Every Runner SHALL run its turn in the job's turn directory, the task's workdir when it names one and Faro's workspace otherwise; Claude SHALL add the workspace with `--add-dir` when they differ, so its tools still reach `inputs/`.

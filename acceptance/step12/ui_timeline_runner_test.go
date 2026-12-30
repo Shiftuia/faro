@@ -20,8 +20,8 @@ import (
 	"github.com/Shiftuia/faro/ui"
 )
 
-// limitReset3p is a limit reset five days after epoch, so it falls on a different local day in every timezone.
-const limitReset3p = "2026-12-01T19:12:00Z"
+// poolReset is a limit reset five days after epoch, so it falls on a different local day in every timezone.
+const poolReset = "2026-12-01T19:12:00Z"
 
 // timelineRunnerRig drives real engine runs across two agy accounts and one subscription account.
 type timelineRunnerRig struct {
@@ -50,7 +50,7 @@ func timelineAccount(id string, cli contract.CLI) contract.Account {
 	}
 }
 
-// multiAccountTimelineRig mirrors the failover path in AC-1: agy-dima and agy-varya on claude-sonnet-5-5 high,
+// multiAccountTimelineRig mirrors the failover path in AC-1: agy-dima and agy-varya on gemini-3.1-pro-high at none,
 // falling back to subscription account dima on sonnet high.
 func multiAccountTimelineRig(t *testing.T) *timelineRunnerRig {
 	t.Helper()
@@ -61,7 +61,7 @@ func multiAccountTimelineRig(t *testing.T) *timelineRunnerRig {
 			timelineAccount("dima", contract.CLISubscription),
 		},
 		[]contract.Candidate{
-			{CLI: contract.CLIAgy, Model: "claude-sonnet-5-5", Effort: contract.EffortHigh},
+			{CLI: contract.CLIAgy, Model: "gemini-3.1-pro-high", Effort: contract.EffortNone},
 			{CLI: contract.CLISubscription, Model: "sonnet", Effort: contract.EffortHigh},
 		},
 	)
@@ -109,8 +109,8 @@ func (r *timelineRunnerRig) endRun(
 	must(t, r.e.Schedule(t.Context()))
 }
 
-// driveFailoverTask runs one research task through: attempt 1 agy-dima limit on pool 3p with reset and matching
-// reported model; attempt 2 agy-varya limit on pool 3p with unknown reset; attempt 3 dima subscription success
+// driveFailoverTask runs one research task through: attempt 1 agy-dima limit on pool gemini with reset and matching
+// reported model; attempt 2 agy-varya limit on pool gemini with unknown reset; attempt 3 dima subscription success
 // reporting a dated model id; then schedules the agent-less deliver stage.
 func driveFailoverTask(t *testing.T, r *timelineRunnerRig) contract.UUID {
 	t.Helper()
@@ -118,15 +118,15 @@ func driveFailoverTask(t *testing.T, r *timelineRunnerRig) contract.UUID {
 	must(t, r.e.Schedule(t.Context()))
 
 	run1, cmd1, sess1 := claimedJob(t, r.f, task)
-	r.endRun(t, job{task: task, run: run1, cmd: cmd1, session: sess1}, plus(time.Minute), "failed", "claude-sonnet-5-5",
-		object{"resets_at": limitReset3p},
-		[]object{{"pool": "3p", "window": "limit", "status": "rejected", "resets_at": limitReset3p}})
+	r.endRun(t, job{task: task, run: run1, cmd: cmd1, session: sess1}, plus(time.Minute), "failed", "gemini-3.1-pro-high",
+		object{"resets_at": poolReset},
+		[]object{{"pool": "gemini", "window": "limit", "status": "rejected", "resets_at": poolReset}})
 
 	run2, _, _, _ := attempt(t, r.f, task, 2)
 	cmd2, sess2, _ := admittedJob(t, r.f, run2)
 	r.endRun(t, job{task: task, run: run2, cmd: cmd2, session: sess2}, plus(2*time.Minute), "failed", nil,
 		object{"resets_at": nil},
-		[]object{{"pool": "3p", "window": "limit", "status": "rejected", "resets_at": nil}})
+		[]object{{"pool": "gemini", "window": "limit", "status": "rejected", "resets_at": nil}})
 
 	run3, _, _, _ := attempt(t, r.f, task, 3)
 	cmd3, sess3, _ := admittedJob(t, r.f, run3)
@@ -211,14 +211,14 @@ func TestTaskTimelineCarriesRouteReportedModelAndLimit(t *testing.T) {
 	want(t, len(rows), 4)
 
 	row0 := rows[0].(object)
-	wantTimelineRoute(t, row0, "agy-dima", "agy", "claude-sonnet-5-5", "high")
+	wantTimelineRoute(t, row0, "agy-dima", "agy", "gemini-3.1-pro-high", "none")
 	want(t, row0["model_reported"], nil)
-	wantTimelineLimit(t, row0, "3p", limitReset3p)
+	wantTimelineLimit(t, row0, "gemini", poolReset)
 
 	row1 := rows[1].(object)
-	wantTimelineRoute(t, row1, "agy-varya", "agy", "claude-sonnet-5-5", "high")
+	wantTimelineRoute(t, row1, "agy-varya", "agy", "gemini-3.1-pro-high", "none")
 	want(t, row1["model_reported"], nil)
-	wantTimelineLimit(t, row1, "3p", "")
+	wantTimelineLimit(t, row1, "gemini", "")
 
 	row2 := rows[2].(object)
 	wantTimelineRoute(t, row2, "dima", "subscription", "sonnet", "high")
@@ -234,13 +234,13 @@ func TestTaskTimelineCarriesRouteReportedModelAndLimit(t *testing.T) {
 	t.Run("default pool and unknown limit parts", func(t *testing.T) {
 		now := plus(10 * time.Minute)
 		// Single-pool account: rejected five_hour reset is kept, allowed seven_day is ignored, default pool is null.
-		fA, tA := singleAccountRun(t, "limit-default-pool", object{"resets_at": limitReset3p}, []object{
-			{"window": "five_hour", "status": "rejected", "resets_at": limitReset3p},
+		fA, tA := singleAccountRun(t, "limit-default-pool", object{"resets_at": poolReset}, []object{
+			{"window": "five_hour", "status": "rejected", "resets_at": poolReset},
 			{"window": "seven_day", "status": "allowed", "resets_at": "2026-12-08T00:00:00Z"},
 		})
 		tlA := list(t, detailOf(t, fA, now, tA)["timeline"])
 		wantTimelineRoute(t, tlA[0].(object), "dima", "subscription", "sonnet", "high")
-		wantTimelineLimit(t, tlA[0].(object), "", limitReset3p)
+		wantTimelineLimit(t, tlA[0].(object), "", poolReset)
 		// The waiting retry has not been admitted, so its route is still null.
 		want(t, tlA[1].(object)["route"], nil)
 		want(t, tlA[1].(object)["limit"], nil)
@@ -254,7 +254,7 @@ func TestTaskTimelineCarriesRouteReportedModelAndLimit(t *testing.T) {
 
 		// Non-limit failure with allowed_warning windows still reports limit: null.
 		fC, tC := singleAccountRun(t, "transient-with-window", transient, []object{
-			{"window": "five_hour", "status": "allowed_warning", "resets_at": limitReset3p},
+			{"window": "five_hour", "status": "allowed_warning", "resets_at": poolReset},
 		})
 		want(t, list(t, detailOf(t, fC, now, tC)["timeline"])[0].(object)["limit"], nil)
 	})
@@ -297,11 +297,11 @@ func TestUITaskHistoryShowsRunnerColumnAndLimitDetail(t *testing.T) {
 	want(t, s.heads[runnerCol].attrs["tabindex"], "0")
 	want(t, len(s.rows), 4)
 
-	want(t, visible(s.cells[0][runnerCol]), "agy-dima · claude-sonnet-5-5 · high")
+	want(t, visible(s.cells[0][runnerCol]), "agy-dima · gemini-3.1-pro-high · none")
 	if s.rows[0][runnerCol].attrs["data-v"] == "" {
 		t.Error("row 0 runner cell sorts as empty, want non-empty sort value")
 	}
-	want(t, visible(s.cells[1][runnerCol]), "agy-varya · claude-sonnet-5-5 · high")
+	want(t, visible(s.cells[1][runnerCol]), "agy-varya · gemini-3.1-pro-high · none")
 	shows(t, visible(s.cells[2][runnerCol]), "dima", "sonnet", "high")
 	if s.rows[2][runnerCol].attrs["data-v"] == "" {
 		t.Error("row 2 runner cell sorts as empty, want non-empty sort value")
@@ -312,22 +312,22 @@ func TestUITaskHistoryShowsRunnerColumnAndLimitDetail(t *testing.T) {
 
 	rows := historyRows(t, body)
 	v0 := visible(verdictOf(t, rows[0]))
-	before(t, v0, "retried", "limit", "agy-dima", "3p", "until")
-	wantUntilShortTime(t, v0, limitReset3p, instant(now))
+	before(t, v0, "retried", "limit", "agy-dima", "gemini", "until")
+	wantUntilShortTime(t, v0, poolReset, instant(now))
 	v1 := visible(verdictOf(t, rows[1]))
-	before(t, v1, "retried", "limit", "agy-varya", "3p")
+	before(t, v1, "retried", "limit", "agy-varya", "gemini")
 	hides(t, v1, "until")
 	want(t, visible(verdictOf(t, rows[2])), "done")
 
 	t.Run("default pool, unknown reset and non-limit", func(t *testing.T) {
-		fA, tA := singleAccountRun(t, "ui-limit-default", object{"resets_at": limitReset3p}, []object{
-			{"window": "five_hour", "status": "rejected", "resets_at": limitReset3p},
+		fA, tA := singleAccountRun(t, "ui-limit-default", object{"resets_at": poolReset}, []object{
+			{"window": "five_hour", "status": "rejected", "resets_at": poolReset},
 			{"window": "seven_day", "status": "allowed", "resets_at": "2026-12-08T00:00:00Z"},
 		})
 		bodyA := page(t, fA.screen(at(now)), "/ui/tasks/"+string(tA), http.StatusOK)
 		vA := visible(verdictOf(t, historyRows(t, bodyA)[0]))
 		before(t, vA, "limit", "dima", "until")
-		wantUntilShortTime(t, vA, limitReset3p, instant(now))
+		wantUntilShortTime(t, vA, poolReset, instant(now))
 		hides(t, vA, "default", "five_hour", "seven_day")
 		sA := tableOf(t, bodyA, "history-table")
 		want(t, visible(sA.cells[1][sA.column(t, "runner")]), "—")
@@ -339,7 +339,7 @@ func TestUITaskHistoryShowsRunnerColumnAndLimitDetail(t *testing.T) {
 		hides(t, vB, "default", "until")
 
 		fC, tC := singleAccountRun(t, "ui-transient", transient, []object{
-			{"window": "five_hour", "status": "allowed_warning", "resets_at": limitReset3p},
+			{"window": "five_hour", "status": "allowed_warning", "resets_at": poolReset},
 		})
 		vC := visible(verdictOf(t, historyRows(t, page(t, fC.screen(at(now)), "/ui/tasks/"+string(tC), http.StatusOK))[0]))
 		shows(t, vC, "transient")

@@ -15,7 +15,6 @@ import (
 )
 
 const (
-	sonnetModel   = "claude-sonnet-5-5"
 	fiveHourReset = "2026-12-23T00:34:33Z"
 	weeklyReset   = "2026-12-27T17:07:23Z"
 )
@@ -27,11 +26,11 @@ func usageRunner(probe quota.Prober) worker.Runner {
 
 // The first process replays the turn. Only an unresolved end may start the
 // second process, using the same account and the real usage parser.
-func quotaTurn(t *testing.T, model string, p turn, usage []byte, wantProbe bool) worker.InvocationResult {
+func quotaTurn(t *testing.T, p turn, usage []byte, wantProbe bool) worker.InvocationResult {
 	t.Helper()
 	f := newFakeAgy(t)
 	a := newAccount(t, f.root)
-	job := agyJob(t, f.root, a, model)
+	job := agyJob(t, f.root, a, geminiModel)
 	f.plan(t, p)
 	var runner worker.Runner = agycli.New()
 	if usage != nil {
@@ -73,37 +72,32 @@ func checkPoolReset(t *testing.T, got worker.InvocationResult, pool, reset strin
 }
 
 func TestAgyExhaustedWindowsDecideUnexplainedFailuresByPool(t *testing.T) {
-	five := usageCapture(t, "usage-3p-5h-derived.json")
+	five := usageCapture(t, "usage-gemini-5h-derived.json")
 	weekly := usageCapture(t, "usage-v1.5.31.json")
 	both := bytes.Replace(five, []byte(`"remaining_fraction": 0.5`),
 		[]byte(`"remaining_fraction": 0, "reset_time": "`+weeklyReset+`"`), 1)
 	unknown := bytes.Replace(both, []byte(`, "reset_time": "`+fiveHourReset+`"`), nil, 1)
-	thirdWeekly := bytes.Replace(both, []byte(`"remaining_fraction": 0, "reset_time": "`+fiveHourReset+`"`),
-		[]byte(`"remaining_fraction": 0.9`), 1)
-	geminiFive := bytes.ReplaceAll(five, []byte("3p-"), []byte("gemini-"))
 	future := bytes.ReplaceAll(five, []byte("5h"), []byte("daily"))
 	bare := errorTurn(t, "agy-error-3p-limit", nil)
 	for _, tc := range []struct {
-		name, model, pool, reset string
-		turn                     turn
-		reply                    []byte
+		name, reset string
+		turn        turn
+		reply       []byte
 	}{
-		{"five hour without explanation", sonnetModel, "3p", fiveHourReset, bare, five},
-		{"five hour without result", "gpt-5", "3p", fiveHourReset, errorTurn(t, "truncated", nil), five},
-		{"weekly with unfamiliar message", geminiModel, "gemini", "2026-12-20T17:07:23Z", resultError(t, "turn refused"), weekly},
-		{"Gemini five hour", geminiModel, "gemini", fiveHourReset, bare, geminiFive},
-		{"unfamiliar window", sonnetModel, "3p", fiveHourReset, bare, future},
-		{"weekly alone", claudeModel, "3p", weeklyReset, bare, thirdWeekly},
-		{"both exhausted", sonnetModel, "3p", weeklyReset, bare, both},
-		{"one reset unknown", sonnetModel, "3p", "", bare, unknown},
+		{"five hour without explanation", fiveHourReset, bare, five},
+		{"five hour without result", fiveHourReset, errorTurn(t, "truncated", nil), five},
+		{"weekly with unfamiliar message", "2026-12-20T17:07:23Z", resultError(t, "turn refused"), weekly},
+		{"unfamiliar window", fiveHourReset, bare, future},
+		{"both exhausted", weeklyReset, bare, both},
+		{"one reset unknown", "", bare, unknown},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got := quotaTurn(t, tc.model, tc.turn, tc.reply, true)
+			got := quotaTurn(t, tc.turn, tc.reply, true)
 			f := got.Failure
 			if got.Result != nil || f == nil || f.Class != contract.FailureClassLimit || f.HTTPStatus != nil {
 				t.Fatalf("want a usage-derived limit without HTTP status, got %+v", f)
 			}
-			checkPoolReset(t, got, tc.pool, tc.reset)
+			checkPoolReset(t, got, "gemini", tc.reset)
 			if f.Detail == nil || strings.TrimSpace(*f.Detail) == "" {
 				t.Error("usage-derived limit has no reason")
 			}
@@ -112,22 +106,22 @@ func TestAgyExhaustedWindowsDecideUnexplainedFailuresByPool(t *testing.T) {
 }
 
 func TestAgyUsageLimitTextStaysALimitWithOrWithoutAReset(t *testing.T) {
-	const message = "5-hour third-party usage limit reached"
+	const message = "5-hour usage limit reached"
 	for _, tc := range []struct{ name, reason, reset string }{
 		{"lookup failed", "unreadable", ""},
 		{"lookup supplies reset", "", fiveHourReset},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			reply := usageCapture(t, "usage-3p-5h-derived.json")
+			reply := usageCapture(t, "usage-gemini-5h-derived.json")
 			if tc.reset == "" {
 				reply = []byte("{\n")
 			}
-			got := quotaTurn(t, sonnetModel, resultError(t, message), reply, true)
+			got := quotaTurn(t, resultError(t, message), reply, true)
 			f := got.Failure
 			if f == nil || f.Class != contract.FailureClassLimit || got.Result != nil {
 				t.Fatalf("usage limit text lost, got %+v", f)
 			}
-			checkPoolReset(t, got, "3p", tc.reset)
+			checkPoolReset(t, got, "gemini", tc.reset)
 			if f.Detail == nil || !strings.Contains(*f.Detail, message) || !strings.Contains(*f.Detail, tc.reason) {
 				t.Error("failure omits the CLI error or the lookup failure")
 			}
@@ -138,17 +132,16 @@ func TestAgyUsageLimitTextStaysALimitWithOrWithoutAReset(t *testing.T) {
 func TestAgyUnexplainedFailureNeedsEvidenceFromItsOwnPool(t *testing.T) {
 	bare := errorTurn(t, "agy-error-3p-limit", nil)
 	for _, tc := range []struct {
-		name, model, reason string
-		reply               []byte
+		name, reason string
+		reply        []byte
 	}{
-		{"only Gemini exhausted", sonnetModel, "", usageCapture(t, "usage-v1.5.31.json")},
-		{"unknown pool", "other-model", "", usageCapture(t, "usage-3p-5h-derived.json")},
-		{"refused", sonnetModel, "refused", []byte(`{"status":"ERROR"}` + "\n")},
-		{"unreadable", sonnetModel, "unreadable", []byte("{\n")},
-		{"no source", sonnetModel, "usage", nil},
+		{"only foreign pool exhausted", "unreadable", bytes.ReplaceAll(usageCapture(t, "usage-gemini-5h-derived.json"), []byte("gemini-"), []byte("other-"))},
+		{"refused", "refused", []byte(`{"status":"ERROR"}` + "\n")},
+		{"unreadable", "unreadable", []byte("{\n")},
+		{"no source", "usage", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got := quotaTurn(t, tc.model, bare, tc.reply, tc.reply != nil && tc.model == sonnetModel)
+			got := quotaTurn(t, bare, tc.reply, tc.reply != nil)
 			f := got.Failure
 			if f == nil || f.Class != contract.FailureClassProtocolError || f.ResetsAt != nil || len(got.LimitWindows) != 0 {
 				t.Fatalf("expected protocol_error without a pool rejection, got %+v", f)
@@ -181,7 +174,7 @@ func TestAgyDecidedTurnsDoNotConsultUsage(t *testing.T) {
 		{"stderr after untyped text", untyped, contract.FailureClassLimit},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got := quotaTurn(t, sonnetModel, tc.p, usageCapture(t, "usage-3p-5h-derived.json"), false)
+			got := quotaTurn(t, tc.p, usageCapture(t, "usage-gemini-5h-derived.json"), false)
 			if tc.class == "" {
 				if got.Failure != nil || got.Result == nil {
 					t.Error("success lost to stderr")
@@ -215,10 +208,10 @@ func TestAgyWatchdogEndsSkipUsage(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFakeAgy(t)
-			job := agyJob(t, f.root, newAccount(t, f.root), sonnetModel)
+			job := agyJob(t, f.root, newAccount(t, f.root), geminiModel)
 			job.Timeouts.WallS, job.Timeouts.StallS = tc.wall, tc.stall
 			f.plan(t, agyTurn(t, runnertest.Hang))
-			f.plan(t, turn{stdout: usageCapture(t, "usage-3p-5h-derived.json")})
+			f.plan(t, turn{stdout: usageCapture(t, "usage-gemini-5h-derived.json")})
 			got, err := worker.HostProcess{}.Run(livewait.Context(t), worker.Invocation{
 				Job: job, Runner: usageRunner(agycli.NewUsageProbe()), Stdin: []byte(prompt),
 			})

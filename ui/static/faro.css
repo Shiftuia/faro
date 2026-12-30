@@ -169,6 +169,8 @@ td.wrap { white-space: normal; overflow-wrap: anywhere; }
 #health p { margin: 0; }
 #health .health-line { display: flex; flex-wrap: wrap; gap: 0.2rem 0.5rem; align-items: center; }
 #health .health-alerts, #health .health-previews, #health .error, #health #accounts { flex-basis: 100%; }
+/* An alert's detail is a CLI's own words, which may hold no space to wrap at. */
+#health .health-alerts { min-width: 0; overflow-wrap: anywhere; }
 
 /* The accounts block is one grid: a header row, one row per account and one sub-row per pool of an account with
    several, every row on the one column template --acc-cols so the columns line up. The windows are the last

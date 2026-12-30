@@ -33,11 +33,7 @@ const (
 // assignedSession is the session faro assigns a fresh job; agy names its own conversation.
 const assignedSession = "0193a1b2-c3d4-7e5f-8a9b-000000000a91"
 
-// geminiModel and claudeModel are route models of the account's two limit pools.
-const (
-	geminiModel = "gemini-3.1-pro-high"
-	claudeModel = "claude-sonnet-4-6"
-)
+const geminiModel = "gemini-3.1-pro-high"
 
 func must(t testing.TB, err error) {
 	t.Helper()
@@ -242,7 +238,7 @@ func agyJob(t *testing.T, root string, a account, model string) contract.Job {
 	job.Timeouts = contract.JobTimeouts{WallS: 30, StallS: 15, ExitGraceS: 5, StopGraceS: 1, ResumeMinS: 1}
 	agent := *job.Spec.Agent
 	agent.Route = contract.Route{
-		CLI: contract.CLIAgy, Model: contract.Key(model), Effort: contract.EffortHigh,
+		CLI: contract.CLIAgy, Model: contract.Key(model), Effort: contract.EffortNone,
 		AccountID: "agy-owner", Source: contract.RouteSourceRoutingTable,
 	}
 	agent.TokenFile = contract.AbsPath(a.home)

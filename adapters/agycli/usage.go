@@ -113,8 +113,8 @@ func (p *UsageProbe) Usage(ctx context.Context, account contract.Account) ([]con
 	return readUsageReply(out)
 }
 
-// readUsageReply maps the CLI's answer to windows. A bucket whose pool or window is no quota name, or whose remaining
-// share or reset is unusable, is dropped; an id no one has seen is data, not an error.
+// readUsageReply maps the CLI's answer to windows. A bucket of another pool, or whose window is no quota name, or
+// whose remaining share or reset is unusable, is dropped; a window no one has seen is data, not an error.
 func readUsageReply(out []byte) ([]contract.LimitWindow, error) {
 	var reply usageReply
 	if err := json.NewDecoder(bytes.NewReader(out)).Decode(&reply); err != nil {
@@ -140,12 +140,12 @@ func readUsageReply(out []byte) ([]contract.LimitWindow, error) {
 	return windows, nil
 }
 
-// window is the bucket as a limit window. The pool is the id up to its first dash, so a turn's limit and the probe
-// name one pool (pinned by a test against poolOf). A disabled bucket does not apply now: not limiting, and neither
-// a share nor a reset is read from it.
+// window is the bucket as a limit window. The pool is the id up to its first dash; the CLI may still report the
+// group of models it no longer serves, which is dropped here. A disabled bucket does not apply now: not limiting,
+// and neither a share nor a reset is read from it.
 func (b usageBucket) window() (contract.LimitWindow, bool) {
 	pool, _, dashed := strings.Cut(strings.ToLower(b.ID), "-")
-	if !dashed || !decode.IsQuotaName(pool) || !decode.IsQuotaName(b.Window) {
+	if !dashed || pool != poolGemini || !decode.IsQuotaName(b.Window) {
 		return contract.LimitWindow{}, false
 	}
 	status := contract.LimitWindowStatusAllowed

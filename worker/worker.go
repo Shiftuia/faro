@@ -254,6 +254,12 @@ func UsageReportingCLIs(runners map[contract.CLI]Runner) []contract.CLI {
 	return out
 }
 
+// FamilyRunner is implemented by a Runner whose CLI serves some model families alone, by the model catalog's
+// family: a routing candidate of any other model is refused. A Runner without it serves any model.
+type FamilyRunner interface {
+	ServesFamilies() []contract.Key
+}
+
 // MCPRunner is implemented by a Runner whose CLI gives a turn the MCP servers its job names (agent_spec.mcp_servers).
 // A Runner without it refuses a job that names any, and intake refuses a task whose route could reach it.
 type MCPRunner interface {

@@ -4,7 +4,7 @@
   "base": "stage-run.waiting-retry.json",
   "patch": {
     "state": "failed",
-    "route": {"cli": "agy", "model": "claude-sonnet-5-5", "effort": "high", "account_id": "agy-owner", "source": "routing_table"},
+    "route": {"cli": "agy", "model": "gemini-4-neon-high", "effort": "none", "account_id": "agy-owner", "source": "routing_table"},
     "started_at": "2026-11-26T15:00:00Z",
     "ended_at": "2026-11-26T15:00:08Z",
     "running_s": 8,

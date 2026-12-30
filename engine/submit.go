@@ -376,7 +376,7 @@ func (w *writer) reportNotificationHealth(
 	}
 	refused := finished.Error.Code == contract.EventPayloadCommandFinishedErrorCodeRejected
 	if refused || notification.FailedSends+1 >= 3 {
-		return w.raiseAlert(ctx, contract.AlertKindNotificationFailed, notification.Target)
+		return w.raiseAlert(ctx, contract.AlertKindNotificationFailed, notification.Target, nil)
 	}
 	return nil
 }

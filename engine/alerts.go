@@ -12,11 +12,13 @@ import (
 // RaiseAlert opens the alert of one condition, unless it is already open.
 func (e *Engine) RaiseAlert(ctx context.Context, kind contract.AlertKind, subject string) error {
 	return e.commit(ctx, func(w *writer) error {
-		return w.raiseAlert(ctx, kind, subject)
+		return w.raiseAlert(ctx, kind, subject, nil)
 	})
 }
 
-func (w *writer) raiseAlert(ctx context.Context, kind contract.AlertKind, subject string) error {
+// raiseAlert opens the alert unless it is already open; detail is what the raiser knows beyond the subject, nil for
+// nothing more.
+func (w *writer) raiseAlert(ctx context.Context, kind contract.AlertKind, subject string, detail *string) error {
 	state, open, err := w.alerts(ctx, kind, subject)
 	if err != nil {
 		return err
@@ -26,7 +28,7 @@ func (w *writer) raiseAlert(ctx context.Context, kind contract.AlertKind, subjec
 		return nil
 	}
 	payload := contract.EventPayloadAlertRaised{
-		AlertID: w.e.newID(), Kind: kind, Subject: subject,
+		AlertID: w.e.newID(), Kind: kind, Subject: subject, Detail: detail,
 		Severity: contract.EventPayloadAlertRaisedSeverityAlert,
 	}
 	ev := contract.EventRecord{ID: w.e.newID(), Ts: w.e.timestamp(), Kind: contract.EventKindAlertRaised, Actor: systemActor}

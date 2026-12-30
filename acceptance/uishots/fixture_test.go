@@ -220,8 +220,8 @@ func get(t *testing.T, h http.Handler, path string) string {
 
 // wantEveryAccountState renders the screen at screenClock: every configured account is one row; one row of each
 // accountStates class, working, available and limited above the off disclosure, off and signed out behind it; an
-// account of each CLI with a usage window or none (task 77171: subscription, codex, agy, opencode); a pool sub-row
-// that is blocked; a window whose reset passed, shown as reset at 0 %; a row with a spend; and an available account
+// account of each CLI with a usage window or none (task 77171: subscription, codex, agy, opencode); Gemini usage on the active agy row;
+// a window whose reset passed, shown as reset at 0 %; a row with a spend; and an available account
 // whose quota holds a rejected window that reset before the read clock, a block that ended (AC-2's case).
 func wantEveryAccountState(t *testing.T, reads http.Handler, cfg contract.Config) {
 	t.Helper()
@@ -269,11 +269,7 @@ func wantEveryAccountState(t *testing.T, reads http.Handler, cfg contract.Config
 	if !strings.Contains(screen, `class="acc-spend"`) {
 		t.Error("the screen shows no spend for the shots")
 	}
-	if !slices.ContainsFunc(elements(screen, `<p class="pool`), func(line string) bool {
-		return strings.Contains(text(line), "limited until")
-	}) {
-		t.Error("the screen shows no blocked pool sub-row for the shots")
-	}
+	wantAgyRows(t, reads, cfg, screen, classOf, offRow)
 	if !slices.ContainsFunc(append(elements(screen, `<span class="win "`), elements(screen, `<span class="win"`)...), func(w string) bool {
 		words := strings.Fields(text(w))
 		return strings.Contains(w, `value="0"`) && slices.Contains(words, "0%") && slices.Contains(words, "reset")
@@ -286,14 +282,46 @@ func wantEveryAccountState(t *testing.T, reads http.Handler, cfg contract.Config
 	wantGenericBlockAccounts(t, reads, cfg, screen, classOf)
 }
 
+// The screenshot uses anonymous accounts. Check the off row inside the closed disclosure too.
+func wantAgyRows(t *testing.T, reads http.Handler, cfg contract.Config, screen string, classes map[string]string, behind map[string]bool) {
+	t.Helper()
+	agy := map[string]bool{}
+	for _, a := range cfg.Routing.Accounts {
+		if a.CLI == contract.CLIAgy && a.Enabled {
+			agy[string(a.ID)] = true
+		}
+	}
+	var live, off bool
+	for _, a := range quotaRead(t, reads).Accounts {
+		if !agy[a.AccountID] {
+			continue
+		}
+		for _, p := range a.Pools {
+			if p.Pool != "gemini" {
+				t.Errorf("agy account %s has unexpected pool %q", a.AccountID, p.Pool)
+			}
+		}
+		row := accountRowOf(screen, a.AccountID)
+		switch classes[a.AccountID] {
+		case "available":
+			live = !behind[a.AccountID] && len(a.Pools) == 1 && len(a.Pools[0].Windows) == 2 &&
+				slices.Equal(labelsIn(row), []string{"5h", "week"}) && strings.Count(row, "<meter") == 2
+		case "off":
+			off = behind[a.AccountID] && len(labelsIn(row)) == 0
+		}
+	}
+	if !live || !off {
+		t.Errorf("want active Gemini usage and an agy account switched off, got live=%t off=%t", live, off)
+	}
+}
+
 // genericWindow is the window a limit failure stores when its CLI named none: a generic block, not a window.
 const genericWindow = "limit"
 
 // wantGenericBlockAccounts checks the accounts task 78203's shots show, each read from /v1/quota and drawn on the
 // screen: a Claude subscription that reported a weekly window only, shown as that one window; a Codex account with a
 // generic block still ahead and two windows, reading "limited until" with those two windows and the block's bar and
-// never the word limit; an account whose generic block passed, showing neither it nor "until"; an agy account with
-// two pools; an OpenCode account that shows no window.
+// never the word limit; an account whose generic block passed, showing neither it nor "until"; an OpenCode account that shows no window.
 func wantGenericBlockAccounts(t *testing.T, reads http.Handler, cfg contract.Config, screen string, classOf map[string]string) {
 	t.Helper()
 	q := quotaRead(t, reads)
@@ -301,7 +329,7 @@ func wantGenericBlockAccounts(t *testing.T, reads http.Handler, cfg contract.Con
 	for _, a := range cfg.Routing.Accounts {
 		cliOf[string(a.ID)] = a.CLI
 	}
-	var weekOnly, liveBlock, passedBlock, agyPools, opencodeNone bool
+	var weekOnly, liveBlock, passedBlock, opencodeNone bool
 	for _, a := range q.Accounts {
 		row, shown := accountRowOf(screen, a.AccountID), classOf[a.AccountID] != "off" && classOf[a.AccountID] != "signed-out"
 		var names []string
@@ -326,8 +354,6 @@ func wantGenericBlockAccounts(t *testing.T, reads http.Handler, cfg contract.Con
 			liveBlock = liveBlock || strings.Contains(text(row), "limited until") && wins == 3 && !slices.Contains(words, genericWindow)
 		case passed && !live:
 			passedBlock = passedBlock || !slices.Contains(words, genericWindow) && !slices.Contains(words, "until")
-		case cliOf[a.AccountID] == contract.CLIAgy && len(a.Pools) >= 2:
-			agyPools = true
 		case cliOf[a.AccountID] == contract.CLIOpencode && len(names) == 0:
 			opencodeNone = opencodeNone || wins == 0 && !strings.Contains(text(row), "%")
 		}
@@ -336,8 +362,7 @@ func wantGenericBlockAccounts(t *testing.T, reads http.Handler, cfg contract.Con
 		"a Claude subscription that reported only its weekly window, shown as that one week window":      weekOnly,
 		"a Codex account limited until a generic block with two windows, its block's bar and no 'limit'": liveBlock,
 		"an account whose generic block passed, showing neither 'limit' nor 'until'":                     passedBlock,
-		"an agy account with two pools":                                 agyPools,
-		"an OpenCode account that reported nothing and shows no window": opencodeNone,
+		"an OpenCode account that reported nothing and shows no window":                                  opencodeNone,
 	} {
 		if !ok {
 			t.Errorf("no seeded account the shots show is %s", what)
@@ -379,6 +404,7 @@ type quotaWindow struct {
 type quotaAccount struct {
 	AccountID string `json:"account_id"`
 	Pools     []struct {
+		Pool    string        `json:"pool"`
 		Windows []quotaWindow `json:"windows"`
 	} `json:"pools"`
 }

@@ -1575,7 +1575,8 @@ func (q *Queries) NotificationTaskEnd(ctx context.Context, taskID string) (Notif
 }
 
 const openAlerts = `-- name: OpenAlerts :many
-SELECT a.id, a.kind, a.subject, a.severity, e.ts AS raised_at
+SELECT a.id, a.kind, a.subject, a.severity, e.ts AS raised_at,
+       CAST(coalesce(json_extract(e.payload_json, '$.detail'), '') AS TEXT) AS detail
 FROM alerts a CROSS JOIN events e ON e.id = a.raised_event_id WHERE a.cleared_event_id IS NULL ORDER BY e.seq
 `
 
@@ -1585,6 +1586,7 @@ type OpenAlertsRow struct {
 	Subject  string
 	Severity string
 	RaisedAt string
+	Detail   string
 }
 
 // CROSS JOIN keeps alerts the outer loop: for the order by e.seq the planner would otherwise walk the whole event log.
@@ -1603,6 +1605,7 @@ func (q *Queries) OpenAlerts(ctx context.Context) ([]OpenAlertsRow, error) {
 			&i.Subject,
 			&i.Severity,
 			&i.RaisedAt,
+			&i.Detail,
 		); err != nil {
 			return nil, err
 		}

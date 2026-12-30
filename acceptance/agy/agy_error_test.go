@@ -36,28 +36,28 @@ func errorTurn(t *testing.T, name string, stderr []byte) turn {
 	return turn{stdout: fixture(t, name), stderr: stderr, code: agyErrorExit}
 }
 
-// runErrorTurn runs one turn on model replaying p and returns it.
-func runErrorTurn(t *testing.T, model string, p turn) worker.InvocationResult {
+// runErrorTurn runs a Gemini turn replaying p and returns it.
+func runErrorTurn(t *testing.T, p turn) worker.InvocationResult {
 	t.Helper()
 	f := newFakeAgy(t)
 	f.plan(t, p)
-	return runTurn(t, agyJob(t, f.root, newAccount(t, f.root), model))
+	return runTurn(t, agyJob(t, f.root, newAccount(t, f.root), geminiModel))
 }
 
 // bareProtocolSignature is the signature of a protocol error agy explained nowhere: the error
 // result with nothing on stderr.
 func bareProtocolSignature(t *testing.T) contract.SHA256 {
 	t.Helper()
-	got := runErrorTurn(t, claudeModel, errorTurn(t, "agy-error-3p-limit", nil))
+	got := runErrorTurn(t, errorTurn(t, "agy-error-3p-limit", nil))
 	if got.Failure == nil || got.Failure.Class != contract.FailureClassProtocolError {
 		t.Fatalf("an error result with no stderr: failure %+v, want protocol_error", got.Failure)
 	}
 	return got.Failure.Signature
 }
 
-// assertThirdPartyLimit checks got is the captured 429 as a limit on pool, reset by the stated
+// assertCapturedLimit checks got is the captured 429 as a Gemini limit, reset by the stated
 // span from the turn's end, which lies between before and after.
-func assertThirdPartyLimit(t *testing.T, got worker.InvocationResult, pool string, before, after time.Time) {
+func assertCapturedLimit(t *testing.T, got worker.InvocationResult, before, after time.Time) {
 	t.Helper()
 	if got.Result != nil || got.Failure == nil || got.Failure.Class != contract.FailureClassLimit {
 		t.Fatalf("result %v, failure %+v; want a limit failure and no candidate", got.Result, got.Failure)
@@ -79,36 +79,25 @@ func assertThirdPartyLimit(t *testing.T, got worker.InvocationResult, pool strin
 		t.Errorf("resets_at %s, want %s after the turn's end (between %s and %s)", at, thirdPartyReset, earliest, latest)
 	}
 	if len(got.LimitWindows) != 1 {
-		t.Fatalf("limit windows %+v, want the %s pool's", got.LimitWindows, pool)
+		t.Fatalf("limit windows %+v, want the Gemini pool", got.LimitWindows)
 	}
 	w := got.LimitWindows[0]
-	if w.Pool == nil || *w.Pool != pool || w.Window != "limit" || w.Status == nil || *w.Status != contract.LimitWindowStatusRejected {
-		t.Errorf("window %+v, want the %s pool's limit window rejected", w, pool)
+	if w.Pool == nil || *w.Pool != "gemini" || w.Window != "limit" || w.Status == nil || *w.Status != contract.LimitWindowStatusRejected {
+		t.Errorf("window %+v, want the Gemini limit window rejected", w)
 	}
 	if w.ResetsAt == nil || *w.ResetsAt != *got.Failure.ResetsAt {
 		t.Errorf("the pool's window resets at %v, want the failure's %s", w.ResetsAt, *got.Failure.ResetsAt)
 	}
 }
 
-// AC-1 (task 61024): an error result without error text whose stderr carries agy's 429
-// AGY_ERROR is a limit on the pool of the run's model (claude and gpt the 3p pool, gemini its
-// own), reset when the line says, so routing moves on to the next candidate.
-func TestAgyErrorOnStderrTypesAThirdPartyLimit(t *testing.T) {
-	for _, tc := range []struct{ model, pool string }{
-		{claudeModel, "3p"},
-		{"claude-sonnet-5-5", "3p"},
-		{"gpt-oss-120b-medium", "3p"},
-		{geminiModel, "gemini"},
-	} {
-		t.Run(tc.model, func(t *testing.T) {
-			before := time.Now()
-			got := runErrorTurn(t, tc.model, errorTurn(t, "agy-error-3p-limit", stderrCapture(t, "agy-error-3p-limit")))
-			after := time.Now()
-			assertThirdPartyLimit(t, got, tc.pool, before, after)
-			if !bytes.Contains(got.Stderr, []byte("AGY_ERROR: ")) {
-				t.Errorf("the run's stderr %q lost agy's error line", got.Stderr)
-			}
-		})
+// The recorded AGY_ERROR line supplies the status and reset for the Gemini pool.
+func TestAgyErrorOnStderrTypesALimit(t *testing.T) {
+	before := time.Now()
+	got := runErrorTurn(t, errorTurn(t, "agy-error-3p-limit", stderrCapture(t, "agy-error-3p-limit")))
+	after := time.Now()
+	assertCapturedLimit(t, got, before, after)
+	if !bytes.Contains(got.Stderr, []byte("AGY_ERROR: ")) {
+		t.Errorf("the run's stderr %q lost agy's error line", got.Stderr)
 	}
 }
 
@@ -125,7 +114,7 @@ func TestAgyErrorIsTheLastLineOfTheRunsOwnStderr(t *testing.T) {
 
 	f := newFakeAgy(t)
 	f.plan(t, errorTurn(t, "agy-error-3p-limit", stderr.Bytes()))
-	job := agyJob(t, f.root, newAccount(t, f.root), claudeModel)
+	job := agyJob(t, f.root, newAccount(t, f.root), geminiModel)
 	kept := filepath.Join(string(job.Paths.RunDir), "inv-1.stderr")
 	file, err := os.Create(kept)
 	must(t, err)
@@ -137,7 +126,7 @@ func TestAgyErrorIsTheLastLineOfTheRunsOwnStderr(t *testing.T) {
 	})
 	after := time.Now()
 	must(t, err)
-	assertThirdPartyLimit(t, got, "3p", before, after)
+	assertCapturedLimit(t, got, before, after)
 	if on := read(t, kept); !bytes.Equal(on, stderr.Bytes()) {
 		t.Errorf("the run's stderr file holds %d bytes, want agy's %d whole", len(on), stderr.Len())
 	}
@@ -148,7 +137,7 @@ func TestAgyErrorIsTheLastLineOfTheRunsOwnStderr(t *testing.T) {
 // not the one every unexplained protocol error shares.
 func TestAgyNonRetryableErrorNamesItsStatus(t *testing.T) {
 	bare := bareProtocolSignature(t)
-	got := runErrorTurn(t, geminiModel, errorTurn(t, "agy-error-not-found", stderrCapture(t, "agy-error-not-found")))
+	got := runErrorTurn(t, errorTurn(t, "agy-error-not-found", stderrCapture(t, "agy-error-not-found")))
 	if got.Result != nil || got.Failure == nil {
 		t.Fatalf("result %v, failure %+v; want a failure and no candidate", got.Result, got.Failure)
 	}
@@ -180,7 +169,7 @@ func TestAgyErrorResultWithoutAReadableLineStaysAProtocolError(t *testing.T) {
 		"empty":      "",
 	} {
 		t.Run(name, func(t *testing.T) {
-			got := runErrorTurn(t, claudeModel, errorTurn(t, "agy-error-3p-limit", []byte(stderr)))
+			got := runErrorTurn(t, errorTurn(t, "agy-error-3p-limit", []byte(stderr)))
 			if got.Result != nil || got.Failure == nil || got.Failure.Class != contract.FailureClassProtocolError {
 				t.Fatalf("result %v, failure %+v; want a protocol error", got.Result, got.Failure)
 			}
@@ -200,7 +189,7 @@ func TestAgyErrorResultWithoutAReadableLineStaysAProtocolError(t *testing.T) {
 func TestAgyErrorLineNeverOverridesASuccess(t *testing.T) {
 	p := succeed(t, researchBody(t))
 	p.stderr = stderrCapture(t, "agy-error-3p-limit")
-	got := runErrorTurn(t, claudeModel, p)
+	got := runErrorTurn(t, p)
 	if got.Failure != nil || got.Result == nil {
 		t.Fatalf("failure %+v, result %v; want the success's candidate", got.Failure, got.Result)
 	}

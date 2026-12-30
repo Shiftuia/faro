@@ -3,7 +3,7 @@
   "valid": true,
   "instance": {
     "schema": "faro.api.v1.health",
-    "status": "green",
+    "status": "yellow",
     "checked_at": "2026-11-26T10:00:00Z",
     "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
     "db": {"ok": true, "schema_version": 1, "event_count": 1200, "last_seq": 1200},
@@ -20,7 +20,10 @@
     "maintenance": {"last_gc_at": "2026-11-26T10:00:00Z", "last_backup_at": "2026-11-26T10:00:00Z"},
     "switches": {"paused": true, "draining": true, "agent_slots": 3},
     "running_runs": 2,
-    "open_alerts": [],
+    "open_alerts": [
+      {"id": "0193a1b2-c3d4-7e5f-8a9b-0000000000a1", "kind": "route_incompatible", "subject": "agy/gemini-4-neon-high", "detail": "account agy-main, effort none: invalid model selection", "severity": "alert", "raised_at": "2026-11-26T09:40:00Z"},
+      {"id": "0193a1b2-c3d4-7e5f-8a9b-0000000000a2", "kind": "account_signed_out", "subject": "spare", "detail": null, "severity": "alert", "raised_at": "2026-11-26T09:50:00Z"}
+    ],
     "broker_warnings_24h": 2,
     "notifications": {"pending": 1, "oldest_pending_s": 4, "last_error": null},
     "work_types": [

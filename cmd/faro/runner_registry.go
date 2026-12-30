@@ -3,12 +3,14 @@ package main
 import (
 	"fmt"
 	"os"
+	"slices"
 
 	"github.com/Shiftuia/faro/adapters/agycli"
 	"github.com/Shiftuia/faro/adapters/claudecli"
 	"github.com/Shiftuia/faro/adapters/codexcli"
 	"github.com/Shiftuia/faro/adapters/opencodecli"
 	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/core/pricing"
 	"github.com/Shiftuia/faro/core/quota"
 	"github.com/Shiftuia/faro/transcripts"
 	"github.com/Shiftuia/faro/worker"
@@ -68,6 +70,31 @@ func checkRunners(cfg contract.Config, runners map[contract.CLI]worker.Runner) e
 			if err := worker.CheckMCPHome(string(*a.McpHome)); err != nil {
 				return fmt.Errorf("config: routing.accounts[%d].mcp_home: %w", i, err)
 			}
+		}
+	}
+	return nil
+}
+
+// checkRouteFamilies refuses a routing candidate of a model outside the families its CLI's runner serves. A model
+// the catalog does not hold has no family to show, so a runner that serves some alone refuses it too.
+func checkRouteFamilies(cfg contract.Config, models pricing.Catalog, runners map[contract.CLI]worker.Runner) error {
+	for i, row := range cfg.Routing.Table {
+		for _, c := range row.Candidates {
+			limited, ok := runners[c.CLI].(worker.FamilyRunner)
+			if !ok {
+				continue
+			}
+			served := limited.ServesFamilies()
+			family, known := models.Family(c.Model)
+			if known && slices.Contains(served, family) {
+				continue
+			}
+			is := "is not in the model catalog"
+			if known {
+				is = fmt.Sprintf("is of family %q", family)
+			}
+			return fmt.Errorf("config: routing.table[%d] candidate cli %q model %q %s; the cli serves families %q",
+				i, c.CLI, c.Model, is, served)
 		}
 	}
 	return nil
