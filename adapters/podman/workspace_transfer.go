@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os/exec"
 	"path/filepath"
 	"strconv"
@@ -50,7 +51,8 @@ func (w WorkspaceTransfer) Require(ctx context.Context, job contract.Job) error 
 
 // Push leaves job's workspace on the node as an exact copy of this host's, at the same path, its checkouts first
 // made self-contained, as the node has no clone to borrow from, and makes the
-// directories the container mounts read-write: its caches and its scratch. Directory times are the node's
+// directories the container mounts read-write: its caches and its scratch. The copy is sent whole and compressed,
+// with nothing on the node as its basis, and the bytes it sent are logged. Directory times are the node's
 // own, so a sweep reads the time of the push, not of the checkout.
 func (w WorkspaceTransfer) Push(ctx context.Context, job contract.Job) error {
 	if err := prepare.SelfContain(ctx, w.GitTimeout, job); err != nil {
@@ -65,9 +67,30 @@ func (w WorkspaceTransfer) Push(ctx context.Context, job contract.Job) error {
 		return err
 	}
 	// A trailing slash copies the contents into the destination directory made above.
-	_, err := output(exec.CommandContext(ctx, "rsync", "-a", "--delete", "--omit-dir-times", "-e", rsh(), "--",
-		workspace+"/", w.Node.Alias()+":"+workspace+"/"))
-	return err
+	// --no-human-readable keeps the totals --stats prints plain numbers.
+	stats, err := output(exec.CommandContext(ctx, "rsync", "-a", "-z", "--delete", "--omit-dir-times",
+		"--stats", "--no-human-readable", "-e", rsh(), "--", workspace+"/", w.Node.Alias()+":"+workspace+"/"))
+	if err != nil {
+		return err
+	}
+	run := []any{"stage_run_id", string(job.StageRunID), "node", w.Node.Alias()}
+	// The workspace arrived: a total that cannot be read costs the measurement, never the check.
+	if sent, err := bytesSent(stats); err != nil {
+		slog.Warn("node_workspace_bytes_unknown", append(run, "error", err.Error())...)
+	} else {
+		slog.Info("node_workspace_pushed", append(run, "bytes_sent", sent)...)
+	}
+	return nil
+}
+
+// bytesSent is what rsync's --stats totals say crossed the wire to the node.
+func bytesSent(stats []byte) (int64, error) {
+	for line := range strings.Lines(string(stats)) {
+		if total, ok := strings.CutPrefix(line, "Total bytes sent: "); ok {
+			return strconv.ParseInt(strings.TrimSpace(total), 10, 64)
+		}
+	}
+	return 0, errors.New("adapters/podman: rsync printed no total of bytes sent")
 }
 
 // rsh is the remote shell rsync reaches the node with: ssh with the options every call of Faro's has.

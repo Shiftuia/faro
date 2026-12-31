@@ -1108,6 +1108,12 @@
           "maxLength": 512,
           "description": "<name>@sha256:<64 lowercase hex>: pinned by digest, checked at load."
         },
+        "check_ref": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512,
+          "description": "The same toolchain built without the agent CLIs, pinned as ref is: what a check container on this row runs, on the host or a node, while an agent runs ref; every other fact of the row serves both. Present on the host at startup as ref is. Absent: a check runs ref."
+        },
         "caches": {
           "type": "array",
           "items": {

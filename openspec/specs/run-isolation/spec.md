@@ -71,10 +71,10 @@ Faro SHALL delete only inside its own roots, never paths read from tool output, 
 - **THEN** only owned paths go; nothing outside is written; the transcript is a path only
 
 ### Requirement: Local images verified at startup
-On every start a daemon with a broker SHALL run `podman image exists <ref>` for each `[images.<key>]` row, named by a stage or not, before serving intake; a missing image or a failed probe SHALL stop startup naming the key and ref. Faro SHALL never pull or build an image: a deployer builds what `images/images.toml` lists and provides each digest, and a start job carries its stage's digest-pinned ref.
+On every start a daemon with a broker SHALL run `podman image exists <ref>` for the `ref` and `check_ref` of each `[images.<key>]` row, named by a stage or not, before serving intake; a missing image or a failed probe SHALL stop startup naming the key and ref. Faro SHALL never pull or build an image: a deployer builds what `images/images.toml` lists and provides each digest, and a start job carries its stage's digest-pinned ref.
 
 #### Scenario: Image inventory (daemon: TestServeVerifiesEveryConfiguredImage)
-- **WHEN** every configured image exists; then a row no stage names has no image
+- **WHEN** every configured image exists; then the `ref`, or the `check_ref`, of a row no stage names has no image
 - **THEN** each ref is probed once and the daemon serves; startup refuses naming that key and ref, and no socket appears
 
 ### Requirement: The rw-main checkout
@@ -174,7 +174,7 @@ When the newest earlier run of a stage failed holding a `partial_output`, the st
 - **THEN** `dev.base` and `dev.start` are the stopped run's; `protocol_error` before any container
 
 ### Requirement: One container per check run
-A check run SHALL use one fresh rootless container under the agent run's naming and placement check, removed by name, best effort, and swept at startup, on Podman's default network with its toolchain image never pulled, Faro's init as entrypoint, no model socket, proxy or token, its checkout writable whole, `/tmp` and `/scratch` tmpfs and its `dev.launch`; `argv` runs by one `podman exec` given only a scratch-aware `TMPDIR` and the contract's `env`, literally.
+A check run SHALL use one fresh rootless container under the agent run's naming and placement check, removed by name, best effort, and swept at startup, on Podman's default network, with its toolchain row's `check_ref`, else `ref`, never pulled, Faro's init as entrypoint, no model socket, proxy or token, its checkout writable whole, `/tmp` and `/scratch` tmpfs and its `dev.launch`; `argv` runs by one `podman exec` given only a scratch-aware `TMPDIR` and the contract's `env`, literally.
 
 #### Scenario: Nothing to reach the model (step10: TestCheckContainerHoldsNoModelSocketOrSecret)
 - **WHEN** a check runs for a contract with an env list, its payload's own environment holding the model token and Faro's variables
@@ -188,12 +188,16 @@ A check run SHALL use one fresh rootless container under the agent run's naming 
 - **WHEN** an agent job declares `[dev] scratch_mib` or does not, any workspace kind
 - **THEN** its container create, turn exec and a check run's exec carry the same `TMPDIR` by that rule, and each container mounts `/scratch` exactly then
 
+#### Scenario: A check image without agent CLIs (step10: TestACheckRunsItsRowsImageWithoutTheAgentCLIs; deploy: TestImageCheckRefLoadsAsWritten, TestValidateRefusesAnUnusableCheckRef)
+- **WHEN** the repo toolchain's row, or the check stage's own, sets `check_ref`; a row sets none; a `check_ref` is no digest pin or its image is absent
+- **THEN** the implement container runs `ref` and the check container `check_ref`, which its result records, both with that row's caches and other facts; the check runs `ref`; config load or validate refuses naming the row and the ref
+
 ### Requirement: A check on a node
-A check placed on a node SHALL run its container there, otherwise as the host's check container, with no placement check against the host, its toolchain image moved by `podman save` and `load`, its workspace made self-contained and pushed by `rsync -a --delete`, and the startup sweep run on the node. ssh's own exit 255 is a spawn failure, so a check that itself exits 255 on a node is retried as one.
+A check placed on a node SHALL run its container there, otherwise as the host's check container, with no placement check against the host, its toolchain image moved by `podman save` and `load`, its workspace made self-contained and pushed whole, compressed, by `rsync -a --delete` to a directory of the run's own, the bytes sent logged with the run, and the startup sweep run on the node. ssh's own exit 255 is a spawn failure, so a check that itself exits 255 on a node is retried as one.
 
 #### Scenario: Remote variant (nodecheck: TestANodePlacedCheckRunsInTheLocalContainerOnItsNode, TestASIGTERMedNodeCheckLeavesNothingOnTheNode)
 - **WHEN** a check job names a node
-- **THEN** its container, image (moved once, then reused) and sweep are the node's, the container created by the image's ID with its own cgroup, CPU by weight and memory capped; the host holds only the `remote-check` share, and the node keeps no container, workspace or scratch of the run, whatever its end
+- **THEN** its container, image (moved once, then reused) and sweep are the node's, the container created by the image's ID with its own cgroup, CPU by weight and memory capped; the host holds only the `remote-check` share, and the node keeps no container, workspace or scratch of the run, whatever its end; the push names no other directory of the node as its basis, and one `node_workspace_pushed` line carries the run, the node and rsync's count of bytes sent
 
 #### Scenario: No clone on the node (nodecheck: TestNodePushCarriesBorrowedHistoryWithoutTheHostClone)
 - **WHEN** a workspace borrowing the clone's objects is pushed and the clone is gone
@@ -426,11 +430,15 @@ Startup SHALL list every container Podman records, stopped ones included, and re
 - **AND** X-61 residual: a second Faro data directory on the same rootless Podman would remove the other's containers; the owner runs one daemon
 
 ### Requirement: Faro ships its images
-Faro SHALL ship, as a build directory under `images/` listed in `images/images.toml`, each image a shipped declaration or its own repo contract can name, every image but `agent` built from the agent image, each download checked against its publisher's digest. The Go toolchain image SHALL carry every tool Faro's own `make check` runs, the agent image what a HyperFrames turn needs offline on CPU, and the video image its browsers on fixed paths outside HOME.
+Faro SHALL ship, as a build directory under `images/` listed in `images/images.toml`, each image a shipped declaration or its own repo contract can name, every image but `base` built from its `from` row and a toolchain's check image from its `check_from` row, each download digest-checked. The base image SHALL carry what a HyperFrames turn needs offline, the agent image alone the agent CLIs, the Go toolchain every tool `make check` runs, the video one its browsers on fixed paths outside HOME.
 
-#### Scenario: Image manifest (deploy: TestImageManifestCoversEveryShippedImageKey, TestImageManifestDirectoriesStayUnderImages)
+#### Scenario: Image manifest (deploy: TestImageManifestCoversEveryShippedImageKey, TestImageManifestDirectoriesStayUnderImages, TestEveryImageBuildsFromTheRowItNames)
 - **WHEN** the shipped declarations and Faro's repo contract are read with the manifest
-- **THEN** `agent` and `go` each have a row whose directory holds a Containerfile, and every image but `agent` starts `FROM ${AGENT_IMAGE}`
+- **THEN** `agent` and `go` each have a row whose directory holds a Containerfile, and every image but `base` starts `FROM ${BASE_IMAGE}`
+
+#### Scenario: Check images (deploy: TestCheckImagesInstallNoAgentCLI, TestDeployerBuildsTheToolchainThatRunsFarosGate, TestDeployerBuildsTheVideoToolchain)
+- **WHEN** the recipes of each toolchain and of the rows under its `check_from` are read; under `realproc` both of its images are built
+- **THEN** none installs claude, codex, agy or opencode, which the agent image installs, and tini stays; on the host no CLI is on the check image's PATH, all are on the other's, and the check image is the smaller, both sizes logged
 
 #### Scenario: Faro on its toolchain (deploy: TestFaroDevelopsItselfOnTheGoToolchain, TestToolchainImagePinsTheGatesTools)
 - **WHEN** `faro-contract.toml` is read as Prepare reads it; the Go image's downloads are compared with the gate's versions and the publishers' digests
@@ -443,11 +451,11 @@ Faro SHALL ship, as a build directory under `images/` listed in `images/images.t
 
 #### Scenario: Browsers baked into the video image (deploy: TestVideoImageBakesItsBrowsersAtFixedPaths, TestDeployerBuildsTheVideoToolchain)
 - **WHEN** the video Containerfile is read; under `realproc` the built image runs as a check container offline, before anything makes HOME
-- **THEN** the HyperFrames chrome-headless-shell, the agent image's, is unpacked at a path holding `HF_CHROME_VERSION`, outside HOME, `/scratch`, `/tmp` and `/opt/video-home`, and an ENV variable names it; Playwright's is `$PLAYWRIGHT_BROWSERS_PATH/chromium_headless_shell-<PW_CHROME_REVISION>` with `PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1`; on the host both are present and executable
+- **THEN** the HyperFrames chrome-headless-shell, the base image's, is unpacked at a path holding `HF_CHROME_VERSION`, outside HOME, `/scratch`, `/tmp` and `/opt/video-home`, and an ENV variable names it; Playwright's is `$PLAYWRIGHT_BROWSERS_PATH/chromium_headless_shell-<PW_CHROME_REVISION>` with `PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1`; on the host both are present and executable
 - **AND** each archive is checked against its recorded digest at build, and a version the image lacks fails at first use rather than downloading into HOME
 
-#### Scenario: HyperFrames in the agent image (deploy: TestAgentImagePinsHyperFramesOnce, TestAgentImageRunsHyperFramesOffline)
-- **WHEN** the agent Containerfile is read; under `realproc` its image runs as an agent container (read-only, fresh `/tmp`, keep-id, no network, a folder read-write)
+#### Scenario: HyperFrames in the base image (deploy: TestBaseImagePinsHyperFramesOnce, TestAgentImageRunsHyperFramesOffline)
+- **WHEN** the base Containerfile is read; under `realproc` the agent image on it runs as an agent container (read-only, fresh `/tmp`, keep-id, no network, a folder read-write)
 - **THEN** it carries Node, FFmpeg with ffprobe, HyperFrames' chrome-headless-shell with its libraries and fonts and the HyperFrames CLI at its one pin `HYPERFRAMES_VERSION` (the version studio renders with), named in its header; Node, FFmpeg and the browser are checked against their recorded digests, the browser unpacked outside `/tmp` and named by `HYPERFRAMES_BROWSER_PATH` and `PRODUCER_HEADLESS_SHELL_PATH`; the video image declares none of those pins; on the host `npx hyperframes --version` answers the pin, `ffprobe` runs and `npx hyperframes snapshot` writes a PNG into the folder
 
 ### Requirement: Protected outputs match exactly

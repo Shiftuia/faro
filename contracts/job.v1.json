@@ -440,7 +440,7 @@
             "minLength": 1,
             "maxLength": 512
           },
-          "description": "Every config [images.<key>] row's ref by key, copied by core: Prepare resolves the repo contract's toolchain key through it, as the worker reads no config."
+          "description": "The image each config [images.<key>] row gives this run, by key, copied by core: a check run's is the row's check_ref when it has one, any other run's its ref. Prepare resolves the repo contract's toolchain key through it, as the worker reads no config."
         },
         "toolchain": {
           "anyOf": [

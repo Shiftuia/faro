@@ -42,7 +42,9 @@ The fake turn's `turn-leaves` writes a file into its `--workdir`.
 - AC-2: `agent_run_workdir_test.go` here; agentrun `workdir_test.go` (intake, release, `GrantedDir`); step9
   `TestClaudeRunnerRunsAWorkdirTurnInTheWorkdir`; step5 `TestConfigWorkdirRootsAreAClientsExistingCanonicalDirs`;
   declaration `TestRwPairsWithAWritableWorkspace`.
-- AC-3: deploy `agent_hyperframes_test.go`, and with `-tags realproc` `TestAgentImageRunsHyperFramesOffline` on
+- AC-3: deploy `agent_hyperframes_test.go` (the base image's pins), and with `-tags realproc` `TestAgentImageRunsHyperFramesOffline` on
   `acceptance/deploy/testdata/hyperframes-scene/index.html`.
 
 Task 70469 (`protected_partial_test.go`): under dev.repo v8's done (`returnDeclaration`) an implementer's code beside a protected contract edit fails `permission_violation` with `partial_output.protected_edit` (its ref kept past the end and the gate) and one `protected_partial` gate; `returnFlow.failureAnswer` answers it. approve: `continuation.protected.verdict` `approve`, a Prepare-built `dev.start` on the base changing the contract alone, the unchanged done landing both files one commit from the base; reject: the contract as the base has it, the owner's reason in `gate_answer`, the done recording the code alone; cancel: task cancelled, ref kept. A secret or gitlink beside it keeps nothing. `wantKeptForTheOwner` replaces the retry in the integrate return, red merged check, protected output and start-ref tests; `TestRwOutRefGoesWithAFailedEnd` now fails on a gitlink.
+
+Task 124769, AC-1 (`check_image_test.go`): `config.v1` image row `check_ref` (`contract.ImageRow.CheckRef *string`) is the image a check run is created from, by the repo toolchain's key or the stage's own; an agent run keeps `ref`, and both get the row's caches. `job.v1` `dev.images` holds the ref the run's own kind uses.

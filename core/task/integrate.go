@@ -40,7 +40,7 @@ func buildIntegrateJob(
 	repos[0].Checkout = &contract.JobReposElemCheckout{
 		Commit: own.CheckedCommit, FromRun: own.CheckedBy, DiffBase: diffBaseOf(s.Runs, own.CheckedCommit),
 	}
-	dev, err := buildDevSpec(env)
+	dev, err := buildDevSpec(env, agentImage)
 	if err != nil {
 		return fail(err)
 	}

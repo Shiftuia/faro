@@ -1,18 +1,27 @@
 # Faro's own image manifest: every image a shipped declaration or faro-contract.toml names, built
-# from a Containerfile under images/. The deployer builds [images.agent] first, tags it, then
-# builds every from_agent row with --build-arg AGENT_IMAGE=<agent name>@<its digest>, writing each
-# built image's digest into config.v1's [images.<key>].ref.
+# from a Containerfile under images/. A row without from starts at its Containerfile's own pinned
+# base; any other is built after the row from names, with --build-arg BASE_IMAGE=<that image's
+# name>@<its digest>, and its digest is config.v1's [images.<key>].ref, what agents run. A row with
+# check_from builds the same dir a second time, FROM that row, tagged <name>-check: its digest is
+# the row's check_ref, what checks run, which carries no agent CLI.
+
+[images.base]
+dir = "base"
+name = "localhost/faro-base"
 
 [images.agent]
 dir = "agent"
 name = "localhost/faro-agent"
+from = "base"
 
 [images.go]
 dir = "toolchain-go"
 name = "localhost/faro-toolchain-go"
-from_agent = true
+from = "agent"
+check_from = "base"
 
 [images.video]
 dir = "toolchain-video"
 name = "localhost/faro-toolchain-video"
-from_agent = true
+from = "agent"
+check_from = "base"

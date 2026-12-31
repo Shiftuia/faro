@@ -3,7 +3,7 @@
 The deployer contract: Ansible knows only host facts; faro owns every tunable's default and its
 own images.
 
-1. **Build images.** Read `images/images.toml`. Build `[images.agent]` from its own base and tag it. Build every other row FROM the agent image: `--build-arg AGENT_IMAGE=<agent name>@<its digest> --pull=never`, tagged `<name>:<faro_version>`. Write each built image's digest into `config.toml`'s matching `[images.<key>]`.
+1. **Build images.** Read `images/images.toml` and build each row after the one its `from` names, tagged `<name>:<faro_version>`: a row without `from` from its own base, any other with `--build-arg BASE_IMAGE=<from row's name>@<its digest> --pull=never`. Build a row with `check_from` a second time the same way on that row, tagged `<name>-check:<faro_version>`. In `config.toml`'s matching `[images.<key>]`, write the first digest to `ref` and the `-check` one to `check_ref`; a row no stage names (`base`) needs no table.
 2. **Render host facts.** The template holds only `config_version`, `broker`, `server.state_dir`
    (and `http_listen` when set), `hostres.endpoint` and `hostres.tenant_token_file` (and
    `executable` when set), `git`, `harvest.gitleaks`, `owner`, each repo's `id`, `path`, `remote`,

@@ -17,11 +17,13 @@ import (
 )
 
 // imageRow is one [images.<key>] of images/images.toml: the build directory under images/, the image name the
-// deployer tags, and whether it builds FROM the agent image.
+// deployer tags, the key of the row it builds FROM (none: the Containerfile's own digest-pinned base) and, for a
+// toolchain, the key of the row its check image builds the same directory FROM.
 type imageRow struct {
 	Dir       string `toml:"dir"`
 	Name      string `toml:"name"`
-	FromAgent bool   `toml:"from_agent"`
+	From      string `toml:"from"`
+	CheckFrom string `toml:"check_from"`
 }
 
 func manifest(t *testing.T) map[string]imageRow {
@@ -38,8 +40,7 @@ func manifest(t *testing.T) map[string]imageRow {
 }
 
 // Every image key a shipped declaration can resolve, the ones its stages name and the toolchain faro's own repo
-// contract names, has a manifest row the deployer can build: a directory with a Containerfile, the agent image
-// from its own base, every other image from the agent image passed as AGENT_IMAGE.
+// contract names, has a manifest row the deployer can build: a directory with a Containerfile and a name of its own.
 func TestImageManifestCoversEveryShippedImageKey(t *testing.T) {
 	rows := manifest(t)
 	keys := []string{faroToolchain(t)}
@@ -73,27 +74,79 @@ func TestImageManifestCoversEveryShippedImageKey(t *testing.T) {
 			t.Errorf("[images.%s] name %q is empty or shared", key, row.Name)
 		}
 		names[row.Name] = key
-		containerfile := string(shipped.Read(t, filepath.Join("images", row.Dir, "Containerfile")))
-		if row.FromAgent != (key != "agent") {
-			t.Errorf("[images.%s] from_agent = %v; only the agent image has its own base", key, row.FromAgent)
-		}
-		if row.FromAgent && !buildsFromAgent(containerfile) {
-			t.Errorf("images/%s/Containerfile does not start FROM ${AGENT_IMAGE} after ARG AGENT_IMAGE", row.Dir)
+		if recipeOf(t, key) == "" {
+			t.Errorf("images/%s/Containerfile is empty", row.Dir)
 		}
 	}
 }
 
-// buildsFromAgent reports whether the first FROM of a Containerfile is the AGENT_IMAGE build argument declared
-// before it.
-func buildsFromAgent(containerfile string) bool {
+// Every manifest row builds on one rule: the root row alone starts FROM a base of its own, pinned by digest; every
+// other row names in from the row it builds FROM, whose digest the deployer passes as BASE_IMAGE, and starts there.
+// check_from names a row too, and no chain of rows comes back to itself.
+func TestEveryImageBuildsFromTheRowItNames(t *testing.T) {
+	rows := manifest(t)
+	var roots []string
+	for key, row := range rows {
+		if row.From == "" {
+			roots = append(roots, key)
+			if row.CheckFrom != "" {
+				t.Errorf("[images.%s] names check_from %q but no from", key, row.CheckFrom)
+			}
+			continue
+		}
+		if !buildsFromBase(recipeOf(t, key)) {
+			t.Errorf("images/%s/Containerfile does not start FROM ${BASE_IMAGE} after ARG BASE_IMAGE", row.Dir)
+		}
+		baseChain(t, rows, row.From)
+		if row.CheckFrom != "" {
+			baseChain(t, rows, row.CheckFrom)
+		}
+	}
+	if len(roots) != 1 {
+		t.Fatalf("rows %q name no from, want one root", roots)
+	}
+	for line := range strings.Lines(recipeOf(t, roots[0])) {
+		if fields := strings.Fields(line); len(fields) > 1 && fields[0] == "FROM" && !strings.Contains(fields[1], "@sha256:") {
+			t.Errorf("[images.%s] starts FROM %s, which no digest pins", roots[0], fields[1])
+		}
+	}
+}
+
+// baseChain is key and every row below it down to the root, failing the test on a missing row or a cycle.
+func baseChain(t *testing.T, rows map[string]imageRow, key string) []string {
+	t.Helper()
+	var chain []string
+	for key != "" {
+		row, ok := rows[key]
+		if !ok || slices.Contains(chain, key) {
+			t.Fatalf("image chain %q goes on to %q, which is no row or already in it", chain, key)
+		}
+		chain = append(chain, key)
+		key = row.From
+	}
+	return chain
+}
+
+// recipeOf is the Containerfile text of a manifest row, failing the test without the row.
+func recipeOf(t *testing.T, key string) string {
+	t.Helper()
+	row, ok := manifest(t)[key]
+	if !ok {
+		t.Fatalf("images/images.toml has no [images.%s]", key)
+	}
+	return string(shipped.Read(t, filepath.Join("images", row.Dir, "Containerfile")))
+}
+
+// buildsFromBase reports whether the first FROM of a Containerfile is the BASE_IMAGE build argument declared before it.
+func buildsFromBase(containerfile string) bool {
 	declared := false
 	for line := range strings.Lines(containerfile) {
 		fields := strings.Fields(line)
 		switch {
-		case len(fields) == 2 && fields[0] == "ARG" && fields[1] == "AGENT_IMAGE":
+		case len(fields) == 2 && fields[0] == "ARG" && fields[1] == "BASE_IMAGE":
 			declared = true
 		case len(fields) >= 2 && fields[0] == "FROM":
-			return declared && fields[1] == "${AGENT_IMAGE}"
+			return declared && fields[1] == "${BASE_IMAGE}"
 		}
 	}
 	return false
@@ -206,24 +259,20 @@ func publishedFor(t *testing.T, image string) map[string]upstreamArtifact {
 	return byURL
 }
 
-// agentDownloads checks every download in the agent image against its matching testdata/upstream.toml row
-// (sha256sum or sha512sum) and returns the parsed image recipe and raw Containerfile.
-func agentDownloads(t *testing.T) (containerfile, string) {
+// pinnedDownloads checks every download of image key against its testdata/upstream.toml rows (sha256sum or
+// sha512sum), each row downloaded, and returns the parsed recipe and raw Containerfile.
+func pinnedDownloads(t *testing.T, key string) (containerfile, string) {
 	t.Helper()
-	row, ok := manifest(t)["agent"]
-	if !ok {
-		t.Fatal("no manifest row for the agent image")
-	}
-	recipe := string(shipped.Read(t, filepath.Join("images", row.Dir, "Containerfile")))
+	recipe := recipeOf(t, key)
 	image := parseContainerfile(recipe)
-	byURL := publishedFor(t, "agent")
+	byURL := publishedFor(t, key)
 	if len(byURL) == 0 {
-		t.Fatal("testdata/upstream.toml has no agent row")
+		t.Fatalf("testdata/upstream.toml has no %s row", key)
 	}
 	for path, url := range image.downloads {
 		a, known := byURL[url]
 		if !known {
-			t.Errorf("the agent image downloads %s to %s, which no publisher digest in testdata/upstream.toml covers", url, path)
+			t.Errorf("the %s image downloads %s to %s, which no publisher digest in testdata/upstream.toml covers", key, url, path)
 			continue
 		}
 		delete(byURL, url)
@@ -234,7 +283,7 @@ func agentDownloads(t *testing.T) (containerfile, string) {
 		}
 	}
 	for url := range byURL {
-		t.Errorf("the agent image does not download %s", url)
+		t.Errorf("the %s image does not download %s", key, url)
 	}
 	return image, recipe
 }
@@ -262,7 +311,7 @@ func installsBinary(recipe, name string) bool {
 // agy at the version its AGY_VERSION argument names checked against its sha512, and installs the binary as agy on
 // the image's PATH.
 func TestAgentImagePinsAgyByDigest(t *testing.T) {
-	image, recipe := agentDownloads(t)
+	image, recipe := pinnedDownloads(t, "agent")
 	version := image.args["AGY_VERSION"]
 	exactSemver(t, "AGY_VERSION", version)
 	found := false
@@ -282,7 +331,7 @@ func TestAgentImagePinsAgyByDigest(t *testing.T) {
 // The agent image carries OpenCode, pinned by version and publisher digest as testdata/upstream.toml's
 // agent row states it, checked against its sha256 before use, and installed as opencode on the image's PATH.
 func TestAgentImagePinsOpencodeByDigest(t *testing.T) {
-	image, recipe := agentDownloads(t)
+	image, recipe := pinnedDownloads(t, "agent")
 	version := image.args["OPENCODE_VERSION"]
 	exactSemver(t, "OPENCODE_VERSION", version)
 	found := false

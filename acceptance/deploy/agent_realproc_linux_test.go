@@ -3,15 +3,11 @@
 package deploy_test
 
 import (
-	"fmt"
 	"io/fs"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/Shiftuia/faro/acceptance/internal/shipped"
 )
 
 // hyperFramesScene is the one-scene HyperFrames composition of testdata/hyperframes-scene, copied into a fresh,
@@ -36,13 +32,7 @@ func hyperFramesScene(t *testing.T) string {
 // ffprobe; `npx hyperframes snapshot` of the one-scene fixture, offline and on CPU, leaves a PNG in that folder, seen
 // on the host once the container is gone.
 func TestAgentImageRunsHyperFramesOffline(t *testing.T) {
-	root := shipped.Root(t)
-	row := manifest(t)["agent"]
-	ref := fmt.Sprintf("%s:realproc-agent-%d", row.Name, os.Getpid())
-	dir := filepath.Join(root, "images", row.Dir)
-	hostCommand(t, "podman", "build", "--tag", ref, "--file", filepath.Join(dir, "Containerfile"), dir)
-	t.Cleanup(func() { _ = exec.Command("podman", "rmi", "--force", ref).Run() })
-
+	ref := newDeployerBuild(t).image(t, "agent")
 	workdir := hyperFramesScene(t)
 	script := strings.Join([]string{
 		"set -eu",

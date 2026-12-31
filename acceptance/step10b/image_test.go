@@ -9,12 +9,16 @@ import (
 	"testing"
 )
 
-// AC-1. Inspect the production recipe without building an image or running
+// AC-1. Inspect the production recipe, the base image's and the agent image's on it (BASE_IMAGE), without building an image or running
 // the pinned CLI. Every external base must carry a digest.
 func TestAgentImageRecipePinsBaseAndCLI(t *testing.T) {
-	raw, err := os.ReadFile("../../images/agent/Containerfile")
-	if err != nil {
-		t.Fatalf("read production agent image recipe: %v", err)
+	var raw []byte
+	for _, dir := range []string{"base", "agent"} {
+		layer, err := os.ReadFile("../../images/" + dir + "/Containerfile")
+		if err != nil {
+			t.Fatalf("read production %s image recipe: %v", dir, err)
+		}
+		raw = append(append(raw, layer...), '\n')
 	}
 	var bases int
 	var cliVersion, installation, entrypoint bool
@@ -29,7 +33,7 @@ func TestAgentImageRecipePinsBaseAndCLI(t *testing.T) {
 			}
 			if len(fields) == 0 {
 				t.Error("FROM omits the base image")
-			} else if fields[0] != "scratch" {
+			} else if fields[0] != "scratch" && fields[0] != "${BASE_IMAGE}" {
 				bases++
 				verifyImageDigest(t, fields[0])
 			}

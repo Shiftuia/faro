@@ -231,7 +231,30 @@ func fakeRsync(root string, args []string) int {
 		_, _ = fmt.Fprintln(os.Stderr, "fake rsync: "+err.Error())
 		return 23
 	}
+	printRsyncStats(root, flags)
 	return 0
+}
+
+// printRsyncStats prints on stdout, as rsync does under --stats, the totals of the transfer: the bytes sent are the
+// number in R/rsync-sent, its digits grouped by commas unless the numbers were asked for plain. Without --stats rsync
+// prints nothing, and so does the fake.
+func printRsyncStats(root string, flags map[string]bool) {
+	if !flags["stats"] {
+		return
+	}
+	raw, _ := os.ReadFile(filepath.Join(root, "rsync-sent"))
+	sent := strings.TrimSpace(string(raw))
+	if !flags["no-human-readable"] && !flags["no-h"] {
+		for at := len(sent) - 3; at > 0; at -= 3 {
+			sent = sent[:at] + "," + sent[at:]
+		}
+	}
+	_, _ = fmt.Printf("\nNumber of files: 4 (reg: 2, dir: 2)\nNumber of created files: 3 (reg: 2, dir: 1)\n"+
+		"Number of deleted files: 0\nNumber of regular files transferred: 2\nTotal file size: 46 bytes\n"+
+		"Total transferred file size: 46 bytes\nLiteral data: 46 bytes\nMatched data: 0 bytes\nFile list size: 0\n"+
+		"File list generation time: 0.001 seconds\nFile list transfer time: 0.000 seconds\n"+
+		"Total bytes sent: %s\nTotal bytes received: 73\n\n"+
+		"sent %s bytes  received 73 bytes  614.00 bytes/sec\ntotal size is 46  speedup is 0.01\n", sent, sent)
 }
 
 // parseRsync returns the flags rsync was given by name (a short cluster's letters, a long option's name) and its

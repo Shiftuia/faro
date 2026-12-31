@@ -1,13 +1,12 @@
-# Go toolchain image for faro's own gate (faro-contract.toml [dev]): the faro agent image (Claude
-# CLI, tini, Node) plus a pinned Go, sqlc, go-arch-lint, golangci-lint, gitleaks, make, git, dbus
-# (the cmd/faro tests' private bus), headless chromium with DejaVu fonts (scripts/ui-shots.sh
-# photographs the UI offline; the distro pins the browser, nothing is downloaded for it) and the
-# openspec CLI on a newer Node than the agent image's Debian 13 one. Built FROM the agent image
-# digest the deployer just built ([images.go] maps to this image's own digest, written after the
-# build). Every download is checked against the digest its publisher states, recorded in
+# Go toolchain image for faro's own gate (faro-contract.toml [dev]): BASE_IMAGE (tini, Node) plus a pinned Go,
+# sqlc, go-arch-lint, golangci-lint, gitleaks, make, git, dbus (the cmd/faro tests' private bus), headless chromium
+# with DejaVu fonts (scripts/ui-shots.sh photographs the UI offline; the distro pins the browser, nothing is
+# downloaded for it) and the openspec CLI on a newer Node than the base image's. The deployer builds it twice: FROM
+# the agent image for agents ([images.go].ref) and FROM the base image, with no agent CLI, for checks (check_ref).
+# Every download is checked against the digest its publisher states, recorded in
 # acceptance/deploy/testdata/upstream.toml.
-ARG AGENT_IMAGE
-FROM ${AGENT_IMAGE}
+ARG BASE_IMAGE
+FROM ${BASE_IMAGE}
 
 ARG GO_VERSION=1.27.4
 ARG GO_SHA256=7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840
@@ -19,8 +18,8 @@ ARG GOLANGCI_VERSION=2.15.0
 ARG GOLANGCI_SHA256=9b7fe6a6bf6334b98decf8d86b11415ea7889afdabdd1959fdce23af2a9ebcea
 ARG GITLEAKS_VERSION=8.30.1
 ARG GITLEAKS_SHA256=551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
-# openspec 2.2.0 needs Node >= 22.20.0; Debian 13's nodejs in the agent image is older, so this
-# image installs its own ahead of it on PATH (ENV PATH below).
+# openspec 2.2.0 needs Node >= 22.20.0; this image installs its own Node 22 ahead of the base
+# image's on PATH (ENV PATH below).
 ARG NODE_VERSION=22.23.5
 ARG NODE_SHA256=cdeb8670a0c81f51b4dc4ac61919f9b1ad917b304bf8221eb939570663d240f8
 # The package doccheck requires (npm i -g @fission-ai/openspec); npm publishes a sha512, not sha256.
@@ -57,8 +56,7 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 # Caches live on the container's /scratch tmpfs; nothing persists between runs. The pinned Node
-# goes ahead of Debian's on PATH: openspec needs >=22.20.0 and Debian 13's agent-image nodejs is
-# older.
+# is the one on PATH: openspec needs >=22.20.0.
 ENV PATH=/usr/local/go/bin:/usr/local/node-v${NODE_VERSION}-linux-x64/bin:/usr/local/bin:/usr/bin:/bin \
     GOPATH=/scratch/go \
     GOCACHE=/scratch/go-build \

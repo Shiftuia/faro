@@ -3,49 +3,33 @@
 package deploy_test
 
 import (
-	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/Shiftuia/faro/acceptance/internal/shipped"
 )
 
-// The deployer's build of the video toolchain on the host: the agent image, then the video row FROM it by digest
-// with --pull=never. Inside a check container with no network, a 64 MiB /dev/shm and a host directory mounted
+// The deployer's build of the video toolchain on the host: its check image is smaller than the one agents run and
+// holds no agent CLI. Inside a check container with no network, a 64 MiB /dev/shm and a host directory mounted
 // read-only at /opt/video-models with ENGINE_MODELS_DIR set, the image runs each pinned tool at its pinned
-// version (Node the agent image's) and automation's shell tools (jq, rsync, zstd, sqlite3, mke2fs) from PATH, both
+// version (Node the base image's) and automation's shell tools (jq, rsync, zstd, sqlite3, mke2fs) from PATH, both
 // browsers are where the image's ENV names them before anything seeds HOME (the HyperFrames chrome-headless-shell executable, Playwright's
 // revision complete), HOME itself not yet made, with-video-home seeds HOME on /scratch with the pinned FFmpeg, and
 // the mount refuses a write.
 func TestDeployerBuildsTheVideoToolchain(t *testing.T) {
-	root := shipped.Root(t)
-	rows := manifest(t)
-	tag := fmt.Sprintf("realproc-video-%d", os.Getpid())
-	build := func(key string, extra ...string) string {
-		row := rows[key]
-		ref := row.Name + ":" + tag
-		dir := filepath.Join(root, "images", row.Dir)
-		hostCommand(t, "podman", append(append([]string{"build", "--tag", ref}, extra...),
-			"--file", filepath.Join(dir, "Containerfile"), dir)...)
-		t.Cleanup(func() { _ = exec.Command("podman", "rmi", "--force", ref).Run() })
-		return ref
-	}
-	agent := build("agent")
-	digest := strings.TrimSpace(hostCommand(t, "podman", "image", "inspect", agent, "--format", "{{.Digest}}"))
-	image := build(videoKey, "--pull=never", "--build-arg", "AGENT_IMAGE="+rows["agent"].Name+"@"+digest)
+	images := newDeployerBuild(t)
+	image := images.checkImage(t, videoKey)
+	assertCheckImageWithoutCLIs(t, images, videoKey)
 	_, recipe := videoImage(t)
 	pins := parseContainerfile(recipe).args
-	agentPins := parseContainerfile(agentContainerfile(t)).args
-	browsers := bakedBrowsers(t, agentContainerfile(t), recipe)
+	basePins := parseContainerfile(recipeOf(t, baseKey)).args
+	browsers := bakedBrowsers(t, recipeOf(t, baseKey), recipe)
 
 	models := t.TempDir()
 	must(t, os.WriteFile(filepath.Join(models, "built-at"), []byte("/opt/video-models\n"), 0o644))
 	script := strings.Join([]string{
 		"set -eu",
-		`test "$(node --version)" = "v` + agentPins["NODE_VERSION"] + `"`,
+		`test "$(node --version)" = "v` + basePins["NODE_VERSION"] + `"`,
 		`uv --version | grep -F "` + pins["UV_VERSION"] + `"`,
 		`go version | grep -F "go` + pins["GO_VERSION"] + ` "`,
 		`openspec --version | grep -F "` + pins["OPENSPEC_VERSION"] + `"`,

@@ -30,6 +30,8 @@ const (
 	nodesEnv = "FARO_NODES"
 	// hostMarker is what the host workspace's marker.txt holds: the check finds it in its workdir on the node.
 	hostMarker = "the host workspace of run 17709\n"
+	// sentBytes is what the fake rsync's totals say one push sent.
+	sentBytes = 126345678
 )
 
 // nodeFixture is one host and one node: R holds the host's paths, R/node the node's (see fakes_test.go), and the
@@ -65,6 +67,7 @@ func newNodeFixture(t *testing.T) *nodeFixture {
 		}
 	}
 	put(t, f.path("node-alias"), nodeAlias+"\n")
+	put(t, f.path("rsync-sent"), strconv.Itoa(sentBytes)+"\n")
 	put(t, f.path("host-podman", "image-ref"), imageRef+"\n")
 	put(t, f.path("host-podman", "image-id"), imageID+"\n")
 	put(t, f.path("secrets", "git-read.token"), "fixture-read-token\n")

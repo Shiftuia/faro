@@ -22,7 +22,7 @@ var smokeCommands = map[string][]string{
 	"video": {"openspec", "hyperframes", "ffmpeg", "go", "bash"},
 }
 
-// smokeScript is the smoke test of a from_agent image: smoke.sh in its build directory.
+// smokeScript is the smoke test of a toolchain image: smoke.sh in its build directory.
 func smokeScript(t *testing.T, row imageRow) string {
 	t.Helper()
 	return filepath.Join(shipped.Root(t), "images", row.Dir, "smoke.sh")
@@ -90,11 +90,11 @@ func TestToolchainSmokeFindsEveryCommandTheGateStarts(t *testing.T) {
 	}
 }
 
-// AC-2: the smoke is part of every from_agent image's build, after the image's PATH is final: the final stage
+// AC-2: the smoke is part of every toolchain image's build, the check image's too, after the image's PATH is final: the final stage
 // copies smoke.sh and a RUN after that stage's last ENV runs it, so a build whose PATH misses a gate command fails.
 func TestEveryToolchainBuildRunsItsSmokeOnTheFinalPath(t *testing.T) {
 	for key, row := range manifest(t) {
-		if !row.FromAgent {
+		if row.CheckFrom == "" {
 			continue
 		}
 		if _, err := os.Stat(smokeScript(t, row)); err != nil {
@@ -126,18 +126,16 @@ func TestEveryToolchainBuildRunsItsSmokeOnTheFinalPath(t *testing.T) {
 	}
 }
 
-// AC-1, AC-2: every `npm install -g` of an image built FROM the agent image installs into a prefix it names, never
-// one npm takes from the PATH the agent image hands down, and that prefix's bin is on the image's final PATH. The
+// AC-1, AC-2: every `npm install -g` of an image installs into a prefix it names, never one npm takes from the PATH
+// its base hands down, and that prefix's bin is on the image's final PATH; the agent image's is also on the final PATH of every
+// image built on it, so the agent CLIs stay reachable in a toolchain that sets a PATH of its own. The
 // prefix is `--prefix <dir>`, or the Node a `PATH=<node bin>:...` assignment for that command puts first (npm's
 // global prefix is its Node's).
 func TestEveryGlobalNpmInstallLandsOnTheImagesPath(t *testing.T) {
-	for key, row := range manifest(t) {
-		if !row.FromAgent {
-			continue
-		}
-		recipe := string(shipped.Read(t, filepath.Join("images", row.Dir, "Containerfile")))
+	rows := manifest(t)
+	for key := range rows {
+		recipe := recipeOf(t, key)
 		args := parseContainerfile(recipe).args
-		final := strings.Split(envAssignments(recipe, args)["PATH"], ":")
 		expand := func(s string) string {
 			return os.Expand(strings.Trim(s, `"'`), func(k string) string { return args[k] })
 		}
@@ -157,13 +155,35 @@ func TestEveryGlobalNpmInstallLandsOnTheImagesPath(t *testing.T) {
 					t.Errorf("[images.%s] %q takes its global prefix from the inherited PATH", key, strings.TrimSpace(step))
 					continue
 				}
-				if !slices.Contains(final, path.Join(prefix, "bin")) {
-					t.Errorf("[images.%s] %q installs into %s, whose bin is not on the final PATH %v",
-						key, strings.TrimSpace(step), prefix, final)
+				for user := range rows {
+					chain := baseChain(t, rows, user)
+					if user != key && (key != "agent" || !slices.Contains(chain, key)) {
+						continue
+					}
+					if final := finalPath(t, chain); !slices.Contains(final, path.Join(prefix, "bin")) {
+						t.Errorf("[images.%s] %q installs into %s, whose bin is not on the final PATH %v of [images.%s]",
+							key, strings.TrimSpace(step), prefix, final, user)
+					}
 				}
 			}
 		}
 	}
+}
+
+// finalPath is the PATH of the image at the head of chain, each recipe's ENV PATH expanded over its base's, the
+// root's over Debian's default.
+func finalPath(t *testing.T, chain []string) []string {
+	t.Helper()
+	final := "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+	for _, key := range slices.Backward(chain) {
+		recipe := recipeOf(t, key)
+		args := parseContainerfile(recipe).args
+		args["PATH"] = final
+		if own := envAssignments(recipe, args)["PATH"]; own != "" {
+			final = own
+		}
+	}
+	return strings.Split(final, ":")
 }
 
 // npmGlobalPrefix is the global prefix the npm at fields[at] installs into when a Containerfile names it: its

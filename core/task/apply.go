@@ -972,7 +972,7 @@ func buildExecuteJob(
 			return nil, "", contract.JobSpec{}, nil, err
 		}
 		dev = &contract.DevSpec{
-			Images:               buildDevImages(env.Config.Images),
+			Images:               buildDevImages(env.Config.Images, agentImage),
 			CheckArgv:            []string{},
 			Protected:            []contract.RelPath{},
 			ReadOnly:             []contract.RelPath{},
@@ -994,7 +994,7 @@ func buildExecuteJob(
 		if !ok {
 			return nil, "", contract.JobSpec{}, nil, errors.New("task: unknown image key " + string(imageKey))
 		}
-		imageRef = imgRow.Ref
+		imageRef = agentImage(imgRow)
 	}
 	var reviewed, previous *contract.StageRunRecord
 	var deltaBase *contract.GitSHA
@@ -1190,9 +1190,9 @@ func buildCheckToolchain(image contract.Key, env Env) (string, *contract.DevSpec
 		if !ok {
 			return "", nil, errors.New("task: unknown image key " + string(image))
 		}
-		imageRef = imgRow.Ref
+		imageRef = checkImage(imgRow)
 	}
-	dev, err := buildDevSpec(env)
+	dev, err := buildDevSpec(env, checkImage)
 	if err != nil {
 		return "", nil, err
 	}
@@ -1202,14 +1202,15 @@ func buildCheckToolchain(image contract.Key, env Env) (string, *contract.DevSpec
 	return imageRef, dev, nil
 }
 
-// buildDevSpec is the dev block a check run and an integrate run share, filled the way an rw-main agent job's is.
-func buildDevSpec(env Env) (*contract.DevSpec, error) {
+// buildDevSpec is the dev block a check run and an integrate run share, filled the way an rw-main agent job's is,
+// with each row's image as imageOf picks it for that run.
+func buildDevSpec(env Env, imageOf func(contract.ImageRow) string) (*contract.DevSpec, error) {
 	harvest, err := buildDevHarvest(env.Config)
 	if err != nil {
 		return nil, err
 	}
 	return &contract.DevSpec{
-		Images: buildDevImages(env.Config.Images), CheckArgv: []string{},
+		Images: buildDevImages(env.Config.Images, imageOf), CheckArgv: []string{},
 		Protected: []contract.RelPath{}, ReadOnly: []contract.RelPath{}, Harvest: harvest,
 		GitRead:    buildDevGitRead(env.Config.Dev),
 		Toolchains: buildDevToolchains(env.Config.Images, env.Config.Server.CacheRoot),
@@ -1454,12 +1455,23 @@ func latestTreeAmong(runs []Run, inputFrom []contract.Key) *contract.StageRunRec
 	return nil
 }
 
-// buildDevImages copies every configured [images.<key>] row's ref by key into the start job, since
-// the worker reads no config: Prepare resolves the repo contract's toolchain key through it.
-func buildDevImages(images contract.ConfigImages) contract.DevSpecImages {
+// agentImage is the image an agent container on row runs, and checkImage the one a check container does: the same
+// toolchain built without the agent CLIs, when the row has one.
+func agentImage(row contract.ImageRow) string { return row.Ref }
+
+func checkImage(row contract.ImageRow) string {
+	if row.CheckRef != nil {
+		return *row.CheckRef
+	}
+	return row.Ref
+}
+
+// buildDevImages copies every configured [images.<key>] row's image by key, as imageOf picks it, into the start job,
+// since the worker reads no config: Prepare resolves the repo contract's toolchain key through it.
+func buildDevImages(images contract.ConfigImages, imageOf func(contract.ImageRow) string) contract.DevSpecImages {
 	out := make(contract.DevSpecImages, len(images))
 	for key, row := range images {
-		out[key] = row.Ref
+		out[key] = imageOf(row)
 	}
 	return out
 }

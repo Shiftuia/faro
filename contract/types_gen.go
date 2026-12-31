@@ -1732,8 +1732,10 @@ type DevSpec struct {
 	// Harvest corresponds to the JSON schema field "harvest".
 	Harvest HarvestSpec `json:"harvest"`
 
-	// Every config [images.<key>] row's ref by key, copied by core: Prepare resolves
-	// the repo contract's toolchain key through it, as the worker reads no config.
+	// The image each config [images.<key>] row gives this run, by key, copied by
+	// core: a check run's is the row's check_ref when it has one, any other run's its
+	// ref. Prepare resolves the repo contract's toolchain key through it, as the
+	// worker reads no config.
 	Images DevSpecImages `json:"images"`
 
 	// Absent in the start job. Published by Prepare from git_read, the job's capacity
@@ -1804,8 +1806,10 @@ type DevSpec struct {
 	WritesProtectedPaths *bool `json:"writes_protected_paths,omitzero"`
 }
 
-// Every config [images.<key>] row's ref by key, copied by core: Prepare resolves
-// the repo contract's toolchain key through it, as the worker reads no config.
+// The image each config [images.<key>] row gives this run, by key, copied by core:
+// a check run's is the row's check_ref when it has one, any other run's its ref.
+// Prepare resolves the repo contract's toolchain key through it, as the worker
+// reads no config.
 type DevSpecImages map[string]string
 
 // Filled by core: every config [images.<key>] row declaring caches, private_env, a
@@ -3176,6 +3180,12 @@ type ImageRow struct {
 	// rules). The retired single cache_env is refused at load naming caches, never
 	// read as one. Absent or empty: no cache.
 	Caches []ToolchainCache `json:"caches,omitzero"`
+
+	// The same toolchain built without the agent CLIs, pinned as ref is: what a check
+	// container on this row runs, on the host or a node, while an agent runs ref;
+	// every other fact of the row serves both. Present on the host at startup as ref
+	// is. Absent: a check runs ref.
+	CheckRef *string `json:"check_ref,omitzero"`
 
 	// Host directories every dev container (rw-main agent and check) on this image
 	// mounts read-only, in order, each at its fixed target with its env set to that

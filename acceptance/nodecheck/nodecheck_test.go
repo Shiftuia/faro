@@ -62,6 +62,7 @@ func TestANodePlacedCheckRunsInTheLocalContainerOnItsNode(t *testing.T) {
 		t.Errorf("the check saw marker %q in its workdir on the node, want the host workspace's %q", execs[0].Saw, hostMarker)
 	}
 	assertRsync(t, f, job)
+	assertPushLogged(t, p, sentBytes)
 	events := f.events(t)
 	info, rsync, create := indexOf(events, "node_podman_info"), indexOf(events, "rsync"), indexOf(events, "node_podman_create")
 	if info < 0 || rsync < 0 || create < 0 || info > create || rsync > create || indexOf(events, "node_podman_load") > create {
@@ -164,7 +165,30 @@ func assertNodeExec(t *testing.T, job contract.Job, rec execRecord) {
 	}
 }
 
-// assertRsync checks one push of the workspace with -a and --delete to the same path on the node.
+// assertPushLogged checks the payload logged its one workspace push with the run, the node and the bytes rsync says
+// it sent, as one plain number.
+func assertPushLogged(t *testing.T, p payload, sent int) {
+	t.Helper()
+	var pushed []string
+	for line := range strings.Lines(p.output.String()) {
+		if strings.Contains(line, "node_workspace_pushed") {
+			pushed = append(pushed, strings.TrimSpace(line))
+		}
+	}
+	if len(pushed) != 1 {
+		t.Errorf("the payload logged %d node_workspace_pushed lines, want one; output:\n%s", len(pushed), p.output)
+		return
+	}
+	fields := strings.Fields(pushed[0])
+	for _, want := range []string{"stage_run_id=" + runID, "node=" + nodeAlias, "bytes_sent=" + strconv.Itoa(sent)} {
+		if !slices.Contains(fields, want) {
+			t.Errorf("the push's log line %q lacks %s", pushed[0], want)
+		}
+	}
+}
+
+// assertRsync checks one push of the workspace with -a and --delete to the same path on the node, compressed, with no
+// other directory of the node as its basis.
 func assertRsync(t *testing.T, f *nodeFixture, job contract.Job) {
 	t.Helper()
 	calls := f.rsyncCalls(t)
@@ -174,6 +198,14 @@ func assertRsync(t *testing.T, f *nodeFixture, job contract.Job) {
 	flags, positional := parseRsync(calls[0])
 	if !flags["a"] && !flags["archive"] || !flags["delete"] {
 		t.Errorf("rsync %q, want -a and --delete", calls[0])
+	}
+	if !flags["z"] && !flags["compress"] {
+		t.Errorf("rsync %q does not compress the stream (-z)", calls[0])
+	}
+	for _, basis := range []string{"link-dest", "copy-dest", "compare-dest"} {
+		if flags[basis] {
+			t.Errorf("rsync %q uses --%s: a check leaves and needs nothing on the node between runs", calls[0], basis)
+		}
 	}
 	ws := string(job.Paths.Workspace)
 	if len(positional) != 2 || filepath.Clean(positional[0]) != ws || filepath.Clean(strings.TrimPrefix(positional[1], nodeAlias+":")) != ws {

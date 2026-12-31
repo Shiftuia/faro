@@ -640,8 +640,12 @@ func validateCapacityAndImageRows(cfg contract.Config) error {
 		if !validKey(key) {
 			return fmt.Errorf("config: invalid image key %q", key)
 		}
-		if ref := cfg.Images[key].Ref; !validImageDigestRef(ref) {
-			return fmt.Errorf("config: images.%s.ref %q is not pinned by digest", key, ref)
+		row := cfg.Images[key]
+		if !validImageDigestRef(row.Ref) {
+			return fmt.Errorf("config: images.%s.ref %q is not pinned by digest", key, row.Ref)
+		}
+		if row.CheckRef != nil && !validImageDigestRef(*row.CheckRef) {
+			return fmt.Errorf("config: images.%s.check_ref %q is not pinned by digest", key, *row.CheckRef)
 		}
 	}
 	return nil
@@ -742,7 +746,7 @@ func validGitIdentity(id contract.GitIdentity) bool {
 	return !strings.ContainsAny(id.Name, delimiters) && !strings.ContainsAny(id.Email, delimiters)
 }
 
-// validImageDigestRef enforces config.v1 image_row.ref: <name>@sha256:<64 lowercase hex>.
+// validImageDigestRef enforces config.v1 image_row.ref and check_ref: <name>@sha256:<64 lowercase hex>.
 func validImageDigestRef(ref string) bool {
 	name, digest, ok := strings.Cut(ref, "@sha256:")
 	return ok && name != "" && validLowerHex64(digest)

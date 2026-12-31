@@ -32,8 +32,7 @@ const claudeCodeVersion = "2.1.355"
 func TestAgentImagePinsClaudeCode21355ForClaude56(t *testing.T) {
 	var manifest struct {
 		Images map[string]struct {
-			Dir       string `toml:"dir"`
-			FromAgent bool   `toml:"from_agent"`
+			Dir string `toml:"dir"`
 		} `toml:"images"`
 	}
 	_, err := toml.Decode(string(shipped.Read(t, "images/images.toml")), &manifest)

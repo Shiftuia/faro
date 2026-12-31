@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -19,35 +20,81 @@ import (
 var gateExecutables = []string{"go", "make", "git", "sqlc", "go-arch-lint", "golangci-lint", "node", "openspec",
 	"gitleaks", "dbus-daemon"}
 
-// The deployer's build, run on the host: agent first, then every from_agent row FROM the agent image by digest
-// with --pull=never, each pin checked as the image downloads it. The Go toolchain image then carries every
+// deployerBuild builds manifest images on the host as the deployer does, each once: a row FROM the row it names, by
+// digest, as BASE_IMAGE with --pull=never, each pin checked as the image downloads it.
+type deployerBuild struct {
+	rows  map[string]imageRow
+	tag   string
+	built map[string]string
+}
+
+func newDeployerBuild(t *testing.T) *deployerBuild {
+	return &deployerBuild{rows: manifest(t), tag: fmt.Sprintf("realproc-%d", os.Getpid()), built: map[string]string{}}
+}
+
+// image is the ref of key's image, the one its agents run.
+func (b *deployerBuild) image(t *testing.T, key string) string {
+	t.Helper()
+	return b.build(t, key, b.rows[key].Name, b.rows[key].From)
+}
+
+// checkImage is the ref of the image key's checks run: the same directory built FROM its check_from row.
+func (b *deployerBuild) checkImage(t *testing.T, key string) string {
+	t.Helper()
+	if b.rows[key].CheckFrom == "" {
+		t.Fatalf("[images.%s] names no check_from", key)
+	}
+	return b.build(t, key, b.rows[key].Name+"-check", b.rows[key].CheckFrom)
+}
+
+func (b *deployerBuild) build(t *testing.T, key, name, from string) string {
+	t.Helper()
+	if ref := b.built[name]; ref != "" {
+		return ref
+	}
+	ref, dir := name+":"+b.tag, filepath.Join(shipped.Root(t), "images", b.rows[key].Dir)
+	args := []string{"build", "--tag", ref}
+	if from != "" {
+		base := b.image(t, from)
+		digest := strings.TrimSpace(hostCommand(t, "podman", "image", "inspect", base, "--format", "{{.Digest}}"))
+		args = append(args, "--pull=never", "--build-arg", "BASE_IMAGE="+b.rows[from].Name+"@"+digest)
+	}
+	hostCommand(t, "podman", append(args, "--file", filepath.Join(dir, "Containerfile"), dir)...)
+	t.Cleanup(func() { _ = exec.Command("podman", "rmi", "--force", ref).Run() })
+	b.built[name] = ref
+	return ref
+}
+
+// assertCheckImageWithoutCLIs builds both images of key's toolchain, logs their sizes and checks that every agent CLI
+// is on the PATH of the one agents run and none on the PATH of the smaller one checks run.
+func assertCheckImageWithoutCLIs(t *testing.T, b *deployerBuild, key string) {
+	t.Helper()
+	size := func(ref string) int64 {
+		n, err := strconv.ParseInt(strings.TrimSpace(hostCommand(t, "podman", "image", "inspect", ref, "--format", "{{.Size}}")), 10, 64)
+		must(t, err)
+		return n
+	}
+	agents, checks := b.image(t, key), b.checkImage(t, key)
+	for command := range agentCLIs {
+		hostCommand(t, "podman", append(checkContainer(), agents, "sh", "-c", "command -v "+command)...)
+		hostCommand(t, "podman", append(checkContainer(), checks, "sh", "-c", "! command -v "+command)...)
+	}
+	before, after := size(agents), size(checks)
+	t.Logf("[images.%s] %d bytes with the agent CLIs, %d bytes for checks", key, before, after)
+	if after >= before {
+		t.Errorf("the check image of [images.%s] is %d bytes, not smaller than the %d bytes agents run", key, after, before)
+	}
+}
+
+// The deployer's build, run on the host, of the Go toolchain. Its check image holds no agent CLI, carries every
 // executable the gate runs, at the gate's versions, and the gate tests that need gitleaks and a private bus pass
 // inside a container confined as a check container is, with the checkout and the module cache mounted.
 func TestDeployerBuildsTheToolchainThatRunsFarosGate(t *testing.T) {
 	root := shipped.Root(t)
-	rows := manifest(t)
-	tag := fmt.Sprintf("realproc-%d", os.Getpid())
-	build := func(key string, extra ...string) string {
-		row := rows[key]
-		ref := row.Name + ":" + tag
-		dir := filepath.Join(root, "images", row.Dir)
-		args := append(append([]string{"build", "--tag", ref}, extra...), "--file", filepath.Join(dir, "Containerfile"), dir)
-		hostCommand(t, "podman", args...)
-		t.Cleanup(func() { _ = exec.Command("podman", "rmi", "--force", ref).Run() })
-		return ref
-	}
-	agent := build("agent")
-	digest := strings.TrimSpace(hostCommand(t, "podman", "image", "inspect", agent, "--format", "{{.Digest}}"))
-	built := map[string]string{"agent": agent}
-	for key, row := range rows {
-		if row.FromAgent {
-			built[key] = build(key, "--pull=never", "--build-arg", "AGENT_IMAGE="+rows["agent"].Name+"@"+digest)
-		}
-	}
-	image := built[faroToolchain(t)]
-	if image == "" {
-		t.Fatalf("no image built for faro's toolchain from %v", rows)
-	}
+	images := newDeployerBuild(t)
+	image := images.checkImage(t, faroToolchain(t))
+
+	t.Run("no agent CLI", func(t *testing.T) { assertCheckImageWithoutCLIs(t, images, faroToolchain(t)) })
 
 	t.Run("gate executables", func(t *testing.T) {
 		script := "set -e; for x in " + strings.Join(gateExecutables, " ") + "; do command -v \"$x\"; done; " +

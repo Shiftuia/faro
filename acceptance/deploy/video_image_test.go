@@ -16,24 +16,21 @@ const videoKey = "video"
 // videoImage is the video toolchain's manifest row and its Containerfile's text, failing the test without either.
 func videoImage(t *testing.T) (imageRow, string) {
 	t.Helper()
-	row, ok := manifest(t)[videoKey]
-	if !ok {
-		t.Fatalf("images/images.toml has no [images.%s]", videoKey)
-	}
-	return row, string(shipped.Read(t, filepath.Join("images", row.Dir, "Containerfile")))
+	recipe := recipeOf(t, videoKey)
+	return manifest(t)[videoKey], recipe
 }
 
 // The video toolchain is a manifest row the deployer builds as it builds the Go one: its own directory and image
-// name, FROM the agent image passed as AGENT_IMAGE, every build stage based on that image or an earlier stage of
+// name, FROM the image passed as BASE_IMAGE, every build stage based on that image or an earlier stage of
 // the same file (the deployer builds with --pull=never), and a build directory holding the Containerfile and
 // exactly the files it copies, so no draft note or stray file ships beside it.
 func TestImageManifestBuildsTheVideoToolchain(t *testing.T) {
 	row, recipe := videoImage(t)
-	if row.Dir != "toolchain-video" || row.Name != "localhost/faro-toolchain-video" || !row.FromAgent {
-		t.Errorf("[images.%s] %+v, want dir toolchain-video, name localhost/faro-toolchain-video, from_agent", videoKey, row)
+	if row.Dir != "toolchain-video" || row.Name != "localhost/faro-toolchain-video" || row.From != "agent" || row.CheckFrom != baseKey {
+		t.Errorf("[images.%s] %+v, want dir toolchain-video, name localhost/faro-toolchain-video, from agent, check_from %s", videoKey, row, baseKey)
 	}
-	if !buildsFromAgent(recipe) {
-		t.Errorf("images/%s/Containerfile does not start FROM ${AGENT_IMAGE} after ARG AGENT_IMAGE", row.Dir)
+	if !buildsFromBase(recipe) {
+		t.Errorf("images/%s/Containerfile does not start FROM ${BASE_IMAGE} after ARG BASE_IMAGE", row.Dir)
 	}
 	stages := []string{}
 	copied := map[string]bool{}
@@ -41,8 +38,8 @@ func TestImageManifestBuildsTheVideoToolchain(t *testing.T) {
 		fields := strings.Fields(line)
 		switch {
 		case len(fields) >= 2 && fields[0] == "FROM":
-			if fields[1] != "${AGENT_IMAGE}" && !slices.Contains(stages, fields[1]) {
-				t.Errorf("a build stage starts FROM %s, neither the agent image nor an earlier stage", fields[1])
+			if fields[1] != "${BASE_IMAGE}" && !slices.Contains(stages, fields[1]) {
+				t.Errorf("a build stage starts FROM %s, neither the base image nor an earlier stage", fields[1])
 			}
 			if len(fields) == 4 && strings.EqualFold(fields[2], "AS") {
 				stages = append(stages, fields[3])
@@ -77,30 +74,10 @@ func isCopyFromStage(field string) bool { return strings.HasPrefix(field, "--fro
 // testdata/upstream.toml, each checked against its recorded sha256 or sha512 before use, nothing else (no key,
 // model or installer fetched unpinned); every git fetch names a full commit and checks HEAD against it after the
 // fetch. Models and venvs come from the read-only mount, never the image: the image itself sets no
-// ENGINE_MODELS_DIR. Node, FFmpeg and HyperFrames' browser are the agent image's (TestVideoImageInheritsTheAgentsPins).
+// ENGINE_MODELS_DIR. Node, FFmpeg and HyperFrames' browser are the base image's (TestVideoImageInheritsTheBasesPins).
 func TestVideoToolchainImagePinsItsDownloads(t *testing.T) {
-	row, recipe := videoImage(t)
-	image := parseContainerfile(recipe)
-	byURL := publishedFor(t, videoKey)
-	if len(byURL) == 0 {
-		t.Fatalf("testdata/upstream.toml has no %s row", videoKey)
-	}
-	for path, url := range image.downloads {
-		a, known := byURL[url]
-		if !known {
-			t.Errorf("the video image downloads %q to %s, which no %s row of testdata/upstream.toml covers", url, path, videoKey)
-			continue
-		}
-		delete(byURL, url)
-		check, checked := image.checks[path]
-		want := map[string]string{"sha256sum": a.SHA256, "sha512sum": a.SHA512}[check.tool]
-		if !checked || want == "" || check.digest != want {
-			t.Errorf("%s is not checked against its recorded digest before use: %+v, want %s", url, check, a.From)
-		}
-	}
-	for url := range byURL {
-		t.Errorf("the video image does not download %s", url)
-	}
+	row, _ := videoImage(t)
+	image, recipe := pinnedDownloads(t, videoKey)
 	for _, fetch := range image.gitFetches {
 		if !isFullCommit(fetch.revision) {
 			t.Errorf("git fetch of %s names %q, not a full commit", fetch.url, fetch.revision)

@@ -10,10 +10,14 @@ import (
 	"github.com/Shiftuia/faro/internal/fakebin"
 )
 
-const spareImage = "localhost/faro-spare@sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+const (
+	spareImage = "localhost/faro-spare@sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+	// spareCheckImage is that row's check_ref, the image its checks run.
+	spareCheckImage = "localhost/faro-spare-check@sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+)
 
-// imageFixture is a daemon fixture with a hostres broker, an image row no stage names beside the example's agent
-// image, and a fake podman that logs each call and answers `image exists` with 1 for the ref in bin/missing.
+// imageFixture is a daemon fixture with a hostres broker, an image row no stage names, with a check_ref, beside the
+// example's agent image, and a fake podman that logs each call and answers `image exists` with 1 for the ref in bin/missing.
 func imageFixture(t *testing.T) (*fixture, []string) {
 	t.Helper()
 	f := newFixture(t)
@@ -27,11 +31,15 @@ func imageFixture(t *testing.T) (*fixture, []string) {
 		"session_ttl_s": 300, "timeout_s": 2, "alert_after_s": 120,
 	}
 	images := f.cfg["images"].(document)
-	images["spare"] = document{"ref": spareImage}
+	images["spare"] = document{"ref": spareImage, "check_ref": spareCheckImage}
 	f.writeConfig(t)
 	var refs []string
 	for _, row := range images {
-		refs = append(refs, row.(document)["ref"].(string))
+		for _, key := range []string{"ref", "check_ref"} {
+			if ref, ok := row.(document)[key].(string); ok {
+				refs = append(refs, ref)
+			}
+		}
 	}
 	bin := filepath.Join(f.dir, "bin")
 	program := "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '" + bin + "/calls'\n" +
@@ -52,8 +60,8 @@ func startWithBroker(t *testing.T, f *fixture) *child {
 	return start(t, faroBinary, f, "DBUS_SESSION_BUS_ADDRESS=unix:path="+filepath.Join(f.dir, "no-user-bus.sock"))
 }
 
-// Every configured image is probed by its digest-pinned ref on each start, named by a stage or not, before the
-// daemon serves; one missing image refuses startup naming its key and ref, and no socket appears. Faro never pulls.
+// Every configured image, a row's ref and its check_ref, is probed by its digest-pinned ref on each start, named by a
+// stage or not, before the daemon serves; one missing image refuses startup naming its key and ref, and no socket appears. Faro never pulls.
 func TestServeVerifiesEveryConfiguredImage(t *testing.T) {
 	t.Run("every image exists", func(t *testing.T) {
 		f, refs := imageFixture(t)
@@ -70,13 +78,15 @@ func TestServeVerifiesEveryConfiguredImage(t *testing.T) {
 			t.Errorf("faro pulled an image: %q", calls)
 		}
 	})
-	t.Run("a row no stage names is missing", func(t *testing.T) {
-		f, _ := imageFixture(t)
-		put(t, filepath.Join(f.dir, "bin", "missing"), []byte(spareImage+"\n"))
-		got := startWithBroker(t, f).refuse(t, exitDeadline)
-		if !strings.Contains(got, "spare") || !strings.Contains(got, spareImage) {
-			t.Errorf("refusal does not name key spare and its ref:\n%s", got)
-		}
-		assertMissing(t, f.socket)
-	})
+	for name, missing := range map[string]string{"ref": spareImage, "check_ref": spareCheckImage} {
+		t.Run("the "+name+" of a row no stage names is missing", func(t *testing.T) {
+			f, _ := imageFixture(t)
+			put(t, filepath.Join(f.dir, "bin", "missing"), []byte(missing+"\n"))
+			got := startWithBroker(t, f).refuse(t, exitDeadline)
+			if !strings.Contains(got, "spare") || !strings.Contains(got, missing) {
+				t.Errorf("refusal does not name key spare and its %s:\n%s", name, got)
+			}
+			assertMissing(t, f.socket)
+		})
+	}
 }
