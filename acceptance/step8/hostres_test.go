@@ -125,6 +125,8 @@ func (s *wireServer) RoundTrip(r *http.Request) (*http.Response, error) {
 		return s.reply(r, http.StatusOK, "health", s.health)
 	case "/v1/metrics":
 		return s.reply(r, http.StatusOK, "metrics", brokertest.EmptyMetrics(s.health))
+	case "/v1/status":
+		return s.reply(r, http.StatusOK, "status", brokertest.IdleStatus(s.health))
 	case "/v1/events":
 		s.subscriptions++
 		header := make(http.Header)

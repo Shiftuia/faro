@@ -792,6 +792,10 @@ func makeStartJobCommand(
 	if IsProbe(taskRec.Spec) {
 		timeouts.WallS = min(timeouts.WallS, ProbeWallS)
 	}
+	// A check on the host never waits in the broker's queue: its whole need is granted at once or declined.
+	if run.Kind == contract.StageKindCheck && placement != nil && *placement == node.Host {
+		timeouts.GrantWaitS = ptr(0)
+	}
 	capacity, err := startJobCapacity(env, stageDef.Capacity, taskRec.Spec.Repos, placement)
 	if err != nil {
 		return Command{}, err
@@ -873,8 +877,8 @@ const (
 // repo contract's check costs, which is the repo's to declare and never the task's size: its wall
 // budget is the contract's largest timeout plus a margin whatever the tier, so no repo's check can
 // outlast it. The tier bounds only the agent's turns (task 7548), and extendS, the seconds an extend_budget answer
-// added for the run, lengthens that bound. The wait for a grant has a limit of its own, never part of the wall budget,
-// and only an agent's run has one: every other run waits in the broker's queue without bound.
+// added for the run, lengthens that bound. The wait for a grant has a limit of its own, never part of the wall budget:
+// here only an agent's run gets one, and a check on the host is bounded by its placement (makeStartJobCommand).
 func startJobTimeouts(env Env, tier contract.Tier, kind contract.StageKind, extendS int) (contract.JobTimeouts, error) {
 	wallS, err := wallBudgetForTier(env.Config.Limits.WallBudgetS, tier)
 	if err != nil {
@@ -1707,9 +1711,9 @@ func cancelTask(s *State, in Input, cause contract.StateCause, gateID *contract.
 	})
 }
 
-// noOutcome reports a run that ended stopped by a halt (INV-14) or by a not_placed stop (no longer produced; the
-// runs of earlier versions keep it): no outcome of its own, so it is transparent to what the next run of the stage inherits (the owner's gate answer, the previous
-// failure) and to a failure streak.
+// noOutcome reports a run that ended stopped by a halt (INV-14) or by a not_placed stop (a declined check): no
+// outcome of its own, so it is transparent to what the next run of the stage inherits (the owner's gate answer, the
+// previous failure) and to a failure streak.
 func noOutcome(rec contract.StageRunRecord) bool {
 	return rec.State == contract.StageRunStateStopped && rec.StopCause != nil &&
 		(*rec.StopCause == contract.StopCauseHalted || *rec.StopCause == contract.StopCauseNotPlaced)

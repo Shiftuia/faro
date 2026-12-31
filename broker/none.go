@@ -3,6 +3,7 @@ package broker
 import (
 	"context"
 	"errors"
+	"math"
 	"slices"
 	"sync"
 
@@ -71,6 +72,11 @@ func (l *local) Release(_ context.Context, run contract.UUID, ref contract.Broke
 	defer l.mu.Unlock()
 	l.released[run] = true
 	return l.view(run), nil
+}
+
+// Room has room for anything: nothing limits an unlimited broker.
+func (l *local) Room(context.Context) (Room, error) {
+	return Room{CPUTokens: math.MaxInt32, MemMiB: math.MaxInt32}, nil
 }
 
 // Launch runs the payload as it is: nothing enforces an unlimited reservation.

@@ -92,6 +92,9 @@ func validateSemantics(cfg contract.Config) error {
 	if err := validateNodes(cfg); err != nil {
 		return err
 	}
+	if err := validateCheckExecutors(cfg); err != nil {
+		return err
+	}
 	if err := validateWorkdirRoots(cfg); err != nil {
 		return err
 	}
@@ -135,6 +138,28 @@ func validateNodes(cfg contract.Config) error {
 	}
 	if _, ok := cfg.Capacity[node.RemoteCheckCapacity]; len(cfg.Nodes) > 0 && !ok {
 		return fmt.Errorf("config: nodes need a [capacity.%s] row, the host's share of a check placed on one", node.RemoteCheckCapacity)
+	}
+	return nil
+}
+
+// validateCheckExecutors requires a stated preference order to name the host and every node exactly once, so that no
+// executor drops out of placement unnoticed.
+func validateCheckExecutors(cfg contract.Config) error {
+	if cfg.CheckExecutors == nil {
+		return nil
+	}
+	left := map[contract.Key]bool{node.Host: true}
+	for _, n := range cfg.Nodes {
+		left[n.ID] = true
+	}
+	for _, id := range cfg.CheckExecutors {
+		if !left[id] {
+			return fmt.Errorf("config: check_executors names %q, which is no executor or is named twice", id)
+		}
+		delete(left, id)
+	}
+	if len(left) > 0 {
+		return fmt.Errorf("config: check_executors leaves out %q", slices.Sorted(maps.Keys(left)))
 	}
 	return nil
 }

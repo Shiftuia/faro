@@ -19,6 +19,9 @@ type Status = contract.BrokerStatus
 // Reason says why a reservation is no longer held.
 type Reason = contract.BrokerReason
 
+// Room is what a request for capacity made now would find free, after everything already queued.
+type Room = contract.CapacityRow
+
 // Request names the capacity one stage run needs.
 type Request struct {
 	RunID contract.UUID
@@ -73,4 +76,6 @@ type Broker interface {
 	Observe(ctx context.Context, run contract.UUID, ref contract.BrokerRef) (Observation, error)
 	// Release gives the reservation up, held or still waiting.
 	Release(ctx context.Context, run contract.UUID, ref contract.BrokerRef) (Observation, error)
+	// Room reads what is free now, ErrUnavailable while that is unknown.
+	Room(ctx context.Context) (Room, error)
 }

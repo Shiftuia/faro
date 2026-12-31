@@ -34,10 +34,16 @@ func at(seconds int) contract.Timestamp {
 
 func example[T any](t *testing.T, name string) T { return shipped.Instance[T](t, name) }
 
+// snapshot is the example config with nothing queued and a host with room for any check.
 func snapshot(t *testing.T) queue.Snapshot {
 	t.Helper()
 	return queue.Snapshot{Now: at(60), Config: example[contract.Config](t, "config.example"), Roles: skillstest.Research(),
-		Runs: make(map[contract.UUID]queue.Run)}
+		Runs: make(map[contract.UUID]queue.Run), HostRoom: room(256, 1<<20)}
+}
+
+// room is what a request for the host's capacity made now would find free.
+func room(cpuTokens, memMiB int) *contract.CapacityRow {
+	return &contract.CapacityRow{CPUTokens: cpuTokens, MemMiB: memMiB}
 }
 
 func candidate(n, seq int, priority contract.PriorityClass) queue.Task {

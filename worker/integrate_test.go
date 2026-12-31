@@ -189,14 +189,25 @@ func TestAChangeLeftOpenIsNamedInTheVerdictNotInTheCommandsOutput(t *testing.T) 
 			}
 			writeTree(t, runDir, map[string]string{archiveFile: string(list)})
 			sandbox := &archivingSandbox{workspace: workspace, failArchive: true}
+			clone := t.TempDir()
+			fixtureGit := func(args ...string) string {
+				t.Helper()
+				out, err := runGit(t.Context(), time.Minute, clone, args...)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return strings.TrimSpace(string(out))
+			}
+			fixtureGit("init", "-q")
+			fixtureGit("-c", "user.name=Fixture", "-c", "user.email=test@example.invalid", "commit", "-q", "--allow-empty", "-m", "checked")
 			// Room for the command's own bytes and no more, so a counted note would report a truncated output.
 			outputBytes, timeoutS := len(tc.output), 600
 			job := contract.Job{StageRunID: "00000000-0000-4000-8000-000000000001", Kind: contract.StageKindCheck,
 				Paths: contract.JobPaths{RunDir: contract.AbsPath(runDir), Workspace: contract.AbsPath(workspace)},
 				Spec:  contract.JobSpec{Check: &contract.CheckSpec{Image: "toolchain", OutputBytes: &outputBytes, TimeoutS: &timeoutS}},
 				Dev:   &contract.DevSpec{CheckArgv: []string{"make", "check"}},
-				Repos: []contract.JobReposElem{{RepoID: "faro",
-					Checkout: &contract.JobReposElemCheckout{Commit: "1111111111111111111111111111111111111111"}}}}
+				Repos: []contract.JobReposElem{{RepoID: "faro", ClonePath: contract.AbsPath(clone),
+					Checkout: &contract.JobReposElemCheckout{Commit: contract.GitSHA(fixtureGit("rev-parse", "HEAD"))}}}}
 
 			if err := New(Dependencies{Sandbox: sandbox}).execCheck(t.Context(), job); err != nil {
 				t.Fatal(err)
@@ -216,6 +227,9 @@ func TestAChangeLeftOpenIsNamedInTheVerdictNotInTheCommandsOutput(t *testing.T) 
 			if !strings.HasPrefix(tail, tc.output) || !strings.Contains(tail[len(tc.output):], "proposed left open") ||
 				!strings.Contains(tail, "unchecked") {
 				t.Errorf("log_tail %q, want the command's output %q then proposed named as left open", tail, tc.output)
+			}
+			if stored.TreeSHA == nil || string(*stored.TreeSHA) != fixtureGit("rev-parse", "HEAD^{tree}") {
+				t.Errorf("tree_sha %v, want the tree of the checked commit", stored.TreeSHA)
 			}
 			if stored.Body["output_bytes"] != float64(len(tc.output)) || stored.Body["truncated"] != false {
 				t.Errorf("output_bytes %v, truncated %v; want %d bytes, not truncated",

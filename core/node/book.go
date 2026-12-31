@@ -1,5 +1,6 @@
-// Package node is the one owner of the health of the LAN nodes checks may run on. It speaks core's own words
-// (node, probe, placeable) and knows nothing of how a node is reached.
+// Package node is the one owner of the live facts of the executors a check may run on: the health of the LAN nodes
+// and the host's free room. It speaks core's own words (node, probe, placeable) and knows nothing of how a node or a
+// broker is reached.
 package node
 
 import (
@@ -15,6 +16,9 @@ const (
 	startFailedFor = 5 * time.Minute
 	// overdueAfter is how long a node stays unhealthy before it raises node_unhealthy.
 	overdueAfter = 30 * time.Minute
+	// declinedFor is how long a declined check keeps the host out of placement, so that a host that shows room and
+	// declines anyway is not asked again at once.
+	declinedFor  = time.Minute
 	timestampFmt = "2006-01-02T15:04:05.000000000Z"
 )
 
@@ -56,10 +60,14 @@ type state struct {
 	failedAt time.Time
 }
 
-// Book is the health of every configured node. It is a value: each change returns a new one.
+// Book is the health of every configured node and the host's room. It is a value: each change returns a new one.
 type Book struct {
 	minDiskMiB int
 	nodes      []state
+	// hostRoom is what the host's broker last said is free, nil while nobody knows; declinedAt is the latest check
+	// the host declined, zero when none.
+	hostRoom   *contract.CapacityRow
+	declinedAt time.Time
 }
 
 // NewBook starts a book of cfg's nodes at at, none probed yet.
@@ -72,7 +80,8 @@ func NewBook(cfg contract.Config, at time.Time) Book {
 }
 
 func (b Book) with(id contract.Key, change func(*state)) Book {
-	out := Book{minDiskMiB: b.minDiskMiB, nodes: slices.Clone(b.nodes)}
+	out := b
+	out.nodes = slices.Clone(b.nodes)
 	for i := range out.nodes {
 		if out.nodes[i].row.ID == id {
 			change(&out.nodes[i])
@@ -100,6 +109,31 @@ func (b Book) Probed(id contract.Key, at time.Time, facts Facts, err error) Book
 // StartFailed records a check start that failed to reach the node.
 func (b Book) StartFailed(id contract.Key, at time.Time) Book {
 	return b.with(id, func(s *state) { s.failedAt = at })
+}
+
+// HostSampled records what the host had free, nil while it is unknown.
+func (b Book) HostSampled(room *contract.CapacityRow) Book {
+	b.hostRoom = room
+	return b
+}
+
+// HostDeclined records that the host declined a check at at.
+func (b Book) HostDeclined(at time.Time) Book {
+	b.declinedAt = at
+	return b
+}
+
+// HostRoom is what a check may take of the host at now: nil while nobody knows, and nothing for a while after a
+// decline.
+func (b Book) HostRoom(now time.Time) *contract.CapacityRow {
+	switch {
+	case b.hostRoom == nil:
+		return nil
+	case !b.declinedAt.IsZero() && now.Before(b.declinedAt.Add(declinedFor)):
+		return &contract.CapacityRow{}
+	}
+	room := *b.hostRoom
+	return &room
 }
 
 // verdict is why the node takes no check at now, empty while it does.
@@ -170,6 +204,19 @@ func (b Book) Statuses(now time.Time, checks []Check) []contract.NodeStatus {
 
 // Host is the placement of a check that runs on faro's own host; no node may take this id.
 const Host contract.Key = "host"
+
+// Executors are the executors a check is tried on, in preference order: the configured one, else the nodes in
+// config order and then the host, so that agents keep the host while a node is free.
+func Executors(cfg contract.Config) []contract.Key {
+	if len(cfg.CheckExecutors) > 0 {
+		return cfg.CheckExecutors
+	}
+	out := make([]contract.Key, 0, len(cfg.Nodes)+1)
+	for _, n := range cfg.Nodes {
+		out = append(out, n.ID)
+	}
+	return append(out, Host)
+}
 
 // CheckCapacity is the config capacity row a check stage declares: the default need of a check and the ceiling a
 // repo's own check size is bounded by.

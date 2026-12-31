@@ -9,6 +9,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/Shiftuia/faro/broker"
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/core/node"
 	"github.com/Shiftuia/faro/core/pricing"
@@ -26,7 +27,7 @@ const (
 type Live struct {
 	// Sample offers the adapter's live wait of a run.
 	Sample WaitSampler
-	// Nodes answers the node health owner's book.
+	// Nodes answers the executors' book: the nodes' health and the host's room.
 	Nodes func() node.Book
 	// Roles answers the agent-skills port: without it a read judges every role as one agent-skills lacks.
 	Roles Roles
@@ -142,22 +143,61 @@ func (e *Engine) noteStartFailure(run capacityRun, ended contract.EventPayloadSt
 	e.nodes = e.nodes.StartFailed(*run.Job.Placement, e.now())
 }
 
-// placementFacts is what the queue's check placement reads at now: the nodes that take a check. Without nodes it
-// reads nothing.
-func (w *writer) placementFacts(now time.Time) []contract.Key {
-	if len(w.cfg.Nodes) == 0 {
-		return nil
+// sampleHostRoom reads through the broker port what a check may take of the host and wakes the scheduler when that
+// changed. It never runs inside the scheduler loop, so a slow broker delays no scheduling.
+func (e *Engine) sampleHostRoom(ctx context.Context) {
+	port := e.broker
+	if port == nil {
+		port = broker.NewNone() // no broker wired arbitrates nothing
 	}
+	var room *contract.CapacityRow
+	free, err := port.Room(ctx)
+	switch {
+	case err == nil:
+		room = &free
+	case !errors.Is(err, broker.ErrUnavailable) && ctx.Err() == nil:
+		slog.WarnContext(ctx, "host_room_failed", "error", err.Error())
+	}
+	at := e.now()
+	e.nodeMu.Lock()
+	defer e.nodeMu.Unlock()
+	e.nodes = e.nodes.HostSampled(room)
+	// The effective room also changes when a decline runs out, with the same sample.
+	now := e.nodes.HostRoom(at)
+	if before := e.roomTold; (before == nil) != (now == nil) || before != nil && *before != *now {
+		e.roomTold = now
+		signal(e.wake)
+	}
+}
+
+// forgetHostRoom drops the sample before a request is sent, so that a grant is never counted against room read
+// before it.
+func (e *Engine) forgetHostRoom() {
+	e.nodeMu.Lock()
+	defer e.nodeMu.Unlock()
+	e.nodes, e.roomTold = e.nodes.HostSampled(nil), nil
+}
+
+// noteDecline keeps the host out of placement for a while after it declined a check.
+func (e *Engine) noteDecline() {
+	at := e.now()
+	e.nodeMu.Lock()
+	defer e.nodeMu.Unlock()
+	e.nodes = e.nodes.HostDeclined(at)
+}
+
+// book is what a read or the scheduler knows of the executors.
+func (w *writer) book() node.Book {
 	if w.live.Nodes != nil {
-		return w.live.Nodes().Placeable(now)
+		return w.live.Nodes()
 	}
-	return w.e.NodeBook().Placeable(now)
+	return w.e.NodeBook()
 }
 
 // placeCheck gives a check run the facts its placement reads: what it needs and, once it is admitted, where it
-// runs. Without nodes configured nothing is placed, and nothing is read.
+// runs.
 func (w *writer) placeCheck(ctx context.Context, agg aggregate, run *queue.Run, id contract.UUID) error {
-	if run.Kind != contract.StageKindCheck || len(w.cfg.Nodes) == 0 {
+	if run.Kind != contract.StageKindCheck {
 		return nil
 	}
 	if run.State == contract.ActiveStageRunStateWaiting {
@@ -228,4 +268,12 @@ func Nodes(ctx context.Context, db *sql.DB, cfg contract.Config, book node.Book,
 		return contract.Nodes{}, fmt.Errorf("engine: nodes: %w", err)
 	}
 	return out, nil
+}
+
+// declinesCheck reports that an input made core stop a check its host declined.
+func declinesCheck(commands []task.Command) bool {
+	return slices.ContainsFunc(commands, func(c task.Command) bool {
+		stop, ok := c.Payload.(contract.CommandPayloadStopJob)
+		return ok && stop.Cause == contract.StopCauseNotPlaced
+	})
 }

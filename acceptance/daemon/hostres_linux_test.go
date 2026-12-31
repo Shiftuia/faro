@@ -65,6 +65,9 @@ func serveFixtureHostres(t *testing.T, socket string) <-chan struct{} {
 	metrics := jsonBytes(t, brokertest.EmptyMetrics(healthDoc))
 	_, err = wire.Decode("metrics.schema.json", metrics)
 	must(t, err)
+	status := jsonBytes(t, brokertest.IdleStatus(healthDoc))
+	_, err = wire.Decode("status.schema.json", status)
+	must(t, err)
 	_, err = wire.Decode("session.schema.json", []byte(hostresSession))
 	must(t, err)
 	ln, err := net.Listen("unix", socket)
@@ -84,6 +87,8 @@ func serveFixtureHostres(t *testing.T, socket string) <-chan struct{} {
 			_, _ = io.WriteString(w, health)
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/metrics":
 			_, _ = w.Write(metrics)
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/status":
+			_, _ = w.Write(status)
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/sessions":
 			var request map[string]any
 			if err := json.NewDecoder(r.Body).Decode(&request); err != nil ||

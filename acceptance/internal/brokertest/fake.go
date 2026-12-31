@@ -18,6 +18,9 @@ type Fake struct {
 	Requests       map[contract.UUID]broker.Request
 	Views          map[contract.UUID]broker.Observation
 	Releases       map[contract.UUID]int
+	// Free is what a request made now would find, room for anything until a test limits it; RoomErr replaces it.
+	Free    contract.CapacityRow
+	RoomErr error
 }
 
 var _ broker.Broker = (*Fake)(nil)
@@ -28,6 +31,7 @@ func NewFake(status broker.Status) *Fake {
 		Requests: make(map[contract.UUID]broker.Request),
 		Views:    make(map[contract.UUID]broker.Observation),
 		Releases: make(map[contract.UUID]int),
+		Free:     contract.CapacityRow{CPUTokens: 1 << 20, MemMiB: 1 << 30},
 	}
 }
 
@@ -70,6 +74,9 @@ func (b *Fake) Release(ctx context.Context, run contract.UUID, ref contract.Brok
 	}
 	return b.Views[run], nil
 }
+
+// Room answers the host's free capacity, or the outage a test set.
+func (b *Fake) Room(context.Context) (contract.CapacityRow, error) { return b.Free, b.RoomErr }
 
 func (b *Fake) Transition(run contract.UUID, status broker.Status, reason broker.Reason) {
 	view := b.Views[run]

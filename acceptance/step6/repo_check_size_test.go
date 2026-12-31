@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Shiftuia/faro/acceptance/internal/brokertest"
 	"github.com/Shiftuia/faro/acceptance/internal/shipped"
 	"github.com/Shiftuia/faro/contract"
 	"github.com/Shiftuia/faro/core/mcp"
@@ -50,7 +49,7 @@ func newSizedRig(t *testing.T, repoSizes map[contract.Key][2]*int, nodes ...cont
 		write(t, f.db, `INSERT INTO ref_outcome_codes (value, origin, added_seq) VALUES (?, 'declaration', 1)
 			ON CONFLICT DO NOTHING`, code)
 	}
-	r := &hostRig{t: t, f: f, now: instant(epoch), b: &fifoHost{Fake: brokertest.NewFake("held")}}
+	r := &hostRig{t: t, f: f, now: instant(epoch), b: newTokenHost()}
 	r.e = f.brokerEngine(func() time.Time { return r.now }, r.b)
 	if len(nodes) > 0 {
 		r.e.SetNodeProber(okProber{})
@@ -141,10 +140,10 @@ func TestTwoFourTokenRepoChecksFitOneEightTokenNodeTogether(t *testing.T) {
 	want(t, mini.MemMiBUsed, 8192)
 	want(t, len(mini.Checks), 2)
 
-	// A third 4-token check does not fit mini (8/8 used) and queues on the host with the repo's 4-token need.
+	// A third 4-token check does not fit mini (8/8 used) and starts on the host with the repo's 4-token need.
 	t3 := r.submitOn("sized-3", "hostres")
 	c3 := r.toCheck(t3, commitOf("sized-3"))
-	want(t, r.placement(c3.run), "")
+	want(t, r.placement(c3.run), "host")
 	hostWant := contract.JobCapacity{Key: "check", CPUTokens: 4, MemMiB: 4096}
 	wantCap(t, "overflow check job", r.jobCapacity(c3.run), hostWant)
 	wantCap(t, "overflow check broker", r.b.Requests[c3.run].Capacity, hostWant)
@@ -167,7 +166,7 @@ func TestAbsentRepoCheckSizeFallsBackToCheckRowInPlacementAndBroker(t *testing.T
 
 	t2 := r.submitOn("default-2", "second-brain")
 	c2 := r.toCheck(t2, commitOf("default-2"))
-	want(t, r.placement(c2.run), "")
+	want(t, r.placement(c2.run), "host")
 	wantCap(t, "unsized host check broker", r.b.Requests[c2.run].Capacity, contract.JobCapacity{
 		Key: "check", CPUTokens: 6, MemMiB: 7168,
 	})
@@ -192,8 +191,8 @@ func TestMergedCheckUsesRepoCheckSizeOrFallsBack(t *testing.T) {
 	toMerged := func(key, repo string) pendingRun {
 		t.Helper()
 		task := r.submitOn(key, repo)
-		_, _, merged := r.toMergedCheck(task, commitOf(key), false)
-		return merged
+		r.toMergedCheck(task, commitOf(key))
+		return r.start(task, "merged_check")
 	}
 
 	wantCap(t, "sized merged check job", r.jobCapacity(toMerged("merged-sized", "hostres").run),
@@ -238,7 +237,7 @@ func TestReloadChangesNextCheckAdmissionWhileRunningCheckKeepsItsNeed(t *testing
 	r.reloadRepoSize("hostres", nil, nil)
 	t3 := r.submitOn("after-clear", "hostres")
 	c3 := r.toCheck(t3, commitOf("after-clear"))
-	want(t, r.placement(c3.run), "")
+	want(t, r.placement(c3.run), "host")
 	wantCap(t, "check after clearing repo size", r.b.Requests[c3.run].Capacity, contract.JobCapacity{
 		Key: "check", CPUTokens: 6, MemMiB: 7168,
 	})

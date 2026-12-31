@@ -38,7 +38,7 @@ func TestCheckJobCapacityUsesRepoCheckSizeOrFallsBackToCheckRow(t *testing.T) {
 			wantCPU: 4, wantMem: 4096, wantHost: &contract.JobCapacityHost{CPUTokens: 1, MemMiB: 512},
 		},
 		{
-			name: "both set on host", repoCPU: ptr(4), repoMem: ptr(4096), placement: "",
+			name: "both set on host", repoCPU: ptr(4), repoMem: ptr(4096), placement: "host",
 			wantCPU: 4, wantMem: 4096,
 		},
 		{
@@ -46,7 +46,7 @@ func TestCheckJobCapacityUsesRepoCheckSizeOrFallsBackToCheckRow(t *testing.T) {
 			wantCPU: 2, wantMem: 7168, wantHost: &contract.JobCapacityHost{CPUTokens: 1, MemMiB: 512},
 		},
 		{
-			name: "mem only falls back to check cpu", repoMem: ptr(4096), placement: "",
+			name: "mem only falls back to check cpu", repoMem: ptr(4096), placement: "host",
 			wantCPU: 6, wantMem: 4096,
 		},
 		{

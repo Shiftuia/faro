@@ -196,6 +196,9 @@ type gateView struct {
 // logView is the last failed check's log tail, at most logLines lines.
 type logView struct{ Stage, Text string }
 
+// landedView is the tree a task landed and the check run that passed it, empty when the task holds no such run.
+type landedView struct{ Tree, Short, CheckedBy string }
+
 // historyRow is one stage run: one verdict, its running time and cost. A
 // value of "" sorts last.
 type historyRow struct {
@@ -225,6 +228,7 @@ type taskView struct {
 	Unavailable                       string
 	Gate                              *gateView
 	Log                               *logView
+	Landed                            *landedView
 	History                           []historyRow
 	Waits                             []waitLine
 }

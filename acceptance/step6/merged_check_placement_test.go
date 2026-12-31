@@ -1,8 +1,8 @@
 package step6_test
 
-// Task 48775 AC-2: the merged check that must run (main moved since the task's check passed) is placed by the same
-// rule as the check stage, through the writer on the shipped dev.repo v14 and the busy-host rig of
-// busy_host_check_test.go: the first node that fits takes it, else its one host request waits FIFO in the broker. The
+// Task 48775 AC-2, task 124767 AC-1: the merged check that must run (main moved since the task's check passed) is placed
+// by the same rule as the check stage, through the writer on the shipped dev.repo and the rig of
+// busy_host_check_test.go: the first executor with room takes it, else it waits in faro and asks for nothing. The
 // integrate runs around it hold only the light capacity on the host, never a node and never the check's share.
 
 import (
@@ -39,9 +39,9 @@ func (r *hostRig) lightIntegrate(p pendingRun) {
 }
 
 // toMergedCheck drives task from its check (passed on commit, wherever it was placed) through an approved review, a
-// delivery and an integrate run that ends unchecked on a moved main, makes the host busy when busy is set, and claims
-// the merged check that follows. It returns that integrate run, the merged commit and the merged check run.
-func (r *hostRig) toMergedCheck(task contract.UUID, commit string, busy bool) (integ pendingRun, merged string, check pendingRun) {
+// delivery and an integrate run that ends unchecked on a moved main; the merged check on the merged commit it returns
+// is then derived.
+func (r *hostRig) toMergedCheck(task contract.UUID, commit string) (merged string) {
 	r.t.Helper()
 	first := r.toCheck(task, commit)
 	r.passed(task, first, commit)
@@ -49,13 +49,13 @@ func (r *hostRig) toMergedCheck(task contract.UUID, commit string, busy bool) (i
 	r.end(task, review, reviewDoneAs("faro/result.review.v3", "approve", nil)(review.run))
 	deliver := r.start(task, "deliver")
 	r.end(task, deliver, delivered(commit)(deliver.run))
-	integ = r.start(task, "integrate")
+	integ := r.start(task, "integrate")
 	r.lightIntegrate(integ)
 	merged = commitOf("merged-" + commit)
 	r.end(task, integ, unchecked(task, commitOf("moved-main"), merged)(integ.run))
 	want(r.t, r.runOf(integ.run), "succeeded/-/-")
-	r.b.busy = busy
-	return integ, merged, r.start(task, "merged_check")
+	must(r.t, r.e.ReconcileCapacity(r.t.Context()))
+	return merged
 }
 
 // A node that fits takes the merged check, as it takes a check: its start job is placed there and its capacity held,
@@ -65,7 +65,8 @@ func TestAMergedCheckIsPlacedOnTheFirstNodeThatFits(t *testing.T) {
 	r := newHostRig(t, contractNode())
 	must(t, r.e.ProbeNodes(t.Context()))
 	task := r.submit("merged-check-on-node")
-	_, merged, check := r.toMergedCheck(task, commitOf("impl-merged-node"), false)
+	merged := r.toMergedCheck(task, commitOf("impl-merged-node"))
+	check := r.start(task, "merged_check")
 	want(t, string(r.jobCapacity(check.run).Key), "check")
 	want(t, r.placement(check.run), "mini")
 	want(t, capacity(t, r.f, check.run), "held")
@@ -77,28 +78,26 @@ func TestAMergedCheckIsPlacedOnTheFirstNodeThatFits(t *testing.T) {
 	r.noLossNoGate(task)
 }
 
-// With no node that can take it, the merged check waits in the host queue on its one run, like a check (task 28726):
-// no placement, starting with its capacity waiting however many passes run, one request, granted in its turn.
-func TestAMergedCheckNoNodeFitsWaitsInTheHostQueueOnOneRun(t *testing.T) {
+// With no executor that has room, the merged check waits in faro on its one run, like a check, and starts on the host
+// once that has room.
+func TestAMergedCheckNoExecutorHasRoomForWaitsInFaro(t *testing.T) {
 	r := newHostRig(t)
 	task := r.submit("merged-check-busy-host")
-	_, merged, check := r.toMergedCheck(task, commitOf("impl-merged-host"), true)
-	want(t, r.placement(check.run), "")
-	want(t, r.runOf(check.run), "starting/-/-")
-	want(t, capacity(t, r.f, check.run), "waiting")
-	for range 10 {
+	merged := r.toMergedCheck(task, commitOf("impl-merged-host"))
+	r.b.setFree(5, 1<<20)
+	for range 5 {
 		r.tick()
 	}
-	want(t, r.runOf(check.run), "starting/-/-")
-	want(t, capacity(t, r.f, check.run), "waiting")
-	want(t, scalar[int](t, r.f.peer, "SELECT count(*) FROM stage_runs WHERE task_id=? AND stage='merged_check'", task), 1)
-	want(t, len(r.b.queue), 1)
+	run := r.waitsInFaro(task, "merged_check", "check_capacity")
 
-	r.b.free(t)
-	must(t, r.e.ReconcileCapacity(t.Context()))
-	want(t, capacity(t, r.f, check.run), "held")
-	r.end(task, check, checkDone(t, "passed", merged)(check.run))
-	want(t, r.runOf(check.run), "succeeded/-/-")
+	r.b.setFree(6, 7168)
+	check := r.start(task, "merged_check")
+	want(t, check.run, run)
+	want(t, r.placement(run), "host")
+	want(t, r.grantWait(run), "0")
+	want(t, capacity(t, r.f, run), "held")
+	r.end(task, check, checkDone(t, "passed", merged)(run))
+	want(t, r.runOf(run), "succeeded/-/-")
 	r.noLossNoGate(task)
 }
 

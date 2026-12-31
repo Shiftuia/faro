@@ -99,6 +99,8 @@ type Snapshot struct {
 	// PlaceableNodes are the configured nodes that take a check now, as their health owner says; a node not
 	// listed takes none. It matters only when Config has nodes.
 	PlaceableNodes []contract.Key
+	// HostRoom is what a request for the host's capacity made now would find free, nil while nobody knows.
+	HostRoom *contract.CapacityRow
 }
 
 // Decision is the next event proposed by Evaluate (stamped with ID and Seq by the writer).
@@ -802,8 +804,12 @@ func selectWorkAndWaits(
 			}
 		case workAdmitCheck:
 			// A check holds no route, account or repo lease (work-types-and-roles: "The check
-			// stage"); it is always admitted, on a node that fits or else unplaced to wait in the host's queue.
+			// stage"); it is admitted once an executor has room for it, and waits here until then.
 			placement := checks.place(item.run.run.Need)
+			if placement == "" {
+				waits[item.entityID] = []contract.Wait{checks.wait()}
+				continue
+			}
 			if winner == nil {
 				winner = buildAdmitDecision(item, nil, placement, now, nowTS)
 			}

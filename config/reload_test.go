@@ -123,15 +123,16 @@ type section = map[string]any
 
 // restartOnlyEdits changes one value in every restart-only section of the example, by its JSON name.
 var restartOnlyEdits = map[string]func(doc map[string]any){
-	"broker":         func(d map[string]any) { d["broker"] = "fake" },
-	"capacity":       func(d map[string]any) { d["capacity"].(section)["extra"] = section{"cpu_tokens": 2, "mem_mib": 256} },
-	"clients":        func(d map[string]any) { d["clients"] = append(d["clients"].([]any), section{"name": "another"}) },
-	"config_version": func(d map[string]any) { d["config_version"] = 2 },
-	"dev":            func(d map[string]any) { d["dev"].(section)["git_read_url"] = "https://git.example.invalid" },
-	"gates":          func(d map[string]any) { d["gates"].(section)["deadline_s"] = section{"decision": 3600} },
-	"git":            func(d map[string]any) { d["git"] = section{} },
-	"harvest":        func(d map[string]any) { d["harvest"] = section{} },
-	"hostres":        func(d map[string]any) { delete(d, "hostres") },
+	"broker":          func(d map[string]any) { d["broker"] = "fake" },
+	"capacity":        func(d map[string]any) { d["capacity"].(section)["extra"] = section{"cpu_tokens": 2, "mem_mib": 256} },
+	"check_executors": func(d map[string]any) { d["check_executors"] = []any{"host"} },
+	"clients":         func(d map[string]any) { d["clients"] = append(d["clients"].([]any), section{"name": "another"}) },
+	"config_version":  func(d map[string]any) { d["config_version"] = 2 },
+	"dev":             func(d map[string]any) { d["dev"].(section)["git_read_url"] = "https://git.example.invalid" },
+	"gates":           func(d map[string]any) { d["gates"].(section)["deadline_s"] = section{"decision": 3600} },
+	"git":             func(d map[string]any) { d["git"] = section{} },
+	"harvest":         func(d map[string]any) { d["harvest"] = section{} },
+	"hostres":         func(d map[string]any) { delete(d, "hostres") },
 	"images": func(d map[string]any) {
 		d["images"].(section)["agent"].(section)["ref"] = "localhost/faro-agent@sha256:" + strings.Repeat("d", 64)
 	},

@@ -318,7 +318,8 @@ func runBatchFlow(t *testing.T, f runFixture, flow batchFlow) batchOutcome {
 }
 
 // AC-1: two tasks ready together form one batch, pass one merged_check together, and both land on main with their own
-// squash commits and branch cleanups; the rider settles without starting its own unit.
+// squash commits and branch cleanups; the rider settles without starting its own unit. Both record the tree the merged
+// check passed, the one the batch landed (task 124767, AC-2).
 func TestMergeQueueTwoReadyTasksLandAfterOneMergedCheck(t *testing.T) {
 	t.Parallel()
 	withAdapter(t, func(t *testing.T) {
@@ -342,6 +343,9 @@ func TestMergeQueueTwoReadyTasksLandAfterOneMergedCheck(t *testing.T) {
 				t.Fatalf("task %d landed result %+v missing commit or tip", i, res)
 			}
 			commits = append(commits, string(*res.Commit))
+			landed := treeOf(t, live, liveMain(t, repo))
+			wantTree(t, last, landed)
+			wantTree(t, stageRun(t, d, "merged_check"), landed)
 			if i == 1 && (last.StartedAt != nil || last.Unit != nil || last.BrokerRef != nil) {
 				t.Errorf("rider integrate run started_at=%v unit=%v broker_ref=%v, want nil", last.StartedAt, last.Unit, last.BrokerRef)
 			}

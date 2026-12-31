@@ -820,6 +820,12 @@ type Config struct {
 	// broker. The key follows the common key rule; every declared key needs a row.
 	Capacity ConfigCapacity `json:"capacity"`
 
+	// The order in which a check prefers its executors when several have room for it:
+	// `host` and the id of every `[[nodes]]` row, each exactly once (semantic rule).
+	// Absent: the nodes in config order, then `host`, so agents keep the host while a
+	// node is free.
+	CheckExecutors []Key `json:"check_executors,omitzero"`
+
 	// Clients corresponds to the JSON schema field "clients".
 	Clients []ConfigClientsElem `json:"clients"`
 
@@ -870,9 +876,8 @@ type Config struct {
 
 	// `[[nodes]]`: LAN machines faro may run a check stage's container on, beside its
 	// own host; ids are unique (semantic rule). Absent or empty: every check runs on
-	// the host as before. With at least one node, config needs a
-	// `[capacity.remote-check]` row: the host share of a check placed on a node
-	// (semantic rule).
+	// the host. With at least one node, config needs a `[capacity.remote-check]` row:
+	// the host share of a check placed on a node (semantic rule).
 	Nodes []NodeRow `json:"nodes,omitzero"`
 
 	// Notification sinks: the chat sink (target and discord, both set or both null)
@@ -1091,8 +1096,9 @@ type ConfigLimits struct {
 
 	// The longest an agent run's capacity request waits for its grant, in seconds,
 	// before the broker ends it (capacity_lost, reason timeout); 0: without bound.
-	// It is never part of the wall budget, and a check's request always waits
-	// without bound.
+	// It is never part of the wall budget. A check on the host never waits in the
+	// broker, whatever this says: it waits in faro and its request is granted at
+	// once or declined.
 	GrantWaitS int `json:"grant_wait_s"`
 
 	// A node whose probe reports less free disk in the home directory than this is
@@ -2219,10 +2225,9 @@ type EventPayloadStageRunAdmitted struct {
 	// carrier first. Absent on every other admission.
 	Batch *LandingBatch `json:"batch,omitzero"`
 
-	// A check run's placement, present only when a configured node could take the
-	// check (the node is placeable and its totals fit the whole need), so host asks
-	// the broker to grant now or decline; absent, the check waits for the host in the
-	// broker without bound. The start job carries it.
+	// Only on a check run: the executor it was placed on, host or a node id, the
+	// first in preference order with room for its whole need. The start job carries
+	// it.
 	Placement *Key `json:"placement,omitzero"`
 
 	// The repo lease this run takes; its fencing token is this event's envelope
@@ -3634,12 +3639,10 @@ type Job struct {
 	// Paths corresponds to the JSON schema field "paths".
 	Paths JobPaths `json:"paths"`
 
-	// Only on a check job that a configured node could take (placeable, its totals
-	// fit the whole need): the admission's placement, host or the node the payload
-	// runs the check's container on. host asks the broker to grant now or decline, so
-	// the check never waits in the broker while a node may free. Absent: the host,
-	// waiting in the broker without bound, as without nodes or when no node could
-	// take the check.
+	// Only on a check job: the admission's placement, host or the node the payload
+	// runs the check's container on. host asks the broker for the whole need, granted
+	// at once or declined; a node asks it for capacity.host alone. Absent only on a
+	// job of an earlier version: the host.
 	Placement *Key `json:"placement,omitzero"`
 
 	// The task's repos (execute, check, integrate) or the repo of the stage's
@@ -3890,7 +3893,7 @@ type JobTimeouts struct {
 	ExitGraceS int `json:"exit_grace_s"`
 
 	// How long the run's capacity request waits for its grant, a limit apart from
-	// wall_s; absent: without bound.
+	// wall_s; 0: it is granted at once or declined; absent: without bound.
 	GrantWaitS *int `json:"grant_wait_s,omitzero"`
 
 	// ResumeMinS corresponds to the JSON schema field "resume_min_s".

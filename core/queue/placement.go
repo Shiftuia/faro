@@ -1,75 +1,97 @@
 package queue
 
 import (
+	"slices"
+
 	"github.com/Shiftuia/faro/contract"
+	"github.com/Shiftuia/faro/core/node"
 )
 
 // Need is the whole capacity a run takes: its stage's capacity row.
 type Need struct{ CPUTokens, MemMiB int }
 
-// NodeLoad is one configured node as placement sees it: its totals, what the checks faro holds there use, and
-// whether the node's health lets it take a check now.
-type NodeLoad struct {
-	ID                contract.Key
-	CPUTokens, MemMiB int
-	UsedCPU, UsedMem  int
-	Placeable         bool
+func (n Need) less(used Need) Need { return Need{n.CPUTokens - used.CPUTokens, n.MemMiB - used.MemMiB} }
+
+// Executor is a place that can take a check now, the host or a node, with what is free there.
+type Executor struct {
+	ID   contract.Key
+	Free Need
 }
 
-func (n NodeLoad) fits(need Need) bool {
-	return n.Placeable && n.UsedCPU+need.CPUTokens <= n.CPUTokens && n.UsedMem+need.MemMiB <= n.MemMiB
-}
-
-// Place is the one rule that decides where a check runs: the first node, in config order, that fits the whole
-// need now; else nowhere (an empty where), and the check waits for the host in the broker, without bound, where
-// the broker orders it with every other waiter. Faro never waits for check capacity itself, so a request is never
-// re-made. A later filter or stage joins here, not in the queue's branches.
-func Place(need Need, nodes []NodeLoad) contract.Key {
-	for _, n := range nodes {
-		if n.fits(need) {
-			return n.ID
+// Place is the one rule that decides where a check runs: the first executor, in preference order, with room for its
+// whole need; else nowhere (an empty where), and the check waits in faro, holding and asking for nothing, until a
+// later pass finds room. A later filter joins here, not in the queue's branches.
+func Place(need Need, executors []Executor) contract.Key {
+	for _, e := range executors {
+		if need.CPUTokens <= e.Free.CPUTokens && need.MemMiB <= e.Free.MemMiB {
+			return e.ID
 		}
 	}
 	return ""
 }
 
-// checkPlacer places the waiting checks of one evaluation, charging each placement on a node to it so the next
+// checkPlacer places the waiting checks of one evaluation, charging each placement to its executor so the next
 // check of the pass sees what is left.
 type checkPlacer struct {
-	nodes []NodeLoad
+	executors []Executor
+	// hostUnknown says nobody knows the host's room; holders are the check runs that are not waiting, in creation order.
+	hostUnknown bool
+	holders     []contract.UUID
 }
 
+// newCheckPlacer reads the executors of s: a node's room is its totals less the checks faro holds there, the host's
+// is what its broker says is free. That answer cannot show a check the broker has not answered for yet, so the host
+// takes no other check until it has.
 func newCheckPlacer(s Snapshot, runs []indexedRun) *checkPlacer {
-	p := &checkPlacer{}
-	placeable := make(map[contract.Key]bool, len(s.PlaceableNodes))
-	for _, id := range s.PlaceableNodes {
-		placeable[id] = true
+	nodes := make(map[contract.Key]Need, len(s.Config.Nodes))
+	for _, n := range s.Config.Nodes {
+		nodes[n.ID] = Need{CPUTokens: n.CPUTokens, MemMiB: n.MemMiB}
 	}
-	index := make(map[contract.Key]int, len(s.Config.Nodes))
-	for i, n := range s.Config.Nodes {
-		index[n.ID] = i
-		p.nodes = append(p.nodes, NodeLoad{ID: n.ID, CPUTokens: n.CPUTokens, MemMiB: n.MemMiB, Placeable: placeable[n.ID]})
-	}
+	p := &checkPlacer{hostUnknown: s.HostRoom == nil}
+	unanswered := false
 	for _, r := range runs {
 		if r.run.Kind != contract.StageKindCheck || r.run.State == contract.ActiveStageRunStateWaiting {
 			continue
 		}
-		if i, ok := index[r.run.Placement]; ok {
-			p.nodes[i].UsedCPU += r.run.Need.CPUTokens
-			p.nodes[i].UsedMem += r.run.Need.MemMiB
+		p.holders = append(p.holders, r.id)
+		if free, onNode := nodes[r.run.Placement]; onNode {
+			nodes[r.run.Placement] = free.less(r.run.Need)
+		} else if r.run.State == contract.ActiveStageRunStateStarting && r.run.Capacity == nil {
+			unanswered = true
+		}
+	}
+	for _, id := range node.Executors(s.Config) {
+		switch {
+		case id == node.Host:
+			if s.HostRoom != nil && !unanswered {
+				p.executors = append(p.executors, Executor{ID: id, Free: Need{s.HostRoom.CPUTokens, s.HostRoom.MemMiB}})
+			}
+		case slices.Contains(s.PlaceableNodes, id):
+			p.executors = append(p.executors, Executor{ID: id, Free: nodes[id]})
 		}
 	}
 	return p
 }
 
-// place decides one waiting check and charges a node placement.
+// place decides one waiting check and charges its executor. The host takes one check at a time until its broker has
+// answered for it.
 func (p *checkPlacer) place(need Need) contract.Key {
-	where := Place(need, p.nodes)
-	for i := range p.nodes {
-		if where != "" && p.nodes[i].ID == where {
-			p.nodes[i].UsedCPU += need.CPUTokens
-			p.nodes[i].UsedMem += need.MemMiB
-		}
+	where := Place(need, p.executors)
+	i := slices.IndexFunc(p.executors, func(e Executor) bool { return e.ID == where })
+	switch {
+	case i < 0:
+	case where == node.Host:
+		p.executors = slices.Delete(p.executors, i, i+1)
+	default:
+		p.executors[i].Free = p.executors[i].Free.less(need)
 	}
 	return where
+}
+
+// wait is why a check stays in faro: no executor has room for it, or nobody knows the host's.
+func (p *checkPlacer) wait() contract.Wait {
+	if p.hostUnknown {
+		return contract.Wait{Kind: contract.WaitKindBrokerUnavailable, Holders: []contract.UUID{}}
+	}
+	return contract.Wait{Kind: contract.WaitKindCheckCapacity, Holders: nonNilClone(p.holders)}
 }

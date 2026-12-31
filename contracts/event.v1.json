@@ -1239,7 +1239,7 @@
           },
           "placement": {
             "$ref": "common.v1.json#/$defs/placement",
-            "description": "A check run's placement, present only when a configured node could take the check (the node is placeable and its totals fit the whole need), so host asks the broker to grant now or decline; absent, the check waits for the host in the broker without bound. The start job carries it."
+            "description": "Only on a check run: the executor it was placed on, host or a node id, the first in preference order with room for its whole need. The start job carries it."
           },
           "skipped_above_data_use": {
             "type": "array",

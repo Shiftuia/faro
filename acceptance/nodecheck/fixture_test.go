@@ -89,6 +89,20 @@ func (f *nodeFixture) fromNode(s string) string {
 	return strings.ReplaceAll(s, nodeRoot(f.root)+f.root, f.root)
 }
 
+// fixtureGit runs git in dir without the owner's configuration or hooks and returns its output.
+func fixtureGit(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	flags := []string{"-c", "core.hooksPath=/dev/null", "-c", "user.name=Fixture", "-c", "user.email=test@example.invalid"}
+	cmd := exec.CommandContext(t.Context(), "git", append(flags, args...)...)
+	cmd.Dir = dir
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1"}
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
 // checkJob is a published check job of runID with its paths under R/<state>, placed on the node: a disk scratch,
 // the git read token, a module cache and a models dir as its launch, the thread budget and a GOFLAGS with spaces
 // among its variables. Every run is runID, the run the fixture procfs places the payload's lease unit for, so a
@@ -102,9 +116,12 @@ func (f *nodeFixture) checkJob(t *testing.T, state string) contract.Job {
 	put(t, filepath.Join(workspace, "src", "main.go"), "package main\n")
 	must(t, os.MkdirAll(scratch, 0o700))
 	// The clone the checkout borrows from: on the host alone, whose containers mount its object store.
-	must(t, os.MkdirAll(f.path(state, "repos", "faro", ".git", "objects"), 0o700))
+	clone := f.path(state, "repos", "faro")
+	must(t, os.MkdirAll(clone, 0o700))
+	fixtureGit(t, clone, "init", "-q", "-b", "main", "--object-format=sha1")
+	fixtureGit(t, clone, "commit", "-q", "--allow-empty", "-m", "parent")
 	fencing, timeoutS, outputBytes, scratchMiB := contract.Seq(9), 1800, 1<<20, 2048
-	base := contract.GitSHA(strings.Repeat("a", 40))
+	base := contract.GitSHA(fixtureGit(t, clone, "rev-parse", "HEAD"))
 	placement, toolchain := contract.Key(nodeID), contract.Key("build")
 	scratchDir := contract.AbsPath(scratch)
 	return contract.Job{
@@ -113,7 +130,7 @@ func (f *nodeFixture) checkJob(t *testing.T, state string) contract.Job {
 		Paths: contract.JobPaths{RunDir: contract.AbsPath(f.path(state, "runs", hex)),
 			Workspace: contract.AbsPath(workspace), TempRoot: contract.AbsPath(f.path(state, "tmp"))},
 		Repos: []contract.JobReposElem{{RepoID: "faro", Kind: contract.RepoKindPrimary,
-			ClonePath: contract.AbsPath(f.path(state, "repos", "faro")), MainBranch: "main",
+			ClonePath: contract.AbsPath(clone), MainBranch: "main",
 			Checkout: &contract.JobReposElemCheckout{Commit: base, FromRun: "01a2724a-b000-7000-8000-000000000002"}}},
 		WorkspaceKind: contract.WorkspaceKindRwMain,
 		Placement:     &placement,

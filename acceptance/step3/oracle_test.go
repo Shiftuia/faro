@@ -570,7 +570,7 @@ func (o *oracle) checkCommands() {
 			if j.Spec.Agent != nil {
 				extendS = j.Spec.Agent.Inputs.ExtendBudgetS
 			}
-			o.checkJobTimeouts(j.Kind, j.Timeouts, extendS)
+			o.checkJobTimeouts(j, extendS)
 		case contract.CommandKindRunMaintenance, contract.CommandKindSendNotification:
 			o.errorf("core/task emitted %s", r.Kind)
 		}
@@ -597,9 +597,12 @@ func (o *oracle) checkCommands() {
 // executes the repo's check (check, integrate) holds for what that check costs, the repo's and not the tier's (task
 // 7548), so here it is only schema-bounded and the step-10 suite pins it against a repo's check timeout. A run an
 // extend_budget answer resumes (its inputs carry extend_budget_s) has the tier's budget plus the extension (task 68561).
-// Only an agent's run carries a bound on its wait for capacity, and only when the config sets one (task 105467).
-func (o *oracle) checkJobTimeouts(kind contract.StageKind, got contract.JobTimeouts, extendS *int) {
+// An agent's run carries a bound on its wait for capacity when the config sets one (task 105467), and a check placed on
+// the host one of 0: its broker grants it at once or declines it, so it never waits there (task 124767). An admission
+// without a placement is one an earlier version recorded, and its bound is not pinned.
+func (o *oracle) checkJobTimeouts(j contract.Job, extendS *int) {
 	o.t.Helper()
+	kind, got := j.Kind, j.Timeouts
 	l := o.env.Config.Limits
 	wall := map[contract.Tier]int{contract.TierS: l.WallBudgetS.S, contract.TierM: l.WallBudgetS.M, contract.TierL: l.WallBudgetS.L}
 	want := contract.JobTimeouts{WallS: wall[o.out.State.Task.Record.Spec.Tier], StallS: l.StallS, ExitGraceS: l.ExitGraceS,
@@ -612,6 +615,14 @@ func (o *oracle) checkJobTimeouts(kind contract.StageKind, got contract.JobTimeo
 	}
 	if kind == contract.StageKindExecute && l.GrantWaitS > 0 {
 		want.GrantWaitS = &l.GrantWaitS
+	}
+	if kind == contract.StageKindCheck {
+		switch {
+		case j.Placement == nil:
+			want.GrantWaitS = got.GrantWaitS
+		case *j.Placement == "host":
+			want.GrantWaitS = ptr(0)
+		}
 	}
 	if !reflect.DeepEqual(got, want) || got.WallS < 1 || got.StallS < 1 || got.ExitGraceS < 1 || got.StopGraceS < 1 || got.ResumeMinS < 1 {
 		o.errorf("%s start_job timeouts %s; want %s from config.limits, each >= 1 (job.v1)", kind, mustJSON(o.t, got), mustJSON(o.t, want))
@@ -666,7 +677,7 @@ func (o *oracle) checkLeases() {
 		if target && settles(br, p) {
 			wantLease, wantGen = &p.Capacity, p.Generation
 			if leaseLost(br.Record.State, p.Capacity) {
-				wantState, wantCause = contract.StageRunStateStopping, ptr(contract.StopCauseCapacityLost)
+				wantState, wantCause = contract.StageRunStateStopping, ptr(lossCause(br.Record, p.Capacity))
 			}
 		}
 		if !jsonEqual(o.t, ar.Record.Capacity, wantLease) || ar.CapacityGen != wantGen {
@@ -706,6 +717,17 @@ func settles(r task.Run, p contract.EventPayloadStageRunCapacityObserved) bool {
 		return false
 	}
 	return p.Generation > r.CapacityGen || p.Generation == r.CapacityGen && p.Capacity.Version > l.Version
+}
+
+// lossCause is why a loss stops its run: not_placed for a starting check whose reservation ended on its wait timeout
+// without ever holding capacity (the broker declined to grant it at once), capacity_lost for any other.
+func lossCause(r contract.StageRunRecord, v contract.BrokerObservation) contract.StopCause {
+	held := r.Capacity != nil && r.Capacity.Status == contract.BrokerStatusHeld
+	if r.Kind == contract.StageKindCheck && r.State == contract.StageRunStateStarting && !held &&
+		v.Reason != nil && *v.Reason == contract.BrokerReasonTimeout {
+		return contract.StopCauseNotPlaced
+	}
+	return contract.StopCauseCapacityLost
 }
 
 // A loss stops active work unless it is the expected result of Faro's release.

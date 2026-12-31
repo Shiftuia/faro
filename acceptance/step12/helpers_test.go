@@ -416,6 +416,9 @@ func (f *fixture) seedRun(t *testing.T, s runSeed) {
  VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		id(s.n), id(s.task), s.stage, kind, s.attempt, seq, s.state, epoch, retry, started, ended, failure, signature,
 		cause, result, schema, routing, cli, model, effort, source, account, s.runningS)
+	if kind == "check" && !terminal && s.state != "waiting" {
+		checkStarted(t, f.db, s.task, s.n, s.stage)
+	}
 	hash := strings.Repeat("a", 64)
 	for i, inv := range s.invs {
 		kind := "initial"

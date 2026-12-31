@@ -70,10 +70,12 @@ func (w *Worker) execIntegrate(ctx context.Context, job contract.Job) error {
 		return end(contract.FailureClassProtocolError, "integrate", "integrate", "the integrate job is incomplete")
 	}
 	result := skippedResult(job)
+	// landed is the tree the run landed or left unchecked, nil for none.
+	var landed *contract.GitSHA
 	// A repo contract that opts out of integrating ends the run skipped (Prepare read it from the main branch).
 	if opted := spec.OptedOut; opted == nil || !*opted {
 		var err error
-		if result, err = w.integrate(ctx, job); err != nil {
+		if result, landed, err = w.integrate(ctx, job); err != nil {
 			if ctx.Err() != nil {
 				out.Interrupted = true
 				return writeJSON(filepath.Join(runDir, exitFile), out)
@@ -100,7 +102,7 @@ func (w *Worker) execIntegrate(ctx context.Context, job contract.Job) error {
 	}
 	stored := contract.EventPayloadStageRunEndedResult{
 		Schema: contract.OutputContractFaroResultIntegrateV5, RoutingKey: contract.StageOutcome(result.Status),
-		Body: contract.EventPayloadStageRunEndedResultBody(body),
+		Body: contract.EventPayloadStageRunEndedResultBody(body), TreeSHA: landed,
 	}
 	if result.Status == contract.IntegrateStatusUnchecked {
 		// The merged tip is the next check's checkout: recorded like an implement's output, on the main it was built on.
@@ -124,6 +126,8 @@ type integration struct {
 	remote  string
 	live    string
 	mainRef string
+	// landed is the tree the run landed or left unchecked, nil for none.
+	landed *contract.GitSHA
 }
 
 // skippedResult is the result of a run that integrates nothing, every member skipped.
@@ -146,7 +150,7 @@ func memberVerdicts(members []contract.IntegrateMemberSpec) []contract.Integrate
 }
 
 // integrate runs the landing, starting over from a new fetch each time main moves before the push.
-func (w *Worker) integrate(ctx context.Context, job contract.Job) (contract.IntegrateResult, error) {
+func (w *Worker) integrate(ctx context.Context, job contract.Job) (contract.IntegrateResult, *contract.GitSHA, error) {
 	repo := job.Repos[0]
 	remote := job.Spec.Integrate.Remote
 	run := &integration{w: w, job: job, repo: repo, clone: string(repo.ClonePath), remote: remote, live: string(*repo.LivePath),
@@ -157,10 +161,10 @@ func (w *Worker) integrate(ctx context.Context, job contract.Job) (contract.Inte
 	for attempt := 1; attempt <= integrateMaxAttempts; attempt++ {
 		result, moved, err := run.attempt(ctx, attempt)
 		if err != nil || !moved {
-			return result, err
+			return result, run.landed, err
 		}
 	}
-	return contract.IntegrateResult{}, &integrateFailure{class: contract.FailureClassTransient, detail: "main kept moving",
+	return contract.IntegrateResult{}, nil, &integrateFailure{class: contract.FailureClassTransient, detail: "main kept moving",
 		cause: errors.New("main moved on every attempt")}
 }
 
@@ -236,6 +240,17 @@ func (run *integration) attempt(ctx context.Context, n int) (result contract.Int
 	}
 	if err := run.conclude(ctx, &result, tip, head, land); err != nil {
 		return result, false, atStep("out ref", err)
+	}
+	if finished {
+		// Main may have moved past the landing: the tree recorded is the checked one it holds.
+		for _, held := range prior.trees {
+			if checked[held] {
+				tree = held
+			}
+		}
+	}
+	if result.Tip != nil {
+		run.landed = ptrTo(contract.GitSHA(tree))
 	}
 	return result, false, nil
 }

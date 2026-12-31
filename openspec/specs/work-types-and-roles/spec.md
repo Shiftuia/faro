@@ -554,9 +554,13 @@ A task SHALL pin its work type's name, version and bundle hash at intake, unaffe
 - **WHEN** main moves after the check passed, and repeatedly while merged checks run on current `dev.repo` or a v18 pin
 - **THEN** each integrate ends `unchecked` with the merged tip as its output and nothing pushed, `merged_check` checks that commit, and the integrate after it lands only the tree that check passed, naming it; `unchecked` is unbounded on current `dev.repo`, while a v18 pin keeps its bound of 3
 
-#### Scenario: The merged check is a placed check (step6: TestAMergedCheckIsPlacedOnTheFirstNodeThatFits, TestAMergedCheckNoNodeFitsWaitsInTheHostQueueOnOneRun)
-- **WHEN** an integrate ends `unchecked` and the merged check, a check-kind stage on the `check` capacity, is admitted with a node that fits, and with none
-- **THEN** the first runs on that node and the second waits as one run of the host queue; every integrate job and broker request carries `light` and no placement
+#### Scenario: The merged check is a placed check (step6: TestAMergedCheckIsPlacedOnTheFirstNodeThatFits, TestAMergedCheckNoExecutorHasRoomForWaitsInFaro)
+- **WHEN** an integrate ends `unchecked` and the merged check, a check-kind stage on the `check` capacity, is placed with a node that fits, and with no executor that has room
+- **THEN** the first runs on that node and the second waits in faro as one run until the host has room; every integrate job and broker request carries `light` and no placement
+
+#### Scenario: The landed tree is on record (step10: TestTwoTasksOnOneRepoLandOnMainInSequence, TestMergeQueueTwoReadyTasksLandAfterOneMergedCheck; step12: TestUITaskShowsWhichCheckPassedTheLandedTree)
+- **WHEN** a merged tree equals a checked one, or differs from it; a batch lands
+- **THEN** no `merged_check` runs in the first case and one runs in the second; each check records the hash of the tree it ran on, each integrate and rider the tree it landed or left `unchecked`, as `tree_sha`; the task page names the landed tree and the check that passed it
 
 #### Scenario: Returns (step10: TestAConflictReturnsToImplementAndTheRebasedChangeLands, TestARedMergedCheckReturnsToImplementOnTheMergedCommitAndItsFixLands)
 - **WHEN** the change conflicts with main, or a solo merged commit's check is red

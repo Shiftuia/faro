@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Shiftuia/faro/broker"
 	"github.com/Shiftuia/faro/contract"
 )
 
@@ -76,6 +77,10 @@ func TestHistoryRegressionFailsClosed(t *testing.T) {
  AND cleared_event_id IS NULL`, host) == 1
 				})
 				cursor := b.cursor()
+
+				if _, err := b.service.Room(b.ctx); !errors.Is(err, broker.ErrUnavailable) {
+					t.Fatalf("a halted adapter answered the host's room (%v), want it unknown", err)
+				}
 
 				// A grant answered after the regression is not handed off.
 				post.json(t, http.StatusCreated, "lease", b.view(intent, 52, old, "granted", 1))

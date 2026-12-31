@@ -97,6 +97,19 @@ func (b *fakeBrokerSocket) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			"host_id": "fixture-host", "mode": b.mode, "instance_id": testInstance,
 			"started_at": testBrokerTime, "recovering": false, "checks": []any{},
 		})
+	case "GET /v1/status":
+		b.reply(w, http.StatusOK, map[string]any{
+			"host_id": "fixture-host", "mode": b.mode, "instance_id": testInstance,
+			"boot_id": "6f1c2a3b-4d5e-4f60-8a9b-0c1d2e3f4a5b", "now": testBrokerTime, "recovering": false,
+			"contract_version": map[string]int{"major": 2, "minor": 0, "patch": 1},
+			"switches":         []any{}, "leases": []any{}, "unleased_slices": []any{}, "psi": nil,
+			"capacity": map[string]any{
+				"cpu": map[string]int{"capacity_tokens": 4, "charged_tokens": 0, "free_tokens": 4},
+				"mem": map[string]int{"total_mib": 2048, "reserve_mib": 0, "budget_mib": 2048, "charged_mib": 0, "free_mib": 2048, "available_mib": 2048},
+				"gpu": map[string]any{"present": false, "render_minor": nil, "holder_lease_id": nil, "lock_delay_until": nil,
+					"scan": map[string]any{"scan_scope": "unavailable", "scanned_at": nil, "unleased": []any{}}},
+			},
+		})
 	case "POST /v1/sessions":
 		var open struct {
 			TenantToken string `json:"tenant_token"`

@@ -61,9 +61,8 @@ func applyEnded(s State, in Input, inTS time.Time, p contract.EventPayloadStageR
 		recordRunStopped(&r.Record, in.Event.Ts, p)
 		return requeueHalted(s, in, r.Record.Stage, closeRun, ids), nil
 	}
-	// A not_placed stop is no outcome of the check either: no version produces it now, but a run a daemon of an earlier
-	// version left stopping ends here whatever it reports, and a fresh run of the stage waits to be placed, with no
-	// failure, retry or gate.
+	// A declined check is no outcome either: it ends here whatever it reports, and a fresh run of the stage waits to be
+	// placed, with no failure, retry or gate.
 	if r.Record.StopCause != nil && *r.Record.StopCause == contract.StopCauseNotPlaced && !recordedCancel {
 		p.Invocations, p.Transcript = keptInvs, keptTranscript
 		recordRunStopped(&r.Record, in.Event.Ts, p)
@@ -1332,12 +1331,16 @@ func applyCapacityObserved(s State, in Input, p contract.EventPayloadStageRunCap
 	r.CapacityGen = p.Generation
 
 	if isCapacityLost(r.Record.State, p.Capacity) {
-		cmd, err := makeStopJobCommand(in, r.Record.ID, contract.StopCauseCapacityLost, env.Config.Limits.StopGraceS, ids)
+		cause := contract.StopCauseCapacityLost
+		if declined(r.Record, stored, p.Capacity) {
+			cause = contract.StopCauseNotPlaced
+		}
+		cmd, err := makeStopJobCommand(in, r.Record.ID, cause, env.Config.Limits.StopGraceS, ids)
 		if err != nil {
 			return Output{}, err
 		}
 		r.Record.State = contract.StageRunStateStopping
-		r.Record.StopCause = ptr(contract.StopCauseCapacityLost)
+		r.Record.StopCause = ptr(cause)
 		s.Task.Record.UpdatedAt = in.Event.Ts
 		return Output{State: s, Commands: []Command{cmd}}, nil
 	}
@@ -1358,6 +1361,14 @@ func isCapacityLost(state contract.StageRunState, v contract.BrokerObservation) 
 	default:
 		return true
 	}
+}
+
+// declined reports the broker's refusal to grant a check at once: a starting check's reservation that ended on its
+// wait timeout and was never held, before being the observation it replaces.
+func declined(rec contract.StageRunRecord, before *contract.BrokerObservation, v contract.BrokerObservation) bool {
+	return rec.Kind == contract.StageKindCheck && rec.State == contract.StageRunStateStarting &&
+		(before == nil || before.Status == contract.BrokerStatusWaiting) &&
+		v.Reason != nil && *v.Reason == contract.BrokerReasonTimeout
 }
 
 func matchesRunRef(rec contract.StageRunRecord, ref contract.BrokerRef) bool {

@@ -244,7 +244,7 @@ type capacityOutcome struct {
 }
 
 // reconcilePass runs the exchange over every run that needs capacity or
-// still holds some, keeping each one's outcome rather than only the fact that
+// still holds some, then samples the host's room, keeping each one's outcome rather than only the fact that
 // something failed: the capacity pass tells a request still unresolved,
 // which is normal waiting, from a run whose exchange actually failed.
 func (e *Engine) reconcilePass(ctx context.Context) ([]capacityOutcome, error) {
@@ -267,6 +267,7 @@ func (e *Engine) reconcilePass(ctx context.Context) ([]capacityOutcome, error) {
 		}
 		outcomes = append(outcomes, capacityOutcome{runID: contract.UUID(id), err: e.reconcileRun(ctx, contract.UUID(id))})
 	}
+	e.sampleHostRoom(ctx)
 	return outcomes, nil
 }
 
@@ -314,6 +315,7 @@ func (e *Engine) requestCapacity(ctx context.Context, run capacityRun) error {
 			return err
 		}
 	}
+	e.forgetHostRoom()
 	observed, err := e.broker.Request(ctx, broker.Request{
 		RunID: run.ID, RequestID: run.RequestID, Capacity: run.Job.Capacity,
 	})

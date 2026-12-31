@@ -57,7 +57,7 @@ A run SHALL store its latest accepted observation, ordered by `(generation, vers
 - **THEN** stored and kept by the end, with usage and `waited_ms`; ignored; stored whatever its version
 
 ### Requirement: A lost reservation stops the run (FR-101)
-In `starting` or `running`, an observation `lost` for any reason but `released` SHALL put the run in `stopping(capacity_lost)` with one `stop_job`, and no new attempt SHALL start until the old unit is inactive.
+In `starting` or `running`, an observation `lost` for any reason but `released` SHALL put the run (a declined check aside) in `stopping(capacity_lost)` with one `stop_job`, and no new attempt SHALL start until the old unit is inactive.
 
 #### Scenario: L-1, L-2 and L-7 (step8: TestCapacityLossStopsBeforeRetry, TestCapacityLossFencesStaleTerminalReport)
 - **WHEN** the broker expires or revokes a running reservation; a crash follows the SIGTERM; Faro releases its own
@@ -71,23 +71,34 @@ A stage on the `check` capacity row (a check, a merged check) SHALL take its nee
 - **THEN** each takes its repo's value or the `check` row; both fit the node and the broker is asked for the repo's need; the next admission uses the new size and a running check keeps its own
 
 ### Requirement: A check asks for what its placement takes
-A check placed on a node SHALL ask its broker for the `remote-check` row alone and any other check for its whole need, every check request waiting without bound (no `wait_timeout_s`): the broker orders it FIFO with every other waiter, and the check stays one starting run whose one request waits until it is granted. A starting check's reservation lost on a wait timeout is a loss like any other.
+A check placed on a node SHALL ask its broker for the `remote-check` row alone, waiting without bound; one placed on the host SHALL ask for its whole need, granted at once or declined (`wait_timeout_s` 0), so it never holds a place in the broker's queue. A declined check (its reservation ends on that timeout without having been held) is no outcome: it stops `not_placed` with no failure, retry or gate, a fresh run waits to be placed, and the host takes no check for a minute.
 
-#### Scenario: Request by placement (step7: TestLeaseRequestFollowsTheJobsPlacement; step3: TestAStartingChecksTimedOutReservationIsACapacityLoss)
-- **WHEN** a check is placed on a node, on the host or nowhere; a starting check's reservation times out
-- **THEN** the host share, waiting; the whole need, waiting without bound; `stopping(capacity_lost)`
+#### Scenario: Request by placement (step7: TestLeaseRequestFollowsTheJobsPlacement; step3: TestOnlyACheckOnTheHostAsksToBeGrantedAtOnce)
+- **WHEN** a check is placed on a node; on the host
+- **THEN** the host share, waiting; the whole need, at once or declined
 
-#### Scenario: A busy host queues checks FIFO (step6: TestACheckNoNodeFitsWaitsInTheHostQueueOnOneRun, TestANodeThatFreesLeavesACheckQueuedOnTheHostThere, TestChecksQueuedOnABusyHostKeepTheirFIFOPlaceAmongAgentRequests)
-- **WHEN** the host is busy and no node is configured, probed, large enough or free; a node frees while the check waits on the host; two checks queue between an earlier and a later agent request
-- **THEN** one check run, attempt 1, whose one request is granted when the host frees; it stays queued on the host; grants follow request order; no `capacity_lost`, `not_placed` or gate
+#### Scenario: A check waits in faro (step6: TestACheckNoExecutorHasRoomForWaitsInFaro, TestAWaitingCheckStartsOnWhicheverExecutorFreesFirst, TestACheckStartsOnTheHostAtOnceWhenOnlyTheHostHasRoom, TestAnAgentIsGrantedWhileALargerCheckWaits, TestTheDaemonStartsAWaitingCheckOnceTheHostHasRoom)
+- **WHEN** no executor has room, then a node or the host frees; an agent asks for less while the check waits
+- **THEN** one waiting run with no job and no request, which starts on the one that frees first, still attempt 1; the agent is granted at once
+
+#### Scenario: A declined check (step6: TestADeclinedCheckWaitsAgainAndLeavesTheHostAloneForAMinute; step3: TestADeclinedHostCheckEndsNotPlacedAndWaitsForPlacementAgain, TestADeclinedHostCheckConsumesNoRetry, TestOnlyADeclinedRequestIsNotPlaced)
+- **WHEN** the host fills up between the sample and the request; a held, expired or running reservation is lost
+- **THEN** `stopped(not_placed)` and one fresh waiting run without `previous_failure`, counted in no streak; `capacity_lost`
+
+### Requirement: Room for a check
+`Room` SHALL answer what a request made now would find free: on hostres the free capacity less every queued request's need, on `none` and `fake` anything. It SHALL be read at the end of every capacity pass, wake the scheduler when it changes, and be forgotten before a request is sent. Without an answer (an outage, recovery, a halted adapter) the room is unknown and no check starts on the host; past `alert_after_s` an outage raises `broker_unreachable` about the host until the next answer.
+
+#### Scenario: Known and unknown room (step7: TestHostresRoomIsWhatEveryQueuedRequestLeavesFree, TestHostresRoomIsUnknownWithoutAnAnswer, TestAnUnlimitedBrokerHasRoomForAnyCheck; step6: TestACheckTakesNoHostWhoseRoomIsUnknown)
+- **WHEN** requests are queued, class `work` is paused, capacity is lowered below its charge; hostres stops answering, then returns
+- **THEN** what is left, never below zero, and zero under the pause; `ErrUnavailable` and one alert, cleared by the next answer; meanwhile a check starts on a node with room only
 
 ### Requirement: A wait for capacity is not run time
-A run SHALL wait for its grant in `starting`, shown as `broker_waiting` and never charged to its wall budget (agent-turns). An agent run's wait has its own limit, `limits.grant_wait_s` (`0`: none), which its job carries and its request sends as `wait_timeout_s`; every other run waits without bound. The wait ends with the grant, a stop, or the broker ending the reservation, on that timeout too, which is a loss (`capacity_lost`) with the broker's reason, never `budget_exhausted`.
+A run SHALL wait for its grant in `starting`, shown as `broker_waiting` and never charged to its wall budget (agent-turns). An agent run's wait has its own limit, `limits.grant_wait_s` (`0`: none), which its job carries and its request sends as `wait_timeout_s`; every other run but a check on the host waits without bound. The wait ends with the grant, a stop, or the broker ending the reservation, on that timeout too: a loss (`capacity_lost`), never `budget_exhausted`.
 
-#### Scenario: A long wait (step8: TestWallBudgetExcludesTheWaitForAGrant, TestALongWaitTheBrokerEndsIsCapacityLostNotBudgetExhausted; core/task: TestOnlyAnAgentRunsWaitForAGrantIsBounded; hostres: TestLeaseRequestCarriesTheJobsGrantWait)
+#### Scenario: A long wait (step8: TestWallBudgetExcludesTheWaitForAGrant, TestALongWaitTheBrokerEndsIsCapacityLostNotBudgetExhausted; step3: TestOnlyACheckOnTheHostAsksToBeGrantedAtOnce; hostres: TestLeaseRequestCarriesTheJobsGrantWait)
 - **WHEN** a request stays queued for longer than the run's wall budget; the broker then grants it, or times it out
 - **THEN** meanwhile no unit, CLI process or end; the run starts with its whole budget; `failed(capacity_lost)` with reason `timeout` and no run time, then a new attempt and no gate
-- **AND** an agent's request carries the configured limit, a check's none
+- **AND** an agent's request carries the configured limit, a check's on the host 0, any other none
 
 ### Requirement: Broker unavailable (FR-41)
 While the broker is unavailable no new run SHALL start: an unanswered request keeps its run's state with a `broker_unavailable` wait and a `broker_unreachable` alert after `alert_after_s`, running units continue, and Faro SHALL never fall back to another broker or mode.

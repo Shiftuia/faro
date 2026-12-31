@@ -22,6 +22,8 @@ func pipelineFixture(t *testing.T) *fixture {
 	slices.Reverse(dev["edges"].([]any))
 	files["dev.repo-lite.json"] = []byte(encoded(t, dev))
 	cfg := withGateActors(t, example[contract.Config](t, "config.example"), []string{"reviewer"}, []string{"reviewer"})
+	// The row config load requires for a work type with a check stage.
+	cfg.Capacity["check"] = contract.CapacityRow{CPUTokens: 6, MemMiB: 7168}
 	f := setupWithDeclarations(t, cfg, files)
 	shipped.SeedAllResultSchemas(t, f.db)
 	write(t, f.db, "INSERT INTO ref_outcome_codes (value, origin, added_seq) VALUES ('checked', 'fixture', 1) ON CONFLICT DO NOTHING")

@@ -574,11 +574,21 @@ func treeOf(t *testing.T, dir, commit string) string {
 	return git(t, dir, "rev-parse", commit+"^{tree}")
 }
 
+// wantTree requires run to record tree as the tree it ran on or landed.
+func wantTree(t *testing.T, run contract.StageRunRecord, tree string) {
+	t.Helper()
+	if run.TreeSHA == nil {
+		t.Fatalf("%s run %s records no tree, want %s", run.Stage, run.ID, tree)
+	}
+	equal(t, string(run.Stage)+"'s tree", string(*run.TreeSHA), tree)
+}
+
 // Two tasks on one repo: their implement runs are admitted together, their integrate runs never are, and both land on
 // main in turn, each one squash commit of its own change on top of the other's, with the task's title, summary and
 // seq, by Faro's author. The first lands reusing its own check; main moved under the second, so its integrate ends
 // unchecked, the merged check checks the merged commit and the next integrate lands exactly that tree, reusing the
-// merged check. The remote's main holds both landings, the live_path's main follows it, main only moves fast-forward
+// merged check. Every check and integrate run records the hash of its tree (task 124767, AC-2), so the landing without a
+// merged check shows the tree its check passed. The remote's main holds both landings, the live_path's main follows it, main only moves fast-forward
 // in both, the owner's checkout follows it clean, no integrate run ran a container and no task branch is left.
 func TestTwoTasksOnOneRepoLandOnMainInSequence(t *testing.T) {
 	t.Parallel()
@@ -614,11 +624,22 @@ func TestTwoTasksOnOneRepoLandOnMainInSequence(t *testing.T) {
 			switch {
 			case slices.Equal(stages, []contract.Key{"implement", "check", "deliver", "integrate"}):
 				l.result, l.checkedBy = integrateOutcome(t, runs[3], contract.IntegrateStatusLanded), runs[1].ID
+				tree := treeOf(t, string(repo.Path), string(checkVerdict(t, runs[1], contract.CheckStatusPassed).Commit))
+				wantTree(t, runs[1], tree)
+				wantTree(t, runs[3], tree)
+				equal(t, "the first landing's tree", treeOf(t, live, string(*l.result.Commit)), tree)
 				first = l
 			case slices.Equal(stages, []contract.Key{"implement", "check", "deliver", "integrate", "merged_check", "integrate"}):
 				l.merged = string(*integrateOutcome(t, runs[3], contract.IntegrateStatusUnchecked).Commit)
 				equal(t, "the merged check's commit", string(checkVerdict(t, runs[4], contract.CheckStatusPassed).Commit), l.merged)
 				l.result, l.checkedBy = integrateOutcome(t, runs[5], contract.IntegrateStatusLanded), runs[4].ID
+				merged := treeOf(t, string(repo.Path), l.merged)
+				if checked := treeOf(t, string(repo.Path), string(checkVerdict(t, runs[1], contract.CheckStatusPassed).Commit)); checked == merged {
+					t.Fatalf("the merged tree %s is the checked one: a merged check had nothing to run for", merged)
+				}
+				for _, run := range runs[3:] {
+					wantTree(t, run, merged)
+				}
 				second = l
 			default:
 				t.Fatalf("task %d ran %v (%q), want the first lander's four runs or the second's merged check", i, stages, ended(runs))

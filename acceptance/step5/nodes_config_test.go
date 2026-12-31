@@ -1,6 +1,7 @@
 package step5_test
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -35,6 +36,11 @@ mem_mib = 512
 func withNodesTOML(t *testing.T, nodes, capacity string) string {
 	t.Helper()
 	return replace(t, toml(t, t.TempDir()), "[capacity.agent]", strings.TrimSpace(capacity)+"\n\n[capacity.agent]") + nodes
+}
+
+// withTopKey puts one top-level line before src's first table.
+func withTopKey(src, line string) string {
+	return line + "\n" + src
 }
 
 func TestConfigLoadsNodesWithTheRemoteCheckRow(t *testing.T) {
@@ -108,6 +114,40 @@ func TestConfigLoadsZeroCPUTokenCapacityRow(t *testing.T) {
 			}
 			if !strings.Contains(err.Error(), tc.names) {
 				t.Fatalf("refusal %q does not name %q", err, tc.names)
+			}
+		})
+	}
+}
+
+// Task 124767, AC-1: check_executors is the order a check tries the host and the nodes in; without it the config states
+// none and the nodes come first. It names the host and every node exactly once, so no executor drops out unnoticed.
+func TestConfigLoadsTheOrderAChecksExecutorsAreTriedIn(t *testing.T) {
+	cfg, err := load(t, withNodesTOML(t, nodesTOML, remoteCheckTOML))
+	check(t, err)
+	equal(t, len(cfg.CheckExecutors), 0)
+
+	cfg, err = load(t, withTopKey(withNodesTOML(t, nodesTOML, remoteCheckTOML), `check_executors = ["spare", "host", "mini"]`))
+	check(t, err)
+	equal(t, fmt.Sprint(cfg.CheckExecutors), "[spare host mini]")
+
+	cfg, err = load(t, withTopKey(toml(t, t.TempDir()), `check_executors = ["host"]`))
+	check(t, err)
+	equal(t, fmt.Sprint(cfg.CheckExecutors), "[host]")
+
+	for _, tc := range []struct{ name, line, names string }{
+		{"the host missing", `["mini", "spare"]`, "host"},
+		{"a node missing", `["mini", "host"]`, "spare"},
+		{"an executor no node row names", `["mini", "spare", "gone", "host"]`, "gone"},
+		{"an executor named twice", `["mini", "spare", "mini", "host"]`, "mini"},
+		{"none", `[]`, "check_executors"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := load(t, withTopKey(withNodesTOML(t, nodesTOML, remoteCheckTOML), "check_executors = "+tc.line))
+			if err == nil {
+				t.Fatalf("config with check_executors %s loads", tc.line)
+			}
+			if !strings.Contains(err.Error(), tc.names) || !strings.Contains(err.Error(), "check_executors") {
+				t.Fatalf("refusal %q does not name check_executors and %q", err, tc.names)
 			}
 		})
 	}

@@ -47,6 +47,8 @@ type writer struct {
 	// releasable marks that the transaction may have freed capacity: a run ended,
 	// or a unit was recorded quiet.
 	releasable bool
+	// declined marks that the transaction recorded the host's decline of a check.
+	declined bool
 	// live offers a read what only the running daemon knows; its zero value offers nothing.
 	live Live
 	// declCache keeps every declaration this transaction already decoded, by sha256, so a read
@@ -696,7 +698,8 @@ func (w *writer) snapshot(ctx context.Context, now contract.Timestamp) (queue.Sn
 	if err != nil {
 		return queue.Snapshot{}, fmt.Errorf("engine: snapshot time: %w", err)
 	}
-	snap.PlaceableNodes = w.placementFacts(at)
+	book := w.book()
+	snap.PlaceableNodes, snap.HostRoom = book.Placeable(at), book.HostRoom(at)
 	gates, err := w.q.OpenGateDeadlines(ctx)
 	if err != nil {
 		return queue.Snapshot{}, fmt.Errorf("engine: gate deadlines: %w", err)

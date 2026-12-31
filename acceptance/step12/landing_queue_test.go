@@ -45,6 +45,9 @@ func seedLandingRun(t *testing.T, f *fixture, taskNum, runNum int, stage, kind, 
 	}
 	write(t, f.db, `INSERT INTO stage_runs(id,task_id,stage,kind,attempt,state,created_seq,created_at,started_at,landing_batch)
  VALUES(?,?,?,?,1,?,?,?,?,?)`, id(runNum), id(taskNum), stage, kind, state, seq, epoch, started, batchID)
+	if kind == "check" && state != "waiting" {
+		checkStarted(t, f.db, taskNum, runNum, stage)
+	}
 	return scalar[int64](t, f.peer, "SELECT seq FROM tasks WHERE id=?", id(taskNum))
 }
 

@@ -2,6 +2,7 @@ package ui
 
 import (
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -80,6 +81,7 @@ func buildTask(detail contract.TaskDetail) taskView {
 	v.Unavailable = unavailableReason(detail.PipelineUnavailable)
 	v.Gate = buildGate(open, now)
 	v.Log = lastFailedCheck(detail.StageRuns)
+	v.Landed = landedTree(detail.StageRuns)
 	v.History = buildHistory(detail.Timeline, partialsOf(detail.StageRuns), now, t.State == contract.TaskStateCancelled)
 	for _, wt := range detail.Waits {
 		label := renderWait(wt)
@@ -172,6 +174,26 @@ func lastFailedCheck(runs []contract.StageRunRecord) *logView {
 			lines = lines[len(lines)-logLines:]
 		}
 		return &logView{Stage: string(r.Stage) + " attempt " + itoa(r.Attempt), Text: strings.Join(lines, "\n")}
+	}
+	return nil
+}
+
+// landedTree is the tree the newest landing put on main and the check run of the task that passed exactly it; nil
+// when nothing landed.
+func landedTree(runs []contract.StageRunRecord) *landedView {
+	for _, r := range slices.Backward(runs) {
+		if r.Kind != contract.StageKindIntegrate || r.RoutingKey == nil || r.TreeSHA == nil || r.Result == nil ||
+			*r.RoutingKey != contract.StageOutcome(contract.IntegrateStatusLanded) {
+			continue
+		}
+		v := &landedView{Tree: string(*r.TreeSHA), Short: string(*r.TreeSHA)[:7]}
+		by, _ := (*r.Result)["checked_by"].(string)
+		for _, checked := range runs {
+			if string(checked.ID) == by {
+				v.CheckedBy = string(checked.Stage) + " #" + itoa(checked.Attempt)
+			}
+		}
+		return v
 	}
 	return nil
 }

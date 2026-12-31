@@ -234,7 +234,7 @@ func (w *writer) settleIntegrate(
 		}
 		change := contract.EventPayloadStageRunBatched{Change: contract.LandingBatchChangeLeft, BatchID: carrier.Batch}
 		if m := result.Members[i]; m.Status != contract.IntegrateMemberStatusDeferred {
-			settled, err := w.riderResult(ctx, row.TaskID, carrier.Record.Stage, result, m)
+			settled, err := w.riderResult(ctx, row.TaskID, carrier.Record, result, m)
 			if err != nil {
 				return err
 			}
@@ -247,9 +247,11 @@ func (w *writer) settleIntegrate(
 	return nil
 }
 
-// riderResult is the integrate result of one member of the carrier's: the same shape with the member's own values.
+// riderResult is the integrate result of one member of the carrier's: the same shape with the member's own values,
+// and the carrier's tree for a member it landed or left unchecked.
 func (w *writer) riderResult(
-	ctx context.Context, taskID string, stage contract.Key, result contract.IntegrateResult, m contract.IntegrateMember,
+	ctx context.Context, taskID string, carrier contract.StageRunRecord, result contract.IntegrateResult,
+	m contract.IntegrateMember,
 ) (*contract.EventPayloadStageRunBatchedResult, error) {
 	own := result
 	own.Status, own.Commit = contract.IntegrateStatus(m.Status), m.Commit
@@ -261,6 +263,9 @@ func (w *writer) riderResult(
 	out := &contract.EventPayloadStageRunBatchedResult{
 		Schema: contract.OutputContractFaroResultIntegrateV5, RoutingKey: contract.StageOutcome(m.Status), Body: body,
 	}
+	if m.Status == contract.IntegrateMemberStatusLanded || m.Status == contract.IntegrateMemberStatusUnchecked {
+		out.TreeSHA = carrier.TreeSHA
+	}
 	if m.Status != contract.IntegrateMemberStatusUnchecked {
 		return out, nil
 	}
@@ -268,7 +273,7 @@ func (w *writer) riderResult(
 	if err != nil {
 		return nil, err
 	}
-	def, ok := agg.graph.Stage(stage)
+	def, ok := agg.graph.Stage(carrier.Stage)
 	if !ok || result.Tip == nil || m.OutRef == nil {
 		return nil, errors.New("engine: unchecked member of task " + taskID + " has no tip")
 	}

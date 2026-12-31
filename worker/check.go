@@ -108,12 +108,20 @@ func (w *Worker) execCheck(ctx context.Context, job contract.Job) error {
 	stored := contract.EventPayloadStageRunEndedResult{
 		Schema: contract.OutputContractFaroResultCheckV1, RoutingKey: contract.StageOutcome(result.Status), Body: body,
 	}
-	if stored.Output, err = w.checkOutput(ctx, job, ran); err != nil {
+	stored.Output, err = w.checkOutput(ctx, job, ran)
+	if err == nil {
+		stored.TreeSHA, err = w.treeOf(ctx, string(job.Repos[0].ClonePath), ran.checked)
+	}
+	if err != nil {
 		if ctx.Err() != nil {
 			return interrupted()
 		}
 		if errors.Is(err, gitx.ErrKilled) {
 			return end(contract.FailureClassTransient, string(job.StageRunID), err.Error())
+		}
+		var step *integrateFailure
+		if errors.As(err, &step) {
+			return end(step.class, step.detail, err.Error())
 		}
 		return end(contract.FailureClassProtocolError, "rebase", err.Error())
 	}
@@ -162,6 +170,15 @@ func (w *Worker) runChecked(ctx context.Context, job contract.Job) (checkRan, er
 	}
 	ran.verdict, err = w.runArgv(ctx, job, job.Dev.CheckArgv)
 	return ran, err
+}
+
+// treeOf is the hash of the tree a commit of clone holds, what a run's result records as tree_sha.
+func (w *Worker) treeOf(ctx context.Context, clone string, commit contract.GitSHA) (*contract.GitSHA, error) {
+	raw, err := runGit(ctx, w.deps.GitTimeout, clone, "rev-parse", "--verify", string(commit)+"^{tree}")
+	if err != nil {
+		return nil, atStep("tree", err)
+	}
+	return ptrTo(contract.GitSHA(strings.TrimSpace(string(raw)))), nil
 }
 
 // checkedCommit is the commit a check job's workspace holds: the checkout's, or the rebased one Prepare recorded.

@@ -137,11 +137,11 @@ A `[[repos]]` row MAY set `check_cpu_tokens` and `check_mem_mib` within `config.
 - **THEN** the values or absence; a refusal naming the field; reloaded with no restart field, then a failed reload with the live config unchanged
 
 ### Requirement: Nodes in config
-Config SHALL take `[[nodes]]` rows (`id`, `ssh` alias, `cpu_tokens`, `mem_mib`) and `limits.node_min_free_disk_mib`, bounds and default in `config.v1`, and refuse a duplicate id, the id `host`, an ssh alias breaking the key rule, and any node without a `[capacity.remote-check]` row; without nodes, config and behaviour are those of a host alone.
+Config SHALL take `[[nodes]]` rows (`id`, `ssh` alias, `cpu_tokens`, `mem_mib`) and `limits.node_min_free_disk_mib`, bounds and default in `config.v1`, and refuse a duplicate id, the id `host`, an ssh alias breaking the key rule, and any node without a `[capacity.remote-check]` row; without nodes, checks run on the host alone. `check_executors` SHALL order the executors a check is tried on, naming `host` and every node exactly once; absent, it is the nodes in config order, then the host.
 
-#### Scenario: Nodes load or refuse (step5: TestConfigLoadsNodesWithTheRemoteCheckRow, TestConfigRefusesUnusableNodes)
-- **WHEN** valid nodes load; none are configured; a row breaks one rule
-- **THEN** the rows and the default minimum; no node row or `remote-check` row; a refusal naming the rule
+#### Scenario: Nodes load or refuse (step5: TestConfigLoadsNodesWithTheRemoteCheckRow, TestConfigRefusesUnusableNodes, TestConfigLoadsTheOrderAChecksExecutorsAreTriedIn)
+- **WHEN** valid nodes load; none are configured; a row breaks one rule; an order lacks, repeats or invents an executor
+- **THEN** the rows and the default minimum; no node row or `remote-check` row; a refusal naming the rule or the executor
 
 ### Requirement: Host facts in config, defaults in Faro
 Config SHALL require only host facts: the state dir, the broker's endpoint and token, repos, agent skills, the work types dir, capacity, images, roles, accounts, clients and gate actors, with the optional git, harvest, owner, notify and dev settings. Every other field SHALL take the default `config.v1` documents, an omitted server path, sessions file or backup dir lying under `server.state_dir`; an explicit value SHALL win, and `config.applied` SHALL record it as loaded, zero included.

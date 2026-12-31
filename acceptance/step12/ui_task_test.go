@@ -488,6 +488,31 @@ func TestUITaskShowsLastFailedCheckLogTail(t *testing.T) {
 	want(t, len(named(page(t, h, "/ui/tasks/"+string(delivered), http.StatusOK), "pre")), 0)
 }
 
+// TestUITaskShowsWhichCheckPassedTheLandedTree pins task 124767's AC-2 for the reader: a landing without a merged check
+// names the tree it landed and the check run that passed exactly it; a task that landed nothing says neither.
+func TestUITaskShowsWhichCheckPassedTheLandedTree(t *testing.T) {
+	f := pipelineFixture(t)
+	const tree = "89abcdef0123456789abcdef0123456789abcdef"
+	f.devTask(t, 77, "running",
+		devRun{stage: "implement", attempt: 1, state: "succeeded", outcome: "done", end: time.Minute},
+		devRun{stage: "check", attempt: 1, state: "succeeded", outcome: "failed", start: time.Minute, end: 2 * time.Minute},
+		devRun{stage: "implement", attempt: 2, state: "succeeded", outcome: "done", start: 2 * time.Minute, end: 3 * time.Minute},
+		devRun{stage: "check", attempt: 2, state: "succeeded", outcome: "passed", start: 3 * time.Minute, end: 4 * time.Minute})
+	f.seedRun(t, runSeed{n: 779, task: 77, attempt: 1, stage: "integrate", state: "succeeded", started: plus(4 * time.Minute),
+		ended: plus(5 * time.Minute)})
+	result := example[object](t, "result.integrate-batch")
+	result["status"], result["checked_by"] = "landed", id(773)
+	write(t, f.db, "UPDATE stage_runs SET result_json=?, result_schema='faro/result.integrate.v5', routing_key='landed', tree_sha=? WHERE id=?",
+		encoded(t, result), tree, id(779))
+	delivered := f.deliveredTask(t)
+	h := f.screen(at(plus(8 * time.Minute)))
+
+	live := byID(t, page(t, h, "/ui/tasks/"+id(77), http.StatusOK), "live")
+	shows(t, live, tree)
+	shows(t, visible(live), "landed tree "+tree[:7], "checked by check #2")
+	hides(t, visible(byID(t, page(t, h, "/ui/tasks/"+string(delivered), http.StatusOK), "live")), "landed tree", "checked by")
+}
+
 // TestUITaskHistoryIsSortableInTheLiveRegion pins AC-3: the history is a
 // sortable table inside the page's live region, one row per run in the
 // read's order, its fragment byte for byte the page's region; its headers

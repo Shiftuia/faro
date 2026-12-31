@@ -259,6 +259,9 @@ func (w *writer) applyTask(ctx context.Context, ev contract.EventRecord, payload
 		(rec.State == contract.TaskStateDone || rec.State == contract.TaskStateCancelled) {
 		w.e.endedMCP = append(w.e.endedMCP, rec.ID)
 	}
+	if declinesCheck(out.Commands) {
+		w.declined = true
+	}
 	if run := out.CloseRun; run != nil {
 		w.releasable = true
 		var reporting string

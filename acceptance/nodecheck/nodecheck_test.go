@@ -6,7 +6,6 @@ package nodecheck_test
 import (
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -476,20 +475,7 @@ func TestNodePushCarriesBorrowedHistoryWithoutTheHostClone(t *testing.T) {
 	t.Setenv("PATH", f.path("bin")+":"+os.Getenv("PATH"))
 	job := f.job
 	clone, ws := string(job.Repos[0].ClonePath), string(job.Paths.Workspace)
-	git := func(dir string, args ...string) string {
-		t.Helper()
-		flags := []string{"-c", "core.hooksPath=/dev/null", "-c", "user.name=Fixture", "-c", "user.email=test@example.invalid"}
-		cmd := exec.CommandContext(t.Context(), "git", append(flags, args...)...)
-		cmd.Dir = dir
-		cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1"}
-		out, err := cmd.CombinedOutput()
-		if err != nil {
-			t.Fatalf("git %v: %v\n%s", args, err, out)
-		}
-		return strings.TrimSpace(string(out))
-	}
-	git(f.root, "init", "-q", "-b", "main", "--object-format=sha1", clone)
-	git(clone, "commit", "-q", "--allow-empty", "-m", "parent")
+	git := func(dir string, args ...string) string { t.Helper(); return fixtureGit(t, dir, args...) }
 	git(clone, "switch", "--detach")
 	put(t, filepath.Join(clone, "marker.txt"), hostMarker)
 	git(clone, "add", "marker.txt")

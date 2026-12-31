@@ -38,15 +38,15 @@ The router SHALL treat an account switched off (`account_off`, or `cli_off` on i
 - **THEN** new work routes to the second codex account, then the subscription account, and to the first again once signed in; it waits `account_signed_out` naming the account, never `account_off`; it is admitted
 
 ### Requirement: Check placement
-Every pass SHALL place each waiting check run from its snapshot alone: on the first placeable node, in config order, whose unused `cpu_tokens` and `mem_mib` fit its whole need (a need of 0 `cpu_tokens` uses none), else it SHALL be admitted at once with no placement, its request queued for the host in the broker; a check never waits in faro for capacity.
+Every pass SHALL place each waiting check run on the first executor with room for its whole need, in `check_executors` order: the host, whose room is what the broker says a request made now would find, or a placeable node, whose room is its totals less the checks faro holds there. A check with no such executor SHALL stay waiting in faro, asking the broker for nothing and holding back no other run, and be placed anew on every pass; an admission always names its placement.
 
-#### Scenario: Node or the host's queue (step4: TestCheckPlacementPrefersAFittingNodeElseQueuesOnTheHost, TestAnUnplaceableNodeIsSkippedUntilItIsPlaceableAgain)
-- **WHEN** nodes fit, fill, go unhealthy and return, or are too small; no node is configured; a halt is on
-- **THEN** the first fitting node, else no placement and no wait; nothing placed without nodes; the halt holds the check first
+#### Scenario: The first executor with room (step4: TestACheckStartsOnTheFirstExecutorWithRoom, TestAWaitingCheckTakesWhicheverExecutorFreesFirst, TestAWaitingCheckHoldsBackNoOtherRun, TestWaitingChecksAreServedInQueueOrder, TestAHaltStillHoldsACheckBackFirst)
+- **WHEN** the host and nodes fit, fill, free, go unhealthy or are too small, with and without nodes or a configured order; the host's room is unknown; later runs fit where the check does not; a halt is on
+- **THEN** the first in order that fits, else `check_capacity` naming the checks that hold executors, or `broker_unavailable` while the host's room is unknown; whichever frees first takes the waiting check; the later run starts; the halt holds the check first
 
-#### Scenario: A zero-token check (step4: TestZeroCPUTokenCheckUsesNoNodeTokensAndDoesNotBlockTokens, TestZeroCPUTokenCheckAddsZeroNodeTokensUsed)
-- **WHEN** a check needing 0 `cpu_tokens` is placed
-- **THEN** it takes no node tokens and blocks none
+#### Scenario: Slots follow tokens (step4: TestANodesSlotsFollowItsTokens, TestTheHostTakesOneUnansweredCheckAtATime, TestZeroCPUTokenCheckUsesNoTokensAndDoesNotBlockTokens, TestZeroCPUTokenCheckAddsZeroNodeTokensUsed)
+- **WHEN** several checks fit one node; the broker has not answered yet for a check on the host; a check needs 0 `cpu_tokens`
+- **THEN** the node takes as many as its totals hold; the host takes no other check until the answer; the zero-token check takes no tokens and blocks none
 
 ### Requirement: Repo lease (FR-25)
 At most one run per repo SHALL hold its repo lease, taken by a run of any kind whose stage declares a `repo_lease` (the task's primary repo, or a configured one) and fenced by the admitting envelope `seq`; an admit SHALL carry that lease exactly when declared and a route exactly when the stage has an agent, and a result for a non-holder or older attempt SHALL be rejected.

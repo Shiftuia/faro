@@ -10,7 +10,7 @@ package step6_test
 // (contract.KnownEventKindValues, no list kept here) through the writer's real inputs, then reads the whole log back
 // with `faro events` and decodes each item against faro/event.v1: the kinds the writer appended are exactly the
 // registry's, and the admissions cover each payload variant (an agent run's route, a repo lease, a check placed on a
-// node, a check on the host without route or placement).
+// node, a check placed on the host).
 
 import (
 	"context"
@@ -250,7 +250,7 @@ func TestEveryEventKindTheWriterAppendsReadsThroughTheCLIsContract(t *testing.T)
 			variants["route"] = true
 		case placed && placement == "mini":
 			variants["check on a node"] = true
-		case !placed:
+		case placed && placement == "host":
 			variants["check on the host"] = true
 		}
 		if lease {

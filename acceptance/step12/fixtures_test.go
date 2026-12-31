@@ -197,6 +197,19 @@ func createdAs(t *testing.T, db sqlWriter, owner, run int, stage, kind string, a
 	return seq
 }
 
+// checkStarted stores the start_job that admitted check run of task owner on the host: every check past waiting has one.
+func checkStarted(t *testing.T, db sqlWriter, owner, run int, stage string) {
+	t.Helper()
+	payload := example[contract.CommandRecord](t, "command.start-job").Payload
+	job := payload["job"].(object)
+	job["stage_run_id"], job["task_id"], job["stage"], job["kind"], job["placement"] = id(run), id(owner), stage, "check", "host"
+	job["timeouts"].(object)["grant_wait_s"] = 0
+	job["spec"] = object{"type": "check", "agent": nil, "deliver": nil,
+		"check": object{"image": "repo-toolchain", "env": []any{}, "timeout_s": nil, "output_bytes": nil}}
+	write(t, db, `INSERT INTO outbox(id,kind,task_id,stage_run_id,state,attempts,caused_by_event,payload_json,created_at,dispatched_at,done_at)
+ VALUES(?,'start_job',?,?,'done',1,?,?,?,?,?)`, id(run+3000), id(owner), id(run), id(run+2000), encoded(t, payload), epoch, epoch, epoch)
+}
+
 func (f *fixture) waiting(t *testing.T, db sqlWriter, n int, mode, priority string) {
 	t.Helper()
 	stage := "execute"

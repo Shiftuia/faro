@@ -69,8 +69,10 @@ type Manager struct {
 	// halted closes once a detected broker history regression stops every
 	// further exchange with hostres for the rest of this Run.
 	halted chan struct{}
-	// owner holds one token while a change about a run is made (see own).
+	// owner holds one token while a change about a run or the host's alerts is made (see own).
 	owner chan struct{}
+	// room is what the status reads left, guarded by owner.
+	room roomState
 
 	// mu guards the fields below. It is never held across a call that can block.
 	mu      sync.Mutex

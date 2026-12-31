@@ -294,7 +294,7 @@
     },
     "placement": {
       "$ref": "common.v1.json#/$defs/placement",
-      "description": "Only on a check job that a configured node could take (placeable, its totals fit the whole need): the admission's placement, host or the node the payload runs the check's container on. host asks the broker to grant now or decline, so the check never waits in the broker while a node may free. Absent: the host, waiting in the broker without bound, as without nodes or when no node could take the check."
+      "description": "Only on a check job: the admission's placement, host or the node the payload runs the check's container on. host asks the broker for the whole need, granted at once or declined; a node asks it for capacity.host alone. Absent only on a job of an earlier version: the host."
     },
     "timeouts": {
       "type": "object",
@@ -314,9 +314,9 @@
         },
         "grant_wait_s": {
           "type": "integer",
-          "minimum": 1,
+          "minimum": 0,
           "maximum": 604800,
-          "description": "How long the run's capacity request waits for its grant, a limit apart from wall_s; absent: without bound."
+          "description": "How long the run's capacity request waits for its grant, a limit apart from wall_s; 0: it is granted at once or declined; absent: without bound."
         },
         "stall_s": {
           "type": "integer",

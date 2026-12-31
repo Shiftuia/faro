@@ -188,9 +188,9 @@ func (r Run) request() (*wire.LeaseRequest, error) {
 }
 
 // leaseRequest builds the request of a run: class work without a GPU, holding at most the run's wall budget. It
-// waits as long as the job allows, without bound where the job sets no grant wait; either way hostres orders it FIFO
-// with every other waiter and one run holds one request. A check placed on a node asks for the host's share of it,
-// not its whole need.
+// waits as long as the job allows, without bound where the job sets no grant wait, and is granted at once or declined
+// where it sets 0 (a check on the host); a queued one is ordered FIFO with every other waiter, and one run holds one
+// request. A check placed on a node asks for the host's share of it, not its whole need.
 func leaseRequest(run broker.Run, requestID string) (*wire.LeaseRequest, error) {
 	if run.Job == nil {
 		return nil, errors.New("hostres: run " + string(run.ID) + " has no start_job")

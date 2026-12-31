@@ -48,6 +48,10 @@ func (b *undecidedBroker) Release(ctx context.Context, run contract.UUID, ref co
 	return b.Observe(ctx, run, ref)
 }
 
+func (b *undecidedBroker) Room(context.Context) (contract.CapacityRow, error) {
+	return contract.CapacityRow{CPUTokens: 64, MemMiB: 1 << 20}, nil
+}
+
 // logBook records every slog record at any level, its attributes written out.
 type logBook struct {
 	mu      sync.Mutex

@@ -123,6 +123,8 @@ type lab struct {
 	ttl            int
 	status, health object
 	holdHeartbeat  bool
+	// statusErr, when set, is the outage every status read meets.
+	statusErr error
 }
 
 func scenario(t *testing.T, fn func(*testing.T, *lab)) {
@@ -212,6 +214,10 @@ func (b *lab) exchange(r *http.Request) (*http.Response, error) {
 			b.t.Errorf("submit credential missing for persisted session %s", sid)
 		}
 	}
+	if r.URL.Path == "/v1/status" {
+		// Every capacity pass and scheduling round reads it, so it is answered here, off the test's turn.
+		return b.answerStatus(r)
+	}
 	c := &call{req: r, body: string(body), answer: make(chan reply, 1)}
 	select {
 	case b.arrivals <- c:
@@ -234,6 +240,22 @@ func (b *lab) exchange(r *http.Request) (*http.Response, error) {
 	case <-r.Context().Done():
 		return nil, r.Context().Err()
 	}
+}
+
+func (b *lab) answerStatus(r *http.Request) (*http.Response, error) {
+	if b.statusErr != nil {
+		return nil, b.statusErr
+	}
+	equal(b.t, r.Method, http.MethodGet)
+	equal(b.t, r.Header.Get("Authorization"), "")
+	raw := encode(b.t, b.status)
+	if _, err := wire.Decode("status.schema.json", []byte(raw)); err != nil {
+		b.t.Errorf("fixture status: %v", err)
+		return nil, err
+	}
+	h := http.Header{"Content-Type": {"application/json"}}
+	h.Set(wire.VersionHeader, wire.WireVersion)
+	return &http.Response{StatusCode: http.StatusOK, Header: h, Request: r, Body: io.NopCloser(strings.NewReader(raw))}, nil
 }
 
 // advance moves the synctest bubble's virtual clock.
@@ -321,8 +343,6 @@ func (b *lab) housekeeping(c *call) {
 			m["last_event_seq"] = *b.lastEventSeq
 		}
 		c.json(t, 200, "metrics", m)
-	case p == "/v1/status":
-		c.json(t, 200, "status", b.status)
 	default:
 		return
 	}

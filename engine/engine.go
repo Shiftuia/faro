@@ -80,10 +80,12 @@ type Engine struct {
 	// holding turn makes, so it is its own atomic rather than a plain field turn alone would
 	// guard.
 	cacheTrim atomic.Bool
-	// nodeMu guards the node health owner's book and its prober: the one place check placement's live facts live.
+	// nodeMu guards the executors' book and its prober: the one place check placement's live facts live. roomTold is
+	// the host's room the scheduler was last woken for.
 	nodeMu     sync.Mutex
 	nodes      node.Book
 	nodeProber node.Prober
+	roomTold   *contract.CapacityRow
 	// usageMu guards the usage probers and the schedule of attempts, which a restart forgets on purpose: the first
 	// tick then probes every eligible account at once.
 	usageMu       sync.Mutex
@@ -184,6 +186,7 @@ func (e *Engine) ClaimCommandAttempt(ctx context.Context, id string, seen int64,
 // Schedule applies one scheduling decision per transaction, each at a time
 // sampled inside it, until the evaluator has nothing left to decide.
 func (e *Engine) Schedule(ctx context.Context) error {
+	e.sampleHostRoom(ctx)
 	_, err := e.drain(ctx)
 	return err
 }
@@ -199,6 +202,8 @@ func (e *Engine) Run(ctx context.Context) error {
 	defer cancel()
 	if e.broker != nil {
 		passes.Go(func() { e.driveCapacity(ctx) })
+	} else {
+		e.sampleHostRoom(ctx) // no capacity pass will: the host's room is read once
 	}
 	passes.Go(func() { e.driveProbes(ctx) })
 	for {
@@ -398,7 +403,7 @@ func (e *Engine) commit(ctx context.Context, apply func(*writer) error) error {
 // commitThen is commit that runs then once the transaction is durable, before the writer turn is
 // given up, so no other writer sees the new rows beside the old in-memory state.
 func (e *Engine) commitThen(ctx context.Context, apply func(*writer) error, then func()) error {
-	releasable := false
+	releasable, declined := false, false
 	skills, err := e.skills(ctx)
 	if err != nil {
 		return err
@@ -406,9 +411,16 @@ func (e *Engine) commitThen(ctx context.Context, apply func(*writer) error, then
 	err = e.writeTxThen(ctx, func(db store.DBTX) error {
 		w := e.writer(db).with(skills)
 		err := apply(w)
-		releasable = w.releasable
+		releasable, declined = w.releasable, w.declined
 		return err
-	}, then)
+	}, func() {
+		if declined {
+			e.noteDecline()
+		}
+		if then != nil {
+			then()
+		}
+	})
 	if err != nil {
 		return err
 	}

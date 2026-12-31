@@ -77,7 +77,7 @@ func (o *outage) raise(ctx context.Context) error {
 	if o.m.mark(o.run) != o.seen {
 		return nil
 	}
-	return o.m.alertOutage(ctx, o.run, o.since)
+	return o.m.alertOutage(ctx, string(o.run), o.since)
 }
 
 // clear ends the outage after a definitive answer, including one left open by an
@@ -97,13 +97,13 @@ func (o *outage) clear(ctx context.Context) error {
 	return o.m.state.ClearAlert(ctx, contract.AlertKindBrokerUnreachable, string(o.run))
 }
 
-// alertOutage raises broker_unreachable for a run whose outage began at since,
-// once the configured time has passed. The caller holds the owner.
-func (m *Manager) alertOutage(ctx context.Context, run contract.UUID, since time.Time) error {
+// alertOutage raises broker_unreachable about subject (a run, or the host) whose outage began at since, once the
+// configured time has passed. The caller holds the owner.
+func (m *Manager) alertOutage(ctx context.Context, subject string, since time.Time) error {
 	if time.Since(since) < time.Duration(m.cfg.AlertAfterS)*time.Second {
 		return nil
 	}
-	return m.state.RaiseAlert(ctx, contract.AlertKindBrokerUnreachable, string(run))
+	return m.state.RaiseAlert(ctx, contract.AlertKindBrokerUnreachable, subject)
 }
 
 // unreadable counts a failed read of a run's recorded lease, sent at order seq,
@@ -133,7 +133,7 @@ func (m *Manager) unreadable(ctx context.Context, run contract.UUID, seq int) er
 	}
 	delete(m.up, run)
 	m.mu.Unlock()
-	return m.alertOutage(ctx, run, since)
+	return m.alertOutage(ctx, string(run), since)
 }
 
 // readable ends a run's read outage after an answered read of its lease, sent at

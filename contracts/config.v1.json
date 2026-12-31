@@ -296,7 +296,7 @@
           "minimum": 0,
           "maximum": 604800,
           "default": 86400,
-          "description": "The longest an agent run's capacity request waits for its grant, in seconds, before the broker ends it (capacity_lost, reason timeout); 0: without bound. It is never part of the wall budget, and a check's request always waits without bound."
+          "description": "The longest an agent run's capacity request waits for its grant, in seconds, before the broker ends it (capacity_lost, reason timeout); 0: without bound. It is never part of the wall budget. A check on the host never waits in the broker, whatever this says: it waits in faro and its request is granted at once or declined."
         },
         "node_min_free_disk_mib": {
           "type": "integer",
@@ -501,7 +501,16 @@
       "items": {
         "$ref": "#/$defs/node_row"
       },
-      "description": "`[[nodes]]`: LAN machines faro may run a check stage's container on, beside its own host; ids are unique (semantic rule). Absent or empty: every check runs on the host as before. With at least one node, config needs a `[capacity.remote-check]` row: the host share of a check placed on a node (semantic rule)."
+      "description": "`[[nodes]]`: LAN machines faro may run a check stage's container on, beside its own host; ids are unique (semantic rule). Absent or empty: every check runs on the host. With at least one node, config needs a `[capacity.remote-check]` row: the host share of a check placed on a node (semantic rule)."
+    },
+    "check_executors": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 17,
+      "items": {
+        "$ref": "common.v1.json#/$defs/placement"
+      },
+      "description": "The order in which a check prefers its executors when several have room for it: `host` and the id of every `[[nodes]]` row, each exactly once (semantic rule). Absent: the nodes in config order, then `host`, so agents keep the host while a node is free."
     },
     "capacity": {
       "type": "object",
