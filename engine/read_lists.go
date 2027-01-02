@@ -77,10 +77,12 @@ func nonEmptyString(v any) *string {
 // TaskListQuery selects one page of the task list, newest first. Every filter is optional and they are ANDed.
 type TaskListQuery struct {
 	State *contract.TaskState
-	// Repo is the primary repo; Label a label the task carries; WorkType the pinned declaration's name.
+	// Repo is the primary repo; WorkType the pinned declaration's name.
 	Repo     *contract.Key
-	Label    *contract.TaskLabel
 	WorkType *contract.Key
+	// Labels are labels the task carries, every one of them; AnyLabels, when given, labels it carries at least one of.
+	Labels    []contract.TaskLabel
+	AnyLabels []contract.TaskLabel
 	// Words are the words of a text filter (TextWords); every one must be a word of the title or the brief.
 	Words []string
 	// IncludeArchived lists archived tasks too.
@@ -156,8 +158,12 @@ func (w *writer) listRows(ctx context.Context, query TaskListQuery) ([]store.Lis
 	if query.Repo != nil {
 		params.Repo = sql.NullString{String: string(*query.Repo), Valid: true}
 	}
-	if query.Label != nil {
-		params.Label = sql.NullString{String: string(*query.Label), Valid: true}
+	var err error
+	if params.Labels, err = labelArray(query.Labels); err != nil {
+		return nil, err
+	}
+	if params.AnyLabels, err = labelArray(query.AnyLabels); err != nil {
+		return nil, err
 	}
 	if query.WorkType != nil {
 		params.WorkType = sql.NullString{String: string(*query.WorkType), Valid: true}
@@ -185,6 +191,18 @@ func (w *writer) listRows(ctx context.Context, query TaskListQuery) ([]store.Lis
 	return rows[:min(len(rows), int(params.MaxRows))], nil
 }
 
+// labelArray is a label filter as the list statements take it: a JSON array, NULL when no label is asked for.
+func labelArray(labels []contract.TaskLabel) (sql.NullString, error) {
+	if len(labels) == 0 {
+		return sql.NullString{}, nil
+	}
+	raw, err := json.Marshal(labels)
+	if err != nil {
+		return sql.NullString{}, fmt.Errorf("engine: label filter: %w", err)
+	}
+	return sql.NullString{String: string(raw), Valid: true}, nil
+}
+
 // stateRows reads one state's newest rows. A text filter first picks the tasks whose words match, in Go, and the
 // rows are read for those.
 func (w *writer) stateRows(ctx context.Context, params store.ListTasksParams, words []string) ([]store.ListTasksRow, error) {
@@ -206,7 +224,8 @@ func (w *writer) stateRows(ctx context.Context, params store.ListTasksParams, wo
 func (w *writer) matchingSeqs(ctx context.Context, params store.ListTasksParams, words []string) ([]int64, error) {
 	seqs := []int64{}
 	candidates := store.ListTaskTextsParams{
-		State: params.State, Repo: params.Repo, WorkType: params.WorkType, Label: params.Label,
+		State: params.State, Repo: params.Repo, WorkType: params.WorkType, Labels: params.Labels,
+		AnyLabels:       params.AnyLabels,
 		IncludeArchived: params.IncludeArchived, BeforeSeq: params.BeforeSeq, MaxRows: textBatch,
 	}
 	for {

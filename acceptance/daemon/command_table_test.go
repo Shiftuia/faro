@@ -49,6 +49,25 @@ func TestCLIHelpFromCommandTable(t *testing.T) {
 	}
 }
 
+// The list filters that repeat say so in the help, which is also the usage text.
+func TestCLIHelpShowsTheRepeatableLabelFilters(t *testing.T) {
+	help := strings.Split(pilotHelp(t, "help"), "\n")
+	for _, name := range []string{"task list", "ready"} {
+		i := slices.IndexFunc(help, func(line string) bool {
+			return strings.HasPrefix(strings.TrimPrefix(strings.TrimSpace(line), "faro "), name+" ")
+		})
+		if i < 0 {
+			t.Errorf("help has no %q line", name)
+			continue
+		}
+		for _, synopsis := range []string{"[--label L]...", "[--any-label L]..."} {
+			if !strings.Contains(help[i], synopsis) {
+				t.Errorf("help line %q lacks %s", help[i], synopsis)
+			}
+		}
+	}
+}
+
 // AC-6. A client syntax error prints its diagnostic followed by the same help the top-level command prints, so
 // usage and help come from the one command table (TestCLIHelpFromCommandTable pins the table in that help).
 func TestCLIUsageFromCommandTable(t *testing.T) {

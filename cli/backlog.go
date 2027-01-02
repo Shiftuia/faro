@@ -28,17 +28,21 @@ var (
 
 // taskListFlags are the flags that become the list read's query parameters of the same meaning.
 var taskListFlags = [][2]string{
-	{"state", "state"}, {"repo", "repo"}, {"label", "label"}, {"work-type", "work_type"}, {"text", "text"},
+	{"state", "state"}, {"repo", "repo"}, {"work-type", "work_type"}, {"text", "text"},
 	{"limit", "limit"}, {"before-seq", "before_seq"},
 }
 
+// labelFlags are the filter flags that repeat, each value one query parameter.
+var labelFlags = [][2]string{{"label", "label"}, {"any-label", "any_label"}}
+
 // parseTaskList reads `task list`: the filters as query parameters, then how the page prints.
 func parseTaskList(args []string) (request, error) {
-	flags, bools, err := parseFlagsWith(args, []string{"archived", "json"}, flagNames(taskListFlags, "fields")...)
+	flags, repeated, bools, err := parseFlagsWith(args, []string{"archived", "json"}, flagNames(labelFlags),
+		flagNames(taskListFlags, "fields")...)
 	if err != nil {
 		return request{}, err
 	}
-	query, err := listQuery(flags)
+	query, err := listQuery(flags, repeated)
 	if err != nil {
 		return request{}, err
 	}
@@ -69,8 +73,16 @@ func flagNames(pairs [][2]string, extra ...string) []string {
 }
 
 // listQuery turns the filter flags in flags into query parameters.
-func listQuery(flags map[string]string) (url.Values, error) {
+func listQuery(flags map[string]string, repeated url.Values) (url.Values, error) {
 	query := url.Values{}
+	for _, p := range labelFlags {
+		for _, value := range repeated[p[0]] {
+			if value == "" {
+				return nil, usageErr("--%s needs a value", p[0])
+			}
+			query.Add(p[1], value)
+		}
+	}
 	for _, p := range taskListFlags {
 		value, ok := flags[p[0]]
 		if !ok {
@@ -111,14 +123,16 @@ func fieldsOf(flags map[string]string) ([]string, error) {
 	return fields, nil
 }
 
-// parseFlagsWith is parseFlags that also takes bare switches: a switch is on when present, once.
-func parseFlagsWith(args, switches []string, allowed ...string) (map[string]string, map[string]bool, error) {
+// parseFlagsWith is parseRepeatedFlags that also takes bare switches: a switch is on when present, once.
+func parseFlagsWith(
+	args, switches, repeatable []string, allowed ...string,
+) (map[string]string, url.Values, map[string]bool, error) {
 	valued, on := []string{}, map[string]bool{}
 	for i := 0; i < len(args); i++ {
 		name, isFlag := strings.CutPrefix(args[i], "--")
 		if isFlag && slices.Contains(switches, name) {
 			if on[name] {
-				return nil, nil, usageErr("--%s is repeated", name)
+				return nil, nil, nil, usageErr("--%s is repeated", name)
 			}
 			on[name] = true
 			continue
@@ -129,8 +143,8 @@ func parseFlagsWith(args, switches []string, allowed ...string) (map[string]stri
 			valued = append(valued, args[i])
 		}
 	}
-	flags, err := parseFlags(valued, allowed...)
-	return flags, on, err
+	flags, repeated, err := parseRepeatedFlags(valued, repeatable, allowed...)
+	return flags, repeated, on, err
 }
 
 // taskLines prints one line per task of a task_list answer: the chosen columns, tab-separated.
@@ -436,11 +450,11 @@ func readAll(ctx context.Context, env Env, query url.Values) ([]contract.TaskSum
 
 // runReady prints the whole backlog in release order: class first, then seq.
 func runReady(ctx context.Context, args []string, env Env) (int, error) {
-	flags, err := parseFlags(args, "repo", "label", "work-type", "text", "fields")
+	flags, repeated, err := parseRepeatedFlags(args, flagNames(labelFlags), "repo", "work-type", "text", "fields")
 	if err != nil {
 		return 0, err
 	}
-	query, err := listQuery(flags)
+	query, err := listQuery(flags, repeated)
 	if err != nil {
 		return 0, err
 	}

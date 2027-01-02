@@ -596,21 +596,32 @@ func modelLines(body []byte) ([]byte, error) {
 
 // parseFlags reads "--name value" pairs, each allowed once and only by name.
 func parseFlags(args []string, allowed ...string) (map[string]string, error) {
-	out := map[string]string{}
+	out, _, err := parseRepeatedFlags(args, nil, allowed...)
+	return out, err
+}
+
+// parseRepeatedFlags is parseFlags that also takes the flags named in repeatable, each any number of times; their
+// values come apart, in the order given.
+func parseRepeatedFlags(args, repeatable []string, allowed ...string) (map[string]string, url.Values, error) {
+	out, repeated := map[string]string{}, url.Values{}
 	for i := 0; i < len(args); i += 2 {
 		name, ok := strings.CutPrefix(args[i], "--")
-		if !ok || !contains(allowed, name) {
-			return nil, usageErr("unknown argument %q", args[i])
+		if !ok || (!contains(allowed, name) && !contains(repeatable, name)) {
+			return nil, nil, usageErr("unknown argument %q", args[i])
 		}
 		if i+1 >= len(args) {
-			return nil, usageErr("--%s needs a value", name)
+			return nil, nil, usageErr("--%s needs a value", name)
+		}
+		if contains(repeatable, name) {
+			repeated.Add(name, args[i+1])
+			continue
 		}
 		if _, dup := out[name]; dup {
-			return nil, usageErr("--%s is repeated", name)
+			return nil, nil, usageErr("--%s is repeated", name)
 		}
 		out[name] = args[i+1]
 	}
-	return out, nil
+	return out, repeated, nil
 }
 
 func contains(list []string, s string) bool {

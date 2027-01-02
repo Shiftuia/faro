@@ -309,7 +309,7 @@ func (r reader) models(w http.ResponseWriter, req *http.Request) {
 }
 
 func (r reader) listTasks(w http.ResponseWriter, req *http.Request) {
-	q, err := newQuery(req, "state", "repo", "label", "work_type", "text", "archived", "before_seq", "limit")
+	q, err := newQuery(req, "state", "repo", "label", "any_label", "work_type", "text", "archived", "before_seq", "limit")
 	if err != nil {
 		fail(w, req, invalid(err))
 		return
@@ -366,12 +366,12 @@ func (q query) taskFilters(out *engine.TaskListQuery) error {
 		name := contract.Key(text)
 		out.WorkType = &name
 	}
-	if text, ok := q.get("label"); ok {
-		if !validKeyText(text) {
-			return errors.New("label is not a task label")
-		}
-		label := contract.TaskLabel(text)
-		out.Label = &label
+	var err error
+	if out.Labels, err = q.labels("label"); err != nil {
+		return err
+	}
+	if out.AnyLabels, err = q.labels("any_label"); err != nil {
+		return err
 	}
 	if text, ok := q.get("text"); ok {
 		out.Words = engine.TextWords(text)
@@ -386,6 +386,26 @@ func (q query) taskFilters(out *engine.TaskListQuery) error {
 		out.IncludeArchived = text == "true"
 	}
 	return nil
+}
+
+// maxLabelValues is how many values one label filter takes: as many as a task holds labels, the maxItems of the
+// parameter in contracts/api.v1.yaml.
+const maxLabelValues = 32
+
+// labels reads a repeatable label filter: nil when absent, else at most maxLabelValues values, each a task label.
+func (q query) labels(name string) ([]contract.TaskLabel, error) {
+	values := q.values[name]
+	if len(values) > maxLabelValues {
+		return nil, fmt.Errorf("%s takes at most %d values", name, maxLabelValues)
+	}
+	var labels []contract.TaskLabel
+	for _, value := range values {
+		if !validKeyText(value) {
+			return nil, errors.New(name + " is not a task label")
+		}
+		labels = append(labels, contract.TaskLabel(value))
+	}
+	return labels, nil
 }
 
 // validKeyText is the key rule: 1 to 64 characters, no ASCII whitespace or control character.
@@ -547,8 +567,11 @@ var insightNames = []contract.InsightName{
 	contract.InsightNameUsage, contract.InsightNameTime, contract.InsightNameFailureRate, contract.InsightNameModels,
 }
 
-// query is a request's parameters, each allowed once and only by name.
+// query is a request's parameters, each allowed only by name and, repeatedParameters excepted, once.
 type query struct{ values url.Values }
+
+// repeatedParameters may be given more than once; every other parameter of every read is given once.
+var repeatedParameters = []string{"label", "any_label"}
 
 func newQuery(req *http.Request, allowed ...string) (query, error) {
 	// URL.Query drops a pair it cannot read, which would answer another question
@@ -561,7 +584,7 @@ func newQuery(req *http.Request, allowed ...string) (query, error) {
 		if !slices.Contains(allowed, name) {
 			return query{}, errors.New("unknown parameter " + strconv.Quote(name))
 		}
-		if len(all) != 1 {
+		if len(all) != 1 && !slices.Contains(repeatedParameters, name) {
 			return query{}, errors.New("parameter " + name + " is repeated")
 		}
 	}

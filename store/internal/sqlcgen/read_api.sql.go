@@ -1249,19 +1249,23 @@ FROM tasks t JOIN work_types w ON w.sha256 = t.work_type_sha256
 WHERE t.state = ?1
   AND (t.primary_repo = ?2 OR ?2 IS NULL)
   AND (w.name = ?3 OR ?3 IS NULL)
-  AND (CAST(?4 AS TEXT) IS NULL OR EXISTS (SELECT 1 FROM task_labels l WHERE l.task_id = t.id AND l.label = CAST(?4 AS TEXT)))
-  AND (CAST(?5 AS INTEGER) = 1 OR t.archived_at IS NULL)
-  AND t.seq < ?6
+  AND NOT EXISTS (SELECT 1 FROM json_each(CAST(?4 AS TEXT)) AS want
+    WHERE want.value NOT IN (SELECT l.label FROM task_labels l WHERE l.task_id = t.id))
+  AND (CAST(?5 AS TEXT) IS NULL OR EXISTS (SELECT 1 FROM task_labels l WHERE l.task_id = t.id
+    AND l.label IN (SELECT value FROM json_each(CAST(?5 AS TEXT)))))
+  AND (CAST(?6 AS INTEGER) = 1 OR t.archived_at IS NULL)
+  AND t.seq < ?7
   AND NOT EXISTS (SELECT 1 FROM task_labels p WHERE p.task_id = t.id AND p.label GLOB 'faro:probe:*')
 ORDER BY t.seq DESC
-LIMIT ?7
+LIMIT ?8
 `
 
 type ListTaskTextsParams struct {
 	State           string
 	Repo            sql.NullString
 	WorkType        sql.NullString
-	Label           sql.NullString
+	Labels          sql.NullString
+	AnyLabels       sql.NullString
 	IncludeArchived int64
 	BeforeSeq       int64
 	MaxRows         int64
@@ -1280,7 +1284,8 @@ func (q *Queries) ListTaskTexts(ctx context.Context, arg ListTaskTextsParams) ([
 		arg.State,
 		arg.Repo,
 		arg.WorkType,
-		arg.Label,
+		arg.Labels,
+		arg.AnyLabels,
 		arg.IncludeArchived,
 		arg.BeforeSeq,
 		arg.MaxRows,
@@ -1320,20 +1325,24 @@ LEFT JOIN stage_runs gr ON gr.id = g.stage_run_id
 WHERE t.state = ?1
   AND (t.primary_repo = ?2 OR ?2 IS NULL)
   AND (w.name = ?3 OR ?3 IS NULL)
-  AND (CAST(?4 AS TEXT) IS NULL OR EXISTS (SELECT 1 FROM task_labels l WHERE l.task_id = t.id AND l.label = CAST(?4 AS TEXT)))
-  AND (CAST(?5 AS INTEGER) = 1 OR t.archived_at IS NULL)
-  AND t.seq < ?6
-  AND (CAST(?7 AS TEXT) IS NULL OR t.seq IN (SELECT value FROM json_each(CAST(?7 AS TEXT))))
+  AND NOT EXISTS (SELECT 1 FROM json_each(CAST(?4 AS TEXT)) AS want
+    WHERE want.value NOT IN (SELECT l.label FROM task_labels l WHERE l.task_id = t.id))
+  AND (CAST(?5 AS TEXT) IS NULL OR EXISTS (SELECT 1 FROM task_labels l WHERE l.task_id = t.id
+    AND l.label IN (SELECT value FROM json_each(CAST(?5 AS TEXT)))))
+  AND (CAST(?6 AS INTEGER) = 1 OR t.archived_at IS NULL)
+  AND t.seq < ?7
+  AND (CAST(?8 AS TEXT) IS NULL OR t.seq IN (SELECT value FROM json_each(CAST(?8 AS TEXT))))
   AND NOT EXISTS (SELECT 1 FROM task_labels p WHERE p.task_id = t.id AND p.label GLOB 'faro:probe:*')
 ORDER BY t.seq DESC
-LIMIT ?8
+LIMIT ?9
 `
 
 type ListTasksParams struct {
 	State           string
 	Repo            sql.NullString
 	WorkType        sql.NullString
-	Label           sql.NullString
+	Labels          sql.NullString
+	AnyLabels       sql.NullString
 	IncludeArchived int64
 	BeforeSeq       int64
 	Seqs            sql.NullString
@@ -1368,14 +1377,16 @@ type ListTasksRow struct {
 // /v1 read API (contracts/api-read.v1.json). Read connections only. Keyset paging on writer seq; no OFFSET.
 // sqlc (engine: sqlite).
 // One keyset page of one state, newest first: state and before_seq are required, so both bound the index walk. Every
-// other filter is optional and they are ANDed; archived tasks stay out unless
+// other filter is optional and they are ANDed; a task carries every label of labels and at least one of
+// any_labels (both JSON arrays); archived tasks stay out unless
 // include_archived is 1; a quota probe (a label under faro:probe:) is no task anyone lists. seqs, when given (a JSON array), narrows the page to the tasks a Go-side text match kept.
 func (q *Queries) ListTasks(ctx context.Context, arg ListTasksParams) ([]ListTasksRow, error) {
 	rows, err := q.db.QueryContext(ctx, listTasks,
 		arg.State,
 		arg.Repo,
 		arg.WorkType,
-		arg.Label,
+		arg.Labels,
+		arg.AnyLabels,
 		arg.IncludeArchived,
 		arg.BeforeSeq,
 		arg.Seqs,

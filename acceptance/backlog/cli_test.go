@@ -86,6 +86,49 @@ func TestCLITaskListFiltersAreQueryParameters(t *testing.T) {
 	want(t, l.seen[0].URL.Query().Get("archived"), "")
 }
 
+// TestCLIFiltersBySeveralLabels: --label repeated asks for every label,
+// --any-label repeated for at least one, in `task list` and in `ready`; each
+// value is one query parameter, sent whole, next to the other filters. More
+// values than the server takes is its refusal, printed.
+func TestCLIFiltersBySeveralLabels(t *testing.T) {
+	f, l := cliFixture(t)
+	every := []string{"--label", "project:faro", "--label", "later"}
+	either := []string{"--any-label", "project:hostres", "--any-label", "later"}
+	for _, c := range []struct {
+		command []string
+		filters [][]string
+		tasks   []int
+	}{
+		{[]string{"task", "list"}, [][]string{every}, []int{11}},
+		{[]string{"task", "list"}, [][]string{either}, []int{19, 13, 11}},
+		{[]string{"task", "list"}, [][]string{every, either}, []int{11}},
+		{[]string{"task", "list"}, [][]string{either, {"--state", "done", "--repo", "hostres", "--work-type", "research"}}, []int{19}},
+		{[]string{"ready"}, [][]string{every}, []int{11}},
+		{[]string{"ready"}, [][]string{{"--any-label", "project:faro", "--any-label", "later"}}, []int{10, 11}},
+		{[]string{"ready"}, [][]string{every, either, {"--repo", "second-brain"}}, []int{11}},
+	} {
+		args := slices.Concat(c.command, slices.Concat(c.filters...))
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			want(t, ok(t, l, args...), listed(f, t, c.tasks...))
+		})
+	}
+
+	l.seen = nil
+	ok(t, l, slices.Concat([]string{"task", "list"}, every, either, []string{"--any-label", "a,b"})...)
+	query := l.seen[0].URL.Query()
+	want(t, encoded(t, query["label"]), encoded(t, []string{"project:faro", "later"}))
+	want(t, encoded(t, query["any_label"]), encoded(t, []string{"project:hostres", "later", "a,b"}))
+
+	excess := []string{"task", "list"}
+	for i := range 33 {
+		excess = append(excess, "--any-label", "l"+strconv.Itoa(i))
+	}
+	status, out, errOut := run(t, l, excess...)
+	want(t, status, 1)
+	want(t, out, "")
+	want(t, strings.Contains(errOut, "schema_invalid"), true)
+}
+
 // TestCLITaskListFieldsAndJSON pins AC-2: --fields prints the named columns
 // in the given order (id, seq, state, work_type, repo, labels, age, title,
 // hint, priority); --json prints the server's task_list document unchanged.
@@ -151,6 +194,11 @@ func TestCLIUsageErrorsSendNothing(t *testing.T) {
 	for _, args := range [][]string{
 		{"task", "list", "--fields"}, {"task", "list", "--fields", "seq,bogus"}, {"task", "list", "--fields", ""},
 		{"task", "list", "--archived", "yes"}, {"task", "list", "--state", "archived"}, {"task", "list", "--repo"},
+		{"task", "list", "--label", "a", "--label"}, {"task", "list", "--label", "a", "--label", ""}, {"task", "list", "--any-label", ""},
+		{"task", "list", "--repo", "a", "--repo", "b"}, {"task", "list", "--state", "done", "--state", "queued"},
+		{"task", "list", "--work-type", "a", "--work-type", "b"}, {"task", "list", "--text", "a", "--text", "b"},
+		{"task", "list", "--limit", "1", "--limit", "2"}, {"task", "list", "--fields", "seq", "--fields", "id"},
+		{"ready", "--any-label"}, {"ready", "--any-label", "a", "--any-label", ""}, {"ready", "--repo", "a", "--repo", "b"},
 		{"task", "release"}, {"task", "archive"}, {"task", "label", id(10)}, {"task", "label", id(10), "plain"},
 		{"task", "label", id(10), "+"}, {"task", "label"}, {"task", "priority", id(10)}, {"task", "priority", id(10), "p9"},
 		{"task", "priority", id(10), "p1", "p2"}, {"task", "show", "#"}, {"task", "show", "#x"},

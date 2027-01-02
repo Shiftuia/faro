@@ -3,7 +3,8 @@
 
 -- name: ListTasks :many
 -- One keyset page of one state, newest first: state and before_seq are required, so both bound the index walk. Every
--- other filter is optional and they are ANDed; archived tasks stay out unless
+-- other filter is optional and they are ANDed; a task carries every label of labels and at least one of
+-- any_labels (both JSON arrays); archived tasks stay out unless
 -- include_archived is 1; a quota probe (a label under faro:probe:) is no task anyone lists. seqs, when given (a JSON array), narrows the page to the tasks a Go-side text match kept.
 SELECT t.id, t.seq, t.title, w.name AS work_type, t.work_type_sha256, t.state, t.priority_class, t.tier,
        t.primary_repo, t.current_stage, t.outcome_code, t.created_at, t.updated_at, t.closed_at, t.archived_at,
@@ -17,7 +18,10 @@ LEFT JOIN stage_runs gr ON gr.id = g.stage_run_id
 WHERE t.state = sqlc.arg(state)
   AND (t.primary_repo = sqlc.narg(repo) OR sqlc.narg(repo) IS NULL)
   AND (w.name = sqlc.narg(work_type) OR sqlc.narg(work_type) IS NULL)
-  AND (CAST(sqlc.narg(label) AS TEXT) IS NULL OR EXISTS (SELECT 1 FROM task_labels l WHERE l.task_id = t.id AND l.label = CAST(sqlc.narg(label) AS TEXT)))
+  AND NOT EXISTS (SELECT 1 FROM json_each(CAST(sqlc.narg(labels) AS TEXT)) AS want
+    WHERE want.value NOT IN (SELECT l.label FROM task_labels l WHERE l.task_id = t.id))
+  AND (CAST(sqlc.narg(any_labels) AS TEXT) IS NULL OR EXISTS (SELECT 1 FROM task_labels l WHERE l.task_id = t.id
+    AND l.label IN (SELECT value FROM json_each(CAST(sqlc.narg(any_labels) AS TEXT)))))
   AND (CAST(sqlc.arg(include_archived) AS INTEGER) = 1 OR t.archived_at IS NULL)
   AND t.seq < sqlc.arg(before_seq)
   AND (CAST(sqlc.narg(seqs) AS TEXT) IS NULL OR t.seq IN (SELECT value FROM json_each(CAST(sqlc.narg(seqs) AS TEXT))))
@@ -33,7 +37,10 @@ FROM tasks t JOIN work_types w ON w.sha256 = t.work_type_sha256
 WHERE t.state = sqlc.arg(state)
   AND (t.primary_repo = sqlc.narg(repo) OR sqlc.narg(repo) IS NULL)
   AND (w.name = sqlc.narg(work_type) OR sqlc.narg(work_type) IS NULL)
-  AND (CAST(sqlc.narg(label) AS TEXT) IS NULL OR EXISTS (SELECT 1 FROM task_labels l WHERE l.task_id = t.id AND l.label = CAST(sqlc.narg(label) AS TEXT)))
+  AND NOT EXISTS (SELECT 1 FROM json_each(CAST(sqlc.narg(labels) AS TEXT)) AS want
+    WHERE want.value NOT IN (SELECT l.label FROM task_labels l WHERE l.task_id = t.id))
+  AND (CAST(sqlc.narg(any_labels) AS TEXT) IS NULL OR EXISTS (SELECT 1 FROM task_labels l WHERE l.task_id = t.id
+    AND l.label IN (SELECT value FROM json_each(CAST(sqlc.narg(any_labels) AS TEXT)))))
   AND (CAST(sqlc.arg(include_archived) AS INTEGER) = 1 OR t.archived_at IS NULL)
   AND t.seq < sqlc.arg(before_seq)
   AND NOT EXISTS (SELECT 1 FROM task_labels p WHERE p.task_id = t.id AND p.label GLOB 'faro:probe:*')

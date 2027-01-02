@@ -209,3 +209,39 @@ func TestOpenAPIDocumentsTheMCPRegistry(t *testing.T) {
 		t.Errorf("unknown_mcp_server: listed %v, status %v; want listed and 422", slices.Contains(codes, "unknown_mcp_server"), statuses["unknown_mcp_server"])
 	}
 }
+
+// A client filters the task list by several labels: label and any_label are each a repeated parameter
+// (label=a&label=b), bounded like the labels one task holds.
+func TestOpenAPIDocumentsTheLabelFilters(t *testing.T) {
+	root := mustParseOpenAPI(t)
+	labels, _ := schemaObject(t, loadSchemas(t), "faro/task-spec.v1")["properties"].(map[string]any)["labels"].(map[string]any)
+	params := yamlPath(operationAt(t, root, "/v1/tasks", "get", "listTasks"), "parameters")
+	if params == nil {
+		t.Fatal("listTasks has no parameters")
+	}
+	found := map[string]bool{}
+	for _, p := range params.Content {
+		name := mappingValue(p, "name")
+		if name == nil || (name.Value != "label" && name.Value != "any_label") {
+			continue
+		}
+		found[name.Value] = true
+		for key, value := range map[string]string{"style": "form", "explode": "true"} {
+			if got := yamlPath(p, key); got == nil || got.Value != value {
+				t.Errorf("%s: %s is not %s", name.Value, key, value)
+			}
+		}
+		if got := yamlPath(p, "schema", "type"); got == nil || got.Value != "array" {
+			t.Errorf("%s is no array", name.Value)
+		}
+		if got := yamlPath(p, "schema", "maxItems"); got == nil || got.Value != fmt.Sprint(labels["maxItems"]) {
+			t.Errorf("%s does not take at most %v values, a task's labels", name.Value, labels["maxItems"])
+		}
+		if got := refValue(yamlPath(p, "schema", "items")); got != "./common.v1.json#/$defs/task_label" {
+			t.Errorf("%s items = %q, want common task_label", name.Value, got)
+		}
+	}
+	if !found["label"] || !found["any_label"] {
+		t.Errorf("listTasks label filters = %v, want label and any_label", found)
+	}
+}

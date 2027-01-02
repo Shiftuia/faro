@@ -82,6 +82,58 @@ func TestTaskListFilters(t *testing.T) {
 	}
 }
 
+// labelQuery is n distinct values of one label filter, the last of them last.
+func labelQuery(name string, n int, last string) string {
+	var b strings.Builder
+	for i := range n - 1 {
+		b.WriteString(name + "=l" + strconv.Itoa(i) + "&")
+	}
+	return b.String() + name + "=" + last
+}
+
+// TestTaskListFiltersBySeveralLabels: a task matches when it carries every
+// label and at least one any_label, each task listed once however many of
+// its labels match; both are ANDed with every other filter; an equal value
+// repeated changes nothing, a comma belongs to the label, and each filter
+// takes as many values as a task has labels (32).
+func TestTaskListFiltersBySeveralLabels(t *testing.T) {
+	f := filterFixture(t)
+	write(t, f.db, "INSERT INTO task_labels(task_id,label) VALUES(?,'a,b')", id(12))
+	h := f.reads(at(filterNow))
+	for _, c := range []struct {
+		query string
+		tasks []int
+	}{
+		{"label=project%3Afaro&label=later", []int{11}},
+		{"label=later&label=project%3Afaro", []int{11}},
+		{"label=project%3Afaro&label=project%3Ahostres", nil},
+		{"label=later&label=later", []int{19, 11}},
+		{"any_label=later", []int{19, 11}},
+		{"any_label=project%3Afaro&any_label=later", []int{19, 14, 11, 10}},
+		{"any_label=project%3Ahostres&any_label=nobody", []int{13}},
+		{"any_label=later&any_label=later", []int{19, 11}},
+		{"any_label=nobody&any_label=noone", nil},
+		{"any_label=a%2Cb", []int{12}},
+		{"any_label=a&any_label=b", nil},
+		{"label=project%3Afaro&any_label=later&any_label=project%3Ahostres", []int{11}},
+		{"label=later&any_label=project%3Afaro&any_label=later", []int{19, 11}},
+		{"label=later&label=project%3Afaro&any_label=project%3Ahostres", nil},
+		{"any_label=project%3Afaro&any_label=later&state=backlog", []int{11, 10}},
+		{"any_label=project%3Afaro&any_label=later&repo=second-brain", []int{11}},
+		{"any_label=project%3Afaro&any_label=project%3Ahostres&work_type=dev.repo-lite", []int{14, 13}},
+		{"label=project%3Afaro&any_label=project%3Afaro&state=backlog&repo=hostres&work_type=research", []int{10}},
+		{"any_label=project%3Afaro&any_label=later&archived=true", []int{19, 16, 14, 11, 10}},
+		{"any_label=project%3Afaro&any_label=project%3Ahostres&text=lease", []int{11, 10}},
+		{"label=project%3Afaro&label=later&text=lease", []int{11}},
+		{labelQuery("any_label", 32, "later"), []int{19, 11}},
+		{labelQuery("label", 32, "later"), nil},
+	} {
+		t.Run(c.query, func(t *testing.T) {
+			wantTasks(t, read(t, h, "/v1/tasks?"+c.query, schemaTaskList), c.tasks)
+		})
+	}
+}
+
 func wantTasks(t *testing.T, page object, tasks []int) {
 	t.Helper()
 	var expected []string
@@ -127,12 +179,20 @@ func TestTaskListTextIsAWordMatch(t *testing.T) {
 
 // TestFilteredListPagesLikeTheWholeList pins AC-2: a filtered list pages
 // with limit and before_seq over the matching tasks only, newest first, with
-// next_before_seq set only while more matching tasks remain.
+// next_before_seq set only while more matching tasks remain; every page but
+// the last is full.
 func TestFilteredListPagesLikeTheWholeList(t *testing.T) {
 	f := filterFixture(t)
 	h := f.reads(at(filterNow))
-	for _, filter := range []string{"text=lease", "state=backlog", "label=project%3Afaro&archived=true"} {
-		all := ids(t, read(t, h, "/v1/tasks?"+filter, schemaTaskList))
+	for filter, tasks := range map[string][]int{
+		"text=lease": {18, 11, 10}, "state=backlog": {17, 11, 10}, "label=project%3Afaro&archived=true": {16, 14, 11, 10},
+		"any_label=project%3Afaro&any_label=later":                                    {19, 14, 11, 10},
+		"any_label=project%3Afaro&any_label=later&text=lease&archived=true":           {16, 11, 10},
+		"label=project%3Afaro&any_label=project%3Afaro&any_label=later&state=backlog": {11, 10},
+	} {
+		whole := read(t, h, "/v1/tasks?"+filter, schemaTaskList)
+		wantTasks(t, whole, tasks)
+		all := ids(t, whole)
 		var paged []string
 		cursor := ""
 		for pages := 0; ; pages++ {
@@ -141,6 +201,7 @@ func TestFilteredListPagesLikeTheWholeList(t *testing.T) {
 			}
 			page := read(t, h, "/v1/tasks?limit=1&"+filter+cursor, schemaTaskList)
 			paged = append(paged, ids(t, page)...)
+			want(t, len(items(t, page)), 1)
 			if page["next_before_seq"] == nil {
 				break
 			}
@@ -153,8 +214,9 @@ func TestFilteredListPagesLikeTheWholeList(t *testing.T) {
 }
 
 // TestTaskListRefusesBadFilters pins AC-2: an empty or malformed filter, a
-// text with no word, archived other than true or false, and a repeated
-// filter are schema_invalid.
+// text with no word, archived other than true or false, a repeated single
+// filter, and more label values than a task has labels are schema_invalid;
+// one bad label value among good ones refuses the whole read.
 // INV-3
 func TestTaskListRefusesBadFilters(t *testing.T) {
 	f := filterFixture(t)
@@ -162,7 +224,10 @@ func TestTaskListRefusesBadFilters(t *testing.T) {
 	for _, q := range []string{
 		"repo=", "label=", "work_type=", "text=", "text=%20%20", "text=...", "archived=", "archived=yes", "archived=1",
 		"label=two%20words", "repo=a%09b", "text=" + strings.Repeat("a", 201),
-		"label=a&label=b", "repo=hostres&repo=second-brain", "text=a&text=b", "archived=true&archived=false",
+		"repo=hostres&repo=second-brain", "text=a&text=b", "archived=true&archived=false",
+		"state=done&state=queued", "work_type=research&work_type=dev.repo-lite", "limit=1&limit=2", "before_seq=5&before_seq=6",
+		"any_label=", "any_label=two%20words", "label=a&label=", "any_label=a&any_label=b%09c",
+		"label=a&label=" + strings.Repeat("b", 65), labelQuery("label", 33, "later"), labelQuery("any_label", 33, "later"),
 	} {
 		t.Run(q, func(t *testing.T) {
 			refused(t, send(t, h, http.MethodGet, "/v1/tasks?"+q, token, nil), q, http.StatusUnprocessableEntity, "schema_invalid")

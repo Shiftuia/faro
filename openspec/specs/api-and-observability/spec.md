@@ -288,16 +288,16 @@ Except Pipelines, each page's live content SHALL be one `<main id="live">` whose
 - **THEN** `403 forbidden`, nothing recorded; the same document and task as by id; `404 unknown_task`
 
 ### Requirement: Task list filters
-`GET /v1/tasks` SHALL take `state`, `repo`, `label`, `work_type`, `text` and `archived`, each at most once and ANDed, hide archived tasks unless `archived=true`, and report the read clock as `computed_at`; `text` SHALL match when every word of it (letters and digits, case-folded) is a word of the title or the brief, compared in Go.
+`GET /v1/tasks` SHALL take `state`, `repo`, `work_type`, `text` and `archived`, each at most once, and `label` and `any_label`, each repeatable up to the contract's bound, all ANDed: a task carries every `label` and, if given, at least one `any_label`; it SHALL hide archived tasks unless `archived=true` and report the read clock as `computed_at`; `text` SHALL match when every word of it (letters and digits, case-folded) is a word of the title or the brief, compared in Go.
 
-#### Scenario: Filters and paging (backlog: TestTaskListFilters, TestFilteredListPagesLikeTheWholeList)
-- **WHEN** filters combine; a text names a part of a word or several words; a filtered list is paged; a filter is empty, repeated or malformed
-- **THEN** only matching tasks, newest first, `next_before_seq` set while more match; `422 schema_invalid`
+#### Scenario: Filters and paging (backlog: TestTaskListFilters, TestTaskListFiltersBySeveralLabels, TestFilteredListPagesLikeTheWholeList, TestTaskListRefusesBadFilters)
+- **WHEN** filters combine; a label value repeats; a text names a part of a word or several words; a filtered list is paged; a filter is empty or malformed, a single one is repeated, a label filter exceeds its bound
+- **THEN** only matching tasks, each once, newest first, full pages, `next_before_seq` set while more match; `422 schema_invalid`
 
 ### Requirement: One-line navigation
-`faro task list` SHALL print one tab-separated line per task (seq, state, work type, repo, labels, age, title, hint) unless `--json` asks for the document, `--fields` choosing columns; `faro ready` SHALL list the whole backlog by class then seq and `faro attention` the gated tasks and those cancelled in the last `--hours`; a task argument SHALL take `#seq`.
+`faro task list` SHALL print one tab-separated line per task (seq, state, work type, repo, labels, age, title, hint) unless `--json` asks for the document, `--fields` choosing columns; `faro ready` SHALL list the whole backlog by class then seq, both taking the read's filters as flags, `--label` and `--any-label` repeatable, and `faro attention` the gated tasks and those cancelled in the last `--hours`; a task argument SHALL take `#seq`.
 
-#### Scenario: Lines and views (backlog: TestCLITaskListPrintsOneLinePerTask, TestCLIAttentionShowsGatesAndRecentFailures)
+#### Scenario: Lines and views (backlog: TestCLITaskListPrintsOneLinePerTask, TestCLIFiltersBySeveralLabels, TestCLIAttentionShowsGatesAndRecentFailures)
 - **WHEN** the list, `ready` and `attention` run over filtered and paged tasks; a command takes `#seq`
 - **THEN** byte-exact lines, the filters as query parameters, the document with `--json`, the same task for a seq as for its id
 
